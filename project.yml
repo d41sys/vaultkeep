@@ -1,0 +1,136 @@
+# XcodeGen spec: `brew install xcodegen && xcodegen generate`, then open VaultKeep.xcodeproj.
+# Before the first signed build, set DEVELOPMENT_TEAM below (or in Xcode) and, if dev.vaultkeep is taken in
+# your account, change VAULTKEEP_BUNDLE_PREFIX, VAULTKEEP_APP_GROUP and VAULTKEEP_KEYCHAIN_SUFFIX together.
+# The Chrome native host looks for the socket in the group.dev.vaultkeep container
+# (BrowserConfiguration.appGroupID); keep it in sync with VAULTKEEP_APP_GROUP.
+name: VaultKeep
+options:
+  bundleIdPrefix: dev.vaultkeep
+  deploymentTarget:
+    iOS: "18.0"
+    macOS: "15.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    VAULTKEEP_BUNDLE_PREFIX: dev.vaultkeep
+    VAULTKEEP_APP_GROUP: group.dev.vaultkeep
+    VAULTKEEP_KEYCHAIN_SUFFIX: dev.vaultkeep.shared
+    ENABLE_HARDENED_RUNTIME: YES
+    GENERATE_INFOPLIST_FILE: NO
+
+packages:
+  VaultKeep:
+    path: .
+
+targets:
+  VaultKeep-iOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: Apps/iOS
+        excludes: ["Info.plist", "*.entitlements"]
+    settings:
+      base:
+        PRODUCT_NAME: VaultKeep
+        PRODUCT_BUNDLE_IDENTIFIER: $(VAULTKEEP_BUNDLE_PREFIX)
+        INFOPLIST_FILE: Apps/iOS/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Apps/iOS/VaultKeep.entitlements
+        TARGETED_DEVICE_FAMILY: "1,2"
+    dependencies:
+      - package: VaultKeep
+        product: VaultKeepUI
+      - target: AutoFill-iOS
+
+  AutoFill-iOS:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Apps/AutoFill
+        excludes: ["*.plist", "*.entitlements"]
+    settings:
+      base:
+        PRODUCT_NAME: VaultKeepAutoFill
+        PRODUCT_MODULE_NAME: AutoFillExtension
+        PRODUCT_BUNDLE_IDENTIFIER: $(VAULTKEEP_BUNDLE_PREFIX).autofill
+        INFOPLIST_FILE: Apps/AutoFill/Info-iOS.plist
+        CODE_SIGN_ENTITLEMENTS: Apps/AutoFill/AutoFill-iOS.entitlements
+        TARGETED_DEVICE_FAMILY: "1,2"
+    dependencies:
+      - package: VaultKeep
+        product: VaultPlatform
+
+  VaultKeep-macOS:
+    type: application
+    platform: macOS
+    sources:
+      - path: Apps/macOS
+        excludes: ["Info.plist", "*.entitlements"]
+    settings:
+      base:
+        PRODUCT_NAME: VaultKeep
+        PRODUCT_BUNDLE_IDENTIFIER: $(VAULTKEEP_BUNDLE_PREFIX)
+        INFOPLIST_FILE: Apps/macOS/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Apps/macOS/VaultKeep.entitlements
+    dependencies:
+      - package: VaultKeep
+        product: VaultKeepUI
+      - target: AutoFill-macOS
+      # Chrome launches this helper through the native messaging manifest the app installs.
+      - target: BrowserHost
+        embed: true
+        codeSign: true
+        copy:
+          destination: wrapper
+          subpath: Contents/Helpers
+
+  AutoFill-macOS:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: Apps/AutoFill
+        excludes: ["*.plist", "*.entitlements"]
+    settings:
+      base:
+        PRODUCT_NAME: VaultKeepAutoFill
+        PRODUCT_MODULE_NAME: AutoFillExtension
+        PRODUCT_BUNDLE_IDENTIFIER: $(VAULTKEEP_BUNDLE_PREFIX).autofill
+        INFOPLIST_FILE: Apps/AutoFill/Info-macOS.plist
+        CODE_SIGN_ENTITLEMENTS: Apps/AutoFill/AutoFill-macOS.entitlements
+    dependencies:
+      - package: VaultKeep
+        product: VaultPlatform
+
+  BrowserHost:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Sources/BrowserHost
+    settings:
+      base:
+        PRODUCT_NAME: vaultkeep-browser-host
+        PRODUCT_BUNDLE_IDENTIFIER: $(VAULTKEEP_BUNDLE_PREFIX).browser-host
+        SKIP_INSTALL: YES
+    dependencies:
+      - package: VaultKeep
+        product: VaultBrowser
+
+schemes:
+  VaultKeep-iOS:
+    build:
+      targets:
+        VaultKeep-iOS: all
+  VaultKeep-macOS:
+    build:
+      targets:
+        VaultKeep-macOS: all
+    test:
+      targets:
+        - package: VaultKeep/VaultCoreTests
+        - package: VaultKeep/VaultSyncTests
+        - package: VaultKeep/VaultBrowserTests

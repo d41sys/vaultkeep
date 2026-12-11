@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "VaultKeep",
+  "version": "0.1.0",
+  "description": "Fill and save passwords from the VaultKeep app on your Mac.",
+  "minimum_chrome_version": "116",
+  "permissions": ["nativeMessaging", "activeTab", "storage", "scripting"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "VaultKeep",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://*/*", "http://*/*"],
+      "js": ["lib/forms.js", "content.js"],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ]
+}

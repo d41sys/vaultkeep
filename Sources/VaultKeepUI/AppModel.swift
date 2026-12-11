@@ -1,0 +1,152 @@
+import Foundation
+import Observation
+import VaultCore
+import VaultPlatform
+import VaultSync
+#if os(macOS)
+import VaultBrowser
+#endif
+#if canImport(UIKit)
+import UIKit
+#endif
+
+/// Identifiers the signed apps share with their extensions. Set from the Xcode build (Info.plist keys
+/// `VaultKeepAppGroup` and `VaultKeepKeychainGroup`), so one source tree serves any team / bundle prefix.
+public struct AppConfiguration: Sendable {
+    public var appGroup: String
+    /// Full keychain access group including the team prefix, e.g. `ABCDE12345.dev.vaultkeep.shared`.
+    public var keychainAccessGroup: String?
+
+    public init(appGroup: String, keychainAccessGroup: String?) {
+        self.appGroup = appGroup
+        self.keychainAccessGroup = keychainAccessGroup
+    }
+
+    /// Reads the two Info.plist keys; falls back to `group.dev.vaultkeep` and the default keychain group.
+    public static func fromBundle(_ bundle: Bundle = .main) -> AppConfiguration {
+        let group = bundle.object(forInfoDictionaryKey: "VaultKeepAppGroup") as? String
+        let keychain = bundle.object(forInfoDictionaryKey: "VaultKeepKeychainGroup") as? String
+        return AppConfiguration(appGroup: group ?? "group.dev.vaultkeep",
+                                keychainAccessGroup: keychain.flatMap { $0.isEmpty ? nil : $0 })
+    }
+
+    public var vaultStore: VaultStore {
+        VaultStore(directory: VaultSession.vaultDirectory(appGroup: appGroup))
+    }
+
+    public var biometricKeyStore: BiometricKeyStore {
+        BiometricKeyStore(accessGroup: keychainAccessGroup)
+    }
+}
+
+/// Everything the app's UI talks to. One instance per app process.
+@MainActor
+@Observable
+public final class AppModel {
+    public let configuration: AppConfiguration
+    public let session: VaultSession
+    public let sync: SyncCoordinator
+    #if os(macOS)
+    public let browser: BrowserCoordinator
+    #endif
+
+    /// Idle time before the vault locks itself; nil never. Kept in the app's defaults.
+    public var autoLockInterval: Duration? = .seconds(300) {
+        didSet {
+            session.autoLockInterval = autoLockInterval
+            UserDefaults.standard.set(autoLockInterval.map { Int($0.components.seconds) } ?? 0,
+                                      forKey: Self.autoLockKey)
+        }
+    }
+    /// A Credential Exchange import the system handed over; reviewed once the vault is unlocked.
+    public var pendingImport: NSUserActivity?
+    /// A failure to show at the root, for errors whose screen went away (e.g. vault created but biometrics failed).
+    public var errorMessage: String?
+
+    /// Live credentials, sorted by title. Reading `revision` makes views re-render after vault changes.
+    public var credentials: [Credential] {
+        _ = session.revision
+        return session.vault?.credentials ?? []
+    }
+
+    public func credential(_ id: UUID) -> Credential? {
+        _ = session.revision
+        return session.vault?[id]
+    }
+
+    private static let autoLockKey = "VaultKeepAutoLockSeconds"
+
+    @ObservationIgnored private var observedRevision = -1
+    @ObservationIgnored private var wasUnlocked = false
+
+    public init(configuration: AppConfiguration = .fromBundle()) {
+        self.configuration = configuration
+        let session = VaultSession(store: configuration.vaultStore, biometrics: configuration.biometricKeyStore)
+        self.session = session
+        let sync = SyncCoordinator(session: session, device: Self.localDevice(appGroup: configuration.appGroup),
+                                   keychainAccessGroup: configuration.keychainAccessGroup)
+        self.sync = sync
+        #if os(macOS)
+        browser = BrowserCoordinator(session: session, keychainAccessGroup: configuration.keychainAccessGroup,
+                                     onChange: { [weak sync] in sync?.vaultDidChange() })
+        #endif
+        if let seconds = UserDefaults.standard.object(forKey: Self.autoLockKey) as? Int {
+            autoLockInterval = seconds > 0 ? .seconds(seconds) : nil
+        }
+        session.autoLockInterval = autoLockInterval
+        observeSession()
+    }
+
+    /// Call when the app becomes active (scene phase `.active`).
+    public func activate() {
+        try? session.reloadFromDisk()
+        session.lockIfIdle()
+        sync.start()
+        #if os(macOS)
+        browser.start(socketPath: BrowserConfiguration.defaultSocketPath(appGroupID: configuration.appGroup))
+        #endif
+    }
+
+    /// Call when the app leaves the foreground. On iOS networking stops; the Mac keeps serving.
+    public func deactivate() {
+        #if os(iOS)
+        sync.stop()
+        #endif
+    }
+
+    /// Re-arms itself on every change: local saves and unlocks wake the sync loops.
+    private func observeSession() {
+        withObservationTracking {
+            _ = session.revision
+            _ = session.vault
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                let unlocked = self.session.vault != nil
+                if self.session.revision != self.observedRevision || (unlocked && !self.wasUnlocked) {
+                    self.sync.vaultDidChange()
+                }
+                self.observedRevision = self.session.revision
+                self.wasUnlocked = unlocked
+                self.observeSession()
+            }
+        }
+    }
+
+    /// A stable random id per installation (stored in the App Group defaults) and the user-visible device name.
+    private static func localDevice(appGroup: String) -> DeviceInfo {
+        let defaults = UserDefaults(suiteName: appGroup) ?? .standard
+        let key = "VaultKeepDeviceID"
+        let id = defaults.string(forKey: key).flatMap(UUID.init(uuidString:)) ?? {
+            let id = UUID()
+            defaults.set(id.uuidString, forKey: key)
+            return id
+        }()
+        #if canImport(UIKit)
+        let name = UIDevice.current.name
+        #else
+        let name = Host.current().localizedName ?? "Mac"
+        #endif
+        return DeviceInfo(id: id, name: name)
+    }
+}

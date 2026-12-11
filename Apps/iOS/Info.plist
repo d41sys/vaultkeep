@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>VaultKeep</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>VaultKeepAppGroup</key>
+	<string>$(VAULTKEEP_APP_GROUP)</string>
+	<key>VaultKeepKeychainGroup</key>
+	<string>$(AppIdentifierPrefix)$(VAULTKEEP_KEYCHAIN_SUFFIX)</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>VaultKeep uses Face ID to unlock your passwords.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>VaultKeep syncs your vault directly with your other devices nearby. Nothing goes to a server.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_vaultkeep-sync._tcp</string>
+		<string>_vaultkeep-sync._udp</string>
+	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>VaultKeep scans the pairing code shown on your other device.</string>
+	<key>UILaunchScreen</key>
+	<dict/>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+	</dict>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+</dict>
+</plist>

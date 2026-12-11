@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>VaultKeep</title>
+  <link rel="stylesheet" href="popup.css">
+  <script type="module" src="popup.js"></script>
+</head>
+<body>
+  <header>
+    <strong>VaultKeep</strong>
+    <span id="site"></span>
+  </header>
+  <p id="message" hidden></p>
+  <button id="connect" class="primary" hidden>Connect to VaultKeep</button>
+  <input id="search" type="search" placeholder="Search logins for this site" autocomplete="off" hidden>
+  <ul id="logins"></ul>
+  <footer>
+    <button id="generate">Generate password</button>
+    <span id="toast" role="status"></span>
+  </footer>
+</body>
+</html>
