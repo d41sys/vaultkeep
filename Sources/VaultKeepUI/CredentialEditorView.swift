@@ -7,6 +7,8 @@ struct CredentialEditorView: View {
     let model: AppModel
     let existingID: UUID?
     let onSaved: (UUID) -> Void
+    /// What the form opened with; only fields the user changed from this are written on save.
+    let original: CredentialDraft
 
     @Environment(\.dismiss) private var dismiss
     @State private var draft: CredentialDraft
@@ -17,7 +19,8 @@ struct CredentialEditorView: View {
         self.model = model
         existingID = existing?.id
         self.onSaved = onSaved
-        _draft = State(initialValue: existing.map(CredentialDraft.init) ?? CredentialDraft())
+        original = existing.map(CredentialDraft.init) ?? CredentialDraft()
+        _draft = State(initialValue: original)
     }
 
     private var totpSecret: String { draft.totpSecret.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -97,7 +100,9 @@ struct CredentialEditorView: View {
             }
             .sheet(isPresented: $showGenerator) {
                 PasswordGeneratorView(model: model) { draft.password = $0 }
+                    .privacyCover()
             }
+            .onChange(of: draft) { model.session.noteActivity() }
             .errorAlert($errorMessage)
         }
         #if os(macOS)
@@ -110,7 +115,11 @@ struct CredentialEditorView: View {
             let cleaned = try draft.cleaned()
             let id: UUID
             if let existingID {
-                try model.session.update(existingID, to: cleaned)
+                // The record may have changed by sync, AutoFill or the browser while the form was open:
+                // apply only this form's edits on top of the live values.
+                guard let live = model.credential(existingID) else { throw VaultError.unknownRecord(existingID) }
+                try model.session.update(existingID, to: cleaned.rebased(edited: draft, original: original,
+                                                                         onto: CredentialDraft(live)))
                 id = existingID
             } else {
                 id = try model.session.add(cleaned).id

@@ -1,3 +1,6 @@
+#if os(macOS)
+import AppKit
+#endif
 import SwiftUI
 import VaultCore
 import VaultPlatform
@@ -160,6 +163,10 @@ struct UnlockView: View {
     /// One automatic biometric prompt per return to the foreground; the prompt itself deactivates the scene on
     /// iOS, so prompting on every `.active` would loop after a cancel.
     @State private var didAutoPrompt = false
+    #if os(macOS)
+    /// The Mac offers Touch ID automatically only on the first lock screen of each launch.
+    @MainActor private static var didAutoPromptThisLaunch = false
+    #endif
     @State private var errorMessage: String?
     @FocusState private var passwordFocused: Bool
 
@@ -199,8 +206,20 @@ struct UnlockView: View {
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
+            #if os(macOS)
+            // On the Mac the lock screen appears right after Lock, idle auto-lock or screen lock, often while
+            // another app is in front: prompt only the first time per launch, and only if VaultKeep is active.
+            guard !Self.didAutoPromptThisLaunch else {
+                passwordFocused = true
+                return
+            }
+            Self.didAutoPromptThisLaunch = true
+            if NSApplication.shared.isActive { autoPrompt() } else { passwordFocused = true }
+            #else
             if scenePhase == .active { autoPrompt() }
+            #endif
         }
+        #if os(iOS)
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active: autoPrompt()
@@ -208,6 +227,7 @@ struct UnlockView: View {
             default: break
             }
         }
+        #endif
         .errorAlert($errorMessage)
     }
 

@@ -240,7 +240,7 @@ func login(_ title: String, _ urls: [String], user: String = "alice", password: 
         var seen: [BrowserSaveRequest] = []
         let h = try Harness([login("Mail", ["https://mail.com"], user: "Alice", password: "old")]) { req in
             seen.append(req)
-            return .update(req.duplicates[0].id)
+            return .update(req.duplicates[0].id, username: "alice@mail.com", password: req.draft.password)
         }
         let id = h.provider.vault!.credentials[0].id
         let result = try await h.send(.saveLogin, BrowserPayload.SaveLogin(url: "https://login.mail.com", username: "alice",
@@ -248,9 +248,20 @@ func login(_ title: String, _ urls: [String], user: String = "alice", password: 
         #expect(result == BrowserResult.SaveLogin(result: .updated, id: id))
         #expect(seen.first?.duplicates.map(\.id) == [id])
         let updated = h.provider.vault![id]!
+        #expect(updated.username.value == "alice@mail.com")
         #expect(updated.password.value == "new" && updated.passwordHistory.map(\.password) == ["old"])
         #expect(updated.urls.value == ["https://mail.com"])
         #expect(h.provider.vault!.credentials.count == 1)
+    }
+
+    @Test func updateFromAnHTTPPageDoesNotAddAnHTTPAddressToAnHTTPSLogin() async throws {
+        let h = try Harness([login("Mail", ["https://mail.com"], user: "alice", password: "old")]) { req in
+            .update(req.duplicates[0].id, username: req.draft.username, password: req.draft.password)
+        }
+        let result = try await h.send(.saveLogin, BrowserPayload.SaveLogin(url: "http://mail.com/login", username: "alice",
+                                                                          password: "new"), as: BrowserResult.SaveLogin.self)
+        #expect(result.result == .updated)
+        #expect(h.provider.vault!.credentials[0].urls.value == ["https://mail.com"])
     }
 
     @Test func saveLoginSkipsPromptWhenAlreadySavedAndHonorsDecline() async throws {

@@ -74,7 +74,7 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
     /// Fills silently only while this process still holds an unlocked vault; otherwise the system asks again
     /// through `prepareInterfaceToProvideCredential(for:)`.
     public override func provideCredentialWithoutUserInteraction(for credentialRequest: any ASCredentialRequest) {
-        model.controller = self
+        show(.credential(credentialRequest))
         model.provide(credentialRequest)
     }
 
@@ -100,8 +100,9 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
     #if os(iOS) && compiler(>=6.2.3)
     @available(iOS 26.2, *)
     public override func performWithoutUserInteractionIfPossible(savePasswordRequest: ASSavePasswordRequest) {
-        model.controller = self
-        model.savePassword(Self.draft(savePasswordRequest))
+        let draft = Self.draft(savePasswordRequest)
+        show(.savePassword(draft))
+        model.savePassword(draft)
     }
 
     @available(iOS 26.2, *)
@@ -111,10 +112,9 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
 
     @available(iOS 26.2, *)
     public override func performWithoutUserInteraction(generatePasswordsRequest: ASGeneratePasswordsRequest) {
-        model.controller = self
-        guard let passwords = GeneratedPassword.suggestions(rules: Self.rules(generatePasswordsRequest)) else {
-            return model.cancel(.failed)
-        }
+        let rules = Self.rules(generatePasswordsRequest)
+        show(.generatePasswords(site: generatePasswordsRequest.serviceIdentifier.identifier, rules: rules))
+        guard let passwords = GeneratedPassword.suggestions(rules: rules) else { return model.cancel(.failed) }
         model.completeGenerated(passwords)
     }
 
@@ -141,7 +141,7 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
 
     private func show(_ mode: AutoFillMode) {
         model.controller = self
-        model.mode = mode
+        model.begin(mode)
     }
 
     /// Web domains and URLs only; app bundle identifiers cannot match saved website logins.

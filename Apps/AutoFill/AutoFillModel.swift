@@ -48,7 +48,7 @@ struct SavePasswordDraft {
 
     /// The site is stored as an origin URL (`https://example.com`), the form the app saves.
     var credentialDraft: CredentialDraft {
-        let url = URLMatcher.site(site).map { "\($0.isSecure ? "https" : "http")://\($0.host)" }
+        let url = URLMatcher.site(site)?.origin
         return CredentialDraft(title: title, urls: url.map { [$0] } ?? [], username: username, password: password)
     }
 }
@@ -56,14 +56,28 @@ struct SavePasswordDraft {
 @MainActor
 @Observable
 final class AutoFillModel {
-    var mode: AutoFillMode = .passwords(sites: [])
+    private(set) var mode: AutoFillMode = .passwords(sites: [])
     private(set) var isWorking = false
     private(set) var unlockError: String?
+    /// A pick, save or configuration publish is in flight; Cancel is disabled until it completes the request.
+    private(set) var isFinishing = false
+    /// The current request was completed or cancelled; the extension context accepts exactly one answer.
+    @ObservationIgnored private var finished = false
 
     @ObservationIgnored let session = ExtensionSession.shared
     @ObservationIgnored weak var controller: ASCredentialProviderViewController?
 
     private var context: ASCredentialProviderExtensionContext? { controller?.extensionContext }
+
+    /// Starts a new request. Re-reads the vault file's presence and biometric key first: this process may have
+    /// started before the app created the vault or enabled biometrics.
+    func begin(_ mode: AutoFillMode) {
+        try? session.reloadFromDisk()
+        self.mode = mode
+        finished = false
+        isFinishing = false
+        unlockError = nil
+    }
 
     var canUseBiometrics: Bool { session.isBiometricUnlockEnabled && BiometricKeyStore.isBiometryAvailable }
 
@@ -130,6 +144,8 @@ final class AutoFillModel {
             provide(request)
         case .configuration:
             // Fill the system's suggestion list now instead of waiting for the next save in the app.
+            guard !finished, !isFinishing else { return }
+            isFinishing = true
             if let vault = session.vault { _ = try? await AutoFillIdentities.rebuild(from: vault.credentials) }
             finishConfiguration()
         default:
@@ -164,14 +180,18 @@ final class AutoFillModel {
     // MARK: Completing requests
 
     func fillPassword(_ credential: Credential, sites: [String]) async {
+        guard !finished, !isFinishing else { return }
+        isFinishing = true
         await learnIfNeeded(credential, sites: sites)
         complete(password: credential)
     }
 
     func fillOneTimeCode(_ credential: Credential, sites: [String]) async {
         guard let totp = TOTP(credential.totpSecret.value) else { return cancel(.credentialIdentityNotFound) }
+        guard !finished, !isFinishing else { return }
+        isFinishing = true
         await learnIfNeeded(credential, sites: sites)
-        context?.completeOneTimeCodeRequest(using: ASOneTimeCodeCredential(code: totp.code()), completionHandler: nil)
+        complete(oneTimeCode: totp)
     }
 
     /// Answers a request for a credential the user picked from a system suggestion. Requires an unlocked vault.
@@ -185,8 +205,7 @@ final class AutoFillModel {
             complete(password: credential)
         case .oneTimeCode:
             guard let totp = TOTP(credential.totpSecret.value) else { return cancel(.credentialIdentityNotFound) }
-            context?.completeOneTimeCodeRequest(using: ASOneTimeCodeCredential(code: totp.code()),
-                                                completionHandler: nil)
+            complete(oneTimeCode: totp)
         case .passkeyAssertion, .passkeyRegistration:
             cancel(.failed)
         @unknown default:
@@ -195,16 +214,29 @@ final class AutoFillModel {
     }
 
     func finishConfiguration() {
-        context?.completeExtensionConfigurationRequest()
+        finish { $0.completeExtensionConfigurationRequest() }
     }
 
     func cancel(_ code: ASExtensionError.Code = .userCanceled) {
-        context?.cancelRequest(withError: NSError(domain: ASExtensionErrorDomain, code: code.rawValue))
+        finish { $0.cancelRequest(withError: NSError(domain: ASExtensionErrorDomain, code: code.rawValue)) }
+    }
+
+    /// Every answer goes through here, so a request is completed or cancelled at most once.
+    private func finish(_ answer: (ASCredentialProviderExtensionContext) -> Void) {
+        guard !finished, let context else { return }
+        finished = true
+        isFinishing = false
+        answer(context)
     }
 
     private func complete(password credential: Credential) {
         let selected = ASPasswordCredential(user: credential.username.value, password: credential.password.value)
-        context?.completeRequest(withSelectedCredential: selected, completionHandler: nil)
+        finish { $0.completeRequest(withSelectedCredential: selected, completionHandler: nil) }
+    }
+
+    private func complete(oneTimeCode totp: TOTP) {
+        let code = ASOneTimeCodeCredential(code: totp.code())
+        finish { $0.completeOneTimeCodeRequest(using: code, completionHandler: nil) }
     }
 
     /// Self-learning AutoFill: a login picked from "All logins" gets the requesting site, so it is suggested there
@@ -232,7 +264,7 @@ final class AutoFillModel {
 
     #if os(iOS)
     func insert(_ text: String) {
-        context?.completeRequest(withTextToInsert: text, completionHandler: nil)
+        finish { $0.completeRequest(withTextToInsert: text, completionHandler: nil) }
     }
     #endif
 
@@ -241,6 +273,7 @@ final class AutoFillModel {
     /// the site, otherwise adds a new login.
     func savePassword(_ draft: SavePasswordDraft) {
         guard #available(iOS 26.2, *) else { return cancel(.failed) }
+        guard !finished, !isFinishing else { return }
         guard session.vault != nil else { return cancel(.userInteractionRequired) }
         do {
             try session.reloadFromDisk()
@@ -254,10 +287,11 @@ final class AutoFillModel {
         } catch {
             return cancel(.failed)
         }
+        isFinishing = true
         let credentials = session.vault?.credentials ?? []
         Task {
             _ = try? await AutoFillIdentities.rebuild(from: credentials)
-            self.context?.completeSavePasswordRequest(completionHandler: nil)
+            self.finish { $0.completeSavePasswordRequest(completionHandler: nil) }
         }
     }
 
@@ -271,7 +305,7 @@ final class AutoFillModel {
             }
             return ASGeneratedPassword(kind: kind, value: password.value)
         }
-        context?.completeGeneratePasswordRequest(results: results, completionHandler: nil)
+        finish { $0.completeGeneratePasswordRequest(results: results, completionHandler: nil) }
     }
     #endif
 }

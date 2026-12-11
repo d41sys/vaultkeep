@@ -84,12 +84,15 @@ struct VaultListView: View {
             if let tagFilter, !tags.contains(tagFilter) { self.tagFilter = nil }
         }
         .sheet(item: $editor) { target in
-            switch target {
-            case .new:
-                CredentialEditorView(model: model, existing: nil) { selection = $0 }
-            case .edit(let credential):
-                CredentialEditorView(model: model, existing: credential) { selection = $0 }
+            Group {
+                switch target {
+                case .new:
+                    CredentialEditorView(model: model, existing: nil) { selection = $0 }
+                case .edit(let credential):
+                    CredentialEditorView(model: model, existing: credential) { selection = $0 }
+                }
             }
+            .privacyCover()
         }
         .confirmationDialog("Delete “\(pendingDelete?.displayTitle ?? "")”?",
                             isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),

@@ -7,6 +7,7 @@
   globalThis.__vaultkeepContent = true;
 
   const F = globalThis.VaultKeepForms;
+  const Guard = globalThis.VaultKeepUIGuard;
 
   function sameOriginAsTop() {
     try {
@@ -33,16 +34,23 @@
     return chrome.dom?.openOrClosedShadowRoot ? chrome.dom.openOrClosedShadowRoot(el) : el.shadowRoot;
   }
 
-  function collectInputs(root, out) {
-    observeRoot(root);
-    for (const el of root.querySelectorAll('input')) {
-      if (FILLABLE_TYPES.has(el.type) && !el.disabled && !el.readOnly) out.push(el);
-    }
+  /** Calls `fn` on `root` and on every shadow root below it, skipping our own UI. */
+  function forEachRoot(root, fn) {
+    fn(root);
     for (const el of root.querySelectorAll('*')) {
       if (el === ui.host) continue;
       const shadow = shadowRootOf(el);
-      if (shadow) collectInputs(shadow, out);
+      if (shadow) forEachRoot(shadow, fn);
     }
+  }
+
+  function collectInputs(root, out) {
+    forEachRoot(root, (r) => {
+      observeRoot(r);
+      for (const el of r.querySelectorAll('input')) {
+        if (FILLABLE_TYPES.has(el.type) && !el.disabled && !el.readOnly) out.push(el);
+      }
+    });
     return out;
   }
 
@@ -170,9 +178,18 @@
     'not-found': 'That login is no longer available.',
   };
 
+  const supportsPopover = typeof HTMLElement.prototype.showPopover === 'function';
+
   const ui = (() => {
     const host = document.createElement('vaultkeep-ui');
-    host.style.cssText = 'all: initial; position: fixed; inset: 0 auto auto 0; z-index: 2147483647;';
+    // Inline !important beats any page stylesheet; changes made by page script are caught by the guard instead.
+    host.style.cssText = [
+      'all: initial', 'display: block', 'position: fixed', 'inset: 0 auto auto 0', 'width: 0', 'height: 0',
+      'margin: 0', 'padding: 0', 'border: 0', 'overflow: visible', 'background: transparent',
+      'opacity: 1', 'visibility: visible', 'z-index: 2147483647',
+    ].map((d) => `${d} !important;`).join(' ');
+    // A manual popover lives in the top layer, above everything the page draws.
+    if (supportsPopover) host.setAttribute('popover', 'manual');
     const shadow = host.attachShadow({ mode: 'closed' });
     shadow.innerHTML = `
       <style>
@@ -208,23 +225,103 @@
   /** The field the icon belongs to, with its role. */
   let current = null;
   let lastUsername = '';
+  /** performance.now() when the icon / the menu items last appeared or moved. */
+  let iconShownAt = 0;
+  let menuShownAt = 0;
+  /** Top-layer state when our host was last put on top; anything entering the top layer later could cover it. */
+  let topLayerSnapshot = new Set();
+  let topLayerEpoch = 0;
+  let topLayerEpochAtShow = 0;
+
+  function topLayerElements() {
+    const found = new Set();
+    if (document.fullscreenElement) found.add(document.fullscreenElement);
+    forEachRoot(document, (r) => {
+      for (const el of r.querySelectorAll(':popover-open, dialog:modal')) if (el !== ui.host) found.add(el);
+    });
+    return found;
+  }
+
+  document.addEventListener('toggle', (e) => {
+    if (e.newState === 'open' && eventTarget(e) !== ui.host) topLayerEpoch++;
+  }, true);
+  document.addEventListener('fullscreenchange', () => { topLayerEpoch++; }, true);
+
+  /** Moves the host to the top of the top layer and records what else is there. */
+  function promote() {
+    if (!ui.host.isConnected) document.documentElement.append(ui.host);
+    if (!supportsPopover) return;
+    if (ui.host.matches(':popover-open')) ui.host.hidePopover();
+    ui.host.showPopover();
+    topLayerSnapshot = topLayerElements();
+    topLayerEpochAtShow = topLayerEpoch;
+  }
+
+  function uiState(control, containers) {
+    const styles = [];
+    for (let el = control; el; el = el.parentElement ?? el.getRootNode().host ?? null) styles.push(getComputedStyle(el));
+    const inTopLayer = supportsPopover && ui.host.isConnected && ui.host.matches(':popover-open');
+    const topLayerChanged = topLayerEpoch !== topLayerEpochAtShow
+      || [...topLayerElements()].some((el) => !topLayerSnapshot.has(el));
+    return {
+      connected: ui.host.isConnected && control.isConnected,
+      inTopLayer,
+      topLayerChanged,
+      styles,
+      rects: [control, ...containers].map((el) => el.getBoundingClientRect()),
+      viewport: { width: innerWidth, height: innerHeight },
+    };
+  }
+
+  /** True if a trusted click on `control` may act; otherwise closes the UI. */
+  function acceptClick(e, control, containers, shownAt) {
+    const problem = e.isTrusted
+      ? Guard.clickProblem(uiState(control, containers), { x: e.clientX, y: e.clientY, time: performance.now() }, shownAt)
+      : 'untrusted';
+    if (problem) hide();
+    return !problem;
+  }
+
+  /** Re-checked right before a fill, after the round trip to the app. Closes the UI if it no longer holds. */
+  function stillVisible(control, containers) {
+    const problem = Guard.visibilityProblem(uiState(control, containers));
+    if (problem) hide();
+    return !problem;
+  }
 
   function place() {
     if (!current || !current.el.isConnected) return hide();
     const r = current.el.getBoundingClientRect();
     if (r.width === 0 || r.bottom < 0 || r.top > innerHeight) return hide();
-    ui.icon.style.left = `${r.right - 26}px`;
-    ui.icon.style.top = `${r.top + (r.height - 20) / 2}px`;
-    ui.menu.style.left = `${r.left}px`;
-    ui.menu.style.top = `${r.bottom + 4}px`;
-    ui.menu.style.width = `${Math.max(r.width, 240)}px`;
+    const now = performance.now();
+    const iconLeft = `${r.right - 26}px`;
+    const iconTop = `${r.top + (r.height - 20) / 2}px`;
+    // Moving a control under the pointer restarts its visibility clock, so a page cannot scroll it under a click.
+    if (ui.icon.style.left !== iconLeft || ui.icon.style.top !== iconTop) iconShownAt = now;
+    ui.icon.style.left = iconLeft;
+    ui.icon.style.top = iconTop;
+
+    // Keep the whole menu inside the viewport: below the field if there is room, else above it.
+    const width = Math.min(Math.max(r.width, 240), 360, innerWidth - 8);
+    const below = innerHeight - r.bottom - 8;
+    const above = r.top - 8;
+    const menu = {
+      left: `${Math.max(4, Math.min(r.left, innerWidth - width - 4))}px`,
+      width: `${width}px`,
+      top: below >= above ? `${r.bottom + 4}px` : 'auto',
+      bottom: below >= above ? 'auto' : `${innerHeight - r.top + 4}px`,
+      maxHeight: `${Math.max(0, Math.min(280, Math.max(below, above) - 4))}px`,
+    };
+    if (Object.entries(menu).some(([k, v]) => ui.menu.style[k] !== v)) menuShownAt = now;
+    Object.assign(ui.menu.style, menu);
   }
 
   function show(el, role) {
-    if (!ui.host.isConnected) document.documentElement.append(ui.host);
+    promote();
     current = { el, ...role };
     ui.icon.hidden = false;
     ui.menu.hidden = true;
+    iconShownAt = performance.now();
     place();
   }
 
@@ -232,6 +329,7 @@
     current = null;
     ui.icon.hidden = true;
     ui.menu.hidden = true;
+    if (supportsPopover && ui.host.isConnected && ui.host.matches(':popover-open')) ui.host.hidePopover();
   }
 
   function note(text) {
@@ -256,8 +354,9 @@
       s.textContent = subtitle;
       button.append(s);
     }
-    // Only real user clicks fill; a page cannot script our menu.
-    button.addEventListener('click', (e) => { if (e.isTrusted) onPick(); });
+    button.addEventListener('click', (e) => {
+      if (acceptClick(e, button, [ui.menu], menuShownAt)) onPick(() => stillVisible(button, [ui.menu]));
+    });
     li.append(button);
     return li;
   }
@@ -274,9 +373,10 @@
     if (current !== target) return;
     const items = [];
     if (target.kind === 'new-password') {
-      items.push(item('Generate strong password', 'Fills the new password fields', async () => {
+      items.push(item('Generate strong password', 'Fills the new password fields', async (visible) => {
         const r = await ask({ type: 'generate' });
         if (!r.ok) return note(failure(r));
+        if (!visible()) return;
         fillNewPassword(target.group, r.result.password);
         hide();
       }));
@@ -285,31 +385,35 @@
       if (!items.length) return note(failure(list));
     } else if (target.kind === 'otp') {
       for (const login of list.result.logins.filter((l) => l.hasTOTP)) {
-        items.push(item(login.title, login.username, async () => {
+        items.push(item(login.title, login.username, async (visible) => {
           const r = await ask({ type: 'totp', id: login.id });
           if (!r.ok) return note(failure(r));
+          if (!visible()) return;
           fillOTP(target.group, r.result.code);
           hide();
         }));
       }
     } else {
       for (const login of list.result.logins) {
-        items.push(item(login.title, login.username, () => fillFromVault(target.group, login.id)));
+        items.push(item(login.title, login.username, (visible) => fillFromVault(target.group, login.id, visible)));
       }
     }
     if (!items.length) return note(target.kind === 'otp' ? 'No one-time codes saved for this site.' : 'No saved logins for this site.');
+    promote();
     ui.menu.replaceChildren(...items);
+    menuShownAt = performance.now();
   }
 
-  async function fillFromVault(group, id) {
+  async function fillFromVault(group, id, visible) {
     const r = await ask({ type: 'credentials', id });
     if (!r.ok) return note(failure(r));
+    if (!visible()) return;
     fillLogin(group, r.result);
     hide();
   }
 
   ui.icon.addEventListener('click', (e) => {
-    if (!e.isTrusted || !current) return;
+    if (!current || !acceptClick(e, ui.icon, [], iconShownAt)) return;
     if (ui.menu.hidden) openMenu();
     else ui.menu.hidden = true;
   });

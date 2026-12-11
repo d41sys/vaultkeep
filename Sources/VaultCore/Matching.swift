@@ -2,11 +2,18 @@ import Foundation
 
 /// Decides which saved logins may be offered for a page or app. Conservative on purpose (phishing protection):
 /// a login saved for `example.com` fills on `example.com` and its subdomains, never on `example.com.evil.io`,
-/// and a login saved for an https URL never fills on plain http.
+/// a login saved for an https URL never fills on plain http, and never on another port of the same host.
 public enum URLMatcher {
     public struct Site: Equatable, Sendable {
         public var host: String
         public var isSecure: Bool
+        /// An explicit port other than the scheme's default (443 / 80); nil for the default.
+        public var port: Int?
+
+        /// "https://example.com", or "https://example.com:8443" for a non-default port.
+        public var origin: String {
+            "\(isSecure ? "https" : "http")://\(host)\(port.map { ":\($0)" } ?? "")"
+        }
     }
 
     /// Parses "https://www.Example.com/login", "example.com" or "example.com:8443".
@@ -19,7 +26,8 @@ public enum URLMatcher {
         else { return nil }
         if host.hasSuffix(".") { host.removeLast() }
         if host.hasPrefix("www.") { host.removeFirst(4) }
-        return Site(host: host, isSecure: scheme == "https")
+        let isSecure = scheme == "https"
+        return Site(host: host, isSecure: isSecure, port: comps.port == (isSecure ? 443 : 80) ? nil : comps.port)
     }
 
     public enum Match: Int, Comparable, Sendable {
@@ -30,6 +38,7 @@ public enum URLMatcher {
     public static func match(saved: String, requested: String) -> Match? {
         guard let s = site(saved), let r = site(requested) else { return nil }
         if s.isSecure && !r.isSecure { return nil }
+        guard s.port == r.port else { return nil }
         if r.host == s.host { return .exact }
         if r.host.hasSuffix("." + s.host) { return .subdomain }
         return nil
@@ -71,7 +80,7 @@ extension UnlockedVault {
         guard let site = URLMatcher.site(url) else { return }
         guard !c.urls.value.contains(where: { URLMatcher.match(saved: $0, requested: url) != nil }) else { return }
         var draft = CredentialDraft(c)
-        draft.urls.append("\(site.isSecure ? "https" : "http")://\(site.host)")
+        draft.urls.append(site.origin)
         try update(id, to: draft)
     }
 }

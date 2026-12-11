@@ -7,7 +7,6 @@ import VaultPlatform
 /// Nothing from the vault is part of the view tree while it is locked.
 public struct RootView: View {
     let model: AppModel
-    @Environment(\.scenePhase) private var scenePhase
 
     public init(model: AppModel) {
         self.model = model
@@ -15,9 +14,7 @@ public struct RootView: View {
 
     public var body: some View {
         content
-            .overlay {
-                if coversContent { PrivacyCover() }
-            }
+            .privacyCover()
             .errorAlert(Binding(get: { model.errorMessage }, set: { model.errorMessage = $0 }))
     }
 
@@ -28,15 +25,6 @@ public struct RootView: View {
         case .locked: UnlockView(model: model)
         case .unlocked: MainView(model: model)
         }
-    }
-
-    /// iOS snapshots the screen for the app switcher once the scene stops being active.
-    private var coversContent: Bool {
-        #if os(iOS)
-        scenePhase != .active
-        #else
-        false
-        #endif
     }
 }
 
@@ -81,6 +69,7 @@ struct CredentialExchangeHandler: ViewModifier {
                     set: { if !$0 { model.pendingImport = nil } })) {
                     if let activity = model.pendingImport {
                         ImportReviewView(model: model, activity: activity)
+                            .privacyCover()
                     }
                 }
         } else {

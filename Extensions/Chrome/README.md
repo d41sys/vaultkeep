@@ -39,7 +39,10 @@ If the popup says the helper is not installed, check that the extension ID passe
 ## What it does
 
 - Shows a VaultKeep button in login, sign-up and one-time-code fields. Choose a login to fill it, pick
-  **Generate strong password** on a sign-up or change-password form, or fill a one-time code.
+  **Generate strong password** on a sign-up or change-password form, or fill a one-time code. To stop a page from
+  tricking you into clicking a hidden menu, the menu only accepts a mouse click made at least 0.3 s after it
+  appeared, while the page has not covered, faded, clipped or moved it. If the page changes the menu, it closes
+  without filling; use the toolbar popup instead.
 - The toolbar popup lists the logins saved for the current site. You can search them, copy the username, password
   or current one-time code, and fill the page.
 - When you submit a form with a password VaultKeep does not have, the app asks whether to save it or update an

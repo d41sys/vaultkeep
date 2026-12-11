@@ -11,6 +11,8 @@ import MultipeerConnectivity
 /// so two devices open one connection, not two. A joining device invites the inviter named in its `PairingInvite`.
 /// Invitations are auto-accepted only from paired device ids, or pairing requests while hosting.
 ///
+/// Each peer gets its own `MCSession`, so one connection can be dropped (`disconnect`) without touching the others.
+///
 /// iOS suspends networking in the background: call `start()` when the app becomes active and `stop()` when it
 /// resigns. The iOS app's Info.plist needs `NSLocalNetworkUsageDescription` and `NSBonjourServices` with
 /// `_vaultkeep-sync._tcp` and `_vaultkeep-sync._udp`.
@@ -19,7 +21,7 @@ public final class MultipeerTransport: NSObject, @unchecked Sendable {
 
     public enum PairingMode: Equatable, Sendable {
         case off
-        /// Showing a `PairingInvite`: accept one pairing connection from an unknown device.
+        /// Showing a `PairingInvite`: accept pairing connections from unknown devices.
         case hosting
         /// Scanned an invite: connect to the inviting device.
         case joining(inviterID: UUID)
@@ -37,7 +39,8 @@ public final class MultipeerTransport: NSObject, @unchecked Sendable {
     public struct Connection: Sendable {
         public let peerDeviceID: UUID
         public let purpose: Purpose
-        /// Open until the peer disconnects or the transport stops; then `receive()` throws `channelClosed`.
+        /// Open until the peer disconnects, `disconnect` drops it or the transport stops; then `receive()` throws
+        /// `channelClosed`.
         public let channel: any SyncChannel
     }
 
@@ -50,9 +53,17 @@ public final class MultipeerTransport: NSObject, @unchecked Sendable {
     }
 
     private struct Running {
-        let session: MCSession
         let advertiser: MCNearbyServiceAdvertiser
         let browser: MCNearbyServiceBrowser
+    }
+
+    /// One invited, accepted or connected peer, until it disconnects.
+    private struct Link {
+        let session: MCSession
+        let device: UUID
+        let purpose: Purpose
+        /// Set once the peer is connected.
+        var channel: MultipeerChannel?
     }
 
     private let device: DeviceInfo
@@ -66,9 +77,7 @@ public final class MultipeerTransport: NSObject, @unchecked Sendable {
     private var pairingMode = PairingMode.off
     /// Peers seen by the browser, with the device id from their discovery info.
     private var discovered: [MCPeerID: UUID] = [:]
-    /// Peers invited or accepted and not yet disconnected.
-    private var pending: [MCPeerID: (device: UUID, purpose: Purpose)] = [:]
-    private var channels: [MCPeerID: MultipeerChannel] = [:]
+    private var links: [MCPeerID: Link] = [:]
 
     public init(device: DeviceInfo, pairedDeviceIDs: Set<UUID>) {
         self.device = device
@@ -86,14 +95,12 @@ public final class MultipeerTransport: NSObject, @unchecked Sendable {
     public func start() {
         let started: Running? = lock.withLock {
             guard running == nil else { return nil }
-            let session = MCSession(peer: localPeer, securityIdentity: nil, encryptionPreference: .required)
             let advertiser = MCNearbyServiceAdvertiser(peer: localPeer, discoveryInfo: ["device": device.id.uuidString],
                                                        serviceType: Self.serviceType)
             let browser = MCNearbyServiceBrowser(peer: localPeer, serviceType: Self.serviceType)
-            session.delegate = self
             advertiser.delegate = self
             browser.delegate = self
-            running = Running(session: session, advertiser: advertiser, browser: browser)
+            running = Running(advertiser: advertiser, browser: browser)
             return running
         }
         started?.advertiser.startAdvertisingPeer()
@@ -102,31 +109,60 @@ public final class MultipeerTransport: NSObject, @unchecked Sendable {
 
     /// Stops discovery and disconnects every peer; their channels close.
     public func stop() {
-        let (stopped, open): (Running?, [MultipeerChannel]) = lock.withLock {
+        let (stopped, open): (Running?, [Link]) = lock.withLock {
             defer {
                 running = nil
                 discovered = [:]
-                pending = [:]
-                channels = [:]
+                links = [:]
             }
-            return (running, Array(channels.values))
+            return (running, Array(links.values))
         }
         guard let stopped else { return }
         stopped.advertiser.stopAdvertisingPeer()
         stopped.browser.stopBrowsingForPeers()
-        stopped.session.disconnect()
-        for channel in open { channel.mailbox.close() }
+        for link in open { Self.close(link) }
     }
 
     /// Call after pairing or unpairing so the transport connects to (and accepts) exactly the paired devices.
     public func setPairedDevices(_ ids: Set<UUID>) {
         lock.withLock { pairedDeviceIDs = ids }
-        inviteDiscoveredPeers()
+        connectDiscoveredPeers()
     }
 
     public func setPairingMode(_ mode: PairingMode) {
         lock.withLock { pairingMode = mode }
-        inviteDiscoveredPeers()
+        connectDiscoveredPeers()
+    }
+
+    /// Drops one connection; its channel closes on both devices. A later invitation can connect the peer again.
+    public func disconnect(_ connection: Connection) {
+        guard let channel = connection.channel as? MultipeerChannel else { return }
+        let dropped: Link? = lock.withLock {
+            guard let peer = links.first(where: { $0.value.channel === channel })?.key else { return nil }
+            return links.removeValue(forKey: peer)
+        }
+        if let dropped { Self.close(dropped) }
+    }
+
+    /// Invites every discovered peer the connection policy allows and that has no connection yet. Runs by itself
+    /// when a peer is discovered and when the policy changes; call it to retry after a connection ended.
+    public func connectDiscoveredPeers() {
+        let (browser, invitations): (MCNearbyServiceBrowser?, [(MCPeerID, MCSession, Data)]) = lock.withLock {
+            guard let running else { return (nil, []) }
+            let invitations = discovered.compactMap { peer, id in
+                reserveInvitation(peer, device: id).map { (peer, $0.0, $0.1) }
+            }
+            return (running.browser, invitations)
+        }
+        guard let browser else { return }
+        for (peer, session, context) in invitations {
+            browser.invitePeer(peer, to: session, withContext: context, timeout: 30)
+        }
+    }
+
+    private static func close(_ link: Link) {
+        link.session.disconnect()
+        link.channel?.mailbox.close()
     }
 
     // MARK: Connection policy (call with `lock` held)
@@ -143,23 +179,19 @@ public final class MultipeerTransport: NSObject, @unchecked Sendable {
         return .sync(initiates: device.id.uuidString < context.device.uuidString)
     }
 
-    /// Reserves `peer` for an outgoing invitation if policy allows; returns the invitation context to send.
-    private func reserveInvitation(_ peer: MCPeerID, device id: UUID) -> Data? {
-        guard pending[peer] == nil, let purpose = outgoingPurpose(for: id) else { return nil }
-        pending[peer] = (id, purpose)
-        return try? JSONEncoder().encode(InvitationContext(device: device.id, pairing: purpose == .joinPairing))
+    private func makeLink(to peer: MCPeerID, device id: UUID, purpose: Purpose) -> MCSession {
+        let session = MCSession(peer: localPeer, securityIdentity: nil, encryptionPreference: .required)
+        session.delegate = self
+        links[peer] = Link(session: session, device: id, purpose: purpose)
+        return session
     }
 
-    private func inviteDiscoveredPeers() {
-        let (browser, session, invitations): (MCNearbyServiceBrowser?, MCSession?, [(MCPeerID, Data)]) = lock.withLock {
-            guard let running else { return (nil, nil, []) }
-            let invitations = discovered.compactMap { peer, id in reserveInvitation(peer, device: id).map { (peer, $0) } }
-            return (running.browser, running.session, invitations)
-        }
-        guard let browser, let session else { return }
-        for (peer, context) in invitations {
-            browser.invitePeer(peer, to: session, withContext: context, timeout: 30)
-        }
+    /// Reserves `peer` for an outgoing invitation if policy allows; returns its session and the invitation context.
+    private func reserveInvitation(_ peer: MCPeerID, device id: UUID) -> (MCSession, Data)? {
+        guard links[peer] == nil, let purpose = outgoingPurpose(for: id),
+              let context = try? JSONEncoder().encode(InvitationContext(device: device.id, pairing: purpose == .joinPairing))
+        else { return nil }
+        return (makeLink(to: peer, device: id, purpose: purpose), context)
     }
 }
 
@@ -170,7 +202,7 @@ extension MultipeerTransport: MCNearbyServiceBrowserDelegate {
         let invitation: (MCSession, Data)? = lock.withLock {
             guard let running, running.browser === browser else { return nil }
             discovered[peerID] = id
-            return reserveInvitation(peerID, device: id).map { (running.session, $0) }
+            return reserveInvitation(peerID, device: id)
         }
         if let (session, context) = invitation {
             browser.invitePeer(peerID, to: session, withContext: context, timeout: 30)
@@ -187,10 +219,9 @@ extension MultipeerTransport: MCNearbyServiceAdvertiserDelegate {
                            withContext context: Data?, invitationHandler: @escaping (Bool, MCSession?) -> Void) {
         let decoded = context.flatMap { try? JSONDecoder().decode(InvitationContext.self, from: $0) }
         let session: MCSession? = lock.withLock {
-            guard let running, running.advertiser === advertiser, let decoded, pending[peerID] == nil,
+            guard let running, running.advertiser === advertiser, let decoded, links[peerID] == nil,
                   let purpose = incomingPurpose(for: decoded) else { return nil }
-            pending[peerID] = (decoded.device, purpose)
-            return running.session
+            return makeLink(to: peerID, device: decoded.device, purpose: purpose)
         }
         invitationHandler(session != nil, session)
     }
@@ -201,20 +232,20 @@ extension MultipeerTransport: MCSessionDelegate {
         switch state {
         case .connected:
             let connection: Connection? = lock.withLock {
-                guard running?.session === session, channels[peerID] == nil,
-                      let (id, purpose) = pending[peerID] else { return nil }
+                guard let link = links[peerID], link.session === session, link.channel == nil else { return nil }
                 let channel = MultipeerChannel(session: session, peer: peerID)
-                channels[peerID] = channel
-                return Connection(peerDeviceID: id, purpose: purpose, channel: channel)
+                links[peerID]?.channel = channel
+                return Connection(peerDeviceID: link.device, purpose: link.purpose, channel: channel)
             }
             if let connection { continuation.yield(connection) }
         case .notConnected:
-            let closed: MultipeerChannel? = lock.withLock {
-                guard running?.session === session else { return nil }
-                pending[peerID] = nil
-                return channels.removeValue(forKey: peerID)
+            // Also reached when an invitation is declined or times out. A session of a link that was already
+            // dropped or replaced is ignored.
+            let ended: Link? = lock.withLock {
+                guard links[peerID]?.session === session else { return nil }
+                return links.removeValue(forKey: peerID)
             }
-            closed?.mailbox.close()
+            ended?.channel?.mailbox.close()
         case .connecting:
             break
         @unknown default:
@@ -223,7 +254,10 @@ extension MultipeerTransport: MCSessionDelegate {
     }
 
     public func session(_ session: MCSession, didReceive data: Data, fromPeer peerID: MCPeerID) {
-        let channel = lock.withLock { channels[peerID] }
+        let channel: MultipeerChannel? = lock.withLock {
+            guard let link = links[peerID], link.session === session else { return nil }
+            return link.channel
+        }
         channel?.mailbox.put(data)
     }
 

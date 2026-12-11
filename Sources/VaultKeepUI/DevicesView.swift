@@ -67,6 +67,7 @@ struct DevicesView: View {
             .navigationTitle("Devices")
             .sheet(item: $sheet) { sheet in
                 PairingSheet(model: model, mode: sheet == .host ? .host : .join)
+                    .privacyCover()
             }
             .confirmationDialog("Unpair “\(pendingUnpair?.name ?? "")”?",
                                 isPresented: Binding(get: { pendingUnpair != nil },
@@ -249,6 +250,7 @@ struct PairingContent: View {
                     showScanner = false
                     join(scanned)
                 }
+                .privacyCover()
             }
         }
         #endif

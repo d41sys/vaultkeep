@@ -421,3 +421,42 @@ private func sync(_ a: Device, _ b: Device, batchSize: Int = SyncEngine.defaultB
         #expect(try JSONDecoder().decode(SyncState.self, from: JSONEncoder().encode(state)) == state)
     }
 }
+
+@Suite struct MailboxTests {
+    @Test func deliversInOrderThenReportsClose() async throws {
+        let box = Mailbox()
+        box.put(Data([1])); box.put(Data([2]))
+        box.close()
+        #expect(try await box.take() == Data([1]))
+        #expect(try await box.take() == Data([2]))
+        await #expect(throws: SyncError.channelClosed) { try await box.take() }
+    }
+
+    @Test func aPeerThatFloodsAnUnreadMailboxGetsCutOff() async throws {
+        let box = Mailbox(limit: 10)
+        box.put(Data(count: 6))
+        #expect(try await box.take().count == 6)   // read messages free their share of the limit
+        box.put(Data(count: 6))
+        box.put(Data(count: 6))                     // 12 bytes waiting: over the limit
+        box.put(Data(count: 1))
+        await #expect(throws: SyncError.channelClosed) { try await box.take() }
+    }
+}
+
+@Suite struct InviteReuseTests {
+    /// A stranger nearby can connect while the code is shown. Failing the handshake must not use the invite up.
+    @Test func inviteStillPairsAfterAStrangersFailedAttempt() async throws {
+        let mac = try Device("Mac"), phone = try Device("iPhone", password: nil), stranger = try Device("Stranger", password: nil)
+        let invite = await mac.invite()
+        var wrongSecret = invite
+        wrongSecret.secret = Data(repeating: 9, count: 32)
+        let forged = wrongSecret.encoded
+        let (h, s) = await run({ try await mac.host(invite, over: $0) }, { try await stranger.join(forged, over: $0) })
+        #expect(failure(h) != nil && failure(s) != nil)
+        #expect(await mac.state.pairedDevices.isEmpty)
+
+        let (h2, j2) = await run({ try await mac.host(invite, over: $0) }, { try await phone.join(invite.encoded, over: $0) })
+        #expect(try h2.get().id == phone.info.id)
+        #expect(try j2.get().id == mac.info.id)
+    }
+}

@@ -10,7 +10,7 @@ public struct PairingInvite: Codable, Equatable, Sendable {
 
     public var deviceID: UUID
     public var deviceName: String
-    /// 32 random bytes, used for exactly one pairing.
+    /// 32 random bytes; pairs exactly one device.
     public var secret: Data
     public var expires: Date
 
@@ -18,7 +18,9 @@ public struct PairingInvite: Codable, Equatable, Sendable {
         case deviceID = "i", deviceName = "n", secret = "s", expires = "e"
     }
 
-    /// A fresh invite. Discard it after one `Pairing.host` attempt, successful or not.
+    /// A fresh invite. Discard it once a `Pairing.host` call returned a device. A failed call proves nothing about
+    /// the peer (anyone nearby can fail the handshake or send a refusal), so the invite stays valid until it
+    /// expires: a stranger cannot use it up.
     public init(inviter: DeviceInfo, now: Date = Date()) {
         deviceID = inviter.id
         deviceName = inviter.name

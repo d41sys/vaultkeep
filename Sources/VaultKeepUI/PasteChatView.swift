@@ -45,6 +45,7 @@ struct DraftCard: View {
         .padding()
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 14))
+        .onChange(of: item.draft) { model.session.noteActivity() }
         .errorAlert($errorMessage)
     }
 
@@ -260,6 +261,7 @@ struct PasteChatView: View {
                 .textFieldStyle(.roundedBorder)
                 .plainTextEntry()
                 .focused($inputFocused)
+                .onChange(of: input) { model.session.noteActivity() }
                 .onSubmit { submit(input) }
             Button {
                 submit(input)

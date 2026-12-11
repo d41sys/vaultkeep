@@ -16,7 +16,7 @@
   "content_scripts": [
     {
       "matches": ["https://*/*", "http://*/*"],
-      "js": ["lib/forms.js", "content.js"],
+      "js": ["lib/forms.js", "lib/ui-guard.js", "content.js"],
       "all_frames": true,
       "run_at": "document_idle"
     }

@@ -114,7 +114,8 @@ public final class AppModel {
         #endif
     }
 
-    /// Re-arms itself on every change: local saves and unlocks wake the sync loops.
+    /// Re-arms itself on every change: local saves and unlocks wake the sync loops; a lock ends syncs that still
+    /// hold the vault and declines a browser save nobody can complete any more.
     private func observeSession() {
         withObservationTracking {
             _ = session.revision
@@ -125,6 +126,12 @@ public final class AppModel {
                 let unlocked = self.session.vault != nil
                 if self.session.revision != self.observedRevision || (unlocked && !self.wasUnlocked) {
                     self.sync.vaultDidChange()
+                }
+                if !unlocked && self.wasUnlocked {
+                    self.sync.vaultDidLock()
+                    #if os(macOS)
+                    self.browser.answerSave(.decline)
+                    #endif
                 }
                 self.observedRevision = self.session.revision
                 self.wasUnlocked = unlocked

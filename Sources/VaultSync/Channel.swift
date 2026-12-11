@@ -43,15 +43,26 @@ public struct DeviceInfo: Codable, Hashable, Sendable {
 
 /// Single-consumer FIFO of received messages, the receiving half of a channel.
 /// `take()` suspends until a message arrives, the mailbox closes, or the task is cancelled.
+///
+/// A peer that sends faster than the receiver reads, or that sends while nobody reads at all, cannot grow memory
+/// without bound: past `limit` buffered bytes the mailbox drops what it holds and closes.
 final class Mailbox: Sendable {
+    static let defaultLimit = 64 * 1024 * 1024
+
     private struct State {
         var buffer: [Data] = []
         var head = 0
+        var bufferedBytes = 0
         var waiter: CheckedContinuation<Data, Error>?
         var closed = false
     }
 
     private let state = Mutex(State())
+    private let limit: Int
+
+    init(limit: Int = Mailbox.defaultLimit) {
+        self.limit = limit
+    }
 
     func put(_ data: Data) {
         let waiter = state.withLock { s -> CheckedContinuation<Data, Error>? in
@@ -60,7 +71,15 @@ final class Mailbox: Sendable {
                 s.waiter = nil
                 return w
             }
+            guard s.bufferedBytes + data.count <= limit else {
+                s.closed = true
+                s.buffer = []
+                s.head = 0
+                s.bufferedBytes = 0
+                return nil
+            }
             s.buffer.append(data)
+            s.bufferedBytes += data.count
             return nil
         }
         waiter?.resume(returning: data)
@@ -83,6 +102,7 @@ final class Mailbox: Sendable {
                     if s.head < s.buffer.count {
                         let data = s.buffer[s.head]
                         s.head += 1
+                        s.bufferedBytes -= data.count
                         if s.head == s.buffer.count { s.buffer.removeAll(keepingCapacity: true); s.head = 0 }
                         return .success(data)
                     }

@@ -40,9 +40,12 @@ public final class UnlockedVault {
 
     public static func create(password: String, kdf: KDFParams = .standard()) throws -> UnlockedVault {
         let key = SymmetricKey(size: .bits256)
+        let vaultID = UUID()
         var clock = HybridClock()
-        let wrapped = Versioned(value: try PasswordWrappedKey.wrap(key, password: password, kdf: kdf), stamp: clock.now())
-        return UnlockedVault(vaultID: UUID(), key: key, passwordKey: wrapped, clock: clock,
+        let stamp = clock.now()
+        let wrapped = Versioned(value: try PasswordWrappedKey.wrap(key, password: password, kdf: kdf,
+                                                                   vaultID: vaultID, stamp: stamp), stamp: stamp)
+        return UnlockedVault(vaultID: vaultID, key: key, passwordKey: wrapped, clock: clock,
                              records: [:], recordSequence: [:], sequence: 0)
     }
 
@@ -109,6 +112,8 @@ public final class UnlockedVault {
 
     private static func open(_ file: VaultFile, key: SymmetricKey) throws -> UnlockedVault {
         try KeyCheck.verify(file.keyCheck, vaultID: file.vaultID, key: key)
+        guard file.passwordKey.value.isAuthentic(vaultKey: key, vaultID: file.vaultID, stamp: file.passwordKey.stamp)
+        else { throw VaultError.wrongPasswordOrCorrupted }
         var records: [UUID: Credential] = [:], sequences: [UUID: UInt64] = [:]
         for sealed in file.records {
             records[sealed.id] = try sealed.open(vaultID: file.vaultID, key: key)
@@ -133,12 +138,16 @@ public final class UnlockedVault {
 
     /// Re-wraps the vault key; the new wrapping syncs to paired devices like any other edit.
     public func changePassword(to newPassword: String, kdf: KDFParams = .standard()) throws {
-        passwordKey = Versioned(value: try .wrap(key, password: newPassword, kdf: kdf), stamp: clock.now())
+        let stamp = clock.now()
+        passwordKey = Versioned(value: try .wrap(key, password: newPassword, kdf: kdf, vaultID: vaultID, stamp: stamp),
+                                stamp: stamp)
     }
 
-    /// Adopts a newer master-password wrapping from a peer. Returns true if it replaced the local one.
+    /// Adopts a newer master-password wrapping from a peer or another copy of the file. Returns true if it
+    /// replaced the local one. A wrapping the holder of the vault key did not make is ignored.
     @discardableResult
     public func mergePasswordKey(_ remote: Versioned<PasswordWrappedKey>) -> Bool {
+        guard remote.value.isAuthentic(vaultKey: key, vaultID: vaultID, stamp: remote.stamp) else { return false }
         clock.observe(remote.stamp)
         let merged = passwordKey.merged(with: remote)
         defer { passwordKey = merged }

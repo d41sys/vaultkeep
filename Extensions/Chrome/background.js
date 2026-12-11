@@ -5,6 +5,10 @@ import {
   HOST_NAME, VaultKeepError, base64ToBytes, bytesToBase64, randomToken, signRequest, verifyResponse,
 } from './lib/protocol.js';
 
+// The HMAC key lives in chrome.storage.local, which content scripts could read by default. Only this worker uses
+// storage, so restrict it to extension pages and the worker.
+chrome.storage.local.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' });
+
 /** Client id + HMAC key, created once per install and kept in chrome.storage.local. */
 async function identity() {
   const stored = await chrome.storage.local.get(['clientID', 'key']);
@@ -97,7 +101,9 @@ async function fillTab(tabId, id) {
     await chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
   } catch {
     // Page loaded before the extension was installed or reloaded: inject and retry once.
-    await chrome.scripting.executeScript({ target: { tabId, frameIds: [0] }, files: ['lib/forms.js', 'content.js'] });
+    await chrome.scripting.executeScript({
+      target: { tabId, frameIds: [0] }, files: ['lib/forms.js', 'lib/ui-guard.js', 'content.js'],
+    });
     await chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
   }
   return {};

@@ -179,6 +179,7 @@ public final class VaultSession {
     @discardableResult
     public func add(_ draft: CredentialDraft) throws -> Credential {
         let vault = try unlockedVault()
+        noteActivity()
         let credential = vault.add(draft)
         try save()
         return credential
@@ -186,34 +187,47 @@ public final class VaultSession {
 
     public func update(_ id: UUID, to draft: CredentialDraft) throws {
         try unlockedVault().update(id, to: draft)
+        noteActivity()
         try save()
     }
 
     public func delete(_ id: UUID) throws {
         try unlockedVault().delete(id)
+        noteActivity()
         try save()
     }
 
     /// Self-learning AutoFill: remembers that the user picked `id` for `url`.
     public func learn(url: String, for id: UUID) throws {
         try unlockedVault().learn(url: url, for: id)
+        noteActivity()
         try save()
     }
 
     /// Merges changes another process (the AutoFill extension) saved, writes the vault and republishes AutoFill
     /// identities. Mutation helpers call this; call it yourself after changing `vault` directly (sync merges,
-    /// password change).
+    /// password change). It does not count as user activity, so merges from other devices never postpone auto-lock.
     public func save() throws {
         let vault = try unlockedVault()
-        noteActivity()
         try store.save(vault)
         revision += 1
         publishAutoFill(vault)
     }
 
-    /// Picks up changes the AutoFill extension saved while the app was in the background.
+    /// Catches up with what another process did to the vault file. Unlocked: merges the changes the AutoFill
+    /// extension (or the app) saved. Otherwise: notices a vault that was created or removed, and biometric unlock
+    /// that was switched on or off, since this session started.
     public func reloadFromDisk() throws {
-        let vault = try unlockedVault()
+        guard case .unlocked(let vault) = state else {
+            switch (state, store.exists) {
+            case (.noVault, true): state = .locked
+            case (.locked, false): state = .noVault
+            default: break
+            }
+            let enabled = (try? storedVaultID()).map(biometrics.hasKey(for:)) ?? false
+            if enabled != isBiometricUnlockEnabled { isBiometricUnlockEnabled = enabled }
+            return
+        }
         guard store.exists, !(try vault.absorb(store.load())).isEmpty else { return }
         revision += 1
     }

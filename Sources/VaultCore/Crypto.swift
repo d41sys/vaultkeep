@@ -4,6 +4,8 @@ import Foundation
 
 public enum VaultError: Error, Equatable {
     case kdfFailed(code: Int32)
+    /// The file asks for more memory, passes or threads than any VaultKeep version writes; it is damaged or forged.
+    case unsupportedKDF
     case wrongPasswordOrCorrupted
     case unsupportedFormat(Int)
     case unknownRecord(UUID)
@@ -23,7 +25,16 @@ public struct KDFParams: Codable, Equatable, Sendable {
         KDFParams(memoryKiB: 32 * 1024, iterations: 4, parallelism: 4, salt: randomBytes(16))
     }
 
+    /// Upper limits for parameters read from a file. The KDF runs before anything in the file can be verified,
+    /// so a forged header must not be able to make unlocking exhaust memory or run for hours.
+    static let maxMemoryKiB: UInt32 = 1024 * 1024
+    static let maxIterations: UInt32 = 64
+    static let maxParallelism: UInt32 = 16
+    static let maxSaltBytes = 64
+
     public func deriveKey(password: String) throws -> SymmetricKey {
+        guard memoryKiB <= Self.maxMemoryKiB, iterations <= Self.maxIterations, parallelism <= Self.maxParallelism,
+              salt.count <= Self.maxSaltBytes else { throw VaultError.unsupportedKDF }
         var out = [UInt8](repeating: 0, count: 32)
         // NFC first: Mac and iPhone keyboards may emit composed or decomposed forms of the same
         // accented text (e.g. Vietnamese), which would otherwise derive different keys.
@@ -45,13 +56,39 @@ public struct KDFParams: Codable, Equatable, Sendable {
 public struct PasswordWrappedKey: Codable, Equatable, Sendable {
     public var kdf: KDFParams
     public var sealed: Data
+    /// HMAC under a key derived from the vault key, over the vault id, `kdf`, `sealed` and the stamp this wrapping
+    /// is versioned with. A device adopts a wrapping from a file or a peer only if it verifies. So someone who can
+    /// write the vault file but does not hold the vault key cannot replace the master password, bring an old one
+    /// back as "newer", or plant KDF parameters, on this device or (through sync) on the paired ones.
+    public var tag: Data
 
     static let aad = Data("vaultkeep.vault-key.v1".utf8)
 
-    public static func wrap(_ vaultKey: SymmetricKey, password: String, kdf: KDFParams = .standard()) throws -> Self {
+    private struct Authenticated: Codable {
+        var vaultID: UUID
+        var kdf: KDFParams
+        var sealed: Data
+        var stamp: Stamp
+    }
+
+    static func wrap(_ vaultKey: SymmetricKey, password: String, kdf: KDFParams, vaultID: UUID, stamp: Stamp) throws -> Self {
         let kek = try kdf.deriveKey(password: password)
-        let box = try AES.GCM.seal(vaultKey.rawData, using: kek, authenticating: aad)
-        return PasswordWrappedKey(kdf: kdf, sealed: box.combined!)
+        let sealed = try AES.GCM.seal(vaultKey.rawData, using: kek, authenticating: aad).combined!
+        let message = try JSONEncoder.canonical.encode(Authenticated(vaultID: vaultID, kdf: kdf, sealed: sealed, stamp: stamp))
+        let tag = HMAC<SHA256>.authenticationCode(for: message, using: authenticationKey(vaultKey))
+        return PasswordWrappedKey(kdf: kdf, sealed: sealed, tag: Data(tag))
+    }
+
+    /// Whether the holder of `vaultKey` made this wrapping for this vault and this stamp.
+    func isAuthentic(vaultKey: SymmetricKey, vaultID: UUID, stamp: Stamp) -> Bool {
+        guard let message = try? JSONEncoder.canonical.encode(
+            Authenticated(vaultID: vaultID, kdf: kdf, sealed: sealed, stamp: stamp)) else { return false }
+        return HMAC<SHA256>.isValidAuthenticationCode(tag, authenticating: message, using: Self.authenticationKey(vaultKey))
+    }
+
+    private static func authenticationKey(_ vaultKey: SymmetricKey) -> SymmetricKey {
+        HKDF<SHA256>.deriveKey(inputKeyMaterial: vaultKey, info: Data("vaultkeep.password-key-auth.v1".utf8),
+                               outputByteCount: 32)
     }
 
     public func unwrap(password: String) throws -> SymmetricKey {

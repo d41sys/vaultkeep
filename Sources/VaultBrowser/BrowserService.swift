@@ -40,8 +40,9 @@ public struct BrowserSaveRequest: Sendable {
 public enum BrowserSaveDecision: Equatable, Sendable {
     /// Add a new credential, possibly edited by the user.
     case save(CredentialDraft)
-    /// Put the submitted username and password (and the page's site) into this existing credential.
-    case update(UUID)
+    /// Put this username and password (the submitted ones, possibly corrected by the user) and the page's site
+    /// into this existing credential.
+    case update(UUID, username: String, password: String)
     case decline
 }
 
@@ -208,14 +209,16 @@ public final class BrowserService {
             return .init(result: .declined, id: nil)
         case .save(let edited):
             result = .init(result: .saved, id: vault.add(edited).id)
-        case .update(let id):
+        case let .update(id, username, password):
             guard let existing = vault[id] else { throw .notFound }
             var updated = CredentialDraft(existing)
-            updated.username = p.username
-            updated.password = p.password
-            if !updated.urls.contains(where: { URLMatcher.match(saved: $0, requested: p.url) != nil }) {
-                updated.urls.append(origin)
-            }
+            updated.username = username
+            updated.password = password
+            let matches = updated.urls.contains { URLMatcher.match(saved: $0, requested: p.url) != nil }
+            // A login with an https address never gains an http one: it would start filling on pages the
+            // network can read and rewrite.
+            let downgrades = !site.isSecure && updated.urls.contains { URLMatcher.site($0)?.isSecure == true }
+            if !matches && !downgrades { updated.urls.append(origin) }
             do { try vault.update(id, to: updated) } catch { throw .notFound }
             result = .init(result: .updated, id: id)
         }

@@ -163,6 +163,37 @@ private func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations:
         #expect(try UnlockedVault.open(b.serialized(), password: "new master").credentials.count == 1)
     }
 
+    @Test func forgedOrReplayedPasswordWrappingIsNotAdopted() throws {
+        let (a, b, _) = try pair()
+        let original = a.passwordKey
+        try a.changePassword(to: "new master", kdf: fastKDF())
+        #expect(b.mergePasswordKey(a.passwordKey))
+
+        // Someone who can write the file but has no vault key: junk with a far-future stamp...
+        var future = a.passwordKey.stamp
+        future.millis += 10 * 365 * 86_400_000
+        var junk = a.passwordKey
+        junk.stamp = future
+        junk.value.sealed = Data(repeating: 7, count: junk.value.sealed.count)
+        #expect(!b.mergePasswordKey(junk))
+        // ...or the old password's wrapping brought back as if it were newer.
+        var replayed = original
+        replayed.stamp = future
+        #expect(!b.mergePasswordKey(replayed))
+        #expect(b.passwordKey == a.passwordKey)
+
+        // A file whose wrapping was swapped does not open, even with the right vault key.
+        var file = try JSONSerialization.jsonObject(with: b.serialized()) as! [String: Any]
+        file["passwordKey"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(replayed))
+        let tampered = try JSONSerialization.data(withJSONObject: file)
+        #expect(throws: VaultError.wrongPasswordOrCorrupted) { try UnlockedVault.open(tampered, vaultKey: b.vaultKeyData) }
+    }
+
+    @Test func kdfParametersBeyondTheLimitsAreRefusedBeforeRunning() {
+        let huge = KDFParams(memoryKiB: .max, iterations: .max, parallelism: 1, salt: randomBytes(16))
+        #expect(throws: VaultError.unsupportedKDF) { try huge.deriveKey(password: "p") }
+    }
+
     @Test func clockStaysMonotonicWhenWallClockGoesBack() {
         var clock = HybridClock()
         let s1 = clock.now(wallMillis: 1_000)
@@ -212,6 +243,12 @@ private func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations:
         #expect(URLMatcher.match(saved: "google.com", requested: "https://notgoogle.com") == nil)
         #expect(URLMatcher.match(saved: "https://bank.com", requested: "http://bank.com") == nil)
         #expect(URLMatcher.match(saved: "http://router.lan", requested: "https://router.lan") == .exact)
+        // Another port is another origin, and may be another service on a shared host.
+        #expect(URLMatcher.match(saved: "https://example.com", requested: "https://example.com:8443") == nil)
+        #expect(URLMatcher.match(saved: "https://nas.lan:5001", requested: "https://nas.lan:5001/login") == .exact)
+        #expect(URLMatcher.match(saved: "https://nas.lan:5001", requested: "https://nas.lan:5000") == nil)
+        #expect(URLMatcher.match(saved: "example.com:443", requested: "https://example.com") == .exact)
+        #expect(URLMatcher.site("https://nas.lan:5001/x")?.origin == "https://nas.lan:5001")
     }
 
     @Test func credentialsForURLRankExactFirst() throws {

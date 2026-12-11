@@ -33,6 +33,7 @@ struct CredentialDetailView: View {
                 }
                 .sheet(isPresented: $isEditing) {
                     CredentialEditorView(model: model, existing: credential) { _ in }
+                        .privacyCover()
                 }
                 .errorAlert($errorMessage)
         } else {

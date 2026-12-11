@@ -39,6 +39,7 @@ enum ErrorText {
             switch error {
             case .wrongPasswordOrCorrupted: return "Wrong master password, or the vault file is damaged."
             case .kdfFailed(let code): return "Key derivation failed (code \(code))."
+            case .unsupportedKDF: return "The vault file is damaged: its key settings are out of range."
             case .unsupportedFormat(let format):
                 return "This vault was written by a newer version of VaultKeep (format \(format)). Update the app."
             case .unknownRecord: return "That login no longer exists. It may have been deleted on another device."
@@ -114,7 +115,27 @@ struct ErrorAlert: ViewModifier {
     }
 }
 
+/// Hides the screen behind a cover while the scene is not active (iOS app switcher snapshots). Apply to the
+/// root and to the root view of every sheet, which the system snapshots separately.
+struct PrivacyCoverModifier: ViewModifier {
+    @Environment(\.scenePhase) private var scenePhase
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.overlay {
+            if scenePhase != .active { PrivacyCover() }
+        }
+        #else
+        content
+        #endif
+    }
+}
+
 extension View {
+    func privacyCover() -> some View {
+        modifier(PrivacyCoverModifier())
+    }
+
     func errorAlert(_ message: Binding<String?>) -> some View {
         modifier(ErrorAlert(message: message))
     }
@@ -207,6 +228,19 @@ extension CredentialDraft {
         d.customFields += customFields.filter { !d.customFields.contains($0) }
         if !notes.isEmpty, !d.notes.contains(notes) { d.notes = d.notes.isEmpty ? notes : d.notes + "\n\n" + notes }
         return d
+    }
+
+    /// Three-way merge for an edit form: `live` with every field the user changed (`edited` differs from
+    /// `original`) replaced by this draft's value. Fields the user left alone keep whatever `live` holds now, so
+    /// changes that arrived while the form was open are not reverted.
+    func rebased(edited: CredentialDraft, original: CredentialDraft, onto live: CredentialDraft) -> CredentialDraft {
+        var result = live
+        func take<V: Equatable>(_ field: WritableKeyPath<CredentialDraft, V>) {
+            if edited[keyPath: field] != original[keyPath: field] { result[keyPath: field] = self[keyPath: field] }
+        }
+        take(\.title); take(\.urls); take(\.username); take(\.password); take(\.notes)
+        take(\.totpSecret); take(\.customFields); take(\.tags); take(\.favorite)
+        return result
     }
 }
 

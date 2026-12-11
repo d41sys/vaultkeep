@@ -28,9 +28,11 @@ struct AutoFillRootView: View {
                     Spacer()
                     Button("Done") { model.finishConfiguration() }
                         .keyboardShortcut(.defaultAction)
+                        .disabled(model.isFinishing)
                 } else {
                     Button("Cancel", role: .cancel) { model.cancel() }
                         .keyboardShortcut(.cancelAction)
+                        .disabled(model.isFinishing)
                     Spacer()
                 }
             }

@@ -7,11 +7,17 @@ import VaultSync
 /// Runs pairing and device-to-device sync for the app over `MultipeerTransport`.
 ///
 /// Lifecycle: `start()` when the app becomes active, `stop()` when it resigns (iOS suspends networking anyway).
-/// While the vault is locked, connected peers wait: a sync only runs on an unlocked vault, because merging needs
-/// the vault key. A connection stays open after a sync; both sides sync again after a local change or every
-/// `resyncInterval`, whichever comes first, and the protocol pairs the two runs up by itself.
+/// A connection stays open after a sync. Both sides sync again after a local change or every `resyncInterval`,
+/// whichever comes first, and the protocol pairs the two runs up by itself.
 ///
-/// Pairing keys live in the Keychain (`KeychainValue<SyncState>`); invites are single-use.
+/// A sync needs the unlocked vault, so a locked device keeps its connections but does not sync; its peer waits.
+/// When the vault locks while a sync is waiting for the peer, that connection is dropped and reopened, because
+/// the waiting sync holds the unlocked vault and nothing else can end it.
+///
+/// Each peer has at most one live connection: a new one replaces the old one. Every way a connection ends
+/// (error, unpair, lock, replacement) also closes it in the transport, so the peer never waits on a dead channel.
+///
+/// Pairing keys live in the Keychain (`KeychainValue<SyncState>`). An invite pairs one device.
 @MainActor
 @Observable
 public final class SyncCoordinator {
@@ -36,8 +42,22 @@ public final class SyncCoordinator {
     /// Set when the Keychain could not be read or written.
     public private(set) var storageError: String?
 
+    /// The live connection to one peer.
+    private struct Link {
+        /// Tells this connection's task apart from the one that replaced it.
+        let token: UUID
+        let connection: MultipeerTransport.Connection
+        let task: Task<Void, Never>
+        /// Wakes the sync loop; nil until the secure session is up.
+        var wake: AsyncStream<Void>.Continuation?
+        /// A `SyncEngine.sync` call is in flight and holds the unlocked vault.
+        var isSyncing = false
+    }
+
     @ObservationIgnored public let device: DeviceInfo
     @ObservationIgnored public var resyncInterval: Duration = .seconds(15)
+    /// How long to wait before reconnecting after a connection closed, so a peer that keeps failing is not hammered.
+    @ObservationIgnored public var reconnectDelay: Duration = .seconds(2)
     @ObservationIgnored private let session: VaultSession
     @ObservationIgnored private let stateStore: KeychainValue<SyncState>
     @ObservationIgnored private var state: SyncState
@@ -45,8 +65,7 @@ public final class SyncCoordinator {
     @ObservationIgnored private var listener: Task<Void, Never>?
     @ObservationIgnored private var activeInvite: PairingInvite?
     @ObservationIgnored private var joinInvite: PairingInvite?
-    /// Wakes every connection's sync loop; bumped on local saves and on unlock.
-    @ObservationIgnored private var wakeups: [UUID: AsyncStream<Void>.Continuation] = [:]
+    @ObservationIgnored private var links: [UUID: Link] = [:]
 
     public init(session: VaultSession, device: DeviceInfo, keychainAccessGroup: String?) {
         self.session = session
@@ -66,28 +85,38 @@ public final class SyncCoordinator {
 
     public func start() {
         transport.start()
+        transport.connectDiscoveredPeers()
         guard listener == nil else { return }
         let connections = transport.connections
         listener = Task { [weak self] in
             for await connection in connections {
                 guard let self else { return }
-                Task { await self.handle(connection) }
+                self.accept(connection)
             }
         }
     }
 
     public func stop() {
+        for link in links.values { link.task.cancel() }
         transport.stop()
     }
 
-    /// Call after any local change so connected peers get it now instead of at the next interval.
+    /// Call after any local change, and after unlocking, so connected peers sync now instead of at the next
+    /// interval. Also retries peers whose last connection failed.
     public func vaultDidChange() {
-        for wakeup in wakeups.values { wakeup.yield() }
+        for link in links.values { link.wake?.yield() }
+        transport.connectDiscoveredPeers()
+    }
+
+    /// Call when the vault locks: ends the syncs that still hold it and withdraws a pairing invite.
+    public func vaultDidLock() {
+        for (peer, link) in links where link.isSyncing { drop(peer) }
+        if case .hosting = pairingStatus { cancelPairing() }
     }
 
     // MARK: Pairing
 
-    /// Shows a fresh invite on this device (it must have an unlocked vault). Valid for 5 minutes, one use.
+    /// Shows a fresh invite on this device (it must have an unlocked vault). Valid for 5 minutes, one device.
     public func beginHosting() throws {
         guard session.vault != nil else { throw VaultSession.SessionError.locked }
         let invite = PairingInvite(inviter: device)
@@ -118,75 +147,146 @@ public final class SyncCoordinator {
         state.remove(id)
         peers[id] = nil
         persist()
+        drop(id)
     }
 
     // MARK: Connections
 
-    private func handle(_ connection: MultipeerTransport.Connection) async {
+    private func accept(_ connection: MultipeerTransport.Connection) {
         let peer = connection.peerDeviceID
+        links[peer]?.task.cancel()
+        let token = UUID()
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await self.run(connection, token: token)
+        }
+        links[peer] = Link(token: token, connection: connection, task: task)
+    }
+
+    /// Cancels the peer's connection task and closes its channel on both devices.
+    private func drop(_ peer: UUID) {
+        guard let link = links[peer] else { return }
+        link.task.cancel()
+        transport.disconnect(link.connection)
+    }
+
+    private func run(_ connection: MultipeerTransport.Connection, token: UUID) async {
+        let peer = connection.peerDeviceID
+        var failure: (any Error)?
+        do { try await serve(connection, token: token) } catch { failure = error }
+        transport.disconnect(connection)
+        // A newer connection to this peer owns its state now.
+        guard links[peer]?.token == token else { return }
+        links[peer] = nil
+
+        let closedQuietly = failure == nil || failure is CancellationError || failure as? SyncError == .channelClosed
+        if state.pairedDevices[peer] != nil {
+            if closedQuietly {
+                peers[peer]?.isConnected = false
+            } else if let failure {
+                peers[peer] = PeerStatus(lastSync: peers[peer]?.lastSync, isConnected: false,
+                                         lastError: Self.describe(failure))
+            }
+        }
+        // The peer may still be nearby: it locked, restarted, or dropped the connection on its side.
+        if closedQuietly {
+            try? await Task.sleep(for: reconnectDelay)
+            transport.connectDiscoveredPeers()
+        }
+    }
+
+    private func serve(_ connection: MultipeerTransport.Connection, token: UUID) async throws {
+        let paired: PairedDevice
+        switch connection.purpose {
+        case .hostPairing:
+            paired = try await hostPairing(over: connection.channel)
+        case .joinPairing:
+            paired = try await joinPairing(over: connection.channel)
+        case .sync:
+            guard let known = state.pairedDevices[connection.peerDeviceID] else {
+                throw SyncError.unknownDevice(connection.peerDeviceID)
+            }
+            paired = known
+        }
+        try await syncLoop(over: connection.channel, with: paired, token: token)
+    }
+
+    /// A failed attempt leaves the invite valid until it expires: the failure may come from a stranger nearby,
+    /// who can connect and even send a refusal without knowing the code. The joining device shows the error.
+    private func hostPairing(over channel: any SyncChannel) async throws -> PairedDevice {
+        guard let invite = activeInvite else { throw SyncError.inviteExpired }
+        guard let vault = session.vault else { throw VaultSession.SessionError.locked }
+        let paired = try await Pairing.host(invite, identity: vault.identity, over: channel)
+        // One device per invite: a second device that scanned the same code is turned away.
+        guard activeInvite == invite else { throw SyncError.inviteExpired }
+        activeInvite = nil
+        didPair(paired)
+        return paired
+    }
+
+    private func joinPairing(over channel: any SyncChannel) async throws -> PairedDevice {
+        guard let invite = joinInvite else { throw SyncError.invalidInvite }
+        joinInvite = nil
         do {
-            switch connection.purpose {
-            case .hostPairing:
-                guard let invite = activeInvite, let vault = session.vault else {
-                    throw VaultSession.SessionError.locked
-                }
-                activeInvite = nil // single use, whatever the outcome
-                let paired = try await Pairing.host(invite, identity: vault.identity, over: connection.channel)
-                didPair(paired)
-                try await syncLoop(over: connection.channel, with: paired)
-            case .joinPairing:
-                guard let invite = joinInvite else { return }
-                joinInvite = nil
-                let result = try await Pairing.join(invite, as: device, currentVaultID: try currentVaultID(),
-                                                    over: connection.channel)
-                if case .noVault = session.state {
-                    try session.adoptJoinedVault(UnlockedVault.join(result.identity))
-                }
-                didPair(result.device)
-                try await syncLoop(over: connection.channel, with: result.device)
-            case .sync:
-                guard let paired = state.pairedDevices[peer] else { return }
-                try await syncLoop(over: connection.channel, with: paired)
+            let result = try await Pairing.join(invite, as: device, currentVaultID: try currentVaultID(), over: channel)
+            if case .noVault = session.state {
+                try session.adoptJoinedVault(UnlockedVault.join(result.identity))
             }
-        } catch SyncError.channelClosed {
-            peers[peer]?.isConnected = false
+            didPair(result.device)
+            return result.device
         } catch {
-            if case .sync = connection.purpose {} else {
-                pairingStatus = .failed(Self.describe(error))
-                transport.setPairingMode(.off)
-            }
-            peers[peer] = PeerStatus(lastSync: peers[peer]?.lastSync, isConnected: false, lastError: Self.describe(error))
+            failPairing(error)
+            throw error
         }
     }
 
     /// After pairing, the device with the smaller id string initiates, matching the transport's rule for syncs.
-    private func syncLoop(over channel: any SyncChannel, with paired: PairedDevice) async throws {
+    private func syncLoop(over channel: any SyncChannel, with paired: PairedDevice, token: UUID) async throws {
         let secure = device.id.uuidString < paired.id.uuidString
             ? try await SecureSession.initiate(over: channel, as: device.id, to: paired)
             : try await SecureSession.accept(over: channel, as: device.id, pairedDevices: state.pairedDevices)
-        let (wakeup, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        wakeups[paired.id] = continuation
-        defer { wakeups[paired.id] = nil; continuation.finish() }
-        peers[paired.id, default: PeerStatus(isConnected: true)].isConnected = true
+        guard links[paired.id]?.token == token else { throw CancellationError() }
 
-        while !Task.isCancelled {
+        // One buffered wakeup is enough: a round syncs everything that changed before it started.
+        let (wakeups, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        links[paired.id]?.wake = wake
+        var timer: Task<Void, Never>?
+        defer {
+            timer?.cancel()
+            wake.finish()
+        }
+        peers[paired.id] = PeerStatus(lastSync: peers[paired.id]?.lastSync, isConnected: true, lastError: nil)
+
+        wake.yield()
+        // Ends when this task is cancelled: replaced by a newer connection, unpaired, dropped on lock, or stopped.
+        for await _ in wakeups {
+            timer?.cancel()
             if let vault = session.vault, state.pairedDevices[paired.id] != nil {
-                let summary = try await SyncEngine.sync(vault, over: secure, state: state)
-                state.record(summary)
-                persist()
-                if !summary.changedIDs.isEmpty || summary.passwordChanged { try session.save() }
-                peers[paired.id] = PeerStatus(lastSync: Date(), isConnected: true, lastError: nil)
+                try await syncOnce(vault, over: secure, with: paired.id, token: token)
             }
-            await Self.wait(for: wakeup, upTo: resyncInterval)
+            let interval = resyncInterval
+            timer = Task {
+                guard (try? await Task.sleep(for: interval)) != nil else { return }
+                wake.yield()
+            }
         }
     }
 
-    private static func wait(for wakeup: AsyncStream<Void>, upTo interval: Duration) async {
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { for await _ in wakeup { return } }
-            group.addTask { try? await Task.sleep(for: interval) }
-            await group.next()
-            group.cancelAll()
+    private func syncOnce(_ vault: UnlockedVault, over secure: SecureSession, with peer: UUID, token: UUID) async throws {
+        links[peer]?.isSyncing = true
+        defer { if links[peer]?.token == token { links[peer]?.isSyncing = false } }
+        let summary = try await SyncEngine.sync(vault, over: secure, state: state)
+        // The peer may have answered long after this call started. If the vault locked, or was unlocked again as
+        // a new object, what was merged is gone with the old one. Keeping the old watermark makes the peer send
+        // it again.
+        guard session.vault === vault else { return }
+        // Written to disk before the watermark moves, so a failed save cannot lose what the peer sent.
+        if !summary.changedIDs.isEmpty || summary.passwordChanged { try session.save() }
+        let before = state
+        state.record(summary)
+        if state != before { persist() }
+        if state.pairedDevices[peer] != nil {
+            peers[peer] = PeerStatus(lastSync: Date(), isConnected: true, lastError: nil)
         }
     }
 
@@ -195,6 +295,13 @@ public final class SyncCoordinator {
         persist()
         transport.setPairingMode(.off)
         pairingStatus = .paired(deviceName: device.name)
+    }
+
+    private func failPairing(_ error: any Error) {
+        activeInvite = nil
+        joinInvite = nil
+        pairingStatus = .failed(Self.describe(error))
+        transport.setPairingMode(.off)
     }
 
     private func currentVaultID() throws -> UUID? {
@@ -227,6 +334,8 @@ public final class SyncCoordinator {
             "The devices could not verify each other. Scan the code again."
         case SyncError.vaultMismatch, SyncError.rejectedByPeer(.vaultMismatch):
             "This device already holds a different vault."
+        case SyncError.channelClosed, is CancellationError:
+            "The other device closed the connection. Check that it is unlocked and still showing the code."
         case VaultSession.SessionError.locked: "Unlock the vault first."
         default: error.localizedDescription
         }

@@ -228,12 +228,12 @@ public struct BrowserRequestView: View {
             if let association = model.browser.pendingAssociation {
                 AssociationPrompt(request: association.request) { approved in
                     model.browser.answerAssociation(approved)
-                    closeIfIdle()
+                    model.session.noteActivity()
                 }
             } else if let save = model.browser.pendingSave {
                 SavePrompt(request: save.request) { decision in
                     model.browser.answerSave(decision)
-                    closeIfIdle()
+                    model.session.noteActivity()
                 }
                 .id(save.id)
             } else {
@@ -244,16 +244,14 @@ public struct BrowserRequestView: View {
         }
         .frame(width: 460)
         .fixedSize(horizontal: false, vertical: true)
+        // Closes after an answer and also when a request goes away by itself (e.g. declined because the vault locked).
+        .onChange(of: model.browser.pendingAssociation == nil && model.browser.pendingSave == nil,
+                  initial: true) { _, idle in
+            if idle { dismissWindow(id: MacWindowID.browserRequest) }
+        }
         .onDisappear {
             if model.browser.pendingAssociation != nil { model.browser.answerAssociation(false) }
             if model.browser.pendingSave != nil { model.browser.answerSave(.decline) }
-        }
-    }
-
-    private func closeIfIdle() {
-        model.session.noteActivity()
-        if model.browser.pendingAssociation == nil && model.browser.pendingSave == nil {
-            dismissWindow(id: MacWindowID.browserRequest)
         }
     }
 }
@@ -332,7 +330,7 @@ struct SavePrompt: View {
                     .keyboardShortcut(.cancelAction)
                 Spacer()
                 if let updateTarget, !request.duplicates.isEmpty {
-                    Button("Update") { answer(.update(updateTarget)) }
+                    Button("Update") { answer(.update(updateTarget, username: draft.username, password: draft.password)) }
                 }
                 Button("Save as new") {
                     reportingErrors(to: $errorMessage) { answer(.save(try draft.cleaned())) }
