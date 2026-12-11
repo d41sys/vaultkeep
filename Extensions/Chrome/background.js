@@ -5,25 +5,48 @@ import {
   HOST_NAME, VaultKeepError, base64ToBytes, bytesToBase64, randomToken, signRequest, verifyResponse,
 } from './lib/protocol.js';
 
-// The HMAC key lives in chrome.storage.local, which content scripts could read by default. Only this worker uses
-// storage, so restrict it to extension pages and the worker.
-chrome.storage.local.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' });
+// The HMAC key and the "connected" flag live in chrome.storage.session: held in memory, never written to disk,
+// readable only by this worker and extension pages, and gone when the browser quits or the extension reloads.
+// Each browser launch therefore starts with a new key, which the user approves in the app. Only the client id,
+// which is not a secret, is kept in chrome.storage.local so the app replaces its old entry for this browser.
+let identityRequest;
 
-/** Client id + HMAC key, created once per install and kept in chrome.storage.local. */
-async function identity() {
-  const stored = await chrome.storage.local.get(['clientID', 'key']);
-  if (stored.clientID && stored.key) return { clientID: stored.clientID, key: base64ToBytes(stored.key) };
-  const clientID = randomToken(16);
+/** Client id + this browser session's HMAC key. */
+function identity() {
+  identityRequest ??= loadIdentity().catch((error) => {
+    identityRequest = undefined;
+    throw error;
+  });
+  return identityRequest;
+}
+
+async function loadIdentity() {
+  let { clientID } = await chrome.storage.local.get('clientID');
+  if (!clientID) {
+    clientID = randomToken(16);
+    await chrome.storage.local.set({ clientID });
+  }
+  const { key: stored } = await chrome.storage.session.get('key');
+  if (stored) return { clientID, key: base64ToBytes(stored) };
   const key = crypto.getRandomValues(new Uint8Array(32));
-  await chrome.storage.local.set({ clientID, key: bytesToBase64(key), associated: false });
+  await chrome.storage.session.set({ key: bytesToBase64(key), associated: false });
   return { clientID, key };
 }
 
-chrome.runtime.onInstalled.addListener(() => { identity(); });
+async function isAssociated() {
+  return (await chrome.storage.session.get('associated')).associated === true;
+}
 
-/** Sends one signed request to the app and returns its verified result. Throws VaultKeepError. */
+// Earlier builds kept the key on disk.
+chrome.runtime.onInstalled.addListener(() => { chrome.storage.local.remove(['key', 'associated']); });
+
+/**
+ * Sends one signed request to the app and returns its verified result. Throws VaultKeepError: `unknown-client`,
+ * without contacting the app, when the app has not approved this session's key yet.
+ */
 async function call(action, payload) {
   const { clientID, key } = await identity();
+  if (action !== 'associate' && !(await isAssociated())) throw new VaultKeepError('unknown-client');
   const request = await signRequest(key, action, clientID, payload);
   let response;
   try {
@@ -34,7 +57,7 @@ async function call(action, payload) {
   try {
     return await verifyResponse(key, request.nonce, response);
   } catch (error) {
-    if (error.code === 'unknown-client') await chrome.storage.local.set({ associated: false });
+    if (error.code === 'unknown-client') await chrome.storage.session.set({ associated: false });
     throw error;
   }
 }
@@ -43,13 +66,12 @@ async function associate() {
   const { key } = await identity();
   const brand = navigator.userAgentData?.brands?.find((b) => !/not.?a.?brand|chromium/i.test(b.brand))?.brand ?? 'Chromium';
   const result = await call('associate', { key: bytesToBase64(key), name: `${brand} extension` });
-  await chrome.storage.local.set({ associated: true });
+  await chrome.storage.session.set({ associated: true });
   return { clientID: result.clientID };
 }
 
 async function status() {
-  const { associated } = await chrome.storage.local.get('associated');
-  if (!associated) return { associated: false };
+  if (!(await isAssociated())) return { associated: false };
   const result = await call('status', {});
   return { associated: true, state: result.state };
 }
@@ -135,8 +157,7 @@ const handlers = {
   'save': async (m, sender) => {
     const url = frameURL(sender);
     if (typeof m.password !== 'string' || !m.password) throw new VaultKeepError('bad-request');
-    const { associated } = await chrome.storage.local.get('associated');
-    if (!associated) return { result: 'not-associated' };
+    if (!(await isAssociated())) return { result: 'not-associated' };
     return call('save-login', { url, username: typeof m.username === 'string' ? m.username : '', password: m.password });
   },
 };

@@ -33,6 +33,10 @@ user; for a signed build, give both the same app group.
 1. Start VaultKeep and unlock it.
 2. Click the VaultKeep toolbar button, then **Connect to VaultKeep**, and approve the request in the app.
 
+You connect again each time the browser starts, and after the extension is reloaded or updated. The key the
+extension signs its requests with is kept in memory only (`chrome.storage.session`) and never written to the
+browser profile, so a program that reads your profile folder cannot use it to ask VaultKeep for logins.
+
 If the popup says the helper is not installed, check that the extension ID passed to `install` matches the one in
 `chrome://extensions`. An unpacked extension's ID changes if you load it from another folder.
 

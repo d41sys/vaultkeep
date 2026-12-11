@@ -100,7 +100,7 @@ async function load() {
   try {
     const status = await ask({ type: 'status' });
     if (!status.associated) {
-      $('message').textContent = 'Connect this browser to VaultKeep. The app will ask you to approve it.';
+      $('message').textContent = 'Connect this browser to VaultKeep. The app asks you to approve it each time the browser starts.';
       $('message').hidden = false;
       $('connect').hidden = false;
       return;
