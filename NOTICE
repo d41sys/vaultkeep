@@ -1,0 +1,11 @@
+VaultKeep is released under the MIT License (see LICENSE). It includes the following third-party work.
+
+Argon2 reference implementation (Sources/CArgon2)
+  Copyright 2015 Daniel Dinu, Dmitry Khovratovich, Jean-Philippe Aumasson, and Samuel Neves.
+  Available under CC0 1.0 Universal or the Apache License 2.0, at your option.
+  Full text: Sources/CArgon2/LICENSE. Source: https://github.com/P-H-C/phc-winner-argon2
+
+EFF Short Wordlist 1 (Sources/VaultCore/PasswordGenerator.swift)
+  By the Electronic Frontier Foundation, https://www.eff.org/dice. Used unmodified.
+  Licensed under Creative Commons Attribution 3.0 United States,
+  https://creativecommons.org/licenses/by/3.0/us/
