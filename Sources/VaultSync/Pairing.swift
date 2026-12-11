@@ -82,8 +82,12 @@ public enum Pairing {
     }
 
     /// Runs on the device that shows the invite and owns `identity` (`vault.identity`).
-    public static func host(_ invite: PairingInvite, identity: VaultIdentity,
-                            over channel: any SyncChannel) async throws -> PairedDevice {
+    ///
+    /// `claim` is asked once the peer has proved it knows the invite secret, right before the vault identity is
+    /// sent. Return true for the first device and false afterwards: a second device that scanned the same code
+    /// is then refused with `inviteExpired` and never receives the vault key.
+    public static func host(_ invite: PairingInvite, identity: VaultIdentity, over channel: any SyncChannel,
+                            claim: @Sendable () async -> Bool = { true }) async throws -> PairedDevice {
         let secret = SymmetricKey(data: invite.secret)
         let outcome = try await Handshake.respond(over: channel, purpose: .pairing, local: invite.deviceID) { _ throws(SyncError) in
             if invite.isExpired() { throw .inviteExpired }
@@ -97,6 +101,10 @@ public enum Pairing {
         if let vaultID, vaultID != identity.vaultID {
             try await session.send(encode(.refuse(.vaultMismatch)))
             throw SyncError.vaultMismatch
+        }
+        guard await claim() else {
+            try await session.send(encode(.refuse(.inviteExpired)))
+            throw SyncError.inviteExpired
         }
         try await session.send(encode(.welcome(name: invite.deviceName, identity: identity)))
         switch try await receive(from: session) {

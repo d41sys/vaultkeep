@@ -98,8 +98,9 @@ private actor Device {
 
     func invite(now: Date = Date()) -> PairingInvite { PairingInvite(inviter: info, now: now) }
 
-    func host(_ invite: PairingInvite, over channel: any SyncChannel) async throws -> PairedDevice {
-        let paired = try await Pairing.host(invite, identity: vault!.identity, over: channel)
+    func host(_ invite: PairingInvite, over channel: any SyncChannel,
+              claim: @Sendable @escaping () async -> Bool = { true }) async throws -> PairedDevice {
+        let paired = try await Pairing.host(invite, identity: vault!.identity, over: channel, claim: claim)
         state.add(paired)
         return paired
     }
@@ -458,5 +459,30 @@ private func sync(_ a: Device, _ b: Device, batchSize: Int = SyncEngine.defaultB
         let (h2, j2) = await run({ try await mac.host(invite, over: $0) }, { try await phone.join(invite.encoded, over: $0) })
         #expect(try h2.get().id == phone.info.id)
         #expect(try j2.get().id == mac.info.id)
+    }
+
+    @Test func aSecondDeviceWithTheSameCodeNeverReceivesTheVault() async throws {
+        let mac = try Device("Mac"), phone = try Device("iPhone", password: nil), second = try Device("Second", password: nil)
+        let invite = await mac.invite()
+        let once = Once()
+        let (h1, j1) = await run({ try await mac.host(invite, over: $0) { await once.take() } },
+                                 { try await phone.join(invite.encoded, over: $0) })
+        #expect(try h1.get().id == phone.info.id)
+        #expect(try j1.get().id == mac.info.id)
+
+        let (h2, j2) = await run({ try await mac.host(invite, over: $0) { await once.take() } },
+                                 { try await second.join(invite.encoded, over: $0) })
+        #expect(failure(h2) == .inviteExpired)
+        #expect(failure(j2) == .rejectedByPeer(.inviteExpired))
+        #expect(await second.passwordKey == nil, "the refused device must not have received the vault identity")
+        #expect(await mac.state.pairedDevices.count == 1)
+    }
+}
+
+private actor Once {
+    private var free = true
+    func take() -> Bool {
+        defer { free = false }
+        return free
     }
 }

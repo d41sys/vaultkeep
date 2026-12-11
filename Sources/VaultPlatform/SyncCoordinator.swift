@@ -211,17 +211,27 @@ public final class SyncCoordinator {
         try await syncLoop(over: connection.channel, with: paired, token: token)
     }
 
-    /// A failed attempt leaves the invite valid until it expires: the failure may come from a stranger nearby,
-    /// who can connect and even send a refusal without knowing the code. The joining device shows the error.
+    /// Until a device proves it knows the code, a failed attempt leaves the invite valid: the failure may come
+    /// from a stranger nearby, who can connect and even send a refusal. The first device that proves it claims
+    /// the invite, before the vault is sent to it; any other device with the same code is refused.
     private func hostPairing(over channel: any SyncChannel) async throws -> PairedDevice {
         guard let invite = activeInvite else { throw SyncError.inviteExpired }
         guard let vault = session.vault else { throw VaultSession.SessionError.locked }
-        let paired = try await Pairing.host(invite, identity: vault.identity, over: channel)
-        // One device per invite: a second device that scanned the same code is turned away.
-        guard activeInvite == invite else { throw SyncError.inviteExpired }
-        activeInvite = nil
-        didPair(paired)
-        return paired
+        var claimed = false
+        do {
+            let paired = try await Pairing.host(invite, identity: vault.identity, over: channel) { @MainActor [weak self] in
+                guard let self, self.activeInvite == invite else { return false }
+                self.activeInvite = nil
+                claimed = true
+                return true
+            }
+            didPair(paired)
+            return paired
+        } catch {
+            // The device that claimed the invite did not finish: this code is used up, so say so.
+            if claimed { failPairing(error) }
+            throw error
+        }
     }
 
     private func joinPairing(over channel: any SyncChannel) async throws -> PairedDevice {
