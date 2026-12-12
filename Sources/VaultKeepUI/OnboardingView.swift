@@ -95,6 +95,8 @@ struct CreateVaultView: View {
                 } footer: {
                     Text("You can change this later in Settings.")
                 }
+            } else if Biometry.unavailableInThisBuild != nil {
+                Section { BiometryUnavailableNote() }
             }
             Section {
                 Button(action: create) {

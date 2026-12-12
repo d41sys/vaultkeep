@@ -52,6 +52,8 @@ public struct SettingsView: View {
                         }
                     }))
                     .disabled(!isUnlocked)
+            } else {
+                BiometryUnavailableNote()
             }
             Picker("Lock automatically", selection: Binding(
                 get: { model.autoLockInterval.map { Int($0.components.seconds) } ?? 0 },
@@ -65,7 +67,7 @@ public struct SettingsView: View {
         } header: {
             Text("Security")
         } footer: {
-            Text(isUnlocked
+            Text(isUnlocked || !(biometryAvailable || model.session.isBiometricUnlockEnabled)
                  ? "VaultKeep always locks when the device locks, sleeps or (on iPhone and iPad) leaves the screen."
                  : "Unlock VaultKeep to change \(Biometry.name) unlock.")
         }

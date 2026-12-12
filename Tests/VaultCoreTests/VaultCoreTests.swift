@@ -347,6 +347,18 @@ private func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations:
                                       username: "me@example.com", password: "p@ss: word!")])
     }
 
+    /// Several labeled fields on one line, as people type them into chat messages.
+    @Test func labelsOnOneLine() {
+        #expect(PasteParser.parse("GitHub user: me@example.com pass: hunter2-Correct-Horse url: github.com")
+            == [CredentialDraft(title: "GitHub", urls: ["https://github.com"], username: "me@example.com",
+                                password: "hunter2-Correct-Horse")])
+        #expect(PasteParser.parse("username=bob password=a b=c")
+            == [CredentialDraft(username: "bob", password: "a b=c")])
+        // One label stays one field, colons in the value included.
+        #expect(PasteParser.parse("Password: p@ss: word!")
+            == [CredentialDraft(password: "p@ss: word!")])
+    }
+
     @Test func unlabeledSiteUserPassword() {
         #expect(PasteParser.parse("Netflix\nme@example.com\nhunter2")
             == [CredentialDraft(title: "Netflix", username: "me@example.com", password: "hunter2")])
