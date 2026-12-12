@@ -4,19 +4,42 @@ Fills and saves logins from the VaultKeep Mac app in Chrome, Chromium, Brave, Ed
 has no build step and no dependencies; it talks to the app through the native messaging host
 `vaultkeep-browser-host`, which relays each message to the running app over a Unix socket.
 
-## Load the extension
+## Development setup (unsigned Mac bundle)
 
-1. Open `chrome://extensions` and turn on **Developer mode**.
-2. Click **Load unpacked** and choose this `Extensions/Chrome` folder.
-3. Copy the extension ID shown on its card (32 letters, `a` to `p`).
+`Extensions/Chrome/manifest.json` includes a development `"key"`, so Chrome always assigns the unpacked extension the
+stable ID `jnpmkdcgfenmdidiklfjlnjbaleolopf` regardless of which folder you load it from.
 
-## Install the native messaging host
+1. Build the unsigned `VaultKeep.app` bundle (with `Contents/MacOS/VaultKeepMac`, `Contents/Helpers/vaultkeep-browser-host`,
+   and `Contents/Info.plist`) and register the native messaging host manifest from the repository root:
 
-From the repository root:
+```sh
+sh scripts/dev-bundle.sh [path/to/VaultKeep.app]
+```
+
+   Without an argument this writes `.build/VaultKeep.app`. It installs
+   `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.vaultkeep.browser.json` (and the same file
+   for any other installed Chromium browser) pointing at `Contents/Helpers/vaultkeep-browser-host` inside that bundle
+   and allowing `chrome-extension://jnpmkdcgfenmdidiklfjlnjbaleolopf/`.
+
+2. Launch the app bundle and create or unlock a vault:
+
+```sh
+open path/to/VaultKeep.app
+```
+
+3. Load the extension in `/Applications/Google Chrome.app`:
+   - Open `chrome://extensions` and turn on **Developer mode**.
+   - Click **Load unpacked** and choose this `Extensions/Chrome` folder.
+   - Confirm the extension card shows ID `jnpmkdcgfenmdidiklfjlnjbaleolopf`. (If you changed or removed `"key"` in
+     `manifest.json`, copy the ID shown on the card and re-run `vaultkeep-browser-host install --extension-id <id>`.)
+
+## Signed / standalone native messaging host
+
+If you are running a signed Xcode build or registering the host manually from the repository root:
 
 ```sh
 swift build -c release --product vaultkeep-browser-host
-.build/release/vaultkeep-browser-host install --extension-id <extension-id>
+.build/release/vaultkeep-browser-host install --extension-id jnpmkdcgfenmdidiklfjlnjbaleolopf
 ```
 
 `install` writes `dev.vaultkeep.browser.json` into
@@ -24,9 +47,13 @@ swift build -c release --product vaultkeep-browser-host
 supported browser that is installed. The manifest points at the binary's current path, so run `install` again if you
 move it. `vaultkeep-browser-host uninstall` removes the manifests.
 
-The host connects to `~/Library/Group Containers/group.dev.vaultkeep/browser.sock`. To use another socket, start the
-browser with `VAULTKEEP_BROWSER_SOCKET=/path/to/socket` in its environment. The app and the host must run as the same
-user; for a signed build, give both the same app group.
+Socket path resolution:
+- Signed builds with the `group.dev.vaultkeep` entitlement listen on
+  `~/Library/Group Containers/group.dev.vaultkeep/browser.sock`.
+- Unsigned development builds cannot access the App Group container, so they listen on
+  `~/Library/Application Support/VaultKeep/browser.sock` (where they also store the vault).
+- `vaultkeep-browser-host` uses `$VAULTKEEP_BROWSER_SOCKET` if set; otherwise it tries the development socket and then
+  the group container socket, connecting to whichever is accepting connections.
 
 ## Connect
 
@@ -35,10 +62,13 @@ user; for a signed build, give both the same app group.
 
 You connect again each time the browser starts, and after the extension is reloaded or updated. The key the
 extension signs its requests with is kept in memory only (`chrome.storage.session`) and never written to the
-browser profile, so a program that reads your profile folder cannot use it to ask VaultKeep for logins.
+browser profile, so a program that reads your profile folder cannot use it to ask VaultKeep for logins. In an
+unsigned development build, the app cannot persist approved browser keys to the data-protection Keychain (which
+requires signing entitlements), so approvals last in memory until VaultKeep quits.
 
-If the popup says the helper is not installed, check that the extension ID passed to `install` matches the one in
-`chrome://extensions`. An unpacked extension's ID changes if you load it from another folder.
+If the popup says the helper is not installed, check that `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.vaultkeep.browser.json`
+exists, its `"path"` points to an existing `vaultkeep-browser-host` binary, and `"allowed_origins"` includes the
+extension ID shown in `chrome://extensions` (`chrome-extension://jnpmkdcgfenmdidiklfjlnjbaleolopf/`).
 
 ## What it does
 
