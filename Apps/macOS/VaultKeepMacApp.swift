@@ -17,6 +17,7 @@ struct VaultKeepMacApp: App {
         WindowGroup("VaultKeep", id: MacWindowID.main) {
             MainWindow(model: model)
         }
+        .defaultSize(width: 980, height: 660)
         .commands {
             CommandMenu("Vault") {
                 Button("Lock Vault") { model.session.lock() }
@@ -33,7 +34,7 @@ struct VaultKeepMacApp: App {
 
         Settings {
             SettingsView(model: model)
-                .frame(width: 520, height: 600)
+                .frame(width: 560, height: 620)
         }
 
         MenuBarExtra {
@@ -55,7 +56,7 @@ private struct MainWindow: View {
         RootView(model: model)
             .handlesCredentialExchange(model)
             .presentsBrowserRequests(model)
-            .frame(minWidth: 760, minHeight: 520)
+            .frame(minWidth: 820, minHeight: 540)
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { model.activate() }
             }

@@ -341,16 +341,33 @@ struct PasswordStrength {
 struct StrengthMeter: View {
     let password: String
 
+    private var activeSegments: Int {
+        let bits = PasswordStrength(password).bits
+        switch bits {
+        case ..<40: return 1
+        case ..<60: return 2
+        case ..<80: return 3
+        default: return 4
+        }
+    }
+
     var body: some View {
         let strength = PasswordStrength(password)
-        HStack {
-            ProgressView(value: min(strength.bits, 100), total: 100)
-                .tint(strength.color)
+        HStack(spacing: 10) {
+            HStack(spacing: 4) {
+                ForEach(1...4, id: \.self) { index in
+                    Capsule()
+                        .fill(index <= activeSegments ? strength.color : Color.primary.opacity(0.12))
+                        .frame(height: 4)
+                }
+            }
             Text("\(strength.label) · \(Int(strength.bits)) bits")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .font(.caption.monospacedDigit().weight(.medium))
+                .foregroundStyle(strength.color)
+                .fixedSize()
         }
         .accessibilityElement(children: .combine)
+        .accessibilityLabel("Password strength: \(strength.label), \(Int(strength.bits)) bits")
     }
 }
 
@@ -399,12 +416,7 @@ struct CopyButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: "doc.on.doc")
-        }
-        .buttonStyle(.borderless)
-        .help("Copy \(label)")
-        .accessibilityLabel("Copy \(label)")
+        CopyFeedbackButton(label: label, action: action)
     }
 }
 
@@ -516,23 +528,30 @@ struct TOTPCodeView: View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let code = totp.code(at: context.date)
             let remaining = totp.remaining(at: context.date)
-            HStack {
+            let progress = max(0, min(1, Double(remaining) / Double(max(totp.period, 1))))
+            let ringColor: Color = remaining <= 5 ? .red : .accentColor
+
+            HStack(spacing: 12) {
                 Text(groupedCode(code))
-                    .font(.title2.monospacedDigit().weight(.semibold))
+                    .font(.system(size: 24, weight: .semibold, design: .monospaced))
+                    .tracking(0.8)
                     .textSelection(.enabled)
                 Spacer()
-                Gauge(value: Double(remaining), in: 0...Double(totp.period)) {
-                    EmptyView()
-                } currentValueLabel: {
-                    Text("\(remaining)").font(.caption.monospacedDigit())
+                ZStack {
+                    Circle()
+                        .stroke(Color.primary.opacity(0.12), lineWidth: 3)
+                    Circle()
+                        .trim(from: 0, to: progress)
+                        .stroke(ringColor, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                    Text("\(remaining)")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(remaining <= 5 ? Color.red : Color.secondary)
                 }
-                .gaugeStyle(.accessoryCircularCapacity)
-                .tint(remaining <= 5 ? .red : .accentColor)
-                .scaleEffect(0.6)
-                .frame(width: 40, height: 40)
+                .frame(width: 32, height: 32)
                 .accessibilityLabel("\(remaining) seconds left")
                 if let onCopy {
-                    CopyButton(label: "code") { onCopy(code) }
+                    CopyFeedbackButton(label: "code") { onCopy(code) }
                 }
             }
         }

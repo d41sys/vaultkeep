@@ -65,7 +65,7 @@ public struct SettingsView: View {
             Button("Lock now") { model.session.lock() }
                 .disabled(!isUnlocked)
         } header: {
-            Text("Security")
+            Label("Security", systemImage: "lock.shield")
         } footer: {
             Text(isUnlocked || !(biometryAvailable || model.session.isBiometricUnlockEnabled)
                  ? "VaultKeep always locks when the device locks, sleeps or (on iPhone and iPad) leaves the screen."
@@ -87,7 +87,7 @@ public struct SettingsView: View {
                     .foregroundStyle(.orange)
             }
         } header: {
-            Text("AutoFill")
+            Label("AutoFill", systemImage: "rectangle.and.pencil.and.ellipsis")
         }
     }
 
@@ -116,7 +116,7 @@ public struct SettingsView: View {
                 }
             }
         } header: {
-            Text("Chrome")
+            Label("Connected Browsers", systemImage: "puzzlepiece.extension")
         }
         .confirmationDialog("Disconnect “\(pendingRevoke?.name ?? "")”?",
                             isPresented: Binding(get: { pendingRevoke != nil }, set: { if !$0 { pendingRevoke = nil } }),
@@ -144,7 +144,7 @@ public struct SettingsView: View {
                 }
             }
         } header: {
-            Text("Browser integration")
+            Label("Browser Integration", systemImage: "arrow.down.app")
         } footer: {
             Text("Find the VaultKeep extension's ID on chrome://extensions (turn on Developer mode). Separate several IDs with spaces or commas. Restart the browser afterwards.")
         }

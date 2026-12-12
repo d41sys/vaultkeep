@@ -17,6 +17,164 @@ struct DevicesView: View {
     @State private var pendingUnpair: PairedDevice?
 
     var body: some View {
+        #if os(macOS)
+        macBody
+            .navigationTitle("Devices & Sync")
+            .sheet(item: $sheet) { sheet in
+                PairingSheet(model: model, mode: sheet == .host ? .host : .join)
+                    .privacyCover()
+            }
+            .confirmationDialog("Unpair “\(pendingUnpair?.name ?? "")”?",
+                                isPresented: Binding(get: { pendingUnpair != nil },
+                                                     set: { if !$0 { pendingUnpair = nil } }),
+                                titleVisibility: .visible, presenting: pendingUnpair) { device in
+                Button("Unpair", role: .destructive) {
+                    model.sync.unpair(device.id)
+                    model.session.noteActivity()
+                }
+            } message: { _ in
+                Text("The devices stop syncing. Logins already on that device stay there.")
+            }
+        #else
+        iosBody
+        #endif
+    }
+
+    #if os(macOS)
+    private var macBody: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Devices & Sync")
+                        .font(.title2.bold())
+                    Text("End-to-end encrypted sync directly over Wi-Fi and Bluetooth. Nothing passes through a server.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 16)
+
+            Divider()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    if let storageError = model.sync.storageError {
+                        Label("Pairing data could not be read or saved: \(storageError)",
+                              systemImage: "exclamationmark.triangle.fill")
+                            .font(.callout)
+                            .foregroundStyle(.red)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .vkCard()
+                    }
+
+                    // This Device Card
+                    VStack(alignment: .leading, spacing: 10) {
+                        VKSectionHeader(title: "This Device", systemImage: "laptopcomputer")
+                        HStack(spacing: 14) {
+                            Image(systemName: "laptopcomputer")
+                                .font(.title2)
+                                .foregroundStyle(.tint)
+                                .frame(width: 44, height: 44)
+                                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(model.sync.device.name)
+                                    .font(.headline)
+                                Text("Ready for peer-to-peer sync")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(Color.green)
+                                    .frame(width: 7, height: 7)
+                                Text("Active")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(VKTheme.subtleSurface, in: Capsule())
+                        }
+                        .vkCard()
+                    }
+
+                    // Paired Devices Card
+                    VStack(alignment: .leading, spacing: 10) {
+                        VKSectionHeader(title: "Paired Devices", systemImage: "laptopcomputer.and.iphone")
+
+                        VStack(alignment: .leading, spacing: 14) {
+                            if model.sync.pairedDevices.isEmpty {
+                                VStack(spacing: 10) {
+                                    Image(systemName: "arrow.triangle.2.circlepath.circle")
+                                        .font(.system(size: 32, weight: .light))
+                                        .foregroundStyle(.tertiary)
+                                    Text("No paired devices yet")
+                                        .font(.headline)
+                                    Text("Pair your iPhone, iPad, or another Mac to keep your vault automatically in sync whenever VaultKeep is open on both.")
+                                        .font(.callout)
+                                        .foregroundStyle(.secondary)
+                                        .multilineTextAlignment(.center)
+                                        .frame(maxWidth: 420)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                            } else {
+                                VStack(spacing: 0) {
+                                    ForEach(Array(model.sync.pairedDevices.enumerated()), id: \.element.id) { index, device in
+                                        if index > 0 { Divider() }
+                                        HStack(spacing: 12) {
+                                            DeviceRow(device: device, status: model.sync.peers[device.id])
+                                            Button("Unpair", role: .destructive) {
+                                                pendingUnpair = device
+                                            }
+                                            .buttonStyle(.bordered)
+                                            .controlSize(.small)
+                                        }
+                                        .padding(.vertical, 8)
+                                        .contextMenu {
+                                            Button("Unpair", systemImage: "minus.circle", role: .destructive) {
+                                                pendingUnpair = device
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Divider()
+
+                            HStack(spacing: 10) {
+                                Button {
+                                    sheet = .host
+                                } label: {
+                                    Label("Pair a new device", systemImage: "qrcode")
+                                }
+                                .buttonStyle(.borderedProminent)
+
+                                Button {
+                                    sheet = .join
+                                } label: {
+                                    Label("Join another device", systemImage: "qrcode.viewfinder")
+                                }
+                                .buttonStyle(.bordered)
+
+                                Spacer()
+                            }
+                        }
+                        .vkCard()
+                    }
+                }
+                .padding(24)
+                .frame(maxWidth: 680, alignment: .leading)
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+    #endif
+
+    private var iosBody: some View {
         NavigationStack {
             Form {
                 if let storageError = model.sync.storageError {
@@ -141,7 +299,7 @@ struct PairingSheet: View {
         }
         .onDisappear { model.sync.cancelPairing() }
         #if os(macOS)
-        .frame(minWidth: 460, minHeight: 560)
+        .frame(minWidth: 480, minHeight: 580)
         #endif
     }
 }
@@ -153,6 +311,7 @@ struct PairingContent: View {
     let mode: PairingMode
     @State private var code = ""
     @State private var showScanner = false
+    @State private var copiedCode = false
     @State private var errorMessage: String?
 
     var body: some View {
@@ -204,23 +363,26 @@ struct PairingContent: View {
     @ViewBuilder
     private func hosting(_ invite: PairingInvite) -> some View {
         Section {
-            QRCodeView(text: invite.encoded)
-                .frame(maxWidth: .infinity)
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                let remaining = Int(invite.expires.timeIntervalSince(context.date).rounded(.up))
-                if remaining > 0 {
-                    Text("Expires in \(Duration.seconds(remaining).formatted(.time(pattern: .minuteSecond)))")
-                        .font(.callout.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
-                } else {
-                    HStack {
-                        Text("This code expired.")
-                        Spacer()
-                        Button("New code", action: host)
+            VStack(spacing: 12) {
+                QRCodeView(text: invite.encoded)
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let remaining = Int(invite.expires.timeIntervalSince(context.date).rounded(.up))
+                    if remaining > 0 {
+                        Label("Expires in \(Duration.seconds(remaining).formatted(.time(pattern: .minuteSecond)))",
+                              systemImage: "clock")
+                            .font(.callout.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    } else {
+                        HStack {
+                            Text("This code expired.")
+                            Spacer()
+                            Button("New code", action: host)
+                        }
                     }
                 }
             }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
         } footer: {
             Text("On the new device, open VaultKeep and choose “Join from another device” (or Devices › Join another device), then scan this code. Each code works once.")
         }
@@ -228,10 +390,18 @@ struct PairingContent: View {
             Text(invite.encoded)
                 .font(.caption.monospaced())
                 .textSelection(.enabled)
+                .padding(.vertical, 2)
             Button {
                 model.copy(invite.encoded)
+                copiedCode = true
+                Task {
+                    try? await Task.sleep(for: .seconds(1.8))
+                    copiedCode = false
+                }
             } label: {
-                Label("Copy code", systemImage: "doc.on.doc")
+                Label(copiedCode ? "Copied code" : "Copy code",
+                      systemImage: copiedCode ? "checkmark" : "doc.on.doc")
+                    .foregroundStyle(copiedCode ? Color.green : Color.accentColor)
             }
         }
     }
@@ -303,9 +473,10 @@ struct QRCodeView: View {
                 .interpolation(.none)
                 .resizable()
                 .scaledToFit()
-                .frame(maxWidth: 240, maxHeight: 240)
-                .padding(12)
-                .background(.white, in: RoundedRectangle(cornerRadius: 12))
+                .frame(maxWidth: 220, maxHeight: 220)
+                .padding(14)
+                .background(.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
                 .accessibilityLabel("Pairing QR code")
         } else {
             Label("The QR code could not be drawn. Use the code below instead.", systemImage: "exclamationmark.triangle")
