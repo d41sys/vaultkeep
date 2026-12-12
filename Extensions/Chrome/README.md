@@ -16,7 +16,9 @@ stable ID `jnpmkdcgfenmdidiklfjlnjbaleolopf` regardless of which folder you load
 sh scripts/dev-bundle.sh [path/to/VaultKeep.app]
 ```
 
-   Without an argument this writes `.build/VaultKeep.app`. It installs
+   Without an argument this writes `.build/VaultKeep.app`. With `HOST_ONLY=1` it only refreshes
+   `Contents/Helpers/vaultkeep-browser-host` and the registration, leaving an existing bundle's app binary and
+   `Info.plist` untouched. It installs
    `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.vaultkeep.browser.json` (and the same file
    for any other installed Chromium browser) pointing at `Contents/Helpers/vaultkeep-browser-host` inside that bundle
    and allowing `chrome-extension://jnpmkdcgfenmdidiklfjlnjbaleolopf/`.
@@ -32,6 +34,16 @@ open path/to/VaultKeep.app
    - Click **Load unpacked** and choose this `Extensions/Chrome` folder.
    - Confirm the extension card shows ID `jnpmkdcgfenmdidiklfjlnjbaleolopf`. (If you changed or removed `"key"` in
      `manifest.json`, copy the ID shown on the card and re-run `vaultkeep-browser-host install --extension-id <id>`.)
+   - Chrome reads native messaging manifests when it launches the host, so no Chrome restart is needed after
+     `dev-bundle.sh`. If Chrome was started before the extension was loaded, reloading the extension is enough.
+
+4. Click the VaultKeep toolbar button, then **Connect to VaultKeep**, and click **Approve** in the window VaultKeep opens (it must be unlocked). The popup then
+   lists the logins saved for the current site.
+
+To check everything except Chrome itself without a GUI, quit VaultKeep and run
+`VAULTKEEP_LIVE_CHROME_TEST=1 sh scripts/test.sh --filter installedChromeHostReachesTheUnsignedAppSocket`. It reads
+the installed Chrome manifest, starts the host it names exactly as Chrome does (origin argument, no socket override),
+and pairs and looks up a login through it against a server on the unsigned app's socket path.
 
 ## Signed / standalone native messaging host
 

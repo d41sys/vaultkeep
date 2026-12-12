@@ -70,12 +70,16 @@ private final class ChromeConnection: @unchecked Sendable {
     let process = Process()
     private let toHost = Pipe(), fromHost = Pipe()
 
-    init(host: URL, socketPath: String, useSocketFlag: Bool = false) throws {
+    /// With `socketPath` nil the host gets exactly what Chrome gives it: the origin argument and no socket override,
+    /// so it must find the app's socket by itself.
+    init(host: URL, socketPath: String?, useSocketFlag: Bool = false) throws {
         process.executableURL = host
         // Chrome passes the caller's origin as the only argument; --socket is accepted for CLI/test use.
         process.arguments = ["chrome-extension://\(NativeHostManifest.developmentExtensionID)/"]
-            + (useSocketFlag ? ["--socket", socketPath] : [])
-        process.environment = useSocketFlag ? [:] : [BrowserConfiguration.socketPathEnvironmentKey: socketPath]
+            + (useSocketFlag ? ["--socket", socketPath!] : [])
+        var environment = ProcessInfo.processInfo.environment
+        environment[BrowserConfiguration.socketPathEnvironmentKey] = useSocketFlag ? nil : socketPath
+        process.environment = environment
         process.standardInput = toHost
         process.standardOutput = fromHost
         try process.run()
@@ -221,6 +225,46 @@ private final class ChromeConnection: @unchecked Sendable {
         #expect(lookedUp.logins.map(\.username) == ["bob"])
         #expect(lookedUp.logins.map(\.password) == ["p1"])
 
+        #expect(await chrome.close() == 0)
+    }
+
+    /// Opt-in (`VAULTKEEP_LIVE_CHROME_TEST=1`, after `sh scripts/dev-bundle.sh`, with VaultKeep not running): the
+    /// host Chrome would launch, found through the installed Chrome manifest, started the way Chrome starts it,
+    /// reaches an app listening on the unsigned build's default socket path.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VAULTKEEP_LIVE_CHROME_TEST"] == "1"))
+    func installedChromeHostReachesTheUnsignedAppSocket() async throws {
+        let manifestURL = NativeHostManifest.manifestURL(for: .chrome)
+        let manifest = try JSONDecoder().decode(NativeHostManifest.self, from: Data(contentsOf: manifestURL))
+        #expect(manifest.name == NativeHostManifest.hostName)
+        #expect(manifest.allowedOrigins.contains("chrome-extension://\(NativeHostManifest.developmentExtensionID)/"))
+        #expect(manifest.path.hasSuffix(".app/Contents/Helpers/vaultkeep-browser-host"))
+        let host = URL(filePath: manifest.path)
+        #expect(FileManager.default.isExecutableFile(atPath: manifest.path))
+
+        let vault = try UnlockedVault.create(password: "pw", kdf: KDFParams(memoryKiB: 8, iterations: 1, parallelism: 1,
+                                                                            salt: Data(repeating: 3, count: 16)))
+        vault.add(login("GitHub", ["https://github.com"], user: "octo", password: "hunter2-gh"))
+        let service = BrowserService(provider: TestProvider(vault), approveAssociation: { _ in true },
+                                     confirmSave: { _ in .decline })
+        // What the unsigned app passes to BrowserCoordinator.start (AppModel.activate).
+        let path = BrowserConfiguration.defaultSocketPath(environment: [:])
+        #expect(path == BrowserConfiguration.developmentSocketPath)
+        let server = BrowserSocketServer(path: path) { await service.handle(message: $0) }
+        try server.start()
+        defer { server.stop() }
+
+        let clientID = BrowserRequest.randomToken(byteCount: 16)
+        let key = Data((0..<32).map { _ in UInt8.random(in: 0...255) })
+        let chrome = try ChromeConnection(host: host, socketPath: nil)
+        func call<T: Decodable>(_ action: BrowserAction, _ payload: some Encodable, as: T.Type) async throws -> T {
+            let request = try BrowserRequest.signed(action, clientID: clientID, key: key, payload: payload)
+            let reply = try await chrome.send(JSONEncoder().encode(request))
+            return try JSONDecoder().decode(BrowserResponse.self, from: reply).result(T.self, key: key, nonce: request.nonce)
+        }
+        _ = try await call(.associate, BrowserPayload.Associate(key: key.base64EncodedString(), name: "Chrome extension"),
+                           as: BrowserResult.Associate.self)
+        let github = try await call(.getLogins, BrowserPayload.Logins(url: "https://github.com/login"), as: BrowserResult.Logins.self)
+        #expect(github.logins.map(\.password) == ["hunter2-gh"])
         #expect(await chrome.close() == 0)
     }
 

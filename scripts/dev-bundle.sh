@@ -13,6 +13,8 @@
 #
 # Unsigned, the app listens on ~/Library/Application Support/VaultKeep/browser.sock and the host finds it there.
 # Set SKIP_BUILD=1 to reuse the last `swift build` output. Quit a running copy first: pkill -f VaultKeepMac
+# Set HOST_ONLY=1 to update only Contents/Helpers and the Chrome registration, leaving the app binary and Info.plist
+# of an existing bundle alone.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -21,22 +23,25 @@ BUNDLE=${BUNDLE%/}
 case $BUNDLE in /*) ;; *) BUNDLE="$PWD/$BUNDLE" ;; esac
 
 cd "$ROOT"
+HOST_ONLY=${HOST_ONLY:-0}
 if [ "${SKIP_BUILD:-0}" != 1 ]; then
-  swift build --product VaultKeepMac
+  [ "$HOST_ONLY" = 1 ] || swift build --product VaultKeepMac
   swift build --product vaultkeep-browser-host
 fi
 BIN=$(swift build --show-bin-path)
 
 mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Helpers"
+if [ "$HOST_ONLY" != 1 ]; then
 # Replace, not overwrite in place: a running copy keeps its old (still valid) inode.
 cp -f "$BIN/VaultKeepMac" "$BUNDLE/Contents/MacOS/VaultKeepMac.new"
 chmod 0755 "$BUNDLE/Contents/MacOS/VaultKeepMac.new"
 mv -f "$BUNDLE/Contents/MacOS/VaultKeepMac.new" "$BUNDLE/Contents/MacOS/VaultKeepMac"
+fi
 cp -f "$BIN/vaultkeep-browser-host" "$BUNDLE/Contents/Helpers/vaultkeep-browser-host.new"
 chmod 0755 "$BUNDLE/Contents/Helpers/vaultkeep-browser-host.new"
 mv -f "$BUNDLE/Contents/Helpers/vaultkeep-browser-host.new" "$BUNDLE/Contents/Helpers/vaultkeep-browser-host"
 
-cat > "$BUNDLE/Contents/Info.plist" <<'PLIST'
+[ "$HOST_ONLY" = 1 ] || cat > "$BUNDLE/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
