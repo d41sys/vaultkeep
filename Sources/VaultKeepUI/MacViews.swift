@@ -111,11 +111,23 @@ public struct QuickSearchView: View {
             .focused($searchFocused)
             .onAppear { searchFocused = true }
             .onChange(of: query) { model.session.noteActivity() }
+            .onSubmit {
+                if let first = self.results.first, !first.password.value.isEmpty {
+                    copy(first.password.value, what: "password")
+                }
+            }
         let results = results
         if results.isEmpty {
             Text(query.isEmpty ? "Type to search, or mark logins as favorites to list them here." : "No matching logins.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if results.count <= 6 {
+            VStack(spacing: 6) {
+                ForEach(results) { credential in
+                    quickRow(credential)
+                }
+            }
         } else {
             ScrollView {
                 VStack(spacing: 6) {
@@ -124,7 +136,7 @@ public struct QuickSearchView: View {
                     }
                 }
             }
-            .frame(maxHeight: 360)
+            .frame(height: 320)
         }
         if let copied {
             Label("Copied \(copied)", systemImage: "checkmark")

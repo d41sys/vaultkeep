@@ -280,6 +280,24 @@ enum Biometry {
         case .none: "lock.shield"
         }
     }
+
+    /// Set when the device has biometrics but this build cannot use them (no keychain entitlement, i.e. an
+    /// unsigned development build). Shown instead of the toggle, so the option never fails after the fact.
+    static var unavailableInThisBuild: String? {
+        guard !BiometricKeyStore.hasKeychainEntitlement, BiometricKeyStore.isBiometryHardwareReady else { return nil }
+        return "\(name) unlock needs the signed VaultKeep app. This development build is not signed with a keychain entitlement, so it unlocks with the master password only."
+    }
+}
+
+/// The note `Biometry.unavailableInThisBuild` describes, or nothing.
+struct BiometryUnavailableNote: View {
+    var body: some View {
+        if let note = Biometry.unavailableInThisBuild {
+            Label(note, systemImage: "info.circle")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+    }
 }
 
 // MARK: Password strength

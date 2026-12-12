@@ -6,6 +6,7 @@ public enum PasteParser {
     public static func parse(_ text: String) -> [CredentialDraft] {
         let lines = text.components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }
+            .flatMap(splitInlineLabels)
 
         // Several "user:pass" style lines with nothing else: one credential per line.
         let nonEmpty = lines.filter { !$0.isEmpty }
@@ -114,6 +115,26 @@ public enum PasteParser {
     }
 
     // MARK: Line recognizers
+
+    private static let inlineLabel: NSRegularExpression = {
+        let names = labels.flatMap(\.1).sorted { $0.count > $1.count }.map(NSRegularExpression.escapedPattern(for:))
+        // A label word not glued to a preceding letter or digit, then ":" or "=".
+        return try! NSRegularExpression(pattern: "(?i)(?<![\\p{L}\\p{N}])(?:\(names.joined(separator: "|")))\\s*[:=]")
+    }()
+
+    /// "GitHub user: me@x.com pass: s3cret url: github.com": two or more labeled fields on one line become one
+    /// line each, and the text before the first label (usually the service name) a line of its own.
+    private static func splitInlineLabels(_ line: String) -> [String] {
+        let ns = line as NSString
+        let matches = inlineLabel.matches(in: line, range: NSRange(location: 0, length: ns.length))
+        guard matches.count >= 2 else { return [line] }
+        var parts = [ns.substring(to: matches[0].range.location)]
+        for (i, match) in matches.enumerated() {
+            let end = i + 1 < matches.count ? matches[i + 1].range.location : ns.length
+            parts.append(ns.substring(with: NSRange(location: match.range.location, length: end - match.range.location)))
+        }
+        return parts.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
 
     /// "Password: x", "pass = x", "PW - x", "user\tx". The value keeps inner spaces and colons.
     private static func labeled(_ line: String) -> (Field, String)? {

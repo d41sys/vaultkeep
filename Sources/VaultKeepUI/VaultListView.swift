@@ -68,7 +68,11 @@ struct VaultListView: View {
             list
                 .searchable(text: $search, prompt: "Title, username, website or tag")
                 .navigationTitle("Passwords")
+                #if os(macOS)
+                .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 360)
+                #else
                 .toolbar { toolbar }
+                #endif
         } detail: {
             if let selection, model.credential(selection) != nil {
                 CredentialDetailView(model: model, id: selection)
@@ -78,6 +82,11 @@ struct VaultListView: View {
                                        description: Text("Choose a login to see its details."))
             }
         }
+        #if os(macOS)
+        // On the Mac a toolbar attached to the sidebar column lives in the sidebar's narrow title bar segment,
+        // where Add and Lock collapsed into the overflow menu; on the split view they sit in the window toolbar.
+        .toolbar { toolbar }
+        #endif
         .onChange(of: search) { model.session.noteActivity() }
         .onChange(of: selection) { model.session.noteActivity() }
         .onChange(of: allTags) { _, tags in
