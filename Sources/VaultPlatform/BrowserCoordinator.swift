@@ -11,6 +11,17 @@ import VaultCore
 @MainActor
 @Observable
 public final class BrowserCoordinator: BrowserVaultProvider {
+    public enum HostInstallError: Error, LocalizedError, Equatable, Sendable {
+        case missingExecutable(String)
+
+        public var errorDescription: String? {
+            switch self {
+            case .missingExecutable(let path):
+                "The browser helper executable was not found or is not executable at \(path)."
+            }
+        }
+    }
+
     public struct PendingAssociation: Identifiable {
         public let id = UUID()
         public let request: BrowserAssociationRequest
@@ -45,7 +56,8 @@ public final class BrowserCoordinator: BrowserVaultProvider {
         service = BrowserService(
             provider: self, clients: stored,
             approveAssociation: { [weak self] request in
-                guard let self else { return false }
+                // One prompt at a time; a second association request while one is open is declined, never left hanging.
+                guard let self, self.pendingAssociation == nil else { return false }
                 return await withCheckedContinuation { self.pendingAssociation = .init(request: request, reply: $0) }
             },
             confirmSave: { [weak self] request in
@@ -83,18 +95,22 @@ public final class BrowserCoordinator: BrowserVaultProvider {
     public func stop() {
         server?.stop()
         server = nil
+        answerAssociation(false)
+        answerSave(.decline)
     }
 
     // MARK: Prompts
 
     public func answerAssociation(_ approved: Bool) {
-        pendingAssociation?.reply.resume(returning: approved)
+        let pending = pendingAssociation
         pendingAssociation = nil
+        pending?.reply.resume(returning: approved)
     }
 
     public func answerSave(_ decision: BrowserSaveDecision) {
-        pendingSave?.reply.resume(returning: decision)
+        let pending = pendingSave
         pendingSave = nil
+        pending?.reply.resume(returning: decision)
     }
 
     public func revoke(_ clientID: String) {
@@ -104,7 +120,15 @@ public final class BrowserCoordinator: BrowserVaultProvider {
     /// Writes the native messaging host manifests for `extensionIDs`, pointing at the host embedded in the app.
     public func installNativeHost(extensionIDs: [String]) throws -> [URL] {
         let host = Bundle.main.bundleURL.appending(path: "Contents/Helpers/vaultkeep-browser-host")
-        return try NativeHostManifest(hostPath: host.path(percentEncoded: false), extensionIDs: extensionIDs).install()
+        let hostPath = host.path(percentEncoded: false)
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: hostPath, isDirectory: &isDirectory),
+              !isDirectory.boolValue,
+              FileManager.default.isExecutableFile(atPath: hostPath)
+        else {
+            throw HostInstallError.missingExecutable(hostPath)
+        }
+        return try NativeHostManifest(hostPath: hostPath, extensionIDs: extensionIDs).install()
     }
 
     private func persist(_ clients: [BrowserClient]) {
