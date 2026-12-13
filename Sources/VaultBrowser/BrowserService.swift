@@ -56,14 +56,22 @@ public final class BrowserService {
 
     public static let passwordLengthRange = 8...128
     public static let defaultPasswordLength = 20
+    public static let passphraseWordCountRange = 4...12
+    public static let defaultPassphraseWordCount = 5
+    /// Maximum unexpired nonces remembered per authenticated client within the freshness window.
+    public static let maxClientNonces = 2048
+    /// Maximum unexpired nonces remembered for unauthenticated `.associate` requests (isolated from authenticated clients).
+    public static let maxAssociateNonces = 512
 
     private let provider: any BrowserVaultProvider
     private let approveAssociation: @MainActor (BrowserAssociationRequest) async -> Bool
     private let confirmSave: @MainActor (BrowserSaveRequest) async -> BrowserSaveDecision
     private let clientsDidChange: @MainActor ([BrowserClient]) -> Void
     private let now: () -> Date
-    /// clientID -> nonce -> request timestamp, kept until the timestamp is too old to pass the freshness check.
-    private var seenNonces: [String: [String: Int64]] = [:]
+    /// Authenticated clientID -> nonce -> request timestamp, kept until the timestamp is too old to pass the freshness check.
+    private var seenClientNonces: [String: [String: Int64]] = [:]
+    /// Unauthenticated `.associate` nonces (`"\(clientID)\n\(nonce)"` -> timestamp), isolated so spam never evicts client nonces.
+    private var seenAssociateNonces: [String: Int64] = [:]
     private var associationPending = false
 
     /// - Parameters:
@@ -85,6 +93,7 @@ public final class BrowserService {
     public func revoke(clientID: String) {
         guard clients.contains(where: { $0.id == clientID }) else { return }
         clients.removeAll { $0.id == clientID }
+        seenClientNonces[clientID] = nil
         clientsDidChange(clients)
     }
 
@@ -122,12 +131,26 @@ public final class BrowserService {
         guard request.timestamp >= nowMillis - skew, request.timestamp <= nowMillis + skew else {
             return .failure(.staleRequest)
         }
-        for (client, nonces) in seenNonces {
-            let live = nonces.filter { $0.value >= nowMillis - skew }
-            seenNonces[client] = live.isEmpty ? nil : live
+        let expiryCutoff = nowMillis - skew
+        if request.action == .associate {
+            seenAssociateNonces = seenAssociateNonces.filter { $0.value >= expiryCutoff }
+            let assocKey = "\(request.clientID)\n\(request.nonce)"
+            guard seenAssociateNonces[assocKey] == nil else { return .failure(.replayedNonce) }
+            guard seenAssociateNonces.count < Self.maxAssociateNonces else { return .failure(.denied) }
+            // Record immediately before awaiting approval so concurrent replay with the same nonce is rejected.
+            seenAssociateNonces[assocKey] = request.timestamp
+        } else {
+            for (client, nonces) in seenClientNonces {
+                let live = nonces.filter { $0.value >= expiryCutoff }
+                seenClientNonces[client] = live.isEmpty ? nil : live
+            }
+            guard seenClientNonces[request.clientID]?[request.nonce] == nil else { return .failure(.replayedNonce) }
+            // Fail closed rather than evicting unexpired nonces.
+            guard (seenClientNonces[request.clientID]?.count ?? 0) < Self.maxClientNonces else {
+                return .failure(.replayedNonce)
+            }
+            seenClientNonces[request.clientID, default: [:]][request.nonce] = request.timestamp
         }
-        guard seenNonces[request.clientID]?[request.nonce] == nil else { return .failure(.replayedNonce) }
-        seenNonces[request.clientID, default: [:]][request.nonce] = request.timestamp
 
         do throws(BrowserErrorCode) {
             switch request.action {
@@ -145,10 +168,19 @@ public final class BrowserService {
                                 nonce: request.nonce, key: key)
             case .generatePassword:
                 let p = try decode(BrowserPayload.GeneratePassword.self, request.payload)
-                let length = min(max(p.length ?? Self.defaultPasswordLength, Self.passwordLengthRange.lowerBound),
-                                 Self.passwordLengthRange.upperBound)
                 let password: String
-                do { password = try PasswordGenerator.password(PasswordOptions(length: length)) } catch { throw .badRequest }
+                do {
+                    switch p.mode ?? .characters {
+                    case .characters:
+                        let length = min(max(p.length ?? Self.defaultPasswordLength, Self.passwordLengthRange.lowerBound),
+                                         Self.passwordLengthRange.upperBound)
+                        password = try PasswordGenerator.password(PasswordOptions(length: length))
+                    case .passphrase:
+                        let words = min(max(p.wordCount ?? Self.defaultPassphraseWordCount, Self.passphraseWordCountRange.lowerBound),
+                                        Self.passphraseWordCountRange.upperBound)
+                        password = try PasswordGenerator.passphrase(PassphraseOptions(wordCount: words))
+                    }
+                } catch { throw .badRequest }
                 return .success(BrowserResult.GeneratedPassword(password: password), nonce: request.nonce, key: key)
             }
         } catch {
@@ -174,10 +206,13 @@ public final class BrowserService {
     private func logins(_ p: BrowserPayload.Logins) throws(BrowserErrorCode) -> BrowserResult.Logins {
         guard Self.webOrigin(p.url) != nil else { throw .badRequest }
         guard let vault = provider.vault else { throw .locked }
-        return .init(logins: vault.credentials(matching: p.url).map {
-            .init(id: $0.id, title: $0.title.value, username: $0.username.value, password: $0.password.value,
-                  hasTOTP: TOTP($0.totpSecret.value) != nil)
-        })
+        let matched = vault.credentials(matching: p.url).map {
+            BrowserResult.Login(id: $0.id, title: $0.title.value, username: $0.username.value, password: $0.password.value,
+                                hasTOTP: TOTP($0.totpSecret.value) != nil)
+        }
+        let savedURLs = vault.credentials.flatMap(\.urls.value)
+        let warnings = DomainGuard.warnings(for: p.url, against: savedURLs)
+        return .init(logins: matched, warnings: warnings.isEmpty ? nil : warnings)
     }
 
     private func totp(_ p: BrowserPayload.TOTP) throws(BrowserErrorCode) -> BrowserResult.TOTP {

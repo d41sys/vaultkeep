@@ -177,6 +177,105 @@ func login(_ title: String, _ urls: [String], user: String = "alice", password: 
         shortNonce.nonce = "abc"
         #expect(await h.service.handle(shortNonce).error == .badRequest)
     }
+
+    @Test func concurrentAssociateRejectsSameNonceReplayAndConcurrentDifferentNonce() async throws {
+        let h = try Harness()
+        var prompts = 0
+        var resumeApproval: CheckedContinuation<Bool, Never>?
+        let service = BrowserService(
+            provider: h.provider,
+            approveAssociation: { _ in
+                prompts += 1
+                return await withCheckedContinuation { resumeApproval = $0 }
+            },
+            confirmSave: { _ in .decline },
+            now: { h.now }
+        )
+        let key1 = Data(repeating: 11, count: 32)
+        let key2 = Data(repeating: 12, count: 32)
+        let req1 = try BrowserRequest.signed(.associate, clientID: "client-a", key: key1,
+                                             payload: BrowserPayload.Associate(key: key1.base64EncodedString(), name: "A"),
+                                             nonce: "AAAAAAAAAAAAAAAAAAAAAA", date: h.now)
+        let req2 = try BrowserRequest.signed(.associate, clientID: "client-b", key: key2,
+                                             payload: BrowserPayload.Associate(key: key2.base64EncodedString(), name: "B"),
+                                             nonce: "BBBBBBBBBBBBBBBBBBBBBB", date: h.now)
+
+        let firstTask = Task { await service.handle(req1) }
+        // Yield so firstTask enters approveAssociation.
+        await Task.yield()
+        #expect(prompts == 1)
+
+        // Same nonce replayed while approval is in flight must be rejected as replayedNonce.
+        #expect(await service.handle(req1).error == .replayedNonce)
+        // Different concurrent associate while approval is pending must be denied.
+        #expect(await service.handle(req2).error == .denied)
+        #expect(prompts == 1)
+
+        resumeApproval?.resume(returning: true)
+        let firstResult = try await firstTask.value.result(BrowserResult.Associate.self, key: key1, nonce: req1.nonce)
+        #expect(firstResult.clientID == "client-a")
+    }
+
+    @Test func unauthenticatedAssociateSpamNeverEvictsAuthenticatedClientNonces() async throws {
+        let h = try Harness()
+        let clientReq = try h.request(.status, BrowserPayload.Empty(), nonce: "CLIENTNONCE00000000001")
+        #expect(await h.service.handle(clientReq).error == nil)
+
+        // Flood unauthenticated .associate requests past maxAssociateNonces.
+        let spamKey = Data(repeating: 0x55, count: 32)
+        let payload = BrowserPayload.Associate(key: spamKey.base64EncodedString(), name: "Spam")
+        for i in 0..<BrowserService.maxAssociateNonces {
+            let r = try BrowserRequest.signed(.associate, clientID: "spam-client-\(i)", key: spamKey, payload: payload,
+                                              nonce: String(format: "SPAMNONCE%013d", i), date: h.now)
+            #expect(await h.service.handle(r).error == .denied)
+        }
+        // Further unauthenticated associate requests fail closed.
+        let overflow = try BrowserRequest.signed(.associate, clientID: "spam-overflow", key: spamKey, payload: payload,
+                                                 nonce: "SPAMNONCEOVERFLOW00000", date: h.now)
+        #expect(await h.service.handle(overflow).error == .denied)
+
+        // The authenticated client's earlier unexpired nonce MUST still be rejected on replay.
+        #expect(await h.service.handle(clientReq).error == .replayedNonce)
+        // And a fresh authenticated request from the client still succeeds.
+        let fresh = try h.request(.status, BrowserPayload.Empty(), nonce: "CLIENTNONCE00000000002")
+        #expect(try await h.service.handle(fresh).result(BrowserResult.Status.self, key: h.key, nonce: fresh.nonce).state == .unlocked)
+    }
+
+    @Test func authenticatedClientNonceCapFailsClosedUntilClockAdvances() async throws {
+        let vault = try UnlockedVault.create(password: "pw", kdf: KDFParams(memoryKiB: 8, iterations: 1, parallelism: 1,
+                                                                            salt: Data(repeating: 1, count: 16)))
+        let provider = TestProvider(vault)
+        let key = Data((1...32).map { UInt8($0) })
+        let clientID = "client-cap"
+        @MainActor final class Clock { var now = Date(timeIntervalSince1970: 1_700_000_000) }
+        let clock = Clock()
+        let service = BrowserService(
+            provider: provider,
+            clients: [BrowserClient(id: clientID, name: "Chrome", key: key, associatedAt: clock.now)],
+            approveAssociation: { _ in false },
+            confirmSave: { _ in .decline },
+            now: { clock.now }
+        )
+
+        var firstRequest: BrowserRequest?
+        for i in 0..<BrowserService.maxClientNonces {
+            let r = try BrowserRequest.signed(.status, clientID: clientID, key: key, payload: BrowserPayload.Empty(),
+                                              nonce: String(format: "CAPNONCE%014d", i), date: clock.now)
+            if firstRequest == nil { firstRequest = r }
+            #expect(await service.handle(r).error == nil)
+        }
+        // Exceeding the unexpired cap fails closed instead of evicting older unexpired nonces.
+        let extra = try BrowserRequest.signed(.status, clientID: clientID, key: key, payload: BrowserPayload.Empty(),
+                                              nonce: "CAPNONCEOVERFLOW000000", date: clock.now)
+        #expect(await service.handle(extra).error == .replayedNonce)
+        #expect(await service.handle(firstRequest!).error == .replayedNonce)
+
+        // Once the clock advances past maxClockSkew, expired nonces are pruned and fresh requests succeed again.
+        clock.now = clock.now.addingTimeInterval(BrowserService.maxClockSkew + 1)
+        let afterWindow = try BrowserRequest.signed(.status, clientID: clientID, key: key, payload: BrowserPayload.Empty(),
+                                                    nonce: "CAPNONCEAFTERWINDOW000", date: clock.now)
+        #expect(try await service.handle(afterWindow).result(BrowserResult.Status.self, key: key, nonce: afterWindow.nonce).state == .unlocked)
+    }
 }
 
 // MARK: Actions
@@ -305,6 +404,45 @@ func login(_ title: String, _ urls: [String], user: String = "alice", password: 
             .password.count == 8)
         #expect(try await h.send(.generatePassword, BrowserPayload.GeneratePassword(length: 40), as: BrowserResult.GeneratedPassword.self)
             .password.count == 40)
+
+        // Passphrase mode defaults to 5 words and clamps to 4...12.
+        let defaultPhrase = try await h.send(.generatePassword, BrowserPayload.GeneratePassword(mode: .passphrase),
+                                             as: BrowserResult.GeneratedPassword.self).password
+        #expect(defaultPhrase.split(separator: "-").count == 5)
+        let minPhrase = try await h.send(.generatePassword, BrowserPayload.GeneratePassword(mode: .passphrase, wordCount: 1),
+                                         as: BrowserResult.GeneratedPassword.self).password
+        #expect(minPhrase.split(separator: "-").count == 4)
+        let maxPhrase = try await h.send(.generatePassword, BrowserPayload.GeneratePassword(mode: .passphrase, wordCount: 25),
+                                         as: BrowserResult.GeneratedPassword.self).password
+        #expect(maxPhrase.split(separator: "-").count == 12)
+    }
+
+    @Test func getLoginsIncludesSignedWarningsOnLookAlikeDomainsAndOmitsWhenClean() async throws {
+        let h = try Harness([
+            login("GitHub", ["https://github.com"], password: "gh"),
+            login("Apple", ["https://apple.com"], password: "ap"),
+        ])
+
+        // Clean exact match: warnings is nil and omitted from the signed JSON payload.
+        let cleanReq = try h.request(.getLogins, BrowserPayload.Logins(url: "https://github.com/login"))
+        let cleanResp = await h.service.handle(cleanReq)
+        #expect(cleanResp.payload?.contains("warnings") == false)
+        let cleanResult = try cleanResp.result(BrowserResult.Logins.self, key: h.key, nonce: cleanReq.nonce)
+        #expect(cleanResult.logins.count == 1 && cleanResult.warnings == nil)
+
+        // Look-alike phishing domain: credentials strictly withheld, signed warning returned.
+        let phish = try await h.send(.getLogins, BrowserPayload.Logins(url: "https://github.com.evil.io/login"),
+                                     as: BrowserResult.Logins.self)
+        #expect(phish.logins.isEmpty)
+        #expect(phish.warnings?.first?.kind == .deceptiveSubdomain)
+        #expect(phish.warnings?.first?.similarToHost == "github.com")
+
+        // Punycode homograph: credentials strictly withheld, signed warning returned.
+        let puny = try await h.send(.getLogins, BrowserPayload.Logins(url: "https://xn--80ak6aa92e.com"),
+                                    as: BrowserResult.Logins.self)
+        #expect(puny.logins.isEmpty)
+        #expect(puny.warnings?.first?.kind == .punycodeHomograph)
+        #expect(puny.warnings?.first?.similarToHost == "apple.com")
     }
 }
 
@@ -435,6 +573,64 @@ func login(_ title: String, _ urls: [String], user: String = "alice", password: 
         #expect(throws: NativeHostManifest.Error.invalidExtensionID(upper)) { try NativeHostManifest(hostPath: "/x", extensionIDs: [upper]) }
         #expect(throws: NativeHostManifest.Error.relativeHostPath("host")) {
             try NativeHostManifest(hostPath: "host", extensionIDs: [String(repeating: "b", count: 32)])
+        }
+    }
+
+    @Test func installsAndUninstallsFirefoxManifestWithAllowedExtensions() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "vkb-ff-manifest-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let emailID = "vaultkeep@vaultkeep.dev"
+        let guidID = "{12345678-1234-1234-1234-123456789abc}"
+        let hostPath = "/Applications/VaultKeep.app/Contents/Helpers/vaultkeep-browser-host"
+
+        let manifest = try FirefoxManifest(hostPath: hostPath, extensionIDs: [emailID, guidID])
+        let written = try manifest.install(applicationSupport: root)
+        #expect(written.path().hasSuffix("Mozilla/NativeMessagingHosts/dev.vaultkeep.browser.json"))
+
+        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: written)) as! [String: Any]
+        #expect(json["name"] as? String == "dev.vaultkeep.browser")
+        #expect(json["type"] as? String == "stdio")
+        #expect(json["path"] as? String == hostPath)
+        #expect(json["allowed_extensions"] as? [String] == [emailID, guidID])
+        #expect(json["allowed_origins"] == nil)
+
+        #expect(try NativeHostManifest.uninstallFirefox(applicationSupport: root) == written)
+        #expect(!FileManager.default.fileExists(atPath: written.path()))
+        #expect(try NativeHostManifest.uninstallFirefox(applicationSupport: root) == nil)
+
+        // NativeHostManifest convenience helpers work with optional Firefox ID.
+        let chromeID = String(repeating: "a", count: 32)
+        let chromeManifest = try NativeHostManifest(hostPath: hostPath, extensionIDs: [chromeID])
+        let both = try chromeManifest.install(applicationSupport: root, firefoxExtensionID: emailID)
+        #expect(both.count == 2)
+        #expect(both.last == FirefoxManifest.manifestURL(applicationSupport: root))
+        _ = try NativeHostManifest.uninstall(applicationSupport: root)
+        #expect(try NativeHostManifest.uninstallFirefox(applicationSupport: root) == FirefoxManifest.manifestURL(applicationSupport: root))
+    }
+
+    @Test func rejectsBadFirefoxExtensionIDsAndRelativePaths() {
+        for bad in [
+            "",
+            "not-an-id",
+            "bad@localhost",
+            "a/b@vaultkeep.dev",
+            "a\\b@vaultkeep.dev",
+            "space id@vaultkeep.dev",
+            "ctrl\n@vaultkeep.dev",
+            "{not-a-uuid}",
+            "{12345678-1234-1234-1234-123456789abg}",
+            String(repeating: "a", count: 32),
+        ] {
+            #expect(throws: FirefoxManifest.Error.invalidExtensionID(bad)) {
+                try FirefoxManifest(hostPath: "/x", extensionIDs: [bad])
+            }
+        }
+        #expect(throws: FirefoxManifest.Error.invalidExtensionID("")) {
+            try FirefoxManifest(hostPath: "/x", extensionIDs: [])
+        }
+        #expect(throws: FirefoxManifest.Error.relativeHostPath("relative/host")) {
+            try FirefoxManifest(hostPath: "relative/host", extensionIDs: ["vaultkeep@vaultkeep.dev"])
         }
     }
 }

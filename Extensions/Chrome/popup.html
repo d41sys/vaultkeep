@@ -13,10 +13,17 @@
   </header>
   <p id="message" hidden></p>
   <button id="connect" class="primary" hidden>Connect to VaultKeep</button>
+  <ul id="warnings" class="warnings" hidden role="alert"></ul>
   <input id="search" type="search" placeholder="Search logins for this site" autocomplete="off" hidden>
   <ul id="logins"></ul>
   <footer>
-    <button id="generate">Generate password</button>
+    <div class="gen-row">
+      <div class="mode-toggle" role="group" aria-label="Password mode">
+        <button id="mode-characters" type="button" class="mode active" aria-pressed="true">Characters</button>
+        <button id="mode-passphrase" type="button" class="mode" aria-pressed="false">Passphrase</button>
+      </div>
+      <button id="generate" type="button">Generate</button>
+    </div>
     <span id="toast" role="status"></span>
   </footer>
 </body>

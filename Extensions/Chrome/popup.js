@@ -13,6 +13,8 @@ const MESSAGES = {
 const $ = (id) => document.getElementById(id);
 let tabId;
 let logins = [];
+let warnings = [];
+let generateMode = 'characters';
 let toastTimer = 0;
 
 async function ask(message) {
@@ -56,6 +58,31 @@ async function showCode(login, b) {
   setTimeout(() => { b.textContent = 'Code'; }, remaining * 1000);
 }
 
+function renderWarnings() {
+  const container = $('warnings');
+  if (!warnings.length) {
+    container.hidden = true;
+    container.replaceChildren();
+    return;
+  }
+  const nodes = warnings.map((warning) => {
+    const li = document.createElement('li');
+    li.className = 'warning';
+    const title = document.createElement('div');
+    title.className = 'warning-title';
+    title.textContent = warning.similarToHost ? `Look-alike domain (${warning.similarToHost})` : 'Look-alike domain warning';
+    const body = document.createElement('div');
+    body.className = 'warning-body';
+    body.textContent = typeof warning.message === 'string' && warning.message
+      ? warning.message
+      : 'This address resembles one of your saved sites.';
+    li.append(title, body);
+    return li;
+  });
+  container.replaceChildren(...nodes);
+  container.hidden = false;
+}
+
 function render() {
   const query = $('search').value.trim().toLowerCase();
   const shown = logins.filter((l) => !query || l.title.toLowerCase().includes(query) || l.username.toLowerCase().includes(query));
@@ -95,6 +122,8 @@ function render() {
 
 async function load() {
   $('message').hidden = true;
+  warnings = [];
+  renderWarnings();
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   tabId = tab?.id;
   try {
@@ -110,6 +139,8 @@ async function load() {
     const result = await ask({ type: 'popup-list', tabId });
     $('site').textContent = new URL(result.url).host;
     logins = result.logins;
+    warnings = Array.isArray(result.warnings) ? result.warnings : [];
+    renderWarnings();
     $('search').hidden = false;
     render();
     $('search').focus();
@@ -133,10 +164,25 @@ $('connect').addEventListener('click', async () => {
 
 $('search').addEventListener('input', render);
 
+function setGenerateMode(mode) {
+  generateMode = mode;
+  const isPassphrase = mode === 'passphrase';
+  $('mode-characters').classList.toggle('active', !isPassphrase);
+  $('mode-characters').setAttribute('aria-pressed', String(!isPassphrase));
+  $('mode-passphrase').classList.toggle('active', isPassphrase);
+  $('mode-passphrase').setAttribute('aria-pressed', String(isPassphrase));
+}
+
+$('mode-characters').addEventListener('click', () => setGenerateMode('characters'));
+$('mode-passphrase').addEventListener('click', () => setGenerateMode('passphrase'));
+
 $('generate').addEventListener('click', async () => {
   try {
-    const { password } = await ask({ type: 'generate' });
-    await copy(password, 'New password');
+    const message = generateMode === 'passphrase'
+      ? { type: 'generate', mode: 'passphrase', wordCount: 5 }
+      : { type: 'generate', mode: 'characters' };
+    const { password } = await ask(message);
+    await copy(password, generateMode === 'passphrase' ? 'Passphrase' : 'New password');
   } catch (e) {
     say(e.message);
   }
