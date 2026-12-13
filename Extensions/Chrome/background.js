@@ -4,7 +4,7 @@
 import {
   HOST_NAME, VaultKeepError, base64ToBytes, bytesToBase64, randomToken, signRequest, verifyResponse,
 } from './lib/protocol.js';
-import { isWebURL, resolveFrameURL } from './lib/origin.js';
+import { parseWebURL, resolveFrameURL } from './lib/origin.js';
 
 // The HMAC key and the "connected" flag live in chrome.storage.session: held in memory, never written to disk,
 // readable only by this worker and extension pages, and gone when the browser quits or the extension reloads.
@@ -97,8 +97,9 @@ function frameURL(sender) {
 async function tabURL(tabId) {
   const validTabId = requireTabId(tabId);
   const tab = await chrome.tabs.get(validTabId);
-  if (!tab?.url || !isWebURL(tab.url)) throw new VaultKeepError('unsupported-page');
-  return tab.url;
+  const parsed = parseWebURL(tab?.url);
+  if (!parsed) throw new VaultKeepError('unsupported-page');
+  return parsed.href;
 }
 
 async function logins(url) {

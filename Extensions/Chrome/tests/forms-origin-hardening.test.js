@@ -48,6 +48,15 @@ test('parseWebURL rejects raw userinfo, control chars, malformed authorities, an
     'https://evil.com@bank.example/login',
     'https://user:pass@bank.example/login',
     'https:////:@bank.example/',
+    'https::@bank.example/?x=://y',
+    'https:@bank.example/?x=://y',
+    'https:/:@bank.example/?x=://y',
+    'https:\\:@bank.example/?x=://y',
+    'https:https://bank.example/',
+    ' https://bank.example/',
+    'https://bank.example/ ',
+    'https://evil.com\\@bank.example/',
+    'https://bank.example\\login',
     'https://example.com/\r\nSet-Cookie: a=1',
     'https://example.com/login\n',
     'https://example.com/login\0',
@@ -272,6 +281,21 @@ test('background validates tabId and id across popup and content handlers', asyn
   assert.deepEqual(await send({ type: 'popup-fill', tabId: 5, id: 'item-1' }), { ok: true, result: {} });
   assert.equal(tabCalls.length, 1);
   assert.deepEqual(tabCalls[0], { op: 'sendMessage', tabId: 5, message: { type: 'fill-request', id: 'item-1' }, opts: { frameId: 0 } });
+});
+
+test('popup-list canonicalizes tab URL via parseWebURL().href and rejects malformed tab URLs', async () => {
+  const tabs = new Map([
+    [10, { id: 10, url: 'HTTPS://EXAMPLE.COM:443/login' }],
+    [11, { id: 11, url: 'https://evil.com\\@bank.example/' }],
+  ]);
+  const { app, send } = await startAssociatedWorker({ tabs });
+
+  const okRes = await send({ type: 'popup-list', tabId: 10 });
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.result.url, 'https://example.com/login');
+  assert.equal(app.requests[0].payload.url, 'https://example.com/login');
+
+  assert.deepEqual(await send({ type: 'popup-list', tabId: 11 }), { ok: false, error: 'unsupported-page' });
 });
 
 test('generate validates length bounds and enforces frameURL for content-script senders', async () => {

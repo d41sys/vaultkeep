@@ -9,13 +9,13 @@ const CONTROL_CHAR = /[\u0000-\u001F\u007F]/;
  * Returns a URL instance or null.
  */
 export function parseWebURL(raw) {
-  if (typeof raw !== 'string' || raw.length === 0 || CONTROL_CHAR.test(raw)) return null;
-  const schemeSep = raw.indexOf('://');
-  if (schemeSep <= 0) return null;
-  const afterScheme = raw.slice(schemeSep + 3);
-  const authorityEnd = afterScheme.search(/[/?#\\]/);
+  if (typeof raw !== 'string' || raw.length === 0 || raw !== raw.trim() || CONTROL_CHAR.test(raw)) return null;
+  const schemeMatch = /^https?:\/\//i.exec(raw);
+  if (!schemeMatch) return null;
+  const afterScheme = raw.slice(schemeMatch[0].length);
+  const authorityEnd = afterScheme.search(/[/?#]/);
   const authority = authorityEnd === -1 ? afterScheme : afterScheme.slice(0, authorityEnd);
-  if (!authority || authority.includes('@')) return null;
+  if (!authority || authority.includes('@') || authority.includes('\\')) return null;
 
   let url;
   try {
