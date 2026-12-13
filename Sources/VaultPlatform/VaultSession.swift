@@ -35,8 +35,10 @@ public final class VaultSession {
     }
 
     public private(set) var state: State
-    /// Whether a biometric-protected copy of the vault key exists for this vault.
-    public private(set) var isBiometricUnlockEnabled = false
+    /// Active quick-unlock policy for the current vault, reconciled against Keychain presence.
+    public private(set) var quickUnlockMode: QuickUnlockMode = .disabled
+    /// Whether quick unlock (biometrics and/or companion) is enabled for this vault.
+    public var isBiometricUnlockEnabled: Bool { quickUnlockMode != .disabled }
     /// The last failure publishing AutoFill identities, cleared by the next success.
     public private(set) var autoFillError: (any Error)?
     /// Increments whenever vault contents may have changed (unlock, local edit, merge from disk or sync).
@@ -57,17 +59,22 @@ public final class VaultSession {
     @ObservationIgnored private var autoLockTask: Task<Void, Never>?
     @ObservationIgnored private var autoFillTask: Task<Void, Never>?
     @ObservationIgnored private var observers: NotificationObservers?
+    @ObservationIgnored private let userDefaults: UserDefaults
 
     public init(store: VaultStore, biometrics: BiometricKeyStore = BiometricKeyStore(),
                 clipboard: ClipboardService = ClipboardService(), autoLockInterval: Duration? = .seconds(300),
-                publishesAutoFillIdentities: Bool = true, observesSystemEvents: Bool = true) {
+                publishesAutoFillIdentities: Bool = true, observesSystemEvents: Bool = true,
+                userDefaults: UserDefaults = .standard) {
         self.store = store
         self.biometrics = biometrics
         self.clipboard = clipboard
         self.autoLockInterval = autoLockInterval
         self.publishesAutoFillIdentities = publishesAutoFillIdentities
+        self.userDefaults = userDefaults
         state = store.exists ? .locked : .noVault
-        if let id = try? storedVaultID() { isBiometricUnlockEnabled = biometrics.hasKey(for: id) }
+        if let id = try? storedVaultID() {
+            quickUnlockMode = reconciledQuickUnlockMode(for: id)
+        }
         if observesSystemEvents { observers = NotificationObservers(session: self) }
     }
 
@@ -80,12 +87,22 @@ public final class VaultSession {
     /// Creates, saves and unlocks a new vault. If `enableBiometrics` is set and storing the key fails, the vault
     /// still exists and stays unlocked; the error is rethrown.
     public func createVault(password: String, enableBiometrics: Bool, kdf: KDFParams = .standard()) async throws {
+        try await createVault(
+            password: password,
+            quickUnlockMode: enableBiometrics ? .biometryOnly : .disabled,
+            kdf: kdf
+        )
+    }
+
+    /// Creates, saves and unlocks a new vault, optionally enabling `quickUnlockMode`. If storing the quick-unlock
+    /// key fails, the vault still exists and stays unlocked; the error is rethrown.
+    public func createVault(password: String, quickUnlockMode: QuickUnlockMode, kdf: KDFParams = .standard()) async throws {
         guard !store.exists else { throw SessionError.vaultExists }
         let vault = try await Self.create(password: password, kdf: kdf)
         try store.save(vault)
         didUnlock(vault)
         publishAutoFill(vault)
-        if enableBiometrics { try self.enableBiometrics() }
+        if quickUnlockMode != .disabled { try setQuickUnlockMode(quickUnlockMode) }
     }
 
     /// Saves and unlocks a replica received by pairing (`UnlockedVault.join`). It opens with the same master
@@ -102,21 +119,24 @@ public final class VaultSession {
         didUnlock(try await Self.open(data, password: password))
     }
 
-    /// Shows the biometric prompt with `reason`. On `BiometricError.keyInvalidated` the stored key is gone or
-    /// the enrollment changed: `isBiometricUnlockEnabled` turns false and the user must unlock with the password.
+    /// Shows the quick-unlock prompt with `reason`. On `BiometricError.keyInvalidated` the stored key is gone or
+    /// the enrollment changed: `quickUnlockMode` becomes `.disabled` and the user must unlock with the password.
     public func unlockWithBiometrics(reason: String) async throws {
         let data = try loadVaultData()
         let id = try UnlockedVault.vaultID(in: data)
-        let key: Data
+        let mode = reconciledQuickUnlockMode(for: id)
+        var key: Data
         do {
-            key = try await biometrics.load(for: id, reason: reason)
+            key = try await biometrics.load(for: id, reason: reason, mode: mode.isEnabled ? mode : nil)
         } catch {
             if error == .keyInvalidated {
                 try? biometrics.delete(for: id)
-                isBiometricUnlockEnabled = false
+                setPersistedQuickUnlockMode(nil, for: id)
+                quickUnlockMode = .disabled
             }
             throw error
         }
+        defer { Self.zeroize(&key) }
         didUnlock(try await Self.open(data, vaultKey: key))
     }
 
@@ -127,16 +147,32 @@ public final class VaultSession {
         if case .unlocked = state { state = .locked }
     }
 
+    /// Configures how the vault key is protected in Keychain for quick unlock.
+    ///
+    /// Passing `.disabled` removes the stored key and clears the persisted mode.
+    public func setQuickUnlockMode(_ mode: QuickUnlockMode) throws {
+        if mode == .disabled {
+            try disableBiometrics()
+            return
+        }
+        let vault = try unlockedVault()
+        var rawKey = vault.vaultKeyData
+        defer { Self.zeroize(&rawKey) }
+        try biometrics.store(rawKey, for: vault.vaultID, mode: mode)
+        setPersistedQuickUnlockMode(mode, for: vault.vaultID)
+        quickUnlockMode = mode
+    }
+
     /// Stores the vault key behind the current biometric enrollment.
     public func enableBiometrics() throws {
-        let vault = try unlockedVault()
-        try biometrics.store(vault.vaultKeyData, for: vault.vaultID)
-        isBiometricUnlockEnabled = true
+        try setQuickUnlockMode(.biometryOnly)
     }
 
     public func disableBiometrics() throws {
-        try biometrics.delete(for: vault?.vaultID ?? storedVaultID())
-        isBiometricUnlockEnabled = false
+        let id = try vault?.vaultID ?? storedVaultID()
+        try biometrics.delete(for: id)
+        setPersistedQuickUnlockMode(nil, for: id)
+        quickUnlockMode = .disabled
     }
 
     // MARK: Auto-lock
@@ -224,8 +260,8 @@ public final class VaultSession {
             case (.locked, false): state = .noVault
             default: break
             }
-            let enabled = (try? storedVaultID()).map(biometrics.hasKey(for:)) ?? false
-            if enabled != isBiometricUnlockEnabled { isBiometricUnlockEnabled = enabled }
+            let reconciled = (try? storedVaultID()).map(reconciledQuickUnlockMode(for:)) ?? .disabled
+            if reconciled != quickUnlockMode { quickUnlockMode = reconciled }
             return
         }
         guard store.exists, !(try vault.absorb(store.load())).isEmpty else { return }
@@ -254,9 +290,42 @@ public final class VaultSession {
     private func didUnlock(_ vault: UnlockedVault) {
         state = .unlocked(vault)
         revision += 1
-        isBiometricUnlockEnabled = biometrics.hasKey(for: vault.vaultID)
+        quickUnlockMode = reconciledQuickUnlockMode(for: vault.vaultID)
         noteActivity()
         scheduleAutoLock()
+    }
+
+    private static func quickUnlockModeKey(for vaultID: UUID) -> String {
+        "VaultKeepQuickUnlockMode.\(vaultID.uuidString)"
+    }
+
+    private func persistedQuickUnlockMode(for vaultID: UUID) -> QuickUnlockMode? {
+        userDefaults.string(forKey: Self.quickUnlockModeKey(for: vaultID))
+            .flatMap(QuickUnlockMode.init(rawValue:))
+    }
+
+    private func setPersistedQuickUnlockMode(_ mode: QuickUnlockMode?, for vaultID: UUID) {
+        let key = Self.quickUnlockModeKey(for: vaultID)
+        if let mode, mode != .disabled {
+            userDefaults.set(mode.rawValue, forKey: key)
+        } else {
+            userDefaults.removeObject(forKey: key)
+        }
+    }
+
+    private func reconciledQuickUnlockMode(for vaultID: UUID) -> QuickUnlockMode {
+        UnlockMethodPolicy.reconcile(
+            persisted: persistedQuickUnlockMode(for: vaultID),
+            hasStoredKey: biometrics.hasKey(for: vaultID)
+        )
+    }
+
+    private nonisolated static func zeroize(_ data: inout Data) {
+        data.withUnsafeMutableBytes { buffer in
+            guard let baseAddress = buffer.baseAddress, buffer.count > 0 else { return }
+            _ = memset_s(baseAddress, buffer.count, 0, buffer.count)
+        }
+        data.removeAll(keepingCapacity: false)
     }
 
     /// Identity-store updates run in order, so an older snapshot can never overwrite a newer one.

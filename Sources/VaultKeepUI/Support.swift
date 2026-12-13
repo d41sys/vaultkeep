@@ -66,16 +66,17 @@ enum ErrorText {
     }
 
     static func message(for error: BiometricError) -> String {
-        switch error {
+        let method = Biometry.activeHardwareName
+        return switch error {
         case .cancelled: "Cancelled."
         case .userFallback: "Use your master password."
         case .keyInvalidated:
-            "Your \(Biometry.name) settings changed. Unlock with your master password, then turn \(Biometry.name) on again in Settings."
-        case .notAvailable: "\(Biometry.name) is not available on this device right now."
-        case .notEnrolled: "Set up \(Biometry.name) in the system settings first."
-        case .lockout: "\(Biometry.name) is locked after too many attempts. Use your master password."
+            "Your \(method) settings changed. Unlock with your master password, then turn \(method) on again in Settings."
+        case .notAvailable: "\(method) is not available on this device right now."
+        case .notEnrolled: "Set up \(method) in the system settings first."
+        case .lockout: "\(method) is locked after too many attempts. Use your master password."
         case .authenticationFailed: "Not recognized. Try again or use your master password."
-        case .missingEntitlement: "This build has no keychain entitlement, so \(Biometry.name) unlock is unavailable."
+        case .missingEntitlement: "This build has no keychain entitlement, so \(method) unlock is unavailable."
         case .keychain(let status):
             "Keychain error: \((SecCopyErrorMessageString(status, nil) as String?) ?? "status \(status)")"
         }
@@ -263,6 +264,9 @@ func groupedCode(_ code: String) -> String {
 // MARK: Biometrics
 
 enum Biometry {
+    static let companionName = "Apple Watch"
+    static let companionSymbol = "applewatch"
+
     static var name: String {
         switch BiometricKeyStore.biometryKind {
         case .faceID: "Face ID"
@@ -278,6 +282,74 @@ enum Biometry {
         case .touchID: "touchid"
         case .opticID: "opticid"
         case .none: "lock.shield"
+        }
+    }
+
+    /// Describes the quick-unlock hardware present on this device (biometry, companion, or both).
+    static var activeHardwareName: String {
+        let hasBiometry = BiometricKeyStore.biometryKind != .none
+        let hasCompanion = BiometricKeyStore.isCompanionHardwareReady
+        return switch (hasBiometry, hasCompanion) {
+        case (true, true): "\(name) or \(companionName)"
+        case (true, false): name
+        case (false, true): companionName
+        case (false, false): name
+        }
+    }
+
+    static func label(for mode: QuickUnlockMode) -> String {
+        switch mode {
+        case .disabled: "Master password only"
+        case .biometryOnly: name
+        case .companionOnly: companionName
+        case .biometryOrCompanion: "\(name) or \(companionName)"
+        }
+    }
+
+    static func unlockButtonTitle(for mode: QuickUnlockMode) -> String {
+        switch mode {
+        case .disabled: "Unlock with \(name)"
+        case .biometryOnly: "Unlock with \(name)"
+        case .companionOnly: "Unlock with \(companionName)"
+        case .biometryOrCompanion: "Unlock with \(name) or \(companionName)"
+        }
+    }
+
+    static func symbol(for mode: QuickUnlockMode) -> String {
+        switch mode {
+        case .disabled: symbol
+        case .biometryOnly: symbol
+        case .companionOnly: companionSymbol
+        case .biometryOrCompanion:
+            BiometricKeyStore.biometryKind == .none ? companionSymbol : symbol
+        }
+    }
+
+    /// Set when the device has biometrics or a paired Apple Watch, but this build cannot use them (no keychain
+    /// entitlement, i.e. an unsigned development build). Shown instead of the toggle, so the option never fails
+    /// after the fact.
+    static var unavailableInThisBuild: String? {
+        guard !BiometricKeyStore.hasKeychainEntitlement else { return nil }
+        let hasBiometry = BiometricKeyStore.isBiometryHardwareReady
+        let hasCompanion = BiometricKeyStore.isCompanionHardwareReady
+        guard hasBiometry || hasCompanion else { return nil }
+        let subject: String = switch (hasBiometry, hasCompanion) {
+        case (true, true): "\(name) and \(companionName)"
+        case (true, false): name
+        case (false, true): companionName
+        case (false, false): name
+        }
+        return "\(subject) unlock needs the signed VaultKeep app. This development build is not signed with a keychain entitlement, so it unlocks with the master password only."
+    }
+}
+
+/// The note `Biometry.unavailableInThisBuild` describes, or nothing.
+struct BiometryUnavailableNote: View {
+    var body: some View {
+        if let note = Biometry.unavailableInThisBuild {
+            Label(note, systemImage: "info.circle")
+                .font(.callout)
+                .foregroundStyle(.secondary)
         }
     }
 }
@@ -323,16 +395,33 @@ struct PasswordStrength {
 struct StrengthMeter: View {
     let password: String
 
+    private var activeSegments: Int {
+        let bits = PasswordStrength(password).bits
+        switch bits {
+        case ..<40: return 1
+        case ..<60: return 2
+        case ..<80: return 3
+        default: return 4
+        }
+    }
+
     var body: some View {
         let strength = PasswordStrength(password)
-        HStack {
-            ProgressView(value: min(strength.bits, 100), total: 100)
-                .tint(strength.color)
+        HStack(spacing: 10) {
+            HStack(spacing: VKSpace.xxs) {
+                ForEach(1...4, id: \.self) { index in
+                    Capsule()
+                        .fill(index <= activeSegments ? strength.color : VKSurface.subtle)
+                        .frame(height: 4)
+                }
+            }
             Text("\(strength.label) · \(Int(strength.bits)) bits")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .font(.caption.monospacedDigit().weight(.medium))
+                .foregroundStyle(strength.color)
+                .fixedSize()
         }
         .accessibilityElement(children: .combine)
+        .accessibilityLabel("Password strength: \(strength.label), \(Int(strength.bits)) bits")
     }
 }
 
@@ -381,12 +470,7 @@ struct CopyButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: "doc.on.doc")
-        }
-        .buttonStyle(.borderless)
-        .help("Copy \(label)")
-        .accessibilityLabel("Copy \(label)")
+        CopyFeedbackButton(label: label, action: action)
     }
 }
 
@@ -493,28 +577,41 @@ struct CustomFieldsEditor: View {
 struct TOTPCodeView: View {
     let totp: TOTP
     var onCopy: ((String) -> Void)?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.vkAccent) private var accent
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let code = totp.code(at: context.date)
             let remaining = totp.remaining(at: context.date)
-            HStack {
+            let progress = max(0, min(1, Double(remaining) / Double(max(totp.period, 1))))
+            let ringColor: Color = remaining <= 5 ? .red : accent.swatchColor
+
+            HStack(spacing: VKSpace.sm) {
                 Text(groupedCode(code))
-                    .font(.title2.monospacedDigit().weight(.semibold))
+                    .font(.system(size: 24, weight: .semibold, design: .monospaced))
+                    .tracking(0.8)
+                    .contentTransition(.numericText())
+                    .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: code)
                     .textSelection(.enabled)
                 Spacer()
-                Gauge(value: Double(remaining), in: 0...Double(totp.period)) {
-                    EmptyView()
-                } currentValueLabel: {
-                    Text("\(remaining)").font(.caption.monospacedDigit())
+                ZStack {
+                    Circle()
+                        .stroke(VKSurface.subtle, lineWidth: 3)
+                    Circle()
+                        .trim(from: 0, to: progress)
+                        .stroke(ringColor, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: remaining)
+                    Text("\(remaining)")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .contentTransition(.numericText(countsDown: true))
+                        .foregroundStyle(remaining <= 5 ? Color.red : Color.secondary)
                 }
-                .gaugeStyle(.accessoryCircularCapacity)
-                .tint(remaining <= 5 ? .red : .accentColor)
-                .scaleEffect(0.6)
-                .frame(width: 40, height: 40)
+                .frame(width: 32, height: 32)
                 .accessibilityLabel("\(remaining) seconds left")
                 if let onCopy {
-                    CopyButton(label: "code") { onCopy(code) }
+                    CopyFeedbackButton(label: "code") { onCopy(code) }
                 }
             }
         }

@@ -60,6 +60,7 @@ public struct QuickSearchView: View {
     @Environment(\.openWindow) private var openWindow
     @State private var query = ""
     @State private var copied: String?
+    @State private var copiedResetTask: Task<Void, Never>?
     @State private var isUnlocking = false
     @State private var errorMessage: String?
     @FocusState private var searchFocused: Bool
@@ -74,8 +75,17 @@ public struct QuickSearchView: View {
             case .unlocked: unlocked
             case .locked: locked
             case .noVault:
-                Text("Set up VaultKeep to start saving passwords.")
-                Button("Open VaultKeep") { showMainWindow(openWindow) }
+                VStack(spacing: 10) {
+                    VaultShieldEmblem(symbol: "lock.shield.fill", size: 42)
+                    Text("Set up VaultKeep to start saving passwords.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    Button("Open VaultKeep") { showMainWindow(openWindow) }
+                        .buttonStyle(.borderedProminent)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
             }
             if let errorMessage {
                 Text(errorMessage)
@@ -83,18 +93,27 @@ public struct QuickSearchView: View {
                     .foregroundStyle(.red)
             }
             Divider()
-            HStack {
-                Button("Open VaultKeep") { showMainWindow(openWindow) }
+            HStack(spacing: 12) {
+                Button {
+                    showMainWindow(openWindow)
+                } label: {
+                    Label("Open VaultKeep", systemImage: "macwindow")
+                        .font(.callout)
+                }
                 Spacer()
                 if model.session.vault != nil {
                     Button("Lock") { model.session.lock() }
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 }
                 Button("Quit") { NSApp.terminate(nil) }
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             }
             .buttonStyle(.borderless)
         }
-        .padding(12)
-        .frame(width: 360)
+        .padding(VKSpace.md - 2)
+        .frame(width: VKLayout.menuBarWidth)
     }
 
     private var results: [Credential] {
@@ -106,93 +125,195 @@ public struct QuickSearchView: View {
 
     @ViewBuilder
     private var unlocked: some View {
-        TextField("Search logins", text: $query)
-            .textFieldStyle(.roundedBorder)
-            .focused($searchFocused)
-            .onAppear { searchFocused = true }
-            .onChange(of: query) { model.session.noteActivity() }
-        let results = results
-        if results.isEmpty {
-            Text(query.isEmpty ? "Type to search, or mark logins as favorites to list them here." : "No matching logins.")
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass")
                 .font(.callout)
                 .foregroundStyle(.secondary)
+            TextField("Search logins…", text: $query)
+                .textFieldStyle(.plain)
+                .focused($searchFocused)
+                .onAppear { searchFocused = true }
+                .onChange(of: query) { model.session.noteActivity() }
+                .onSubmit {
+                    if let first = self.results.first, !first.password.value.isEmpty {
+                        copy(first.password.value, what: "password")
+                    }
+                }
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, VKSpace.sm - 2)
+        .padding(.vertical, VKSpace.xs - 1)
+        .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.sm))
+        .overlay {
+            RoundedRectangle(cornerRadius: VKRadius.sm)
+                .strokeBorder(VKSurface.hairline, lineWidth: 1)
+        }
+
+        let results = results
+        if results.isEmpty {
+            VStack(spacing: 6) {
+                Image(systemName: query.isEmpty ? "star" : "magnifyingglass")
+                    .font(.title3)
+                    .foregroundStyle(.tertiary)
+                Text(query.isEmpty ? "Type to search, or star logins to pin favorites here." : "No matching logins.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+        } else if results.count <= 6 {
+            VStack(spacing: 5) {
+                ForEach(results) { credential in
+                    quickRow(credential)
+                }
+            }
         } else {
             ScrollView {
-                VStack(spacing: 6) {
+                VStack(spacing: 5) {
                     ForEach(results) { credential in
                         quickRow(credential)
                     }
                 }
             }
-            .frame(maxHeight: 360)
+            .frame(height: 320)
         }
+
         if let copied {
-            Label("Copied \(copied)", systemImage: "checkmark")
-                .font(.caption)
-                .foregroundStyle(.green)
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                Text("Copied \(copied)")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.green)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(VKSurface.successFill, in: RoundedRectangle(cornerRadius: VKRadius.xs))
         }
     }
 
     private func quickRow(_ credential: Credential) -> some View {
-        HStack {
-            VStack(alignment: .leading) {
-                Text(credential.displayTitle).lineLimit(1)
-                if !credential.username.value.isEmpty {
-                    Text(credential.username.value)
-                        .font(.caption)
+        HStack(spacing: 10) {
+            MonogramAvatar(title: credential.displayTitle, seed: credential.avatarSeed, size: .small)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(credential.displayTitle)
+                    .font(.callout.weight(.medium))
+                    .lineLimit(1)
+                let subtitle = !credential.username.value.isEmpty ? credential.username.value : (credential.primaryHost ?? "")
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
             }
-            Spacer()
-            if !credential.username.value.isEmpty {
-                Button {
-                    copy(credential.username.value, what: "username")
-                } label: {
-                    Image(systemName: "person")
+
+            Spacer(minLength: 4)
+
+            HStack(spacing: 4) {
+                if !credential.username.value.isEmpty {
+                    Button {
+                        copy(credential.username.value, what: "username")
+                    } label: {
+                        Label("Copy username", systemImage: "person")
+                            .labelStyle(.iconOnly)
+                            .font(.callout)
+                            .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
+                            .contentShape(Rectangle())
+                    }
+                    .vkHoverFill(cornerRadius: VKRadius.xs)
+                    .help("Copy username")
                 }
-                .help("Copy username")
-            }
-            if !credential.password.value.isEmpty {
-                Button {
-                    copy(credential.password.value, what: "password")
-                } label: {
-                    Image(systemName: "key")
+                if !credential.password.value.isEmpty {
+                    Button {
+                        copy(credential.password.value, what: "password")
+                    } label: {
+                        Label("Copy password", systemImage: "key")
+                            .labelStyle(.iconOnly)
+                            .font(.callout)
+                            .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
+                            .contentShape(Rectangle())
+                    }
+                    .vkHoverFill(cornerRadius: VKRadius.xs)
+                    .help("Copy password")
                 }
-                .help("Copy password")
-            }
-            if let totp = credential.totp {
-                Button {
-                    copy(totp.code(), what: "one-time code")
-                } label: {
-                    Image(systemName: "clock")
+                if let totp = credential.totp {
+                    Button {
+                        copy(totp.code(), what: "one-time code")
+                    } label: {
+                        Label("Copy one-time code", systemImage: "clock")
+                            .labelStyle(.iconOnly)
+                            .font(.callout)
+                            .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
+                            .contentShape(Rectangle())
+                    }
+                    .vkHoverFill(cornerRadius: VKRadius.xs)
+                    .help("Copy one-time code")
                 }
-                .help("Copy one-time code")
             }
+            .foregroundStyle(.secondary)
         }
         .buttonStyle(.borderless)
-        .padding(6)
-        .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: 6))
+        .padding(.horizontal, VKSpace.xs)
+        .padding(.vertical, VKSpace.xs - 2)
+        .background(VKSurface.card, in: RoundedRectangle(cornerRadius: VKRadius.row))
+        .overlay {
+            RoundedRectangle(cornerRadius: VKRadius.row)
+                .strokeBorder(VKSurface.hairline, lineWidth: 0.75)
+        }
     }
 
     @ViewBuilder
     private var locked: some View {
-        Label("VaultKeep is locked", systemImage: "lock.fill")
-            .font(.headline)
-        if model.session.isBiometricUnlockEnabled {
-            Button {
-                unlockWithBiometrics()
-            } label: {
-                Label("Unlock with \(Biometry.name)", systemImage: Biometry.symbol)
+        VStack(spacing: 10) {
+            VaultShieldEmblem(symbol: "lock.fill", size: 42)
+            Text("VaultKeep is locked")
+                .font(.headline)
+            VStack(spacing: 8) {
+                if model.session.isBiometricUnlockEnabled {
+                    Button {
+                        unlockWithBiometrics()
+                    } label: {
+                        Label("Unlock with \(Biometry.name)", systemImage: Biometry.symbol)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(isUnlocking)
+                }
+                Button {
+                    showMainWindow(openWindow)
+                } label: {
+                    Text("Unlock with master password…")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(model.session.isBiometricUnlockEnabled ? AnyPrimitiveButtonStyle(.bordered) : AnyPrimitiveButtonStyle(.borderedProminent))
             }
-            .disabled(isUnlocking)
         }
-        Button("Unlock with master password…") { showMainWindow(openWindow) }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 6)
     }
 
     private func copy(_ value: String, what: String) {
         model.copy(value)
         copied = what
+        copiedResetTask?.cancel()
+        copiedResetTask = Task {
+            try? await Task.sleep(for: .seconds(2.2))
+            if !Task.isCancelled { copied = nil }
+        }
     }
 
     private func unlockWithBiometrics() {
@@ -208,6 +329,18 @@ public struct QuickSearchView: View {
                 errorMessage = ErrorText.message(for: error)
             }
         }
+    }
+}
+
+private struct AnyPrimitiveButtonStyle: PrimitiveButtonStyle {
+    private let _makeBody: (Configuration) -> AnyView
+
+    init<S: PrimitiveButtonStyle>(_ style: S) {
+        _makeBody = { configuration in AnyView(style.makeBody(configuration: configuration)) }
+    }
+
+    func makeBody(configuration: Configuration) -> some View {
+        _makeBody(configuration)
     }
 }
 
@@ -261,23 +394,43 @@ struct AssociationPrompt: View {
     let answer: (Bool) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Label("Connect a browser extension?", systemImage: "puzzlepiece.extension.fill")
-                .font(.title2.bold())
-            Text("“\(request.name)” wants to fill and save passwords from VaultKeep.")
-            Text("Approve only if you just clicked Connect in the VaultKeep extension. Extension ID: \(request.clientID)")
-                .font(.callout)
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                VaultShieldEmblem(symbol: "puzzlepiece.extension.fill", size: 44)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Connect browser extension?")
+                        .font(.title3.bold())
+                    Text("“\(request.name)” wants to fill and save passwords.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("EXTENSION ID")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                Text(request.clientID)
+                    .font(.caption.monospaced())
+                    .textSelection(.enabled)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .vkCard(padding: 12)
+
+            Text("Approve only if you just clicked Connect in the VaultKeep browser extension.")
+                .font(.caption)
                 .foregroundStyle(.secondary)
-                .textSelection(.enabled)
+
             HStack {
                 Spacer()
                 Button("Deny", role: .cancel) { answer(false) }
                     .keyboardShortcut(.cancelAction)
                 Button("Approve") { answer(true) }
+                    .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(20)
+        .padding(22)
     }
 }
 
@@ -297,34 +450,46 @@ struct SavePrompt: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label("Save this login?", systemImage: "key.fill")
-                .font(.title2.bold())
-            Text(request.url)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-                .textSelection(.enabled)
-            Form {
+            HStack(spacing: 12) {
+                MonogramAvatar(title: draft.title.isEmpty ? request.url : draft.title, size: .medium)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Save this login?")
+                        .font(.title3.bold())
+                    Text(request.url)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
                 TextField("Title", text: $draft.title)
+                    .textFieldStyle(.roundedBorder)
                 TextField("Username", text: $draft.username)
+                    .textFieldStyle(.roundedBorder)
                     .autocorrectionDisabled()
                 RevealableField(title: "Password", text: $draft.password)
+                    .textFieldStyle(.roundedBorder)
             }
-            .formStyle(.grouped)
-            .scrollDisabled(true)
-            .fixedSize(horizontal: false, vertical: true)
+            .vkCard(padding: 14)
+
             if !request.duplicates.isEmpty {
-                Picker("Or update", selection: $updateTarget) {
-                    ForEach(request.duplicates) { credential in
-                        Text(credential.username.value.isEmpty ? credential.displayTitle
-                                                               : "\(credential.displayTitle) · \(credential.username.value)")
-                            .tag(UUID?.some(credential.id))
+                VStack(alignment: .leading, spacing: 6) {
+                    Picker("Or update", selection: $updateTarget) {
+                        ForEach(request.duplicates) { credential in
+                            Text(credential.username.value.isEmpty ? credential.displayTitle
+                                                                   : "\(credential.displayTitle) · \(credential.username.value)")
+                                .tag(UUID?.some(credential.id))
+                        }
                     }
+                    Text("The submitted username and password replace the selected login's; its old password stays in its history.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-                Text("The submitted username and password replace the selected login's; its old password stays in its history.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
+
             HStack {
                 Button("Not now", role: .cancel) { answer(.decline) }
                     .keyboardShortcut(.cancelAction)
@@ -335,10 +500,11 @@ struct SavePrompt: View {
                 Button("Save as new") {
                     reportingErrors(to: $errorMessage) { answer(.save(try draft.cleaned())) }
                 }
+                .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(20)
+        .padding(22)
         .errorAlert($errorMessage)
     }
 }
