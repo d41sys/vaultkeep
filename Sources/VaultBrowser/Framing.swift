@@ -61,6 +61,9 @@ struct FrameChannel: Sendable {
                 if errno == EINTR { continue }
                 throw .io(errno)
             }
+            if n == 0 {
+                throw .io(EPIPE)
+            }
             offset += n
         }
     }

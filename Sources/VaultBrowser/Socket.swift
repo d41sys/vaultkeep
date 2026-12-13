@@ -20,8 +20,11 @@ public final class BrowserSocketServer: Sendable {
     public static let maxConnections = 16
     /// Idle connections are closed after this long without a request.
     public static let idleTimeout: TimeInterval = 30
+    /// Blocking writes to a stalled peer time out after this long.
+    public static let writeTimeout: TimeInterval = 10
 
     public let path: String
+    private let writeTimeout: TimeInterval
     private let handler: Handler
     private let state = Mutex(State())
 
@@ -31,8 +34,11 @@ public final class BrowserSocketServer: Sendable {
         var connections: Set<Int32> = []
     }
 
-    public init(path: String = BrowserConfiguration.defaultSocketPath(), handler: @escaping Handler) {
+    public init(path: String = BrowserConfiguration.defaultSocketPath(),
+                writeTimeout: TimeInterval = BrowserSocketServer.writeTimeout,
+                handler: @escaping Handler) {
         self.path = path
+        self.writeTimeout = writeTimeout
         self.handler = handler
     }
 
@@ -112,14 +118,32 @@ public final class BrowserSocketServer: Sendable {
                 return true
             }
             guard admitted else { close(fd); continue }
-            _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK)
-            _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
-            var on: Int32 = 1
-            setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-            var timeout = timeval(tv_sec: Int(Self.idleTimeout), tv_usec: 0)
-            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+            Self.configureAcceptedSocket(fd, readTimeout: Self.idleTimeout, writeTimeout: writeTimeout)
             serve(FrameChannel(fd: fd))
         }
+    }
+
+    var activeConnectionCount: Int {
+        state.withLock { $0.connections.count }
+    }
+
+    static func socketTimeout(_ interval: TimeInterval) -> timeval {
+        let clamped = interval.isFinite ? min(max(interval, 0.001), 86_400) : Self.writeTimeout
+        let totalMicroseconds = max(Int64((clamped * 1_000_000).rounded()), 1_000)
+        let seconds = Int(totalMicroseconds / 1_000_000)
+        let microseconds = __darwin_suseconds_t(totalMicroseconds % 1_000_000)
+        return timeval(tv_sec: seconds, tv_usec: microseconds)
+    }
+
+    static func configureAcceptedSocket(_ fd: Int32, readTimeout: TimeInterval, writeTimeout: TimeInterval) {
+        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK)
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        var on: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        var receiveTimeout = socketTimeout(readTimeout)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &receiveTimeout, socklen_t(MemoryLayout<timeval>.size))
+        var sendTimeout = socketTimeout(writeTimeout)
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &sendTimeout, socklen_t(MemoryLayout<timeval>.size))
     }
 
     /// Reads one request on a GCD thread, answers it from the async handler, then waits for the next.
