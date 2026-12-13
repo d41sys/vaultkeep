@@ -9,6 +9,14 @@ public struct SettingsView: View {
     let model: AppModel
     @State private var errorMessage: String?
     #if os(macOS)
+    private enum SettingsTab: String, Hashable {
+        case general
+        case appearance
+        case browser
+        case shortcuts
+    }
+
+    @AppStorage("VaultKeepSettingsTab") private var selectedTab = SettingsTab.general.rawValue
     @State private var extensionIDs = ""
     @State private var installedManifests: [URL] = []
     @State private var pendingRevoke: BrowserClient?
@@ -26,16 +34,58 @@ public struct SettingsView: View {
     }
 
     public var body: some View {
+        #if os(macOS)
+        TabView(selection: $selectedTab) {
+            Tab("General", systemImage: "gearshape", value: SettingsTab.general.rawValue) {
+                Form {
+                    security
+                    autoFill
+                }
+                .formStyle(.grouped)
+                .scrollDisabled(true)
+                .frame(width: VKLayout.settingsWidth)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Tab("Appearance", systemImage: "paintpalette", value: SettingsTab.appearance.rawValue) {
+                Form {
+                    appearance
+                }
+                .formStyle(.grouped)
+                .scrollDisabled(true)
+                .frame(width: VKLayout.settingsWidth)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Tab("Browser", systemImage: "puzzlepiece.extension", value: SettingsTab.browser.rawValue) {
+                Form {
+                    browser
+                }
+                .formStyle(.grouped)
+                .frame(width: VKLayout.settingsWidth, height: VKLayout.settingsBrowserHeight)
+            }
+
+            Tab("Shortcuts", systemImage: "keyboard", value: SettingsTab.shortcuts.rawValue) {
+                Form {
+                    shortcuts
+                }
+                .formStyle(.grouped)
+                .scrollDisabled(true)
+                .frame(width: VKLayout.settingsWidth)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .errorAlert($errorMessage)
+        #else
         Form {
             security
+            appearance
             autoFill
-            #if os(macOS)
-            browser
-            #endif
         }
         .formStyle(.grouped)
         .navigationTitle("Settings")
         .errorAlert($errorMessage)
+        #endif
     }
 
     private var isUnlocked: Bool { model.session.vault != nil }
@@ -51,23 +101,94 @@ public struct SettingsView: View {
                             if enabled { try model.session.enableBiometrics() } else { try model.session.disableBiometrics() }
                         }
                     }))
+                    .controlSize(.mini)
                     .disabled(!isUnlocked)
+            } else {
+                BiometryUnavailableNote()
             }
-            Picker("Lock automatically", selection: Binding(
+            Picker("Lock vault automatically", selection: Binding(
                 get: { model.autoLockInterval.map { Int($0.components.seconds) } ?? 0 },
                 set: { model.autoLockInterval = $0 > 0 ? .seconds($0) : nil })) {
                 ForEach(Self.autoLockChoices, id: \.seconds) { choice in
                     Text(choice.label).tag(choice.seconds)
                 }
             }
-            Button("Lock now") { model.session.lock() }
-                .disabled(!isUnlocked)
+            LabeledContent("Vault state") {
+                Button("Lock Vault") { model.session.lock() }
+                    .disabled(!isUnlocked)
+            }
         } header: {
-            Text("Security")
+            Label("Security", systemImage: "lock.shield")
         } footer: {
-            Text(isUnlocked
+            Text(isUnlocked || !(biometryAvailable || model.session.isBiometricUnlockEnabled)
                  ? "VaultKeep always locks when the device locks, sleeps or (on iPhone and iPad) leaves the screen."
                  : "Unlock VaultKeep to change \(Biometry.name) unlock.")
+        }
+    }
+
+    @ViewBuilder
+    private var appearance: some View {
+        Section {
+            #if os(macOS)
+            LabeledContent("Accent color") {
+                accentSwatches
+            }
+            #else
+            VStack(alignment: .leading, spacing: VKSpace.xs) {
+                Text("Accent color")
+                ScrollView(.horizontal, showsIndicators: false) {
+                    accentSwatches
+                }
+            }
+            #endif
+            LabeledContent("Selected") {
+                Text(model.theme.accent.name)
+                    .foregroundStyle(.secondary)
+            }
+        } header: {
+            Label("Accent Color", systemImage: "paintpalette")
+        } footer: {
+            #if os(iOS)
+            Text("System follows the accent color chosen in Settings. Light and Dark appearance automatically follow iOS.")
+            #else
+            Text("System follows the accent color chosen in System Settings. Light and Dark appearance automatically follow macOS.")
+            #endif
+        }
+    }
+
+    private var accentSwatches: some View {
+        HStack(spacing: VKSpace.xs) {
+            ForEach(VKAccent.all) { accent in
+                let isSelected = model.theme.accentID == accent.id
+                Button {
+                    model.theme.accentID = accent.id
+                } label: {
+                    ZStack {
+                        if accent.id == VKAccent.system.id {
+                            Circle()
+                                .fill(VKPalette.systemAccentWheel)
+                        } else {
+                            Circle()
+                                .fill(accent.swatchColor)
+                        }
+                        if isSelected {
+                            Circle()
+                                .strokeBorder(Color.primary, lineWidth: 2)
+                                .padding(-3)
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(accent.onAccentColor)
+                        }
+                    }
+                    .frame(width: 20, height: 20)
+                    .frame(width: VKLayout.controlHitArea, height: VKLayout.controlHitArea)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(accent.name)
+                .accessibilityLabel("\(accent.name) accent color")
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
         }
     }
 
@@ -82,10 +203,10 @@ public struct SettingsView: View {
             if let error = model.session.autoFillError {
                 Label("AutoFill suggestions could not be updated: \(ErrorText.message(for: error))",
                       systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(VKPalette.warning)
             }
         } header: {
-            Text("AutoFill")
+            Label("AutoFill", systemImage: "rectangle.and.pencil.and.ellipsis")
         }
     }
 
@@ -95,7 +216,7 @@ public struct SettingsView: View {
         Section {
             if let serverError = model.browser.serverError {
                 Label("Browser connection problem: \(serverError)", systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red)
+                    .foregroundStyle(VKPalette.danger)
             }
             if model.browser.clients.isEmpty {
                 Text("No browser extensions are connected.")
@@ -114,7 +235,7 @@ public struct SettingsView: View {
                 }
             }
         } header: {
-            Text("Chrome")
+            Label("Connected Browsers", systemImage: "puzzlepiece.extension")
         }
         .confirmationDialog("Disconnect “\(pendingRevoke?.name ?? "")”?",
                             isPresented: Binding(get: { pendingRevoke != nil }, set: { if !$0 { pendingRevoke = nil } }),
@@ -131,9 +252,9 @@ public struct SettingsView: View {
             Button("Install Chrome integration", action: installNativeHost)
                 .disabled(parsedExtensionIDs.isEmpty)
             if !installedManifests.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: VKSpace.xxs) {
                     Label("Installed for:", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+                        .foregroundStyle(VKPalette.success)
                     ForEach(installedManifests, id: \.self) { url in
                         Text(url.path(percentEncoded: false))
                             .font(.caption.monospaced())
@@ -142,9 +263,37 @@ public struct SettingsView: View {
                 }
             }
         } header: {
-            Text("Browser integration")
+            Label("Browser Integration", systemImage: "arrow.down.app")
         } footer: {
             Text("Find the VaultKeep extension's ID on chrome://extensions (turn on Developer mode). Separate several IDs with spaces or commas. Restart the browser afterwards.")
+        }
+    }
+
+    @ViewBuilder
+    private var shortcuts: some View {
+        Section {
+            shortcutRow("New Login", keys: "⌘N")
+            shortcutRow("Find Logins", keys: "⌘F")
+            shortcutRow("Edit Selected Login", keys: "⌘E")
+            shortcutRow("Paste & Parse", keys: "⇧⌘P")
+            shortcutRow("Lock Vault", keys: "⌃⌘L")
+            shortcutRow("Show or Hide Sidebar", keys: "⌃⌘S")
+            shortcutRow("Settings", keys: "⌘,")
+        } header: {
+            Label("Keyboard Shortcuts", systemImage: "keyboard")
+        } footer: {
+            Text("Every action is also available from the Vault, File, and View menus in the menu bar.")
+        }
+    }
+
+    private func shortcutRow(_ action: String, keys: String) -> some View {
+        LabeledContent(action) {
+            Text(keys)
+                .font(.callout.monospaced().weight(.medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, VKSpace.xs)
+                .padding(.vertical, VKSpace.xxs)
+                .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.xs))
         }
     }
 

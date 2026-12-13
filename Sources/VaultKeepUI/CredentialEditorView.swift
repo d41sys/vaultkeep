@@ -25,7 +25,196 @@ struct CredentialEditorView: View {
 
     private var totpSecret: String { draft.totpSecret.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    private var previewTitle: String {
+        let trimmed = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        if let host = draft.urls.lazy.compactMap({ URLMatcher.site($0)?.host }).first { return host }
+        return existingID == nil ? "New login" : "Edit login"
+    }
+
     var body: some View {
+        #if os(macOS)
+        macBody
+        #else
+        iosBody
+        #endif
+    }
+
+    #if os(macOS)
+    private var macBody: some View {
+        VStack(spacing: 0) {
+            // Sheet Header
+            HStack(spacing: VKSpace.sm) {
+                MonogramAvatar(title: previewTitle, size: .medium)
+                VStack(alignment: .leading, spacing: VKSpace.xxs) {
+                    Text(existingID == nil ? "New login" : "Edit login")
+                        .font(.headline)
+                    Text(existingID == nil ? "Add credentials to your encrypted vault." : previewTitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Toggle(isOn: $draft.favorite) {
+                    Label("Favorite", systemImage: draft.favorite ? "star.fill" : "star")
+                        .foregroundStyle(draft.favorite ? VKPalette.favorite : Color.secondary)
+                }
+                .toggleStyle(.button)
+                .buttonStyle(.bordered)
+                .help("Mark as favorite")
+            }
+            .padding(.horizontal, VKSpace.lg)
+            .padding(.vertical, VKSpace.md)
+
+            Divider()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: VKSpace.lg) {
+                    // Core Credentials
+                    VStack(alignment: .leading, spacing: VKSpace.sm) {
+                        VKSectionHeader(title: "Login Details", systemImage: "key.fill")
+                        VStack(alignment: .leading, spacing: VKSpace.sm) {
+                            fieldRow("Title") {
+                                TextField("Title", text: $draft.title)
+                                    .textFieldStyle(.roundedBorder)
+                            }
+                            fieldRow("Username or email") {
+                                TextField("Username or email", text: $draft.username)
+                                    .textFieldStyle(.roundedBorder)
+                                    .textContentType(.username)
+                                    .plainTextEntry()
+                            }
+                            fieldRow("Password") {
+                                HStack(spacing: VKSpace.xs) {
+                                    RevealableField(title: "Password", text: $draft.password)
+                                        .textFieldStyle(.roundedBorder)
+                                    Button {
+                                        showGenerator = true
+                                    } label: {
+                                        Label("Generate", systemImage: "wand.and.stars")
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.regular)
+                                    .help("Generate a password")
+                                    .accessibilityLabel("Generate a password")
+                                }
+                            }
+                            if !draft.password.isEmpty {
+                                StrengthMeter(password: draft.password)
+                                    .padding(.top, VKSpace.xxs)
+                            }
+                        }
+                        .vkCard()
+                    }
+
+                    // Websites
+                    VStack(alignment: .leading, spacing: VKSpace.sm) {
+                        VKSectionHeader(title: "Websites", systemImage: "globe")
+                        VStack(alignment: .leading, spacing: VKSpace.xs) {
+                            URLListEditor(urls: $draft.urls)
+                                .textFieldStyle(.roundedBorder)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .vkCard()
+                    }
+
+                    // One-Time Code
+                    VStack(alignment: .leading, spacing: VKSpace.sm) {
+                        VKSectionHeader(title: "One-Time Code (2FA)", systemImage: "clock")
+                        VStack(alignment: .leading, spacing: VKSpace.sm) {
+                            TextField("Secret key or otpauth:// link", text: $draft.totpSecret, axis: .vertical)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.body.monospaced())
+                                .plainTextEntry()
+                            if !totpSecret.isEmpty {
+                                if let totp = TOTP(totpSecret) {
+                                    TOTPCodeView(totp: totp)
+                                        .padding(VKSpace.sm)
+                                        .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.sm))
+                                } else {
+                                    Label("Not a valid secret key or otpauth:// link.", systemImage: "exclamationmark.triangle")
+                                        .font(.caption)
+                                        .foregroundStyle(VKPalette.warning)
+                                }
+                            }
+                            Text("The setup key a website shows when you turn on two-factor authentication.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .vkCard()
+                    }
+
+                    // Tags
+                    VStack(alignment: .leading, spacing: VKSpace.sm) {
+                        VKSectionHeader(title: "Tags", systemImage: "tag")
+                        VStack(alignment: .leading, spacing: VKSpace.xs) {
+                            TagEditor(tags: $draft.tags)
+                                .textFieldStyle(.roundedBorder)
+                        }
+                        .vkCard()
+                    }
+
+                    // Custom Fields
+                    VStack(alignment: .leading, spacing: VKSpace.sm) {
+                        VKSectionHeader(title: "Custom Fields", systemImage: "list.bullet.rectangle")
+                        VStack(alignment: .leading, spacing: VKSpace.sm) {
+                            CustomFieldsEditor(fields: $draft.customFields)
+                                .textFieldStyle(.roundedBorder)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .vkCard()
+                    }
+
+                    // Notes
+                    VStack(alignment: .leading, spacing: VKSpace.sm) {
+                        VKSectionHeader(title: "Notes", systemImage: "note.text")
+                        TextField("Notes", text: $draft.notes, axis: .vertical)
+                            .textFieldStyle(.plain)
+                            .lineLimit(3...10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .vkCard()
+                    }
+                }
+                .padding(VKSpace.lg)
+            }
+
+            Divider()
+
+            // Sheet Footer
+            HStack {
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("Save", action: save)
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut("s", modifiers: .command)
+            }
+            .padding(.horizontal, VKSpace.lg)
+            .padding(.vertical, VKSpace.sm)
+        }
+        .frame(minWidth: VKLayout.editorMinWidth,
+               idealWidth: VKLayout.editorIdealWidth,
+               minHeight: VKLayout.editorMinHeight,
+               idealHeight: VKLayout.editorIdealHeight)
+        .sheet(isPresented: $showGenerator) {
+            PasswordGeneratorView(model: model) { draft.password = $0 }
+                .privacyCover()
+        }
+        .onChange(of: draft) { model.session.noteActivity() }
+        .errorAlert($errorMessage)
+    }
+
+    private func fieldRow<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: VKSpace.xxs) {
+            Text(label)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+            content()
+        }
+    }
+    #endif
+
+    private var iosBody: some View {
         NavigationStack {
             Form {
                 Section {
@@ -35,14 +224,12 @@ struct CredentialEditorView: View {
                         .plainTextEntry()
                     HStack {
                         RevealableField(title: "Password", text: $draft.password)
-                        Button {
+                        Button("Generate a password", systemImage: "wand.and.stars") {
                             showGenerator = true
-                        } label: {
-                            Image(systemName: "wand.and.stars")
                         }
-                        .buttonStyle(.borderless)
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(VKIconButtonStyle())
                         .help("Generate a password")
-                        .accessibilityLabel("Generate a password")
                     }
                     if !draft.password.isEmpty {
                         StrengthMeter(password: draft.password)
@@ -61,7 +248,7 @@ struct CredentialEditorView: View {
                             TOTPCodeView(totp: totp)
                         } else {
                             Label("Not a valid secret key or otpauth:// link.", systemImage: "exclamationmark.triangle")
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(VKPalette.warning)
                         }
                     }
                 } header: {
@@ -105,9 +292,6 @@ struct CredentialEditorView: View {
             .onChange(of: draft) { model.session.noteActivity() }
             .errorAlert($errorMessage)
         }
-        #if os(macOS)
-        .frame(minWidth: 480, minHeight: 600)
-        #endif
     }
 
     private func save() {
@@ -168,9 +352,10 @@ struct PasswordGeneratorView: View {
                         .font(.title3.monospaced())
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, VKSpace.xxs)
                     if let problem {
                         Label(problem, systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(VKPalette.warning)
                     } else {
                         StrengthMeter(password: generated)
                     }
@@ -184,7 +369,7 @@ struct PasswordGeneratorView: View {
                         Button {
                             model.copy(generated)
                         } label: {
-                            Label("Copy", systemImage: "doc.on.doc")
+                            Label("Copy", systemImage: "document.on.document")
                         }
                         .disabled(generated.isEmpty)
                     }
@@ -226,6 +411,7 @@ struct PasswordGeneratorView: View {
                             onUse(generated)
                             dismiss()
                         }
+                        .buttonStyle(.borderedProminent)
                         .disabled(generated.isEmpty)
                     }
                 }
@@ -234,7 +420,7 @@ struct PasswordGeneratorView: View {
             .onChange(of: settings) { regenerate() }
         }
         #if os(macOS)
-        .frame(minWidth: 440, minHeight: 480)
+        .frame(minWidth: VKLayout.generatorMinWidth, minHeight: VKLayout.generatorMinHeight)
         #endif
     }
 

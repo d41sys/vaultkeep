@@ -12,33 +12,52 @@ struct OnboardingView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 24) {
-                Spacer()
-                Image(systemName: "lock.shield.fill")
-                    .font(.system(size: 72))
-                    .foregroundStyle(.tint)
-                VStack(spacing: 8) {
-                    Text("Welcome to VaultKeep")
-                        .font(.largeTitle.bold())
-                    Text("Your passwords stay on your devices and sync directly between them. No account, no server.")
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                VStack(spacing: 12) {
-                    NavigationLink(value: Route.create) {
-                        Text("Create a new vault").frame(maxWidth: .infinity)
+            ZStack {
+                #if os(macOS)
+                Rectangle().fill(.windowBackground).ignoresSafeArea()
+                #endif
+                VStack(spacing: VKSpace.xl) {
+                    VaultShieldEmblem(symbol: "lock.shield.fill", size: 64)
+
+                    VStack(spacing: VKSpace.xs) {
+                        Text("Welcome to VaultKeep")
+                            .font(.title.bold())
+                        Text("Your passwords stay on your devices and sync directly between them. No account, no server.")
+                            .font(.body)
+                            .multilineTextAlignment(.center)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .buttonStyle(.borderedProminent)
-                    NavigationLink(value: Route.join) {
-                        Text("Join from another device").frame(maxWidth: .infinity)
+
+                    HStack(spacing: VKSpace.md) {
+                        featurePill("On-device", icon: "lock.fill")
+                        featurePill("Peer-to-peer", icon: "laptopcomputer.and.iphone")
+                        featurePill("Zero cloud", icon: "checkmark.shield.fill")
                     }
-                    .buttonStyle(.bordered)
+
+                    VStack(spacing: VKSpace.sm) {
+                        NavigationLink(value: Route.create) {
+                            Text("Create a new vault")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+
+                        NavigationLink(value: Route.join) {
+                            Text("Join from another device")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
+                    }
+                    .padding(.top, VKSpace.xxs)
                 }
-                .controlSize(.large)
+                .padding(VKSpace.xl)
+                .vkCard(padding: 0, cornerRadius: VKRadius.lg, elevated: true)
+                .frame(maxWidth: VKLayout.onboardingCardWidth)
+                .padding(VKSpace.xxl)
             }
-            .frame(maxWidth: 420)
-            .padding(32)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .navigationDestination(for: Route.self) { route in
                 switch route {
                 case .create: CreateVaultView(model: model)
@@ -46,6 +65,20 @@ struct OnboardingView: View {
                 }
             }
         }
+    }
+
+    private func featurePill(_ title: String, icon: String) -> some View {
+        HStack(spacing: VKSpace.xxs) {
+            Image(systemName: icon)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.tint)
+            Text(title)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, VKSpace.sm)
+        .padding(.vertical, VKSpace.xxs)
+        .background(VKSurface.subtle, in: Capsule())
     }
 }
 
@@ -65,6 +98,107 @@ struct CreateVaultView: View {
     }
 
     var body: some View {
+        #if os(macOS)
+        macBody
+        #else
+        iosBody
+        #endif
+    }
+
+    #if os(macOS)
+    private var macBody: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: VKSpace.lg) {
+                HStack(spacing: VKSpace.md) {
+                    VaultShieldEmblem(symbol: "key.fill", size: 46)
+                    VStack(alignment: .leading, spacing: VKSpace.xxs) {
+                        Text("Create a new vault")
+                            .font(.title2.bold())
+                        Text("Choose a strong master password to protect your logins.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: VKSpace.md) {
+                    VStack(alignment: .leading, spacing: VKSpace.xs) {
+                        Text("Master password")
+                            .font(.subheadline.weight(.medium))
+                        SecureField("Master password", text: $password)
+                            .textFieldStyle(.roundedBorder)
+                            .textContentType(.newPassword)
+                    }
+
+                    VStack(alignment: .leading, spacing: VKSpace.xs) {
+                        Text("Confirm master password")
+                            .font(.subheadline.weight(.medium))
+                        SecureField("Confirm master password", text: $confirmation)
+                            .textFieldStyle(.roundedBorder)
+                            .textContentType(.newPassword)
+                            .onSubmit(create)
+                    }
+
+                    if !password.isEmpty {
+                        StrengthMeter(password: password)
+                            .padding(.top, VKSpace.xxs)
+                    }
+
+                    if !password.isEmpty, password.count < Self.minimumLength {
+                        Text("Use at least \(Self.minimumLength) characters. A few unrelated words make a strong, memorable password.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else if !confirmation.isEmpty, password != confirmation {
+                        Label("The passwords do not match.", systemImage: "exclamationmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(VKPalette.danger)
+                    }
+                }
+                .vkCard()
+
+                Text("This is the only password you need to remember. It never leaves this device and cannot be recovered: if you forget it, the vault cannot be opened.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if biometryAvailable {
+                    VStack(alignment: .leading, spacing: VKSpace.xs) {
+                        Toggle("Unlock with \(Biometry.name)", isOn: $enableBiometrics)
+                        Text("You can change this later in Settings.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .vkCard()
+                } else if Biometry.unavailableInThisBuild != nil {
+                    BiometryUnavailableNote()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .vkCard()
+                }
+
+                Button(action: create) {
+                    HStack(spacing: VKSpace.xs) {
+                        if isCreating {
+                            ProgressView().controlSize(.small)
+                            Text("Creating vault…")
+                        } else {
+                            Text("Create vault")
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(!isValid || isCreating)
+            }
+            .padding(VKSpace.xl)
+            .frame(maxWidth: VKLayout.createVaultCardWidth)
+            .frame(maxWidth: .infinity)
+        }
+        .navigationTitle("New vault")
+        .errorAlert($errorMessage)
+    }
+    #endif
+
+    private var iosBody: some View {
         Form {
             Section {
                 SecureField("Master password", text: $password)
@@ -82,7 +216,7 @@ struct CreateVaultView: View {
                 } else if !confirmation.isEmpty, password != confirmation {
                     Text("The passwords do not match.")
                         .font(.caption)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(VKPalette.danger)
                 }
             } header: {
                 Text("Master password")
@@ -95,6 +229,8 @@ struct CreateVaultView: View {
                 } footer: {
                     Text("You can change this later in Settings.")
                 }
+            } else if Biometry.unavailableInThisBuild != nil {
+                Section { BiometryUnavailableNote() }
             }
             Section {
                 Button(action: create) {
@@ -150,6 +286,10 @@ struct JoinVaultView: View {
             PairingContent(model: model, mode: .join)
         }
         .formStyle(.grouped)
+        #if os(macOS)
+        .frame(maxWidth: VKLayout.joinVaultMaxWidth)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        #endif
         .navigationTitle("Join a vault")
         .onDisappear { model.sync.cancelPairing() }
     }
@@ -171,39 +311,59 @@ struct UnlockView: View {
     @FocusState private var passwordFocused: Bool
 
     var body: some View {
-        VStack(spacing: 20) {
-            Image(systemName: "lock.shield.fill")
-                .font(.system(size: 64))
-                .foregroundStyle(.tint)
-            Text("VaultKeep is locked")
-                .font(.title2.bold())
-            SecureField("Master password", text: $password)
-                .textContentType(.password)
-                .textFieldStyle(.roundedBorder)
-                .focused($passwordFocused)
-                .onSubmit(unlockWithPassword)
-                .disabled(isUnlocking)
-            Button(action: unlockWithPassword) {
-                HStack {
-                    if isUnlocking { ProgressView().controlSize(.small) }
-                    Text("Unlock")
+        ZStack {
+            #if os(macOS)
+            Rectangle().fill(.windowBackground).ignoresSafeArea()
+            #endif
+            VStack(spacing: VKSpace.lg) {
+                VaultShieldEmblem(symbol: "lock.fill", size: 60)
+
+                VStack(spacing: VKSpace.xs) {
+                    Text("VaultKeep is locked")
+                        .font(.title2.bold())
+                    Text("Enter your master password to unlock your vault.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
                 }
-                .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .disabled(password.isEmpty || isUnlocking)
-            if model.session.isBiometricUnlockEnabled {
-                Button {
-                    unlockWithBiometrics()
-                } label: {
-                    Label("Unlock with \(Biometry.name)", systemImage: Biometry.symbol)
+
+                VStack(spacing: VKSpace.sm) {
+                    SecureField("Master password", text: $password)
+                        .textContentType(.password)
+                        .textFieldStyle(.roundedBorder)
+                        .focused($passwordFocused)
+                        .onSubmit(unlockWithPassword)
+                        .disabled(isUnlocking)
+
+                    Button(action: unlockWithPassword) {
+                        HStack(spacing: VKSpace.xs) {
+                            if isUnlocking { ProgressView().controlSize(.small) }
+                            Text(isUnlocking ? "Unlocking…" : "Unlock")
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .disabled(password.isEmpty || isUnlocking)
+
+                    if model.session.isBiometricUnlockEnabled {
+                        Button {
+                            unlockWithBiometrics()
+                        } label: {
+                            Label("Unlock with \(Biometry.name)", systemImage: Biometry.symbol)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
+                        .disabled(isUnlocking)
+                    }
                 }
-                .disabled(isUnlocking)
             }
+            .padding(VKSpace.xl)
+            .vkCard(padding: 0, cornerRadius: VKRadius.lg, elevated: true)
+            .frame(maxWidth: VKLayout.lockCardWidth)
+            .padding(VKSpace.xxl)
         }
-        .frame(maxWidth: 360)
-        .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
             #if os(macOS)

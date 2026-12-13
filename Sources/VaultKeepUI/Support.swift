@@ -280,6 +280,24 @@ enum Biometry {
         case .none: "lock.shield"
         }
     }
+
+    /// Set when the device has biometrics but this build cannot use them (no keychain entitlement, i.e. an
+    /// unsigned development build). Shown instead of the toggle, so the option never fails after the fact.
+    static var unavailableInThisBuild: String? {
+        guard !BiometricKeyStore.hasKeychainEntitlement, BiometricKeyStore.isBiometryHardwareReady else { return nil }
+        return "\(name) unlock needs the signed VaultKeep app. This development build is not signed with a keychain entitlement, so it unlocks with the master password only."
+    }
+}
+
+/// The note `Biometry.unavailableInThisBuild` describes, or nothing.
+struct BiometryUnavailableNote: View {
+    var body: some View {
+        if let note = Biometry.unavailableInThisBuild {
+            Label(note, systemImage: "info.circle")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+    }
 }
 
 // MARK: Password strength
@@ -312,10 +330,10 @@ struct PasswordStrength {
 
     var color: Color {
         switch bits {
-        case ..<40: .red
-        case ..<60: .orange
-        case ..<80: .yellow
-        default: .green
+        case ..<40: VKPalette.danger
+        case ..<60: VKPalette.warning
+        case ..<80: VKPalette.caution
+        default: VKPalette.success
         }
     }
 }
@@ -323,16 +341,33 @@ struct PasswordStrength {
 struct StrengthMeter: View {
     let password: String
 
+    private var activeSegments: Int {
+        let bits = PasswordStrength(password).bits
+        switch bits {
+        case ..<40: return 1
+        case ..<60: return 2
+        case ..<80: return 3
+        default: return 4
+        }
+    }
+
     var body: some View {
         let strength = PasswordStrength(password)
-        HStack {
-            ProgressView(value: min(strength.bits, 100), total: 100)
-                .tint(strength.color)
+        HStack(spacing: VKSpace.sm) {
+            HStack(spacing: VKSpace.xxs) {
+                ForEach(1...4, id: \.self) { index in
+                    Capsule()
+                        .fill(index <= activeSegments ? strength.color : VKSurface.subtle)
+                        .frame(height: 4)
+                }
+            }
             Text("\(strength.label) · \(Int(strength.bits)) bits")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .font(.caption.monospacedDigit().weight(.medium))
+                .foregroundStyle(strength.color)
+                .fixedSize()
         }
         .accessibilityElement(children: .combine)
+        .accessibilityLabel("Password strength: \(strength.label), \(Int(strength.bits)) bits")
     }
 }
 
@@ -365,13 +400,14 @@ struct RevealableField: View {
                 }
             }
             .plainTextEntry()
-            Button {
+            Button(revealed ? "Hide \(title.lowercased())" : "Show \(title.lowercased())",
+                   systemImage: revealed ? "eye.slash" : "eye") {
                 revealed.toggle()
-            } label: {
-                Image(systemName: revealed ? "eye.slash" : "eye")
             }
-            .buttonStyle(.borderless)
-            .accessibilityLabel(revealed ? "Hide" : "Show")
+            .labelStyle(.iconOnly)
+            .foregroundStyle(.secondary)
+            .buttonStyle(VKIconButtonStyle())
+            .help(revealed ? "Hide \(title.lowercased())" : "Show \(title.lowercased())")
         }
     }
 }
@@ -381,12 +417,7 @@ struct CopyButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: "doc.on.doc")
-        }
-        .buttonStyle(.borderless)
-        .help("Copy \(label)")
-        .accessibilityLabel("Copy \(label)")
+        CopyFeedbackButton(label: label, action: action)
     }
 }
 
@@ -400,13 +431,12 @@ struct URLListEditor: View {
             HStack {
                 TextField("https://example.com", text: $urls.element(index, default: ""))
                     .urlEntry()
-                Button(role: .destructive) {
+                Button("Remove website", systemImage: "minus.circle.fill", role: .destructive) {
                     if urls.indices.contains(index) { urls.remove(at: index) }
-                } label: {
-                    Image(systemName: "minus.circle.fill")
                 }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Remove website")
+                .labelStyle(.iconOnly)
+                .buttonStyle(VKIconButtonStyle())
+                .help("Remove website")
             }
         }
         Button {
@@ -429,13 +459,12 @@ struct TagEditor: View {
             HStack {
                 Label(tag, systemImage: "tag")
                 Spacer()
-                Button(role: .destructive) {
+                Button("Remove tag \(tag)", systemImage: "minus.circle.fill", role: .destructive) {
                     tags.removeAll { $0 == tag }
-                } label: {
-                    Image(systemName: "minus.circle.fill")
                 }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Remove tag \(tag)")
+                .labelStyle(.iconOnly)
+                .buttonStyle(VKIconButtonStyle())
+                .help("Remove tag \(tag)")
             }
         }
         HStack {
@@ -465,13 +494,12 @@ struct CustomFieldsEditor: View {
                     TextField("Name", text: field.name)
                     Toggle("Secret", isOn: field.isSecret)
                         .fixedSize()
-                    Button(role: .destructive) {
+                    Button("Remove field", systemImage: "minus.circle.fill", role: .destructive) {
                         if fields.indices.contains(index) { fields.remove(at: index) }
-                    } label: {
-                        Image(systemName: "minus.circle.fill")
                     }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Remove field")
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(VKIconButtonStyle())
+                    .help("Remove field")
                 }
                 if field.wrappedValue.isSecret {
                     RevealableField(title: "Value", text: field.value)
@@ -493,28 +521,41 @@ struct CustomFieldsEditor: View {
 struct TOTPCodeView: View {
     let totp: TOTP
     var onCopy: ((String) -> Void)?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.vkAccent) private var accent
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let code = totp.code(at: context.date)
             let remaining = totp.remaining(at: context.date)
-            HStack {
+            let progress = max(0, min(1, Double(remaining) / Double(max(totp.period, 1))))
+            let ringColor: Color = remaining <= 5 ? VKPalette.danger : accent.swatchColor
+
+            HStack(spacing: VKSpace.sm) {
                 Text(groupedCode(code))
-                    .font(.title2.monospacedDigit().weight(.semibold))
+                    .font(.system(size: 24, weight: .semibold, design: .monospaced))
+                    .tracking(0.8)
+                    .contentTransition(.numericText())
+                    .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: code)
                     .textSelection(.enabled)
                 Spacer()
-                Gauge(value: Double(remaining), in: 0...Double(totp.period)) {
-                    EmptyView()
-                } currentValueLabel: {
-                    Text("\(remaining)").font(.caption.monospacedDigit())
+                ZStack {
+                    Circle()
+                        .stroke(VKSurface.subtle, lineWidth: 3)
+                    Circle()
+                        .trim(from: 0, to: progress)
+                        .stroke(ringColor, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: remaining)
+                    Text("\(remaining)")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .contentTransition(.numericText(countsDown: true))
+                        .foregroundStyle(remaining <= 5 ? VKPalette.danger : Color.secondary)
                 }
-                .gaugeStyle(.accessoryCircularCapacity)
-                .tint(remaining <= 5 ? .red : .accentColor)
-                .scaleEffect(0.6)
-                .frame(width: 40, height: 40)
+                .frame(width: 32, height: 32)
                 .accessibilityLabel("\(remaining) seconds left")
                 if let onCopy {
-                    CopyButton(label: "code") { onCopy(code) }
+                    CopyFeedbackButton(label: "code") { onCopy(code) }
                 }
             }
         }

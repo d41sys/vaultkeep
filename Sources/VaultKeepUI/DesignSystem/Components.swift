@@ -1,0 +1,322 @@
+import SwiftUI
+import VaultCore
+
+// MARK: - Card Surface
+
+struct VKCardModifier: ViewModifier {
+    var padding: CGFloat = VKSpace.md
+    var cornerRadius: CGFloat = VKRadius.md
+    var elevated: Bool = false
+
+    func body(content: Content) -> some View {
+        content
+            .padding(padding)
+            .background {
+                RoundedRectangle(cornerRadius: cornerRadius)
+                    .fill(elevated ? AnyShapeStyle(.regularMaterial) : AnyShapeStyle(VKSurface.card))
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: cornerRadius)
+                    .strokeBorder(VKSurface.hairline, lineWidth: 1)
+            }
+    }
+}
+
+extension View {
+    func vkCard(padding: CGFloat = VKSpace.md,
+                cornerRadius: CGFloat = VKRadius.md,
+                elevated: Bool = false) -> some View {
+        modifier(VKCardModifier(padding: padding, cornerRadius: cornerRadius, elevated: elevated))
+    }
+}
+
+// MARK: - Hover Surface
+
+struct VKHoverFillModifier: ViewModifier {
+    var cornerRadius: CGFloat = VKRadius.sm
+    var isInteractive: Bool = true
+    @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                if isInteractive && isHovered {
+                    RoundedRectangle(cornerRadius: cornerRadius)
+                        .fill(VKSurface.hover)
+                }
+            }
+            .animation(VKMotion.hover(reduceMotion: reduceMotion), value: isHovered)
+            .onHover { hovering in
+                isHovered = hovering
+            }
+    }
+}
+
+extension View {
+    func vkHoverFill(cornerRadius: CGFloat = VKRadius.sm, isInteractive: Bool = true) -> some View {
+        modifier(VKHoverFillModifier(cornerRadius: cornerRadius, isInteractive: isInteractive))
+    }
+}
+
+// MARK: - Monogram Avatar
+
+struct MonogramAvatar: View {
+    enum Size {
+        case small   // 26 pt (menu bar)
+        case medium  // 34 pt (list rows)
+        case large   // 50 pt (detail header)
+
+        var dimension: CGFloat {
+            switch self {
+            case .small: 26
+            case .medium: 34
+            case .large: 50
+            }
+        }
+
+        var cornerRadius: CGFloat {
+            switch self {
+            case .small: VKRadius.xs
+            case .medium: VKRadius.sm
+            case .large: VKRadius.md
+            }
+        }
+
+        var fontSize: CGFloat {
+            switch self {
+            case .small: 12
+            case .medium: 15
+            case .large: 22
+            }
+        }
+    }
+
+    let title: String
+    var seed: String?
+    var size: Size = .medium
+
+    private var initial: String {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = trimmed.first else { return "?" }
+        return String(first).uppercased()
+    }
+
+    var body: some View {
+        Text(initial)
+            .font(.system(size: size.fontSize, weight: .semibold, design: .rounded))
+            .foregroundStyle(.white)
+            .frame(width: size.dimension, height: size.dimension)
+            .background(
+                VKPalette.badgeGradient(for: seed ?? title),
+                in: RoundedRectangle(cornerRadius: size.cornerRadius)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: size.cornerRadius)
+                    .strokeBorder(.white.opacity(0.18), lineWidth: 0.75)
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Shield Emblem
+
+struct VaultShieldEmblem: View {
+    var symbol: String = "lock.shield.fill"
+    var size: CGFloat = 64
+    @Environment(\.vkAccent) private var accent
+    #if os(macOS)
+    @Environment(\.appearsActive) private var appearsActive
+    #endif
+
+    private var isWindowActive: Bool {
+        #if os(macOS)
+        appearsActive
+        #else
+        true
+        #endif
+    }
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(accent.swatchColor.opacity(isWindowActive ? 0.13 : 0.06))
+                .frame(width: size + VKSpace.xl, height: size + VKSpace.xl)
+            RoundedRectangle(cornerRadius: size * 0.28)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            accent.swatchColor.opacity(isWindowActive ? 1.0 : 0.55),
+                            accent.swatchColor.opacity(isWindowActive ? 0.78 : 0.45),
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .frame(width: size, height: size)
+                .overlay {
+                    RoundedRectangle(cornerRadius: size * 0.28)
+                        .strokeBorder(.white.opacity(0.22), lineWidth: 1)
+                }
+                .shadow(color: accent.swatchColor.opacity(isWindowActive ? 0.26 : 0.08), radius: 12, y: 5)
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.46, weight: .semibold))
+                .foregroundStyle(accent.onAccentColor)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Section Header
+
+struct VKSectionHeader: View {
+    let title: String
+    var systemImage: String?
+
+    var body: some View {
+        Group {
+            if let systemImage {
+                Label(title, systemImage: systemImage)
+            } else {
+                Text(title)
+            }
+        }
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(.secondary)
+        .textCase(nil)
+    }
+}
+
+// MARK: - Tag Pill
+
+struct TagPill: View {
+    let text: String
+
+    var body: some View {
+        Label(text, systemImage: "tag.fill")
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, VKSpace.xs)
+            .padding(.vertical, VKSpace.xxs)
+            .background(VKSurface.subtle, in: Capsule())
+            .overlay {
+                Capsule().strokeBorder(VKSurface.hairline, lineWidth: 0.75)
+            }
+    }
+}
+
+// MARK: - Icon Button Style
+
+/// Borderless icon-only button style enforcing `VKLayout.controlHitArea` (28 pt macOS / 44 pt iOS) and hover fill.
+struct VKIconButtonStyle: ButtonStyle {
+    var cornerRadius: CGFloat = VKRadius.xs
+
+    func makeBody(configuration: Configuration) -> some View {
+        Group {
+            if configuration.role == .destructive {
+                configuration.label
+                    .foregroundStyle(VKPalette.danger)
+            } else {
+                configuration.label
+            }
+        }
+        .labelStyle(.iconOnly)
+        .frame(width: VKLayout.controlHitArea, height: VKLayout.controlHitArea)
+        .contentShape(Rectangle())
+        .vkHoverFill(cornerRadius: cornerRadius)
+        .opacity(configuration.isPressed ? 0.7 : 1)
+    }
+}
+
+// MARK: - Copy Controls with Inline Feedback
+
+/// Icon copy button with adaptive hit area, hover fill, and brief checkmark feedback.
+struct CopyFeedbackButton: View {
+    let label: String
+    let action: () -> Void
+    @State private var copied = false
+    @State private var resetTask: Task<Void, Never>?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(copied ? "Copied \(label)" : "Copy \(label)",
+               systemImage: copied ? "checkmark" : "document.on.document") {
+            performCopy()
+        }
+        .labelStyle(.iconOnly)
+        .font(.callout)
+        .foregroundStyle(copied ? VKPalette.success : Color.secondary)
+        .buttonStyle(VKIconButtonStyle())
+        .help(copied ? "Copied \(label)" : "Copy \(label)")
+        .accessibilityLabel("Copy \(label)")
+    }
+
+    private func performCopy() {
+        action()
+        withAnimation(VKMotion.quick(reduceMotion: reduceMotion)) {
+            copied = true
+        }
+        resetTask?.cancel()
+        resetTask = Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled {
+                withAnimation(VKMotion.quick(reduceMotion: reduceMotion)) {
+                    copied = false
+                }
+            }
+        }
+    }
+}
+
+/// Labeled quick-action button with inline "Copied" confirmation.
+struct CopyActionPill: View {
+    let title: String
+    let systemImage: String
+    let action: () -> Void
+    @State private var copied = false
+    @State private var resetTask: Task<Void, Never>?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button {
+            performCopy()
+        } label: {
+            Label(copied ? "Copied" : title, systemImage: copied ? "checkmark" : systemImage)
+                .font(.callout.weight(.medium))
+                .foregroundStyle(copied ? VKPalette.success : Color.primary)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.regular)
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityLabel(title)
+    }
+
+    private func performCopy() {
+        action()
+        withAnimation(VKMotion.quick(reduceMotion: reduceMotion)) {
+            copied = true
+        }
+        resetTask?.cancel()
+        resetTask = Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled {
+                withAnimation(VKMotion.quick(reduceMotion: reduceMotion)) {
+                    copied = false
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Credential Helpers
+
+extension Credential {
+    /// Primary display host for subtle secondary subtitle or domain link.
+    var primaryHost: String? {
+        urls.value.lazy.compactMap { URLMatcher.site($0)?.host }.first
+    }
+
+    var avatarSeed: String {
+        primaryHost ?? displayTitle
+    }
+}
