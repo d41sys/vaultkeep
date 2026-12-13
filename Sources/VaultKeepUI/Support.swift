@@ -280,42 +280,35 @@ enum Biometry {
         case .none: "lock.shield"
         }
     }
+
+    /// Set when the device has biometrics but this build cannot use them (no keychain entitlement, i.e. an
+    /// unsigned development build). Shown instead of the toggle, so the option never fails after the fact.
+    static var unavailableInThisBuild: String? {
+        guard !BiometricKeyStore.hasKeychainEntitlement, BiometricKeyStore.isBiometryHardwareReady else { return nil }
+        return "\(name) unlock needs the signed VaultKeep app. This development build is not signed with a keychain entitlement, so it unlocks with the master password only."
+    }
+}
+
+/// The note `Biometry.unavailableInThisBuild` describes, or nothing.
+struct BiometryUnavailableNote: View {
+    var body: some View {
+        if let note = Biometry.unavailableInThisBuild {
+            Label(note, systemImage: "info.circle")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+    }
 }
 
 // MARK: Password strength
 
-/// A rough brute-force estimate: length times the bits of the character classes used.
-struct PasswordStrength {
-    let bits: Double
-
-    init(_ password: String) {
-        var pool = 0
-        let scalars = password.unicodeScalars
-        if scalars.contains(where: { ("a"..."z").contains($0) }) { pool += 26 }
-        if scalars.contains(where: { ("A"..."Z").contains($0) }) { pool += 26 }
-        if scalars.contains(where: { ("0"..."9").contains($0) }) { pool += 10 }
-        if scalars.contains(where: { $0.isASCII && !CharacterSet.alphanumerics.contains($0) }) { pool += 33 }
-        if scalars.contains(where: { !$0.isASCII }) { pool += 100 }
-        // Repeating one character adds nothing; count distinct characters toward length past the first few.
-        let effectiveLength = min(password.count, Set(password).count * 3)
-        bits = pool == 0 ? 0 : Double(effectiveLength) * log2(Double(pool))
-    }
-
-    var label: String {
-        switch bits {
-        case ..<40: "Weak"
-        case ..<60: "Fair"
-        case ..<80: "Good"
-        default: "Strong"
-        }
-    }
-
+extension VaultCore.PasswordStrength {
     var color: Color {
-        switch bits {
-        case ..<40: .red
-        case ..<60: .orange
-        case ..<80: .yellow
-        default: .green
+        switch level {
+        case .weak: VKPalette.danger
+        case .fair: VKPalette.warning
+        case .good: VKPalette.caution
+        case .strong: VKPalette.success
         }
     }
 }
@@ -325,14 +318,22 @@ struct StrengthMeter: View {
 
     var body: some View {
         let strength = PasswordStrength(password)
-        HStack {
-            ProgressView(value: min(strength.bits, 100), total: 100)
-                .tint(strength.color)
+        let activeSegments = strength.level.rawValue + 1
+        HStack(spacing: VKSpace.xs) {
+            HStack(spacing: VKSpace.xxs) {
+                ForEach(1...4, id: \.self) { index in
+                    Capsule()
+                        .fill(index <= activeSegments ? strength.color : VKSurface.subtle)
+                        .frame(height: 4)
+                }
+            }
             Text("\(strength.label) · \(Int(strength.bits)) bits")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .font(.caption.monospacedDigit().weight(.medium))
+                .foregroundStyle(strength.color)
+                .fixedSize()
         }
         .accessibilityElement(children: .combine)
+        .accessibilityLabel("Password strength: \(strength.label), \(Int(strength.bits)) bits")
     }
 }
 
@@ -381,12 +382,7 @@ struct CopyButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: "doc.on.doc")
-        }
-        .buttonStyle(.borderless)
-        .help("Copy \(label)")
-        .accessibilityLabel("Copy \(label)")
+        CopyFeedbackButton(label: label, action: action)
     }
 }
 
@@ -493,28 +489,41 @@ struct CustomFieldsEditor: View {
 struct TOTPCodeView: View {
     let totp: TOTP
     var onCopy: ((String) -> Void)?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.vkAccent) private var accent
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let code = totp.code(at: context.date)
             let remaining = totp.remaining(at: context.date)
-            HStack {
+            let progress = max(0, min(1, Double(remaining) / Double(max(totp.period, 1))))
+            let ringColor: Color = remaining <= 5 ? VKPalette.danger : accent.swatchColor
+
+            HStack(spacing: VKSpace.sm) {
                 Text(groupedCode(code))
-                    .font(.title2.monospacedDigit().weight(.semibold))
+                    .font(.system(size: 24, weight: .semibold, design: .monospaced))
+                    .tracking(0.8)
+                    .contentTransition(.numericText())
+                    .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: code)
                     .textSelection(.enabled)
                 Spacer()
-                Gauge(value: Double(remaining), in: 0...Double(totp.period)) {
-                    EmptyView()
-                } currentValueLabel: {
-                    Text("\(remaining)").font(.caption.monospacedDigit())
+                ZStack {
+                    Circle()
+                        .stroke(VKSurface.subtle, lineWidth: 3)
+                    Circle()
+                        .trim(from: 0, to: progress)
+                        .stroke(ringColor, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: remaining)
+                    Text("\(remaining)")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .contentTransition(.numericText(countsDown: true))
+                        .foregroundStyle(remaining <= 5 ? VKPalette.danger : Color.secondary)
                 }
-                .gaugeStyle(.accessoryCircularCapacity)
-                .tint(remaining <= 5 ? .red : .accentColor)
-                .scaleEffect(0.6)
-                .frame(width: 40, height: 40)
+                .frame(width: 32, height: 32)
                 .accessibilityLabel("\(remaining) seconds left")
                 if let onCopy {
-                    CopyButton(label: "code") { onCopy(code) }
+                    CopyFeedbackButton(label: "code") { onCopy(code) }
                 }
             }
         }
