@@ -12,6 +12,7 @@ struct CredentialEditorView: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var draft: CredentialDraft
+    @State private var stagedAttachments: [StagedAttachment] = []
     @State private var showGenerator = false
     @State private var errorMessage: String?
 
@@ -29,15 +30,29 @@ struct CredentialEditorView: View {
         let trimmed = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { return trimmed }
         if let host = draft.urls.lazy.compactMap({ URLMatcher.site($0)?.host }).first { return host }
+        if let first = draft.attachments.first { return AttachmentStore.sanitizeFilename(first.filename) }
+        if let staged = stagedAttachments.first { return staged.filename }
         return existingID == nil ? "New login" : "Edit login"
     }
 
+    private var isVaultLocked: Bool { model.session.vault == nil }
+
     var body: some View {
-        #if os(macOS)
-        macBody
-        #else
-        iosBody
-        #endif
+        Group {
+            #if os(macOS)
+            macBody
+            #else
+            iosBody
+            #endif
+        }
+        .onDisappear {
+            AttachmentHelpers.zeroizeAll(&stagedAttachments)
+        }
+        .onChange(of: isVaultLocked) { _, locked in
+            if locked {
+                AttachmentHelpers.zeroizeAll(&stagedAttachments)
+            }
+        }
     }
 
     #if os(macOS)
@@ -174,6 +189,19 @@ struct CredentialEditorView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .vkCard()
                     }
+
+                    // Attachments
+                    VStack(alignment: .leading, spacing: VKSpace.sm) {
+                        VKSectionHeader(title: "Attachments", systemImage: "paperclip")
+                        AttachmentsEditorSection(
+                            existingAttachments: $draft.attachments,
+                            stagedAttachments: $stagedAttachments,
+                            onError: { errorMessage = $0 },
+                            onActivity: { model.session.noteActivity() }
+                        )
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .vkCard()
+                    }
                 }
                 .padding(20)
             }
@@ -182,7 +210,10 @@ struct CredentialEditorView: View {
 
             // Sheet Footer
             HStack {
-                Button("Cancel") { dismiss() }
+                Button("Cancel") {
+                    AttachmentHelpers.zeroizeAll(&stagedAttachments)
+                    dismiss()
+                }
                     .keyboardShortcut(.cancelAction)
                 Spacer()
                 Button("Save", action: save)
@@ -269,6 +300,15 @@ struct CredentialEditorView: View {
                         .lineLimit(3...12)
                 }
 
+                Section("Attachments") {
+                    AttachmentsEditorSection(
+                        existingAttachments: $draft.attachments,
+                        stagedAttachments: $stagedAttachments,
+                        onError: { errorMessage = $0 },
+                        onActivity: { model.session.noteActivity() }
+                    )
+                }
+
                 Section {
                     Toggle("Favorite", isOn: $draft.favorite)
                 }
@@ -277,7 +317,10 @@ struct CredentialEditorView: View {
             .navigationTitle(existingID == nil ? "New login" : "Edit login")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel") {
+                        AttachmentHelpers.zeroizeAll(&stagedAttachments)
+                        dismiss()
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save", action: save)
@@ -295,21 +338,92 @@ struct CredentialEditorView: View {
 
     private func save() {
         reportingErrors(to: $errorMessage) {
-            let cleaned = try draft.cleaned()
-            let id: UUID
+            var working = draft
+            let hasTitle = !working.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let hasHost = working.urls.lazy.compactMap({ URLMatcher.site($0)?.host }).first != nil
+            if !hasTitle, !hasHost, working.attachments.isEmpty, let firstStaged = stagedAttachments.first {
+                working.title = firstStaged.filename
+            }
+
+            let cleaned = try working.cleaned()
+            let store = AttachmentHelpers.store(for: model.session)
+            let savedID: UUID
+
             if let existingID {
                 // The record may have changed by sync, AutoFill or the browser while the form was open:
                 // apply only this form's edits on top of the live values.
                 guard let live = model.credential(existingID) else { throw VaultError.unknownRecord(existingID) }
-                try model.session.update(existingID, to: cleaned.rebased(edited: draft, original: original,
-                                                                         onto: CredentialDraft(live)))
-                id = existingID
+                var rebased = cleaned.rebased(edited: working, original: original, onto: CredentialDraft(live))
+                let totalCount = rebased.attachments.count + stagedAttachments.count
+                guard totalCount <= AttachmentStore.maxAttachmentsPerCredential else {
+                    throw AttachmentError.tooManyAttachments(maxCount: AttachmentStore.maxAttachmentsPerCredential)
+                }
+
+                var writtenIDs: [UUID] = []
+                do {
+                    if !stagedAttachments.isEmpty {
+                        let newRefs = try persistStagedAttachments(store: store, credentialID: existingID,
+                                                                   writtenIDs: &writtenIDs)
+                        rebased.attachments.append(contentsOf: newRefs)
+                    }
+                    try model.session.update(existingID, to: rebased)
+                } catch {
+                    for blobID in writtenIDs { try? store.delete(attachmentID: blobID) }
+                    throw error
+                }
+                AttachmentHelpers.zeroizeAll(&stagedAttachments)
+                AttachmentHelpers.purgeOrphans(for: model.session)
+                savedID = existingID
             } else {
-                id = try model.session.add(cleaned).id
+                let totalCount = cleaned.attachments.count + stagedAttachments.count
+                guard totalCount <= AttachmentStore.maxAttachmentsPerCredential else {
+                    throw AttachmentError.tooManyAttachments(maxCount: AttachmentStore.maxAttachmentsPerCredential)
+                }
+                guard model.session.vault != nil else { throw VaultSession.SessionError.locked }
+
+                let created = try model.session.add(cleaned)
+                if !stagedAttachments.isEmpty {
+                    var writtenIDs: [UUID] = []
+                    do {
+                        let newRefs = try persistStagedAttachments(store: store, credentialID: created.id,
+                                                                   writtenIDs: &writtenIDs)
+                        var withAttachments = cleaned
+                        withAttachments.attachments.append(contentsOf: newRefs)
+                        try model.session.update(created.id, to: withAttachments)
+                    } catch {
+                        for blobID in writtenIDs { try? store.delete(attachmentID: blobID) }
+                        try? model.session.delete(created.id)
+                        throw error
+                    }
+                }
+                AttachmentHelpers.zeroizeAll(&stagedAttachments)
+                savedID = created.id
             }
-            onSaved(id)
+            onSaved(savedID)
             dismiss()
         }
+    }
+
+    private func persistStagedAttachments(store: AttachmentStore, credentialID: UUID,
+                                          writtenIDs: inout [UUID]) throws -> [AttachmentRef] {
+        guard let vault = model.session.vault else { throw VaultSession.SessionError.locked }
+        var keyData = vault.vaultKeyData
+        defer { AttachmentStore.zeroize(&keyData) }
+
+        var refs: [AttachmentRef] = []
+        refs.reserveCapacity(stagedAttachments.count)
+        for staged in stagedAttachments {
+            let ref = try store.store(plaintext: staged.data,
+                                      filename: staged.filename,
+                                      mimeType: staged.mimeType,
+                                      vaultKeyData: keyData,
+                                      vaultID: vault.vaultID,
+                                      credentialID: credentialID,
+                                      attachmentID: staged.id)
+            writtenIDs.append(ref.id)
+            refs.append(ref)
+        }
+        return refs
     }
 }
 

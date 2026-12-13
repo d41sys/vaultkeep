@@ -32,9 +32,11 @@ enum ErrorText {
         switch error {
         case let error as DraftError:
             switch error {
-            case .empty: return "Enter at least a title, a username or a password."
+            case .empty: return "Enter at least a title, a username, a password, or attach a file."
             case .invalidTOTP: return "The one-time code secret is not a valid base32 key or otpauth:// link."
             }
+        case let error as AttachmentError:
+            return error.errorDescription ?? error.localizedDescription
         case let error as VaultError:
             switch error {
             case .wrongPasswordOrCorrupted: return "Wrong master password, or the vault file is damaged."
@@ -183,23 +185,26 @@ extension Credential {
     var displayTitle: String {
         if !title.value.isEmpty { return title.value }
         if let host = urls.value.lazy.compactMap({ URLMatcher.site($0)?.host }).first { return host }
-        return username.value.isEmpty ? "Untitled" : username.value
+        if !username.value.isEmpty { return username.value }
+        if let first = attachments.value.first { return AttachmentStore.sanitizeFilename(first.filename) }
+        return "Untitled"
     }
 
     var totp: TOTP? { totpSecret.value.isEmpty ? nil : TOTP(totpSecret.value) }
 
-    /// Case-insensitive match on title, username, websites and tags.
+    /// Case-insensitive match on title, username, websites, tags and attachment filenames.
     func matches(_ query: String) -> Bool {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return true }
         func has(_ s: String) -> Bool { s.localizedCaseInsensitiveContains(q) }
         return has(title.value) || has(username.value) || urls.value.contains(where: has) || tags.value.contains(where: has)
+            || attachments.value.contains { has($0.filename) }
     }
 }
 
 extension CredentialDraft {
-    /// Trimmed, empty websites and tags dropped, title defaulted from the website; throws if nothing to save or
-    /// the TOTP secret does not parse.
+    /// Trimmed, empty websites and tags dropped, title defaulted from the website or first attachment;
+    /// throws if nothing to save, too many attachments, or the TOTP secret does not parse.
     func cleaned() throws -> CredentialDraft {
         var d = self
         let trim = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -210,13 +215,26 @@ extension CredentialDraft {
         var seen = Set<String>()
         d.tags = d.tags.map(trim).filter { !$0.isEmpty && seen.insert($0).inserted }
         d.customFields = d.customFields.filter { !trim($0.name).isEmpty || !$0.value.isEmpty }
+        var seenAttachmentIDs = Set<UUID>()
+        d.attachments = d.attachments.compactMap { ref in
+            guard seenAttachmentIDs.insert(ref.id).inserted else { return nil }
+            var sanitized = ref
+            sanitized.filename = AttachmentStore.sanitizeFilename(ref.filename)
+            return sanitized
+        }
+        if d.attachments.count > AttachmentStore.maxAttachmentsPerCredential {
+            throw AttachmentError.tooManyAttachments(maxCount: AttachmentStore.maxAttachmentsPerCredential)
+        }
         if !d.totpSecret.isEmpty, TOTP(d.totpSecret) == nil { throw DraftError.invalidTOTP }
         if d.title.isEmpty, let host = d.urls.lazy.compactMap({ URLMatcher.site($0)?.host }).first { d.title = host }
-        guard !d.title.isEmpty || !d.username.isEmpty || !d.password.isEmpty else { throw DraftError.empty }
+        if d.title.isEmpty, let first = d.attachments.first { d.title = first.filename }
+        guard !d.title.isEmpty || !d.username.isEmpty || !d.password.isEmpty || !d.attachments.isEmpty else {
+            throw DraftError.empty
+        }
         return d
     }
 
-    /// `existing` with this draft's non-empty values written over it; websites, tags, fields and notes are added.
+    /// `existing` with this draft's non-empty values written over it; websites, tags, fields, attachments and notes are added.
     func applied(to existing: Credential) -> CredentialDraft {
         var d = CredentialDraft(existing)
         if d.title.isEmpty { d.title = title }
@@ -226,6 +244,11 @@ extension CredentialDraft {
         d.urls += urls.filter { !d.urls.contains($0) }
         d.tags += tags.filter { !d.tags.contains($0) }
         d.customFields += customFields.filter { !d.customFields.contains($0) }
+        var seenAttachmentIDs = Set(d.attachments.map(\.id))
+        for ref in attachments where seenAttachmentIDs.insert(ref.id).inserted {
+            guard d.attachments.count < AttachmentStore.maxAttachmentsPerCredential else { break }
+            d.attachments.append(ref)
+        }
         if !notes.isEmpty, !d.notes.contains(notes) { d.notes = d.notes.isEmpty ? notes : d.notes + "\n\n" + notes }
         return d
     }
@@ -239,7 +262,7 @@ extension CredentialDraft {
             if edited[keyPath: field] != original[keyPath: field] { result[keyPath: field] = self[keyPath: field] }
         }
         take(\.title); take(\.urls); take(\.username); take(\.password); take(\.notes)
-        take(\.totpSecret); take(\.customFields); take(\.tags); take(\.favorite)
+        take(\.totpSecret); take(\.customFields); take(\.tags); take(\.favorite); take(\.attachments)
         return result
     }
 }

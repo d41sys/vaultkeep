@@ -84,6 +84,10 @@ struct CredentialDetailView: View {
                     notesCard(c)
                 }
 
+                if !c.attachments.value.isEmpty {
+                    AttachmentsDetailCard(model: model, credential: c)
+                }
+
                 if !c.passwordHistory.isEmpty {
                     passwordHistoryCard(c)
                 }
@@ -508,6 +512,7 @@ struct CredentialDetailView: View {
     private func delete(_ credential: Credential) {
         reportingErrors(to: $errorMessage) {
             try model.session.delete(credential.id)
+            AttachmentHelpers.purgeOrphans(for: model.session)
             onDeleted?()
         }
     }
