@@ -51,6 +51,25 @@ struct SavePasswordDraft {
         let url = URLMatcher.site(site)?.origin
         return CredentialDraft(title: title, urls: url.map { [$0] } ?? [], username: username, password: password)
     }
+
+    /// Builds an update draft for `existing`, preserving a custom title unless the user explicitly edited it
+    /// to a non-empty value, preserving `username`, and appending `site.origin` only when it does not already
+    /// match and would not downgrade an existing HTTPS URL to plain HTTP.
+    func updating(_ existing: Credential, userEditedTitle: Bool) -> CredentialDraft {
+        var updated = CredentialDraft(existing)
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedTitle.isEmpty && (userEditedTitle || existing.title.value.isEmpty) {
+            updated.title = trimmedTitle
+        }
+        updated.username = username
+        updated.password = password
+        if let parsedSite = URLMatcher.site(site),
+           !updated.urls.contains(where: { URLMatcher.match(saved: $0, requested: site) != nil }),
+           !URLMatcher.isInsecureDowngrade(adding: parsedSite, to: updated.urls) {
+            updated.urls.append(parsedSite.origin)
+        }
+        return updated
+    }
 }
 
 @MainActor
@@ -102,9 +121,9 @@ final class AutoFillModel {
         } catch let error as BiometricError {
             unlockError = switch error {
             case .cancelled, .userFallback: nil
-            case .keyInvalidated: "\(biometryName) changed since it was set up. Unlock with your master password."
-            case .lockout: "\(biometryName) is locked. Unlock with your master password."
-            default: "\(biometryName) is unavailable. Unlock with your master password."
+            case .keyInvalidated: "\(biometryName) changed since it was set up. Open VaultKeep and re-enable \(biometryName) in Settings."
+            case .lockout: "\(biometryName) is locked. Unlock your device and try again."
+            default: "\(biometryName) is unavailable. Open VaultKeep and check \(biometryName) in Settings."
             }
             return
         } catch {
@@ -114,27 +133,24 @@ final class AutoFillModel {
         await didUnlock()
     }
 
-    /// Runs Argon2 with the vault's stored parameters (32 MiB for the standard KDF), which fits the extension's
-    /// memory limit. Only ever called when the user types the master password; biometrics never derive a key.
-    func unlock(password: String) async {
-        guard !isWorking, !password.isEmpty, case .locked = session.state else { return }
-        isWorking = true
-        defer { isWorking = false }
-        do {
-            try await session.unlock(password: password)
-            unlockError = nil
-        } catch {
-            unlockError = message(for: error)
-            return
+    /// Re-reads vault and biometric status from disk and triggers biometric unlock when available.
+    func retryBiometricUnlock() async {
+        guard !isWorking else { return }
+        try? session.reloadFromDisk()
+        unlockError = nil
+        if canUseBiometrics {
+            await unlockWithBiometrics()
         }
-        await didUnlock()
     }
 
     private func message(for error: any Error) -> String {
         switch error {
-        case VaultError.wrongPasswordOrCorrupted: "Wrong master password."
-        case VaultSession.SessionError.noVault: "There is no vault yet. Create one in the VaultKeep app."
-        default: "Couldn't unlock the vault: \(error.localizedDescription)"
+        case VaultError.wrongPasswordOrCorrupted:
+            "Couldn't unlock the vault with \(biometryName). Open VaultKeep and re-enable \(biometryName) in Settings."
+        case VaultSession.SessionError.noVault:
+            "There is no vault yet. Create one in the VaultKeep app."
+        default:
+            "Couldn't unlock the vault: \(error.localizedDescription)"
         }
     }
 
@@ -269,18 +285,16 @@ final class AutoFillModel {
     #endif
 
     #if os(iOS) && compiler(>=6.2.3)
-    /// Saves the login the system captured: updates the password of an existing login with the same username on
-    /// the site, otherwise adds a new login.
-    func savePassword(_ draft: SavePasswordDraft) {
+    /// Saves the login the system captured: updates an existing login with the same username on an overlapping
+    /// site (preserving edited title/username and avoiding HTTP downgrades), otherwise adds a new login.
+    func savePassword(_ draft: SavePasswordDraft, userEdited: Bool = false) {
         guard #available(iOS 26.2, *) else { return cancel(.failed) }
         guard !finished, !isFinishing else { return }
         guard session.vault != nil else { return cancel(.userInteractionRequired) }
         do {
             try session.reloadFromDisk()
             if let existing = existingLogin(for: draft) {
-                var updated = CredentialDraft(existing)
-                updated.password = draft.password
-                try session.update(existing.id, to: updated)
+                try session.update(existing.id, to: draft.updating(existing, userEditedTitle: userEdited))
             } else {
                 try session.add(draft.credentialDraft)
             }
