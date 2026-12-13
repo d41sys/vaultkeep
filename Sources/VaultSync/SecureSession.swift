@@ -1,4 +1,7 @@
 import CryptoKit
+#if canImport(Darwin)
+import Darwin
+#endif
 import Foundation
 import VaultCore
 
@@ -27,29 +30,44 @@ public actor SecureSession: SyncChannel {
     private var receiveCounter: UInt64 = 0
     private var failed = false
 
-    init(channel: any SyncChannel, local: UUID, peer: UUID, sendKey: SymmetricKey, receiveKey: SymmetricKey) {
+    init(channel: any SyncChannel, local: UUID, peer: UUID, sendKey: SymmetricKey, receiveKey: SymmetricKey,
+         sendCounter: UInt64 = 0, receiveCounter: UInt64 = 0) {
         self.channel = channel; localDeviceID = local; peerDeviceID = peer
         self.sendKey = sendKey; self.receiveKey = receiveKey
+        self.sendCounter = sendCounter; self.receiveCounter = receiveCounter
     }
 
     public func send(_ payload: Data) async throws {
         guard !failed else { throw SyncError.authenticationFailed }
         guard payload.count <= Self.maxPayloadSize else { throw SyncError.frameTooLarge }
+        guard sendCounter < UInt64.max else {
+            failed = true
+            throw SyncError.authenticationFailed
+        }
         let counter = sendCounter
         sendCounter += 1
-        var frame = Data(capacity: Self.headerSize + payload.count + Self.tagSize)
-        frame.appendBigEndian(UInt32(8 + payload.count + Self.tagSize))
-        frame.appendBigEndian(counter)
-        let box = try ChaChaPoly.seal(payload, using: sendKey, nonce: Self.nonce(counter), authenticating: frame)
-        frame.append(box.ciphertext)
-        frame.append(box.tag)
-        try await channel.send(frame)
+        do {
+            var frame = Data(capacity: Self.headerSize + payload.count + Self.tagSize)
+            frame.appendBigEndian(UInt32(8 + payload.count + Self.tagSize))
+            frame.appendBigEndian(counter)
+            let box = try ChaChaPoly.seal(payload, using: sendKey, nonce: Self.nonce(counter), authenticating: frame)
+            frame.append(box.ciphertext)
+            frame.append(box.tag)
+            try await channel.send(frame)
+        } catch {
+            failed = true
+            throw error
+        }
     }
 
     public func receive() async throws -> Data {
         guard !failed else { throw SyncError.authenticationFailed }
-        let frame = try await channel.receive()
+        guard receiveCounter < UInt64.max else {
+            failed = true
+            throw SyncError.authenticationFailed
+        }
         do {
+            let frame = try await channel.receive()
             let payload = try open(frame)
             receiveCounter += 1
             return payload
@@ -96,7 +114,9 @@ extension SecureSession {
                               pairedDevices: [UUID: PairedDevice]) async throws -> SecureSession {
         try await Handshake.respond(over: channel, purpose: .session, local: local) { id throws(SyncError) in
             guard let device = pairedDevices[id] else { throw .unknownDevice(id) }
-            return SymmetricKey(data: device.pairingKey)
+            let key = SymmetricKey(data: device.pairingKey)
+            guard key.bitCount == 256 else { throw .authenticationFailed }
+            return key
         }.session
     }
 }
@@ -148,6 +168,8 @@ enum Handshake {
 
     static func initiate(over channel: any SyncChannel, purpose: Purpose, local: UUID, peer: UUID,
                          psk: SymmetricKey) async throws -> Outcome {
+        guard local != peer else { throw SyncError.unexpectedDevice(peer) }
+        guard psk.bitCount == 256 else { throw SyncError.authenticationFailed }
         let ephemeral = Curve25519.KeyAgreement.PrivateKey()
         try await channel.send(encode(Hello(version: version, device: local, ephemeral: ephemeral.publicKey.rawRepresentation)))
         let reply = try decode(Reply.self, from: await channel.receive())
@@ -156,7 +178,7 @@ enum Handshake {
             throw SyncError.malformedMessage
         }
         guard device == peer else {
-            try await channel.send(encode(Finish.reject(.unexpectedDevice)))
+            await sendBestEffort(Finish.reject(.unexpectedDevice), over: channel)
             throw SyncError.unexpectedDevice(device)
         }
         let keys: Keys
@@ -165,12 +187,12 @@ enum Handshake {
                               initiator: local, responder: peer,
                               initiatorEphemeral: ephemeral.publicKey.rawRepresentation, responderEphemeral: remoteEphemeral)
         } catch {
-            try await channel.send(encode(Finish.reject(.protocolViolation)))
+            await sendBestEffort(Finish.reject(.protocolViolation), over: channel)
             throw error
         }
         guard HMAC<SHA256>.isValidAuthenticationCode(confirmation, authenticating: keys.transcript,
                                                      using: keys.responderConfirm) else {
-            try await channel.send(encode(Finish.reject(.authenticationFailed)))
+            await sendBestEffort(Finish.reject(.authenticationFailed), over: channel)
             throw SyncError.authenticationFailed
         }
         let mac = Data(HMAC<SHA256>.authenticationCode(for: keys.transcript, using: keys.initiatorConfirm))
@@ -180,22 +202,35 @@ enum Handshake {
                        exporter: keys.exporter)
     }
 
-    /// `psk` returns the pre-shared key for the initiating device, or throws `unknownDevice`/`inviteExpired` to reject it.
+    /// `psk` returns the pre-shared key for the initiating device, or throws `unknownDevice`/`inviteExpired`/`authenticationFailed` to reject it.
     static func respond(over channel: any SyncChannel, purpose: Purpose, local: UUID,
                         psk: (UUID) throws(SyncError) -> SymmetricKey) async throws -> Outcome {
         let hello: Hello
         do { hello = try decode(Hello.self, from: await channel.receive()) } catch let error as SyncError {
-            try? await channel.send(encode(Reply.reject(.protocolViolation)))
+            await sendBestEffort(Reply.reject(.protocolViolation), over: channel)
             throw error
         }
         guard hello.version == version else {
-            try await channel.send(encode(Reply.reject(.protocolViolation)))
+            await sendBestEffort(Reply.reject(.protocolViolation), over: channel)
             throw SyncError.unsupportedVersion(hello.version)
+        }
+        guard hello.device != local else {
+            await sendBestEffort(Reply.reject(.unexpectedDevice), over: channel)
+            throw SyncError.unexpectedDevice(hello.device)
         }
         let key: SymmetricKey
         do { key = try psk(hello.device) } catch {
-            try await channel.send(encode(Reply.reject(error == .inviteExpired ? .inviteExpired : .unknownDevice)))
+            let reason: RejectReason = switch error {
+            case .inviteExpired: .inviteExpired
+            case .authenticationFailed: .authenticationFailed
+            default: .unknownDevice
+            }
+            await sendBestEffort(Reply.reject(reason), over: channel)
             throw error
+        }
+        guard key.bitCount == 256 else {
+            await sendBestEffort(Reply.reject(.authenticationFailed), over: channel)
+            throw SyncError.authenticationFailed
         }
         let ephemeral = Curve25519.KeyAgreement.PrivateKey()
         let keys: Keys
@@ -204,7 +239,7 @@ enum Handshake {
                               initiator: hello.device, responder: local,
                               initiatorEphemeral: hello.ephemeral, responderEphemeral: ephemeral.publicKey.rawRepresentation)
         } catch {
-            try await channel.send(encode(Reply.reject(.protocolViolation)))
+            await sendBestEffort(Reply.reject(.protocolViolation), over: channel)
             throw error
         }
         let mac = Data(HMAC<SHA256>.authenticationCode(for: keys.transcript, using: keys.responderConfirm))
@@ -222,6 +257,24 @@ enum Handshake {
         return Outcome(session: SecureSession(channel: channel, local: local, peer: hello.device,
                                               sendKey: keys.responderToInitiator, receiveKey: keys.initiatorToResponder),
                        exporter: keys.exporter)
+    }
+
+    private static func sendBestEffort(_ value: some Encodable, over channel: any SyncChannel) async {
+        if let data = try? encode(value) {
+            try? await channel.send(data)
+        }
+    }
+
+    private static func zeroize(_ bytes: inout [UInt8]) {
+        guard !bytes.isEmpty else { return }
+        bytes.withUnsafeMutableBytes { buf in
+            guard let base = buf.baseAddress else { return }
+            #if canImport(Darwin)
+            _ = memset_s(base, buf.count, 0, buf.count)
+            #else
+            buf.initializeMemory(as: UInt8.self, repeating: 0)
+            #endif
+        }
     }
 
     private static func derive(purpose: Purpose, psk: SymmetricKey, own: Curve25519.KeyAgreement.PrivateKey,
@@ -243,9 +296,13 @@ enum Handshake {
         hash.update(data: initiatorEphemeral)
         hash.update(data: responderEphemeral)
         let transcript = Data(hash.finalize())
-        let okm = shared.hkdfDerivedSymmetricKey(using: SHA256.self, salt: psk.rawData,
-                                                 sharedInfo: transcript, outputByteCount: 5 * 32).rawData
-        func key(_ i: Int) -> SymmetricKey { SymmetricKey(data: okm[okm.startIndex + i * 32 ..< okm.startIndex + (i + 1) * 32]) }
+        var salt = psk.withUnsafeBytes { Array($0) }
+        defer { zeroize(&salt) }
+        let derived = shared.hkdfDerivedSymmetricKey(using: SHA256.self, salt: salt,
+                                                     sharedInfo: transcript, outputByteCount: 5 * 32)
+        var okm = derived.withUnsafeBytes { Array($0) }
+        defer { zeroize(&okm) }
+        func key(_ i: Int) -> SymmetricKey { SymmetricKey(data: okm[i * 32 ..< (i + 1) * 32]) }
         return Keys(initiatorToResponder: key(0), responderToInitiator: key(1), initiatorConfirm: key(2),
                     responderConfirm: key(3), exporter: key(4), transcript: transcript)
     }
