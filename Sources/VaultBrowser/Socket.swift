@@ -170,6 +170,19 @@ public struct BrowserSocketClient: Sendable {
 
     public init(paths: [String] = BrowserConfiguration.hostSocketPaths()) { self.paths = paths }
 
+    /// Probes whether a live server is currently accepting connections at `path`, connecting and immediately
+    /// closing without sending a frame.
+    public static func isReachable(path: String) -> Bool {
+        guard let address = try? SocketAddress(path) else { return false }
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        var on: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        return address.withSockaddr { connect(fd, $0, $1) } == 0
+    }
+
     /// Sends one framed message and returns the app's reply. Waits as long as the app takes (approval prompts).
     /// Throws `BrowserSocketError.appNotRunning` if nothing is listening or the app goes away mid-exchange.
     public func exchange(_ message: Data) throws -> Data {

@@ -12,6 +12,27 @@ public enum BrowserConfiguration {
     /// Overrides the socket path for the host and the app (development builds, tests).
     public static let socketPathEnvironmentKey = "VAULTKEEP_BROWSER_SOCKET"
 
+    /// Reads `VaultKeepAppGroup` from `../../Info.plist` when `executableURL` sits inside an app bundle at
+    /// `<App>.app/Contents/Helpers/<binary>`, falling back to `appGroupID`.
+    public static func resolvedAppGroupID(executableURL: URL? = Bundle.main.executableURL) -> String {
+        guard let url = executableURL?.resolvingSymlinksInPath() else { return appGroupID }
+        let helpersDir = url.deletingLastPathComponent()
+        let contentsDir = helpersDir.deletingLastPathComponent()
+        let bundleDir = contentsDir.deletingLastPathComponent()
+        guard helpersDir.lastPathComponent == "Helpers",
+              contentsDir.lastPathComponent == "Contents",
+              bundleDir.pathExtension == "app"
+        else { return appGroupID }
+        let plistURL = contentsDir.appending(path: "Info.plist", directoryHint: .notDirectory)
+        guard let data = try? Data(contentsOf: plistURL),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let group = plist["VaultKeepAppGroup"] as? String
+        else { return appGroupID }
+        let trimmed = group.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains("$(") else { return appGroupID }
+        return trimmed
+    }
+
     /// `~/Library/Group Containers/<appGroupID>/browser.sock`, under the user's real home even inside the sandbox.
     /// Only a process signed with the app group may create this directory: macOS refuses `mkdir` there (EPERM)
     /// for an unsigned or ad-hoc signed build.
