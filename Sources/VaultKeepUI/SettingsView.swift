@@ -7,7 +7,10 @@ import VaultBrowser
 
 public struct SettingsView: View {
     let model: AppModel
+    @Environment(\.vkAccent) private var accent
     @State private var errorMessage: String?
+    @State private var showingTravelMode = false
+    @State private var showingDuressSheet = false
     #if os(macOS)
     private enum SettingsTab: String, Hashable {
         case general
@@ -78,6 +81,20 @@ public struct SettingsView: View {
             }
         }
         .errorAlert($errorMessage)
+        .sheet(isPresented: $showingTravelMode) {
+            TravelModeSheet(model: model)
+                .privacyCover()
+        }
+        .sheet(isPresented: $showingDuressSheet) {
+            DuressPasscodeSheet(model: model)
+                .privacyCover()
+        }
+        .onChange(of: isUnlocked) { _, unlocked in
+            if !unlocked {
+                showingTravelMode = false
+                showingDuressSheet = false
+            }
+        }
         #else
         Form {
             security
@@ -87,10 +104,35 @@ public struct SettingsView: View {
         .formStyle(.grouped)
         .navigationTitle("Settings")
         .errorAlert($errorMessage)
+        .sheet(isPresented: $showingTravelMode) {
+            TravelModeSheet(model: model)
+                .privacyCover()
+        }
+        .sheet(isPresented: $showingDuressSheet) {
+            DuressPasscodeSheet(model: model)
+                .privacyCover()
+        }
+        .onChange(of: isUnlocked) { _, unlocked in
+            if !unlocked {
+                showingTravelMode = false
+                showingDuressSheet = false
+            }
+        }
         #endif
     }
 
     private var isUnlocked: Bool { model.session.vault != nil }
+
+    private var travelModeEnabled: Bool {
+        _ = model.session.revision
+        return model.session.travelMode.isEnabled
+    }
+
+    private var duressStatusText: String {
+        _ = model.session.revision
+        guard model.session.isDuressSupported else { return "Unavailable" }
+        return model.session.isDuressConfigured ? "Configured" : "Not configured"
+    }
 
     @ViewBuilder
     private var security: some View {
@@ -113,6 +155,22 @@ public struct SettingsView: View {
                 set: { model.autoLockInterval = $0 > 0 ? .seconds($0) : nil })) {
                 ForEach(Self.autoLockChoices, id: \.seconds) { choice in
                     Text(choice.label).tag(choice.seconds)
+                }
+            }
+            LabeledContent("Travel Mode") {
+                HStack(spacing: VKSpace.xs) {
+                    Text(travelModeEnabled ? "On" : "Off")
+                        .foregroundStyle(travelModeEnabled ? accent.accentTextColor : Color.secondary)
+                    Button("Manage…") { showingTravelMode = true }
+                        .disabled(!isUnlocked)
+                }
+            }
+            LabeledContent("Duress Passcode") {
+                HStack(spacing: VKSpace.xs) {
+                    Text(duressStatusText)
+                        .foregroundStyle(.secondary)
+                    Button("Configure…") { showingDuressSheet = true }
+                        .disabled(!isUnlocked || !model.session.isDuressSupported)
                 }
             }
             LabeledContent("Vault state") {
