@@ -46,8 +46,14 @@ public final class AppModel {
     public let configuration: AppConfiguration
     public let session: VaultSession
     public let sync: SyncCoordinator
+    public let theme: VKThemeStore
     #if os(macOS)
     public let browser: BrowserCoordinator
+    public let autoType = MacAutoTypeService()
+    /// Command triggers observed by the active macOS main window (so ⌘N, ⌘F, ⇧⌘P work reliably from the menu bar).
+    public var newLoginRequestCount = 0
+    public var focusSearchRequestCount = 0
+    public var openPasteRequestCount = 0
     #endif
 
     /// Idle time before the vault locks itself; nil never. Kept in the app's defaults.
@@ -81,6 +87,7 @@ public final class AppModel {
 
     public init(configuration: AppConfiguration = .fromBundle()) {
         self.configuration = configuration
+        self.theme = VKThemeStore()
         let session = VaultSession(store: configuration.vaultStore, biometrics: configuration.biometricKeyStore)
         self.session = session
         let sync = SyncCoordinator(session: session, device: Self.localDevice(appGroup: configuration.appGroup),
@@ -104,6 +111,7 @@ public final class AppModel {
         sync.start()
         #if os(macOS)
         browser.start(socketPath: BrowserConfiguration.defaultSocketPath(appGroupID: configuration.appGroup))
+        autoType.refreshAccessibilityStatus()
         #endif
     }
 
@@ -113,6 +121,23 @@ public final class AppModel {
         sync.stop()
         #endif
     }
+
+    #if os(macOS)
+    public func requestNewLogin() {
+        guard session.vault != nil else { return }
+        newLoginRequestCount &+= 1
+    }
+
+    public func requestFocusSearch() {
+        guard session.vault != nil else { return }
+        focusSearchRequestCount &+= 1
+    }
+
+    public func requestOpenPaste() {
+        guard session.vault != nil else { return }
+        openPasteRequestCount &+= 1
+    }
+    #endif
 
     /// Re-arms itself on every change: local saves and unlocks wake the sync loops; a lock ends syncs that still
     /// hold the vault and declines a browser save nobody can complete any more.
@@ -131,6 +156,7 @@ public final class AppModel {
                     self.sync.vaultDidLock()
                     #if os(macOS)
                     self.browser.answerSave(.decline)
+                    self.autoType.cancel(reason: "Vault locked")
                     #endif
                 }
                 self.observedRevision = self.session.revision

@@ -45,7 +45,9 @@ public final class BrowserSocketServer: Sendable {
             try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent,
                                                     withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         } catch {
-            throw .system(call: "mkdir", errno: Int32((error as NSError).code))
+            // Report the POSIX errno (EPERM for a group container without the entitlement), not Cocoa's 513.
+            let posix = ((error as NSError).userInfo[NSUnderlyingErrorKey] as? NSError).map { Int32($0.code) }
+            throw .system(call: "mkdir", errno: posix ?? Int32((error as NSError).code))
         }
         try removeStaleSocket(address)
 
@@ -161,20 +163,18 @@ public final class BrowserSocketServer: Sendable {
 
 /// Client side of `BrowserSocketServer`, used by the native host: one connection per exchange.
 public struct BrowserSocketClient: Sendable {
-    public let path: String
+    /// Tried in order for each exchange; the first that accepts a connection is used.
+    public let paths: [String]
 
-    public init(path: String = BrowserConfiguration.defaultSocketPath()) { self.path = path }
+    public init(path: String) { paths = [path] }
+
+    public init(paths: [String] = BrowserConfiguration.hostSocketPaths()) { self.paths = paths }
 
     /// Sends one framed message and returns the app's reply. Waits as long as the app takes (approval prompts).
     /// Throws `BrowserSocketError.appNotRunning` if nothing is listening or the app goes away mid-exchange.
     public func exchange(_ message: Data) throws -> Data {
-        let address = try SocketAddress(path)
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else { throw BrowserSocketError.system(call: "socket", errno: errno) }
+        let fd = try connectFirst()
         defer { close(fd) }
-        var on: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-        guard address.withSockaddr({ connect(fd, $0, $1) }) == 0 else { throw BrowserSocketError.appNotRunning }
         let channel = FrameChannel(fd: fd)
         do {
             try channel.writeFrame(message)
@@ -184,6 +184,19 @@ public struct BrowserSocketClient: Sendable {
             if case .tooLarge = error { throw error }
             throw BrowserSocketError.appNotRunning
         }
+    }
+
+    private func connectFirst() throws -> Int32 {
+        for path in paths {
+            guard let address = try? SocketAddress(path) else { continue }
+            let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+            guard fd >= 0 else { throw BrowserSocketError.system(call: "socket", errno: errno) }
+            var on: Int32 = 1
+            setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+            if address.withSockaddr({ connect(fd, $0, $1) }) == 0 { return fd }
+            close(fd)
+        }
+        throw BrowserSocketError.appNotRunning
     }
 }
 
