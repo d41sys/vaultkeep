@@ -19,39 +19,66 @@ struct CredentialDetailView: View {
     @State private var errorMessage: String?
 
     var body: some View {
-        if let credential = model.credential(id) {
-            detailScroll(credential)
-                #if os(iOS)
-                .navigationTitle(credential.displayTitle)
-                .toolbar {
-                    ToolbarItem {
-                        Button {
-                            toggleFavorite(credential)
-                        } label: {
-                            Label(credential.favorite.value ? "Remove from favorites" : "Add to favorites",
-                                  systemImage: credential.favorite.value ? "star.fill" : "star")
+        Group {
+            if let credential = model.credential(id) {
+                detailScroll(credential)
+                    #if os(iOS)
+                    .navigationTitle(credential.displayTitle)
+                    .toolbar {
+                        ToolbarItem {
+                            Button {
+                                toggleFavorite(credential)
+                            } label: {
+                                Label(credential.favorite.value ? "Remove from favorites" : "Add to favorites",
+                                      systemImage: credential.favorite.value ? "star.fill" : "star")
+                            }
+                        }
+                        ToolbarItem {
+                            Button(role: .destructive) {
+                                showDeleteConfirmation = true
+                            } label: {
+                                Label("Delete login", systemImage: "trash")
+                            }
+                        }
+                        ToolbarItem(placement: .primaryAction) {
+                            Button("Edit") { isEditing = true }
+                                .keyboardShortcut("e", modifiers: .command)
                         }
                     }
-                    ToolbarItem(placement: .primaryAction) {
-                        Button("Edit") { isEditing = true }
-                            .keyboardShortcut("e", modifiers: .command)
+                    #endif
+                    .sheet(isPresented: $isEditing) {
+                        CredentialEditorView(model: model, existing: credential) { _ in }
+                            .privacyCover()
                     }
-                }
-                #endif
-                .sheet(isPresented: $isEditing) {
-                    CredentialEditorView(model: model, existing: credential) { _ in }
-                        .privacyCover()
-                }
-                .confirmationDialog("Delete “\(credential.displayTitle)”?",
-                                    isPresented: $showDeleteConfirmation,
-                                    titleVisibility: .visible) {
-                    Button("Delete", role: .destructive) { delete(credential) }
-                } message: {
-                    Text("The login is also removed from your paired devices.")
-                }
-                .errorAlert($errorMessage)
-        } else {
-            ContentUnavailableView("Login deleted", systemImage: "trash")
+                    .confirmationDialog("Delete “\(credential.displayTitle)”?",
+                                        isPresented: $showDeleteConfirmation,
+                                        titleVisibility: .visible) {
+                        Button("Delete", role: .destructive) { delete(credential) }
+                    } message: {
+                        Text("The login is also removed from your paired devices.")
+                    }
+                    .errorAlert($errorMessage)
+            } else {
+                ContentUnavailableView("Login deleted", systemImage: "trash")
+            }
+        }
+        .onChange(of: id) {
+            resetRevealedState()
+        }
+        .onChange(of: historyExpanded) { _, expanded in
+            if !expanded {
+                revealedHistory.removeAll()
+            }
+        }
+        .onChange(of: model.session.vault == nil) { _, locked in
+            if locked {
+                resetRevealedState()
+                isEditing = false
+                showDeleteConfirmation = false
+            }
+        }
+        .onDisappear {
+            resetRevealedState()
         }
     }
 
@@ -132,7 +159,7 @@ struct CredentialDetailView: View {
                             }
                             .foregroundStyle(accent.accentTextColor)
                             .padding(.horizontal, VKSpace.xs)
-                            .padding(.vertical, 3)
+                            .padding(.vertical, VKSpace.xxs)
                             .vkHoverFill(cornerRadius: VKRadius.xs)
                         }
                         .buttonStyle(.plain)
@@ -211,13 +238,13 @@ struct CredentialDetailView: View {
     // MARK: - Credentials Card
 
     private func credentialsCard(_ c: Credential) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: VKSpace.sm) {
             VKSectionHeader(title: "Credentials", systemImage: "key.fill")
 
             VStack(alignment: .leading, spacing: 0) {
                 if !c.username.value.isEmpty {
-                    HStack(alignment: .center, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .center, spacing: VKSpace.sm) {
+                        VStack(alignment: .leading, spacing: VKSpace.xxs) {
                             Text("Username")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.secondary)
@@ -225,12 +252,12 @@ struct CredentialDetailView: View {
                                 .font(.body)
                                 .textSelection(.enabled)
                         }
-                        Spacer(minLength: 8)
+                        Spacer(minLength: VKSpace.xs)
                         CopyFeedbackButton(label: "username") {
                             model.copy(c.username.value)
                         }
                     }
-                    .padding(.vertical, 10)
+                    .padding(.vertical, VKSpace.sm)
                 }
 
                 if !c.username.value.isEmpty && !c.password.value.isEmpty {
@@ -238,15 +265,15 @@ struct CredentialDetailView: View {
                 }
 
                 if !c.password.value.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(alignment: .center, spacing: 10) {
-                            VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: VKSpace.xs) {
+                        HStack(alignment: .center, spacing: VKSpace.sm) {
+                            VStack(alignment: .leading, spacing: VKSpace.xxs) {
                                 Text("Password")
                                     .font(.caption.weight(.medium))
                                     .foregroundStyle(.secondary)
                                 SecretText(value: c.password.value, revealed: revealPassword)
                             }
-                            Spacer(minLength: 8)
+                            Spacer(minLength: VKSpace.xs)
                             Button {
                                 revealPassword.toggle()
                                 model.session.noteActivity()
@@ -272,11 +299,11 @@ struct CredentialDetailView: View {
                             StrengthMeter(password: c.password.value)
                         }
                     }
-                    .padding(.vertical, 10)
+                    .padding(.vertical, VKSpace.sm)
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 4)
+            .padding(.horizontal, VKSpace.md)
+            .padding(.vertical, VKSpace.xxs)
             .vkCard(padding: 0)
         }
     }
@@ -284,7 +311,7 @@ struct CredentialDetailView: View {
     // MARK: - TOTP Card
 
     private func totpCard(_ c: Credential) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: VKSpace.sm) {
             VKSectionHeader(title: "One-Time Code", systemImage: "clock")
 
             Group {
@@ -303,13 +330,13 @@ struct CredentialDetailView: View {
     // MARK: - Websites Card
 
     private func websitesCard(_ c: Credential) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: VKSpace.sm) {
             VKSectionHeader(title: "Websites", systemImage: "globe")
 
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(c.urls.value.enumerated()), id: \.offset) { index, url in
                     if index > 0 { Divider() }
-                    HStack(spacing: 10) {
+                    HStack(spacing: VKSpace.sm) {
                         Image(systemName: "link")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -319,7 +346,7 @@ struct CredentialDetailView: View {
                                 openURL(target)
                             }
                             .buttonStyle(.borderless)
-                            .foregroundStyle(.tint)
+                            .foregroundStyle(accent.accentTextColor)
                             .lineLimit(1)
                             .truncationMode(.middle)
                         } else {
@@ -328,14 +355,14 @@ struct CredentialDetailView: View {
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
-                        Spacer(minLength: 8)
+                        Spacer(minLength: VKSpace.xs)
                         CopyFeedbackButton(label: "website") { model.copy(url) }
                     }
-                    .padding(.vertical, 9)
+                    .padding(.vertical, VKSpace.xs)
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 4)
+            .padding(.horizontal, VKSpace.md)
+            .padding(.vertical, VKSpace.xxs)
             .vkCard(padding: 0)
         }
     }
@@ -343,15 +370,15 @@ struct CredentialDetailView: View {
     // MARK: - Custom Fields Card
 
     private func customFieldsCard(_ c: Credential) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: VKSpace.sm) {
             VKSectionHeader(title: "Custom Fields", systemImage: "list.bullet.rectangle")
 
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(c.customFields.value.enumerated()), id: \.offset) { index, field in
                     if index > 0 { Divider() }
                     let label = field.name.isEmpty ? "Field" : field.name
-                    HStack(alignment: .center, spacing: 10) {
-                        VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .center, spacing: VKSpace.sm) {
+                        VStack(alignment: .leading, spacing: VKSpace.xxs) {
                             Text(label)
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.secondary)
@@ -361,7 +388,7 @@ struct CredentialDetailView: View {
                                 Text(field.value).textSelection(.enabled)
                             }
                         }
-                        Spacer(minLength: 8)
+                        Spacer(minLength: VKSpace.xs)
                         if field.isSecret {
                             Button {
                                 revealedFields.formSymmetricDifference([index])
@@ -381,11 +408,11 @@ struct CredentialDetailView: View {
                         }
                         CopyFeedbackButton(label: label) { model.copy(field.value) }
                     }
-                    .padding(.vertical, 10)
+                    .padding(.vertical, VKSpace.sm)
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 4)
+            .padding(.horizontal, VKSpace.md)
+            .padding(.vertical, VKSpace.xxs)
             .vkCard(padding: 0)
         }
     }
@@ -393,10 +420,10 @@ struct CredentialDetailView: View {
     // MARK: - Tags Card
 
     private func tagsCard(_ c: Credential) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: VKSpace.sm) {
             VKSectionHeader(title: "Tags", systemImage: "tag")
 
-            TagFlowLayout(spacing: 8) {
+            TagFlowLayout(spacing: VKSpace.xs) {
                 ForEach(c.tags.value, id: \.self) { tag in
                     TagPill(text: tag)
                 }
@@ -409,10 +436,10 @@ struct CredentialDetailView: View {
     // MARK: - Notes Card
 
     private func notesCard(_ c: Credential) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: VKSpace.sm) {
             VKSectionHeader(title: "Notes", systemImage: "note.text")
 
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .top, spacing: VKSpace.sm) {
                 Text(c.notes.value)
                     .font(.body)
                     .textSelection(.enabled)
@@ -457,18 +484,18 @@ struct CredentialDetailView: View {
 
             if historyExpanded {
                 Divider()
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, VKSpace.md)
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(c.passwordHistory.enumerated()), id: \.element.stamp) { index, entry in
                         if index > 0 { Divider() }
-                        HStack(alignment: .center, spacing: 10) {
-                            VStack(alignment: .leading, spacing: 3) {
+                        HStack(alignment: .center, spacing: VKSpace.sm) {
+                            VStack(alignment: .leading, spacing: VKSpace.xxs) {
                                 SecretText(value: entry.password, revealed: revealedHistory.contains(entry.stamp))
                                 Text("Set \(entry.stamp.date.formatted(date: .abbreviated, time: .shortened))")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
-                            Spacer(minLength: 8)
+                            Spacer(minLength: VKSpace.xs)
                             Button {
                                 revealedHistory.formSymmetricDifference([entry.stamp])
                                 model.session.noteActivity()
@@ -487,17 +514,24 @@ struct CredentialDetailView: View {
 
                             CopyFeedbackButton(label: "old password") { model.copy(entry.password) }
                         }
-                        .padding(.vertical, 10)
+                        .padding(.vertical, VKSpace.sm)
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.bottom, 4)
+                .padding(.horizontal, VKSpace.md)
+                .padding(.bottom, VKSpace.xxs)
             }
         }
         .vkCard(padding: 0)
     }
 
     // MARK: - Actions
+
+    private func resetRevealedState() {
+        revealPassword = false
+        revealedFields.removeAll()
+        revealedHistory.removeAll()
+        historyExpanded = false
+    }
 
     private func toggleFavorite(_ credential: Credential) {
         var draft = CredentialDraft(credential)
@@ -516,7 +550,7 @@ struct CredentialDetailView: View {
 // MARK: - Flow Layout for Tag Chips
 
 private struct TagFlowLayout: Layout {
-    var spacing: CGFloat = 8
+    var spacing: CGFloat = VKSpace.xs
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let maxWidth = proposal.width ?? .infinity
