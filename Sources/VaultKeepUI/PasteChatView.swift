@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import VaultCore
 import VaultPlatform
 
@@ -225,6 +226,7 @@ final class PasteConversation {
     struct Entry: Identifiable {
         enum Kind {
             case pasted(String)
+            case scannedImage(String)
             case parsed([DraftItem], SmartPasteParser.Source)
             case nothingFound
         }
@@ -241,6 +243,8 @@ struct PasteChatView: View {
     let model: AppModel
     @State private var conversation = PasteConversation()
     @State private var input = ""
+    @State private var showImageImporter = false
+    @State private var errorMessage: String?
     @Environment(\.vkAccent) private var accent
     @FocusState private var inputFocused: Bool
 
@@ -331,6 +335,8 @@ struct PasteChatView: View {
             Divider()
             composer
         }
+        .fileImporter(isPresented: $showImageImporter, allowedContentTypes: [.image], onCompletion: handleImageImport)
+        .errorAlert($errorMessage)
     }
 
     private var welcomeCard: some View {
@@ -370,37 +376,63 @@ struct PasteChatView: View {
     }
 
     private var composer: some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            PasteButton(payloadType: String.self) { strings in
-                Task { @MainActor in submit(strings.joined(separator: "\n")) }
-            }
-            .labelStyle(.iconOnly)
-            .disabled(conversation.isParsing)
-            .help("Paste from clipboard")
+        VStack(alignment: .leading, spacing: VKSpace.xs) {
+            HStack(spacing: VKSpace.xs) {
+                Button {
+                    showImageImporter = true
+                } label: {
+                    Label("Scan Image…", systemImage: "photo")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(conversation.isParsing)
+                .help("Scan a screenshot or QR code image from disk")
 
-            TextField("Paste login details…", text: $input, axis: .vertical)
-                .lineLimit(1...8)
-                .textFieldStyle(.roundedBorder)
-                .plainTextEntry()
-                .focused($inputFocused)
-                .onChange(of: input) { model.session.noteActivity() }
-                .onSubmit { submit(input) }
+                Button {
+                    pasteAndScanImage()
+                } label: {
+                    Label("Paste Image", systemImage: "doc.on.clipboard")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(conversation.isParsing)
+                .help("Scan a screenshot or QR code image from the clipboard")
 
-            Button {
-                submit(input)
-            } label: {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.title2)
+                Spacer()
             }
-            .buttonStyle(.borderless)
-            .keyboardShortcut(.return, modifiers: .command)
-            .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || conversation.isParsing)
-            .accessibilityLabel("Read logins")
-            .help("Parse pasted text (⌘↩)")
+
+            HStack(alignment: .bottom, spacing: VKSpace.xs) {
+                PasteButton(payloadType: String.self) { strings in
+                    Task { @MainActor in submit(strings.joined(separator: "\n")) }
+                }
+                .labelStyle(.iconOnly)
+                .disabled(conversation.isParsing)
+                .help("Paste from clipboard")
+
+                TextField("Paste login details…", text: $input, axis: .vertical)
+                    .lineLimit(1...8)
+                    .textFieldStyle(.roundedBorder)
+                    .plainTextEntry()
+                    .focused($inputFocused)
+                    .onChange(of: input) { model.session.noteActivity() }
+                    .onSubmit { submit(input) }
+
+                Button {
+                    submit(input)
+                } label: {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.title2)
+                }
+                .buttonStyle(.borderless)
+                .keyboardShortcut(.return, modifiers: .command)
+                .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || conversation.isParsing)
+                .accessibilityLabel("Read logins")
+                .help("Parse pasted text (⌘↩)")
+            }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
-        .frame(maxWidth: 740)
+        .padding(.horizontal, VKSpace.lg)
+        .padding(.vertical, VKSpace.sm)
+        .frame(maxWidth: VKLayout.workspaceMaxWidth)
         .frame(maxWidth: .infinity)
         .background(.bar)
     }
@@ -414,6 +446,15 @@ struct PasteChatView: View {
                 Text(text)
                     .font(.callout.monospaced())
                     .textSelection(.enabled)
+                    .padding(VKSpace.sm)
+                    .foregroundStyle(accent.onAccentColor)
+                    .background(accent.swatchColor, in: RoundedRectangle(cornerRadius: VKRadius.md))
+            }
+        case .scannedImage(let description):
+            HStack {
+                Spacer(minLength: VKSpace.xxl + VKSpace.md)
+                Label(description, systemImage: "qrcode.viewfinder")
+                    .font(.callout)
                     .padding(VKSpace.sm)
                     .foregroundStyle(accent.onAccentColor)
                     .background(accent.swatchColor, in: RoundedRectangle(cornerRadius: VKRadius.md))
@@ -472,5 +513,75 @@ struct PasteChatView: View {
                 ? .nothingFound
                 : .parsed(result.drafts.map(DraftItem.init), result.source)))
         }
+    }
+
+    private func handleImageImport(_ result: Result<URL, Error>) {
+        switch result {
+        case .failure(let error):
+            errorMessage = ErrorText.message(for: error)
+        case .success(let url):
+            guard !conversation.isParsing else { return }
+            model.session.noteActivity()
+            conversation.isParsing = true
+            let conversation = conversation
+            let label = "Scanned image: \(url.lastPathComponent)"
+            Task {
+                let accessed = url.startAccessingSecurityScopedResource()
+                defer {
+                    if accessed { url.stopAccessingSecurityScopedResource() }
+                }
+                do {
+                    let scan = try await CredentialImageScanner.scan(fileURL: url)
+                    await finishImageScan(scan, label: label, in: conversation)
+                } catch ImageScanError.nothingFound {
+                    conversation.isParsing = false
+                    conversation.entries.append(.init(kind: .scannedImage(label)))
+                    conversation.entries.append(.init(kind: .nothingFound))
+                } catch {
+                    conversation.isParsing = false
+                    errorMessage = ErrorText.message(for: error)
+                }
+            }
+        }
+    }
+
+    private func pasteAndScanImage() {
+        guard !conversation.isParsing else { return }
+        model.session.noteActivity()
+        conversation.isParsing = true
+        let conversation = conversation
+        let label = "Scanned image from clipboard"
+        Task {
+            do {
+                let scan = try await CredentialImageScanner.scanFromPasteboard()
+                await finishImageScan(scan, label: label, in: conversation)
+            } catch ImageScanError.nothingFound {
+                conversation.isParsing = false
+                conversation.entries.append(.init(kind: .scannedImage(label)))
+                conversation.entries.append(.init(kind: .nothingFound))
+            } catch {
+                conversation.isParsing = false
+                errorMessage = ErrorText.message(for: error)
+            }
+        }
+    }
+
+    private func finishImageScan(
+        _ scan: ImageScanResult,
+        label: String,
+        in conversation: PasteConversation
+    ) async {
+        conversation.entries.append(.init(kind: .scannedImage(label)))
+        var drafts = PasteParser.parseScannedContent(qrPayloads: scan.qrPayloads, ocrLines: scan.ocrLines)
+        var source: SmartPasteParser.Source = .rules
+        if drafts.isEmpty, !scan.ocrLines.isEmpty {
+            let fallback = await SmartPasteParser.parse(scan.ocrLines.joined(separator: "\n"))
+            drafts = fallback.drafts
+            source = fallback.source
+        }
+        conversation.isParsing = false
+        conversation.entries.append(.init(kind: drafts.isEmpty
+            ? .nothingFound
+            : .parsed(drafts.map(DraftItem.init), source)))
     }
 }

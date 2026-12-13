@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import VaultCore
 import VaultPlatform
 
@@ -13,6 +14,11 @@ struct CredentialEditorView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: CredentialDraft
     @State private var showGenerator = false
+    @State private var showQRImporter = false
+    @State private var isScanningQR = false
+    #if os(iOS)
+    @State private var showCameraScanner = false
+    #endif
     @State private var errorMessage: String?
 
     init(model: AppModel, existing: Credential?, onSaved: @escaping (UUID) -> Void) {
@@ -126,15 +132,41 @@ struct CredentialEditorView: View {
                                 .textFieldStyle(.roundedBorder)
                                 .font(.body.monospaced())
                                 .plainTextEntry()
+                            HStack(spacing: VKSpace.xs) {
+                                Button {
+                                    showQRImporter = true
+                                } label: {
+                                    Label("Scan QR Image…", systemImage: "photo")
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.regular)
+                                .disabled(isScanningQR)
+                                .help("Scan a 2FA QR code from an image file")
+
+                                Button {
+                                    pasteQRImage()
+                                } label: {
+                                    Label("Paste QR Image", systemImage: "doc.on.clipboard")
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.regular)
+                                .disabled(isScanningQR)
+                                .help("Scan a 2FA QR code image from the clipboard")
+
+                                if isScanningQR {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                }
+                            }
                             if !totpSecret.isEmpty {
-                                if let totp = TOTP(totpSecret) {
+                                if let totp = TOTP(totpSecret), !totp.secret.isEmpty {
                                     TOTPCodeView(totp: totp)
                                         .padding(VKSpace.sm - 2)
                                         .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.sm))
                                 } else {
                                     Label("Not a valid secret key or otpauth:// link.", systemImage: "exclamationmark.triangle")
                                         .font(.caption)
-                                        .foregroundStyle(.orange)
+                                        .foregroundStyle(.secondary)
                                 }
                             }
                             Text("The setup key a website shows when you turn on two-factor authentication.")
@@ -197,6 +229,7 @@ struct CredentialEditorView: View {
             PasswordGeneratorView(model: model) { draft.password = $0 }
                 .privacyCover()
         }
+        .fileImporter(isPresented: $showQRImporter, allowedContentTypes: [.image], onCompletion: scanQRFile)
         .onChange(of: draft) { model.session.noteActivity() }
         .errorAlert($errorMessage)
     }
@@ -242,12 +275,42 @@ struct CredentialEditorView: View {
                 Section {
                     TextField("Secret key or otpauth:// link", text: $draft.totpSecret, axis: .vertical)
                         .plainTextEntry()
+                    #if os(iOS)
+                    Button {
+                        showCameraScanner = true
+                    } label: {
+                        Label("Scan QR with Camera", systemImage: "qrcode.viewfinder")
+                    }
+                    .disabled(isScanningQR)
+                    .help("Scan a 2FA QR code with the camera")
+                    #endif
+                    Button {
+                        showQRImporter = true
+                    } label: {
+                        Label("Scan QR Image…", systemImage: "photo")
+                    }
+                    .disabled(isScanningQR)
+                    .help("Scan a 2FA QR code from an image file")
+                    Button {
+                        pasteQRImage()
+                    } label: {
+                        Label("Paste QR Image", systemImage: "doc.on.clipboard")
+                    }
+                    .disabled(isScanningQR)
+                    .help("Scan a 2FA QR code image from the clipboard")
+                    if isScanningQR {
+                        HStack(spacing: VKSpace.xs) {
+                            ProgressView()
+                            Text("Scanning…")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                     if !totpSecret.isEmpty {
-                        if let totp = TOTP(totpSecret) {
+                        if let totp = TOTP(totpSecret), !totp.secret.isEmpty {
                             TOTPCodeView(totp: totp)
                         } else {
                             Label("Not a valid secret key or otpauth:// link.", systemImage: "exclamationmark.triangle")
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(.secondary)
                         }
                     }
                 } header: {
@@ -288,13 +351,81 @@ struct CredentialEditorView: View {
                 PasswordGeneratorView(model: model) { draft.password = $0 }
                     .privacyCover()
             }
+            #if os(iOS)
+            .sheet(isPresented: $showCameraScanner) {
+                QRScannerSheet(mode: .totp) { payload in
+                    showCameraScanner = false
+                    applyScannedQR([payload])
+                }
+                .privacyCover()
+            }
+            #endif
+            .fileImporter(isPresented: $showQRImporter, allowedContentTypes: [.image], onCompletion: scanQRFile)
             .onChange(of: draft) { model.session.noteActivity() }
             .errorAlert($errorMessage)
         }
     }
 
+    private func scanQRFile(_ result: Result<URL, Error>) {
+        switch result {
+        case .failure(let error):
+            errorMessage = ErrorText.message(for: error)
+        case .success(let url):
+            guard !isScanningQR else { return }
+            isScanningQR = true
+            Task {
+                let accessed = url.startAccessingSecurityScopedResource()
+                defer {
+                    if accessed { url.stopAccessingSecurityScopedResource() }
+                    isScanningQR = false
+                }
+                do {
+                    let scan = try await CredentialImageScanner.scan(fileURL: url)
+                    applyScannedQR(scan.qrPayloads)
+                } catch {
+                    errorMessage = ErrorText.message(for: error)
+                }
+            }
+        }
+    }
+
+    private func pasteQRImage() {
+        guard !isScanningQR else { return }
+        isScanningQR = true
+        Task {
+            defer { isScanningQR = false }
+            do {
+                let scan = try await CredentialImageScanner.scanFromPasteboard()
+                applyScannedQR(scan.qrPayloads)
+            } catch {
+                errorMessage = ErrorText.message(for: error)
+            }
+        }
+    }
+
+    private func applyScannedQR(_ payloads: [String]) {
+        guard let scanned = PasteParser.extractTOTP(from: payloads),
+              let totp = TOTP(scanned.uri), !totp.secret.isEmpty else {
+            errorMessage = "No valid one-time code QR was found in that image."
+            return
+        }
+        draft.totpSecret = scanned.uri
+        if draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let issuer = scanned.issuer, !issuer.isEmpty {
+            draft.title = issuer
+        }
+        if draft.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let account = scanned.account, !account.isEmpty {
+            draft.username = account
+        }
+        model.session.noteActivity()
+    }
+
     private func save() {
         reportingErrors(to: $errorMessage) {
+            if !totpSecret.isEmpty, let totp = TOTP(totpSecret), totp.secret.isEmpty {
+                throw DraftError.invalidTOTP
+            }
             let cleaned = try draft.cleaned()
             let id: UUID
             if let existingID {
