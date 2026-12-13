@@ -11,18 +11,20 @@ struct MainView: View {
     private enum SidebarItem: Hashable {
         case allLogins
         case favorites
+        case expiring
+        case kind(ItemKind)
         case paste
         case devices
         case tag(String)
     }
 
     private enum EditorTarget: Identifiable {
-        case new
+        case new(ItemKind)
         case edit(Credential)
 
         var id: String {
             switch self {
-            case .new: "new"
+            case .new(let kind): "new-\(kind.rawValue)"
             case .edit(let credential): credential.id.uuidString
             }
         }
@@ -34,6 +36,7 @@ struct MainView: View {
     @State private var editor: EditorTarget?
     @State private var pendingDelete: Credential?
     @State private var errorMessage: String?
+    @State private var expiryBannerDismissed = false
     @FocusState private var searchFocused: Bool
 
     private var allTags: [String] {
@@ -45,18 +48,43 @@ struct MainView: View {
         model.credentials.filter(\.favorite.value).count
     }
 
+    private var expirySummary: ExpirySummary {
+        ExpirySummary(credentials: model.credentials)
+    }
+
+    private func kindCount(_ kind: ItemKind) -> Int {
+        model.credentials.filter { $0.kind.value == kind }.count
+    }
+
     private func tagCount(_ tag: String) -> Int {
         model.credentials.filter { $0.tags.value.contains(tag) }.count
+    }
+
+    private var defaultNewItemKind: ItemKind {
+        if case .kind(let kind) = sidebarSelection { return kind }
+        return .login
     }
 
     var body: some View {
         NavigationSplitView {
             List(selection: $sidebarSelection) {
                 Section("Vault") {
-                    sidebarRow("All Logins", systemImage: "key.fill", count: model.credentials.count)
+                    sidebarRow("All Items", systemImage: "tray.full.fill", count: model.credentials.count)
                         .tag(SidebarItem.allLogins)
-                    sidebarRow("Favorites", systemImage: "star.fill", iconColor: .yellow, count: favoritesCount)
+                    sidebarRow("Favorites", systemImage: "star.fill", count: favoritesCount)
                         .tag(SidebarItem.favorites)
+                    if expirySummary.hasAttentionItems {
+                        sidebarRow("Expiring", systemImage: "calendar.badge.exclamationmark",
+                                   count: expirySummary.totalAttentionCount)
+                            .tag(SidebarItem.expiring)
+                    }
+                }
+
+                Section("Categories") {
+                    ForEach(ItemKind.allCases, id: \.self) { kind in
+                        sidebarRow(kind.pluralName, systemImage: kind.systemImage, count: kindCount(kind))
+                            .tag(SidebarItem.kind(kind))
+                    }
                 }
 
                 Section("Tools") {
@@ -82,9 +110,13 @@ struct MainView: View {
             Group {
                 switch sidebarSelection ?? .allLogins {
                 case .allLogins:
-                    macVaultWorkspace(filterTitle: "All Logins", filter: .all)
+                    macVaultWorkspace(filterTitle: "All Items", filter: .all)
                 case .favorites:
                     macVaultWorkspace(filterTitle: "Favorites", filter: .favorites)
+                case .expiring:
+                    macVaultWorkspace(filterTitle: "Expiring", filter: .expiring)
+                case .kind(let kind):
+                    macVaultWorkspace(filterTitle: kind.pluralName, filter: .kind(kind))
                 case .tag(let tag):
                     macVaultWorkspace(filterTitle: tag, filter: .tag(tag))
                 case .paste:
@@ -96,10 +128,10 @@ struct MainView: View {
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button("New Login", systemImage: "plus") {
-                    editor = .new
+                Button("New Item", systemImage: "plus") {
+                    editor = .new(defaultNewItemKind)
                 }
-                .help("Create a new login (⌘N)")
+                .help("Create a new item (⌘N)")
             }
             ToolbarItem(placement: .automatic) {
                 Button("Lock Vault", systemImage: "lock") {
@@ -109,7 +141,7 @@ struct MainView: View {
             }
         }
         .onChange(of: model.newLoginRequestCount) {
-            editor = .new
+            editor = .new(defaultNewItemKind)
         }
         .onChange(of: model.focusSearchRequestCount) {
             if sidebarSelection == .paste || sidebarSelection == .devices {
@@ -134,8 +166,8 @@ struct MainView: View {
         .sheet(item: $editor) { target in
             Group {
                 switch target {
-                case .new:
-                    CredentialEditorView(model: model, existing: nil) { id in
+                case .new(let kind):
+                    CredentialEditorView(model: model, existing: nil, initialKind: kind) { id in
                         selectedCredentialID = id
                         if sidebarSelection == .paste || sidebarSelection == .devices {
                             sidebarSelection = .allLogins
@@ -162,6 +194,8 @@ struct MainView: View {
     private enum VaultFilter {
         case all
         case favorites
+        case expiring
+        case kind(ItemKind)
         case tag(String)
     }
 
@@ -171,6 +205,8 @@ struct MainView: View {
             switch filter {
             case .all: matchesFilter = true
             case .favorites: matchesFilter = credential.favorite.value
+            case .expiring: matchesFilter = credential.expiryStatus()?.needsAttention ?? false
+            case .kind(let kind): matchesFilter = credential.kind.value == kind
             case .tag(let tag): matchesFilter = credential.tags.value.contains(tag)
             }
             return matchesFilter && credential.matches(search)
@@ -230,6 +266,16 @@ struct MainView: View {
 
                 Divider()
 
+                if expirySummary.hasAttentionItems && !expiryBannerDismissed {
+                    ExpiryReminderBanner(
+                        summary: expirySummary,
+                        onReview: { sidebarSelection = .expiring },
+                        onDismiss: { expiryBannerDismissed = true }
+                    )
+                    .padding(.horizontal, VKSpace.sm)
+                    .padding(.top, VKSpace.xs)
+                }
+
                 if items.isEmpty {
                     listEmptyState(filter: filter)
                 } else {
@@ -279,11 +325,11 @@ struct MainView: View {
                                 .multilineTextAlignment(.center)
                         }
                         if model.credentials.isEmpty {
-                            HStack(spacing: 10) {
+                            HStack(spacing: VKSpace.sm) {
                                 Button {
-                                    editor = .new
+                                    editor = .new(defaultNewItemKind)
                                 } label: {
-                                    Label("Add login", systemImage: "plus")
+                                    Label("Add item", systemImage: "plus")
                                 }
                                 .buttonStyle(.borderedProminent)
                                 Button {
@@ -293,10 +339,10 @@ struct MainView: View {
                                 }
                                 .buttonStyle(.bordered)
                             }
-                            .padding(.top, 4)
+                            .padding(.top, VKSpace.xxs)
                         }
                     }
-                    .padding(32)
+                    .padding(VKSpace.xxl)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
@@ -304,23 +350,23 @@ struct MainView: View {
         }
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle(filterTitle)
-        .navigationSubtitle("\(items.count) \(items.count == 1 ? "login" : "logins")")
+        .navigationSubtitle("\(items.count) \(items.count == 1 ? "item" : "items")")
     }
 
     @ViewBuilder
     private func listEmptyState(filter: VaultFilter) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: VKSpace.sm) {
             if model.credentials.isEmpty {
                 Image(systemName: "key.fill")
                     .font(.system(size: 28))
                     .foregroundStyle(.tertiary)
-                Text("No logins yet")
+                Text("No items yet")
                     .font(.headline)
-                Text("Add your first login or paste text in Paste & Parse.")
+                Text("Add your first item or paste text in Paste & Parse.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                Button("Add login") { editor = .new }
+                Button("Add item") { editor = .new(defaultNewItemKind) }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
             } else if !search.isEmpty {
@@ -361,8 +407,17 @@ struct MainView: View {
                 if !credential.username.value.isEmpty {
                     Button("Copy username", systemImage: "person") { model.copy(credential.username.value) }
                 }
+                if let ssid = credential.wifi.value?.ssid, !ssid.isEmpty {
+                    Button("Copy network name", systemImage: "wifi") { model.copy(ssid) }
+                }
                 if !credential.password.value.isEmpty {
                     Button("Copy password", systemImage: "key") { model.copy(credential.password.value) }
+                }
+                if let cardNumber = credential.card.value?.number, !cardNumber.isEmpty {
+                    Button("Copy card number", systemImage: "creditcard") { model.copy(cardNumber) }
+                }
+                if let accountNumber = credential.bankAccount.value?.accountNumber, !accountNumber.isEmpty {
+                    Button("Copy account number", systemImage: "building.columns") { model.copy(accountNumber) }
                 }
                 if let totp = credential.totp {
                     Button("Copy one-time code", systemImage: "clock") { model.copy(totp.code()) }
@@ -432,6 +487,9 @@ struct VaultListView: View {
 
     @State private var search = ""
     @State private var tagFilter: String?
+    @State private var kindFilter: ItemKind?
+    @State private var showExpiringOnly = false
+    @State private var expiryBannerDismissed = false
     @State private var selection: UUID?
     @State private var editor: EditorTarget?
     @State private var pendingDelete: Credential?
@@ -441,9 +499,20 @@ struct VaultListView: View {
         Set(model.credentials.flatMap(\.tags.value)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
+    private var expirySummary: ExpirySummary {
+        ExpirySummary(credentials: model.credentials)
+    }
+
+    private var hasActiveFilter: Bool {
+        tagFilter != nil || kindFilter != nil || showExpiringOnly
+    }
+
     private var filtered: [Credential] {
         model.credentials.filter { credential in
-            (tagFilter.map { credential.tags.value.contains($0) } ?? true) && credential.matches(search)
+            let matchesTag = tagFilter.map { credential.tags.value.contains($0) } ?? true
+            let matchesKind = kindFilter.map { credential.kind.value == $0 } ?? true
+            let matchesExpiry = !showExpiringOnly || (credential.expiryStatus()?.needsAttention ?? false)
+            return matchesTag && matchesKind && matchesExpiry && credential.matches(search)
         }
     }
 
@@ -496,13 +565,24 @@ struct VaultListView: View {
         let favorites = items.filter(\.favorite.value)
         let others = items.filter { !$0.favorite.value }
         List(selection: $selection) {
+            if expirySummary.hasAttentionItems && !expiryBannerDismissed {
+                Section {
+                    ExpiryReminderBanner(
+                        summary: expirySummary,
+                        onReview: { showExpiringOnly = true },
+                        onDismiss: { expiryBannerDismissed = true }
+                    )
+                }
+                .listRowInsets(EdgeInsets(top: VKSpace.xs, leading: VKSpace.md, bottom: VKSpace.xs, trailing: VKSpace.md))
+                .listRowBackground(EmptyView())
+            }
             if !favorites.isEmpty {
                 Section("Favorites") {
                     ForEach(favorites) { row($0) }
                 }
             }
             if !others.isEmpty {
-                Section(favorites.isEmpty ? "Logins" : "Other logins") {
+                Section(favorites.isEmpty ? "Items" : "Other items") {
                     ForEach(others) { row($0) }
                 }
             }
@@ -589,19 +669,39 @@ struct VaultListView: View {
         }
         ToolbarItem {
             Menu {
-                Picker("Tag", selection: $tagFilter) {
-                    Text("All logins").tag(String?.none)
-                    ForEach(allTags, id: \.self) { tag in
-                        Text(tag).tag(String?.some(tag))
+                Picker("Category", selection: $kindFilter) {
+                    Text("All categories").tag(ItemKind?.none)
+                    ForEach(ItemKind.allCases, id: \.self) { kind in
+                        Label(kind.pluralName, systemImage: kind.systemImage).tag(ItemKind?.some(kind))
                     }
                 }
                 .pickerStyle(.inline)
+
+                Toggle("Expiring or expired", isOn: $showExpiringOnly)
+
+                if !allTags.isEmpty {
+                    Picker("Tag", selection: $tagFilter) {
+                        Text("All tags").tag(String?.none)
+                        ForEach(allTags, id: \.self) { tag in
+                            Text(tag).tag(String?.some(tag))
+                        }
+                    }
+                    .pickerStyle(.inline)
+                }
+
+                if hasActiveFilter {
+                    Divider()
+                    Button("Clear filters") {
+                        kindFilter = nil
+                        tagFilter = nil
+                        showExpiringOnly = false
+                    }
+                }
             } label: {
-                Label(tagFilter ?? "Filter by tag",
-                      systemImage: tagFilter == nil ? "line.3.horizontal.decrease.circle"
-                                                    : "line.3.horizontal.decrease.circle.fill")
+                Label("Filter",
+                      systemImage: hasActiveFilter ? "line.3.horizontal.decrease.circle.fill"
+                                                   : "line.3.horizontal.decrease.circle")
             }
-            .disabled(allTags.isEmpty)
         }
         ToolbarItem {
             Button {
@@ -632,27 +732,42 @@ struct VaultListView: View {
 struct CredentialRow: View {
     let credential: Credential
 
-    private var subtitle: String? {
-        if !credential.username.value.isEmpty { return credential.username.value }
-        return credential.primaryHost
-    }
-
     var body: some View {
-        HStack(spacing: 11) {
+        let expiryNeedsAttention = credential.expiryStatus()?.needsAttention ?? false
+        HStack(spacing: VKSpace.sm) {
             MonogramAvatar(title: credential.displayTitle, seed: credential.avatarSeed, size: .medium)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: VKSpace.xxs) {
                 Text(credential.displayTitle)
                     .font(.body.weight(.medium))
                     .lineLimit(1)
-                if let subtitle {
+                if let subtitle = credential.rowSubtitle {
                     Text(subtitle)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
             }
-            Spacer(minLength: 4)
-            HStack(spacing: 6) {
+            Spacer(minLength: VKSpace.xxs)
+            HStack(spacing: VKSpace.xs) {
+                if credential.kind.value != .login {
+                    Image(systemName: credential.kind.value.systemImage)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .help(credential.kind.value.displayName)
+                        .accessibilityLabel(credential.kind.value.displayName)
+                }
+                if expiryNeedsAttention {
+                    Image(systemName: "calendar.badge.exclamationmark")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .padding(VKSpace.xxs)
+                        .background(VKSurface.warningFill, in: Circle())
+                        .overlay {
+                            Circle().strokeBorder(VKSurface.warningBorder, lineWidth: 1)
+                        }
+                        .help("Expired or expiring soon")
+                        .accessibilityLabel("Expired or expiring soon")
+                }
                 if credential.totp != nil {
                     Image(systemName: "clock")
                         .font(.caption2.weight(.medium))
@@ -663,7 +778,7 @@ struct CredentialRow: View {
                 if credential.favorite.value {
                     Image(systemName: "star.fill")
                         .font(.caption)
-                        .foregroundStyle(.yellow)
+                        .foregroundStyle(.secondary)
                         .accessibilityLabel("Favorite")
                 }
             }

@@ -60,7 +60,62 @@ struct CredentialDetailView: View {
             VStack(alignment: .leading, spacing: VKSpace.lg) {
                 headerCard(c)
 
-                if !c.username.value.isEmpty || !c.password.value.isEmpty {
+                switch c.kind.value {
+                case .login:
+                    if !c.username.value.isEmpty || !c.password.value.isEmpty {
+                        credentialsCard(c)
+                    }
+                case .secureNote:
+                    if !c.notes.value.isEmpty {
+                        MarkdownNoteCard(notes: c.notes.value, title: "Secure Note") {
+                            model.copy(c.notes.value)
+                        }
+                    }
+                case .wifi:
+                    if let wifi = c.wifi.value {
+                        WiFiDetailCard(
+                            details: wifi,
+                            password: c.password.value,
+                            onActivity: { model.session.noteActivity() },
+                            onCopy: { model.copy($0) }
+                        )
+                        if !wifi.ssid.isEmpty {
+                            WiFiQRCard(
+                                details: wifi,
+                                password: c.password.value,
+                                onActivity: { model.session.noteActivity() }
+                            )
+                        }
+                    } else if !c.password.value.isEmpty {
+                        credentialsCard(c)
+                    }
+                case .card:
+                    if let card = c.card.value, !card.isEmpty {
+                        CardDetailCard(
+                            card: card,
+                            onActivity: { model.session.noteActivity() },
+                            onCopy: { model.copy($0) }
+                        )
+                    }
+                case .identity:
+                    if let identity = c.identity.value, !identity.isEmpty {
+                        IdentityDetailCard(
+                            identity: identity,
+                            onActivity: { model.session.noteActivity() },
+                            onCopy: { model.copy($0) }
+                        )
+                    }
+                case .bankAccount:
+                    if let bank = c.bankAccount.value, !bank.isEmpty {
+                        BankAccountDetailCard(
+                            bank: bank,
+                            onActivity: { model.session.noteActivity() },
+                            onCopy: { model.copy($0) }
+                        )
+                    }
+                }
+
+                if c.kind.value != .login && c.kind.value != .wifi && (!c.username.value.isEmpty || !c.password.value.isEmpty) {
                     credentialsCard(c)
                 }
 
@@ -80,8 +135,10 @@ struct CredentialDetailView: View {
                     tagsCard(c)
                 }
 
-                if !c.notes.value.isEmpty {
-                    notesCard(c)
+                if c.kind.value != .secureNote && !c.notes.value.isEmpty {
+                    MarkdownNoteCard(notes: c.notes.value) {
+                        model.copy(c.notes.value)
+                    }
                 }
 
                 if !c.passwordHistory.isEmpty {
@@ -138,13 +195,21 @@ struct CredentialDetailView: View {
                         .buttonStyle(.plain)
                         .padding(.leading, -VKSpace.xs)
                         .help("Open \(firstURL)")
-                    } else if !c.username.value.isEmpty {
-                        Text(c.username.value)
+                    } else if let subtitle = c.rowSubtitle {
+                        Text(subtitle)
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
+
+                    TagFlowLayout(spacing: VKSpace.xs) {
+                        ItemKindPill(kind: c.kind.value)
+                        if let expiresAt = c.expiresAt.value {
+                            ExpiryBadgeView(expiresAt: expiresAt)
+                        }
+                    }
+                    .padding(.top, VKSpace.xxs)
                 }
                 .layoutPriority(1)
             }
@@ -161,14 +226,67 @@ struct CredentialDetailView: View {
 
     private func actionBar(compact: Bool, c: Credential) -> some View {
         HStack(spacing: VKSpace.xs) {
-            if !c.username.value.isEmpty {
-                CopyActionPill(title: compact ? "Username" : "Copy Username", systemImage: "person") {
-                    model.copy(c.username.value)
+            switch c.kind.value {
+            case .login:
+                if !c.username.value.isEmpty {
+                    CopyActionPill(title: compact ? "Username" : "Copy Username", systemImage: "person") {
+                        model.copy(c.username.value)
+                    }
                 }
-            }
-            if !c.password.value.isEmpty {
-                CopyActionPill(title: compact ? "Password" : "Copy Password", systemImage: "key") {
-                    model.copy(c.password.value)
+                if !c.password.value.isEmpty {
+                    CopyActionPill(title: compact ? "Password" : "Copy Password", systemImage: "key") {
+                        model.copy(c.password.value)
+                    }
+                }
+            case .secureNote:
+                if !c.notes.value.isEmpty {
+                    CopyActionPill(title: compact ? "Note" : "Copy Note", systemImage: "doc.text") {
+                        model.copy(c.notes.value)
+                    }
+                }
+            case .wifi:
+                if let ssid = c.wifi.value?.ssid, !ssid.isEmpty {
+                    CopyActionPill(title: compact ? "SSID" : "Copy Network", systemImage: "wifi") {
+                        model.copy(ssid)
+                    }
+                }
+                if !c.password.value.isEmpty {
+                    CopyActionPill(title: compact ? "Password" : "Copy Password", systemImage: "key") {
+                        model.copy(c.password.value)
+                    }
+                }
+            case .card:
+                if let number = c.card.value?.number, !number.isEmpty {
+                    CopyActionPill(title: compact ? "Number" : "Copy Number", systemImage: "creditcard") {
+                        model.copy(number)
+                    }
+                }
+                if let cvv = c.card.value?.cvv, !cvv.isEmpty {
+                    CopyActionPill(title: compact ? "CVV" : "Copy CVV", systemImage: "lock") {
+                        model.copy(cvv)
+                    }
+                }
+            case .identity:
+                if let email = c.identity.value?.email, !email.isEmpty {
+                    CopyActionPill(title: compact ? "Email" : "Copy Email", systemImage: "envelope") {
+                        model.copy(email)
+                    }
+                }
+                if let doc = c.identity.value?.documentNumber, !doc.isEmpty {
+                    CopyActionPill(title: compact ? "Document" : "Copy Document", systemImage: "person.text.rectangle") {
+                        model.copy(doc)
+                    }
+                }
+            case .bankAccount:
+                if let account = c.bankAccount.value?.accountNumber, !account.isEmpty {
+                    CopyActionPill(title: compact ? "Account" : "Copy Account", systemImage: "building.columns") {
+                        model.copy(account)
+                    }
+                }
+                if let iban = c.bankAccount.value?.iban, !iban.isEmpty {
+                    CopyActionPill(title: compact ? "IBAN" : "Copy IBAN", systemImage: "number") {
+                        model.copy(iban)
+                    }
                 }
             }
 
@@ -402,23 +520,6 @@ struct CredentialDetailView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .vkCard()
-        }
-    }
-
-    // MARK: - Notes Card
-
-    private func notesCard(_ c: Credential) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VKSectionHeader(title: "Notes", systemImage: "note.text")
-
-            HStack(alignment: .top, spacing: 10) {
-                Text(c.notes.value)
-                    .font(.body)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                CopyFeedbackButton(label: "notes") { model.copy(c.notes.value) }
-            }
             .vkCard()
         }
     }
