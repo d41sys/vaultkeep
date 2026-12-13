@@ -1,4 +1,9 @@
 import CryptoKit
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 
 /// On-disk layout. Only record ids, the record count, change counters and the clock are readable
@@ -12,6 +17,34 @@ struct VaultFile: Codable {
     var sequence: UInt64
     var keyCheck: Data
     var records: [SealedRecord]
+}
+
+/// Lightweight header decoded by `vaultID(in:)` without decoding or base64-parsing `records`.
+private struct VaultHeader: Decodable {
+    let format: Int
+    let vaultID: UUID
+
+    private enum CodingKeys: String, CodingKey {
+        case format, vaultID, passwordKey, clock, sequence, keyCheck, records
+    }
+
+    private static let requiredV1Keys: [CodingKeys] = [
+        .passwordKey, .clock, .sequence, .keyCheck, .records
+    ]
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        format = try container.decode(Int.self, forKey: .format)
+        vaultID = try container.decode(UUID.self, forKey: .vaultID)
+        if format == VaultFile.currentFormat {
+            for key in Self.requiredV1Keys {
+                guard container.contains(key),
+                      !((try? container.decodeNil(forKey: key)) ?? false) else {
+                    throw VaultError.wrongPasswordOrCorrupted
+                }
+            }
+        }
+    }
 }
 
 /// What a new device needs to join an existing vault. Only ever sent over a paired, encrypted channel.
@@ -29,6 +62,7 @@ public final class UnlockedVault {
     private var clock: HybridClock
     private var records: [UUID: Credential]
     private var recordSequence: [UUID: UInt64]
+    private var cachedCredentials: [Credential]?
 
     private init(vaultID: UUID, key: SymmetricKey, passwordKey: Versioned<PasswordWrappedKey>,
                  clock: HybridClock, records: [UUID: Credential], recordSequence: [UUID: UInt64], sequence: UInt64) {
@@ -74,7 +108,12 @@ public final class UnlockedVault {
 
     /// The vault id is stored in clear in the file header, so it is known while locked.
     public static func vaultID(in data: Data) throws -> UUID {
-        try decodeFile(data).vaultID
+        let header: VaultHeader
+        do { header = try JSONDecoder().decode(VaultHeader.self, from: data) } catch {
+            throw VaultError.wrongPasswordOrCorrupted
+        }
+        guard header.format == VaultFile.currentFormat else { throw VaultError.unsupportedFormat(header.format) }
+        return header.vaultID
     }
 
     /// Merges another copy of this vault (the file as another process, e.g. the AutoFill extension, last wrote
@@ -114,9 +153,14 @@ public final class UnlockedVault {
         try KeyCheck.verify(file.keyCheck, vaultID: file.vaultID, key: key)
         guard file.passwordKey.value.isAuthentic(vaultKey: key, vaultID: file.vaultID, stamp: file.passwordKey.stamp)
         else { throw VaultError.wrongPasswordOrCorrupted }
-        var records: [UUID: Credential] = [:], sequences: [UUID: UInt64] = [:]
+        var records: [UUID: Credential] = [:]
+        var sequences: [UUID: UInt64] = [:]
+        records.reserveCapacity(file.records.count)
+        sequences.reserveCapacity(file.records.count)
+        let aadPrefix = SealedRecord.aadPrefix(vaultID: file.vaultID)
+        let decoder = JSONDecoder()
         for sealed in file.records {
-            records[sealed.id] = try sealed.open(vaultID: file.vaultID, key: key)
+            records[sealed.id] = try sealed.open(aadPrefix: aadPrefix, key: key, decoder: decoder)
             sequences[sealed.id] = sealed.sequence
         }
         return UnlockedVault(vaultID: file.vaultID, key: key, passwordKey: file.passwordKey,
@@ -125,12 +169,27 @@ public final class UnlockedVault {
     }
 
     public func serialized() throws -> Data {
-        let sealed = try records.values.sorted { $0.id.uuidString < $1.id.uuidString }
-            .map { try SealedRecord.seal($0, sequence: recordSequence[$0.id] ?? 0, vaultID: vaultID, key: key) }
+        let encoder = JSONEncoder.canonical
+        let aadPrefix = SealedRecord.aadPrefix(vaultID: vaultID)
+        let sorted = records.values.sorted { Self.uuidLessThan($0.id, $1.id) }
+        var sealed: [SealedRecord] = []
+        sealed.reserveCapacity(sorted.count)
+        for credential in sorted {
+            sealed.append(try SealedRecord.seal(credential, sequence: recordSequence[credential.id] ?? 0,
+                                                aadPrefix: aadPrefix, key: key, encoder: encoder))
+        }
         let file = VaultFile(format: VaultFile.currentFormat, vaultID: vaultID, passwordKey: passwordKey,
                              clock: clock, sequence: sequence, keyCheck: try KeyCheck.make(vaultID: vaultID, key: key),
                              records: sealed)
-        return try JSONEncoder.canonical.encode(file)
+        return try encoder.encode(file)
+    }
+
+    static func uuidLessThan(_ a: UUID, _ b: UUID) -> Bool {
+        withUnsafeBytes(of: a.uuid) { ap in
+            withUnsafeBytes(of: b.uuid) { bp in
+                memcmp(ap.baseAddress!, bp.baseAddress!, 16) < 0
+            }
+        }
     }
 
     /// Raw vault key, for storing in a biometry-protected Keychain item. Never write it to disk yourself.
@@ -158,8 +217,11 @@ public final class UnlockedVault {
 
     /// Live (not deleted) credentials, sorted by title.
     public var credentials: [Credential] {
-        records.values.filter { !$0.deleted.value }
+        if let cached = cachedCredentials { return cached }
+        let sorted = records.values.filter { !$0.deleted.value }
             .sorted { $0.title.value.localizedStandardCompare($1.title.value) == .orderedAscending }
+        cachedCredentials = sorted
+        return sorted
     }
 
     public subscript(id: UUID) -> Credential? { records[id].flatMap { $0.deleted.value ? nil : $0 } }
@@ -190,6 +252,7 @@ public final class UnlockedVault {
         records[c.id] = c
         sequence += 1
         recordSequence[c.id] = sequence
+        cachedCredentials = nil
     }
 
     // MARK: Sync
@@ -201,7 +264,16 @@ public final class UnlockedVault {
 
     /// Records (including tombstones) changed locally after `sequence`; pass 0 for everything.
     public func changes(since sequence: UInt64) -> [Credential] {
-        recordSequence.filter { $0.value > sequence }.compactMap { records[$0.key] }
+        var result: [Credential] = []
+        if sequence == 0 {
+            result.reserveCapacity(recordSequence.count)
+        }
+        for (id, seq) in recordSequence where seq > sequence {
+            if let credential = records[id] {
+                result.append(credential)
+            }
+        }
+        return result
     }
 
     /// Merges records received from a peer. Returns ids whose local state changed.
