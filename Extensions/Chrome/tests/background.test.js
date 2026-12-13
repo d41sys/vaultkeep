@@ -44,9 +44,13 @@ async function startWorker(chrome) {
   chrome.runtime.onMessage = { addListener: (l) => { listener = l; } };
   globalThis.chrome = chrome;
   await import(`../background.js?launch=${++launches}`);
-  return (message, sender = { id: chrome.runtime.id }) => new Promise((resolve) => {
+  const send = (message, sender = { id: chrome.runtime.id }) => new Promise((resolve) => {
     assert.equal(listener(message, sender, resolve), true);
   });
+  send.raw = (message, sender) => listener(message, sender, () => {
+    throw new Error('sendResponse should not be called when listener returns false');
+  });
+  return send;
 }
 
 function browser(app, local = area(), session = area()) {
@@ -95,4 +99,123 @@ test('before the app approved this session, pages get unknown-client and nothing
   assert.deepEqual(await send({ type: 'list' }, page), { ok: false, error: 'unknown-client' });
   assert.deepEqual(await send({ type: 'save', username: 'u', password: 'p' }, page), { ok: true, result: { result: 'not-associated' } });
   assert.deepEqual(app.seen, []);
+});
+
+test('options page tab can manage site rules while web content scripts are strictly blocked from rule management', async () => {
+  const app = fakeApp();
+  const local = area();
+  const send = await startWorker(browser(app, local));
+
+  const optionsTab = {
+    id: 'ext',
+    tab: { id: 9, url: 'chrome-extension://ext/options.html' },
+    url: 'chrome-extension://ext/options.html',
+  };
+  const webPage = {
+    id: 'ext',
+    tab: { id: 1, url: 'https://login.example.com/' },
+    frameId: 0,
+    url: 'https://login.example.com/sign-in',
+  };
+  const spoofedTab = {
+    id: 'ext',
+    tab: { id: 2, url: 'https://evil.example/' },
+    frameId: 0,
+    url: 'https://evil.example/chrome-extension://ext/options.html',
+  };
+
+  // Reading site rules never writes to chrome.storage.local.
+  assert.deepEqual(await send({ type: 'site-rules-list' }, optionsTab), { ok: true, result: { rules: {} } });
+  assert.deepEqual(Object.keys(local.data), []);
+
+  // Web pages and spoofed URLs are rejected from every management action.
+  for (const type of [
+    'site-rules-list', 'site-rules-save', 'site-rules-delete',
+    'site-rules-import', 'site-rules-export', 'site-rule-toggle-pause', 'site-rule-for-tab',
+    'status', 'popup-list',
+  ]) {
+    assert.equal(send.raw({ type, host: 'example.com', rule: { paused: true } }, webPage), false, `${type} must reject web page`);
+    assert.equal(send.raw({ type, host: 'example.com', rule: { paused: true } }, spoofedTab), false, `${type} must reject spoofed tab`);
+  }
+
+  // Options page saves rules for two distinct domains (works even when chrome.tabs is absent in mock).
+  const saved = await send({
+    type: 'site-rules-save',
+    host: 'example.com',
+    rule: { paused: true, usernameSelector: '#acct' },
+  }, optionsTab);
+  assert.equal(saved.ok, true);
+  assert.equal(saved.result.host, 'example.com');
+  await send({
+    type: 'site-rules-save',
+    host: 'secret.example.org',
+    rule: { disableSavePrompt: true, passwordSelector: '#secret-pw' },
+  }, optionsTab);
+
+  // Export and re-import round-trip from options page.
+  const exported = await send({ type: 'site-rules-export' }, optionsTab);
+  assert.equal(exported.ok, true);
+  const reimported = await send({ type: 'site-rules-import', json: exported.result.json }, optionsTab);
+  assert.equal(reimported.ok, true);
+  assert.equal(reimported.result.count, 2);
+
+  // Content script can ONLY read the resolved rule for its own frame host — never other domains!
+  const pageRule = await send({ type: 'get-site-rule', host: 'secret.example.org' }, webPage);
+  assert.equal(pageRule.ok, true);
+  assert.equal(pageRule.result.rule.host, 'login.example.com');
+  assert.equal(pageRule.result.rule.matchedHost, 'example.com');
+  assert.equal(pageRule.result.rule.paused, true);
+  assert.equal(pageRule.result.rule.usernameSelector, '#acct');
+  assert.equal(pageRule.result.rule.passwordSelector, '');
+  assert.equal(JSON.stringify(pageRule.result).includes('secret.example.org'), false);
+
+  // Cross-origin iframe is rejected on get-site-rule.
+  const crossOriginFrame = {
+    id: 'ext',
+    tab: { id: 1, url: 'https://login.example.com/' },
+    frameId: 2,
+    url: 'https://other.example.net/embed',
+  };
+  assert.deepEqual(await send({ type: 'get-site-rule' }, crossOriginFrame), { ok: false, error: 'cross-origin-frame' });
+
+  // Deleting both rules cleans up siteRules from chrome.storage.local.
+  await send({ type: 'site-rules-delete', host: 'example.com' }, optionsTab);
+  await send({ type: 'site-rules-delete', host: 'secret.example.org' }, optionsTab);
+  assert.deepEqual(Object.keys(local.data), []);
+  // Nothing was ever sent to the native app for local site rules.
+  assert.deepEqual(app.seen, []);
+});
+
+test('toggling site pause broadcasts per-tab resolved rule updates without leaking other domains', async () => {
+  const app = fakeApp();
+  const local = area();
+  const delivered = [];
+  const tabsList = [
+    { id: 10, url: 'https://login.example.com/sign-in' },
+    { id: 20, url: 'https://other.example.org/' },
+  ];
+  const mockChrome = {
+    ...browser(app, local),
+    tabs: {
+      get: async (id) => tabsList.find((t) => t.id === id),
+      query: async () => tabsList,
+      sendMessage: async (tabId, message) => { delivered.push({ tabId, message }); },
+    },
+  };
+  const send = await startWorker(mockChrome);
+
+  const toggled = await send({ type: 'site-rule-toggle-pause', tabId: 10 });
+  assert.equal(toggled.ok, true);
+  assert.equal(toggled.result.host, 'login.example.com');
+  assert.equal(toggled.result.rule.paused, true);
+
+  const tab10Msg = delivered.find((d) => d.tabId === 10);
+  const tab20Msg = delivered.find((d) => d.tabId === 20);
+  assert.equal(tab10Msg?.message.type, 'site-rule-updated');
+  assert.equal(tab10Msg?.message.rule.host, 'login.example.com');
+  assert.equal(tab10Msg?.message.rule.paused, true);
+  assert.equal(tab20Msg?.message.type, 'site-rule-updated');
+  assert.equal(tab20Msg?.message.rule.host, 'other.example.org');
+  assert.equal(tab20Msg?.message.rule.paused, false);
+  assert.equal(JSON.stringify(tab20Msg?.message).includes('login.example.com'), false);
 });
