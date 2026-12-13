@@ -86,12 +86,18 @@ struct CreateVaultView: View {
     let model: AppModel
     @State private var password = ""
     @State private var confirmation = ""
-    @State private var enableBiometrics = BiometricKeyStore.isBiometryAvailable
+    @State private var enableQuickUnlock = UnlockMethodPolicy.effectiveMode(
+        requested: .biometryOrCompanion,
+        capabilities: BiometricKeyStore.hardwareCapabilities
+    ).isEnabled
     @State private var isCreating = false
     @State private var errorMessage: String?
 
     private static let minimumLength = 8
-    private let biometryAvailable = BiometricKeyStore.isBiometryAvailable
+    private let defaultQuickUnlockMode = UnlockMethodPolicy.effectiveMode(
+        requested: .biometryOrCompanion,
+        capabilities: BiometricKeyStore.hardwareCapabilities
+    )
 
     private var isValid: Bool {
         password.count >= Self.minimumLength && password == confirmation
@@ -160,9 +166,14 @@ struct CreateVaultView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
-                if biometryAvailable {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Toggle("Unlock with \(Biometry.name)", isOn: $enableBiometrics)
+                if defaultQuickUnlockMode.isEnabled {
+                    VStack(alignment: .leading, spacing: VKSpace.xs) {
+                        Toggle(isOn: $enableQuickUnlock) {
+                            Label(
+                                Biometry.unlockButtonTitle(for: defaultQuickUnlockMode),
+                                systemImage: Biometry.symbol(for: defaultQuickUnlockMode)
+                            )
+                        }
                         Text("You can change this later in Settings.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -223,9 +234,14 @@ struct CreateVaultView: View {
             } footer: {
                 Text("This is the only password you need to remember. It never leaves this device and cannot be recovered: if you forget it, the vault cannot be opened.")
             }
-            if biometryAvailable {
+            if defaultQuickUnlockMode.isEnabled {
                 Section {
-                    Toggle("Unlock with \(Biometry.name)", isOn: $enableBiometrics)
+                    Toggle(isOn: $enableQuickUnlock) {
+                        Label(
+                            Biometry.unlockButtonTitle(for: defaultQuickUnlockMode),
+                            systemImage: Biometry.symbol(for: defaultQuickUnlockMode)
+                        )
+                    }
                 } footer: {
                     Text("You can change this later in Settings.")
                 }
@@ -256,16 +272,17 @@ struct CreateVaultView: View {
     private func create() {
         guard isValid, !isCreating else { return }
         isCreating = true
-        let password = password, biometrics = enableBiometrics && biometryAvailable
+        let password = password
+        let selectedMode: QuickUnlockMode = enableQuickUnlock ? defaultQuickUnlockMode : .disabled
         Task {
             defer { isCreating = false }
             do {
-                try await model.session.createVault(password: password, enableBiometrics: biometrics)
+                try await model.session.createVault(password: password, quickUnlockMode: selectedMode)
             } catch {
                 let message = ErrorText.message(for: error)
                 if model.session.vault != nil {
                     // The vault exists and is open; this screen is gone, so report at the root.
-                    model.errorMessage = "Your vault was created, but \(Biometry.name) could not be turned on: \(message) You can try again in Settings."
+                    model.errorMessage = "Your vault was created, but \(Biometry.label(for: selectedMode)) could not be turned on: \(message) You can try again in Settings."
                 } else {
                     errorMessage = message
                 }
@@ -350,8 +367,11 @@ struct UnlockView: View {
                         Button {
                             unlockWithBiometrics()
                         } label: {
-                            Label("Unlock with \(Biometry.name)", systemImage: Biometry.symbol)
-                                .frame(maxWidth: .infinity)
+                            Label(
+                                Biometry.unlockButtonTitle(for: model.session.quickUnlockMode),
+                                systemImage: Biometry.symbol(for: model.session.quickUnlockMode)
+                            )
+                            .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.large)

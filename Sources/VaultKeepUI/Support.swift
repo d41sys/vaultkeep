@@ -66,16 +66,17 @@ enum ErrorText {
     }
 
     static func message(for error: BiometricError) -> String {
-        switch error {
+        let method = Biometry.activeHardwareName
+        return switch error {
         case .cancelled: "Cancelled."
         case .userFallback: "Use your master password."
         case .keyInvalidated:
-            "Your \(Biometry.name) settings changed. Unlock with your master password, then turn \(Biometry.name) on again in Settings."
-        case .notAvailable: "\(Biometry.name) is not available on this device right now."
-        case .notEnrolled: "Set up \(Biometry.name) in the system settings first."
-        case .lockout: "\(Biometry.name) is locked after too many attempts. Use your master password."
+            "Your \(method) settings changed. Unlock with your master password, then turn \(method) on again in Settings."
+        case .notAvailable: "\(method) is not available on this device right now."
+        case .notEnrolled: "Set up \(method) in the system settings first."
+        case .lockout: "\(method) is locked after too many attempts. Use your master password."
         case .authenticationFailed: "Not recognized. Try again or use your master password."
-        case .missingEntitlement: "This build has no keychain entitlement, so \(Biometry.name) unlock is unavailable."
+        case .missingEntitlement: "This build has no keychain entitlement, so \(method) unlock is unavailable."
         case .keychain(let status):
             "Keychain error: \((SecCopyErrorMessageString(status, nil) as String?) ?? "status \(status)")"
         }
@@ -263,6 +264,9 @@ func groupedCode(_ code: String) -> String {
 // MARK: Biometrics
 
 enum Biometry {
+    static let companionName = "Apple Watch"
+    static let companionSymbol = "applewatch"
+
     static var name: String {
         switch BiometricKeyStore.biometryKind {
         case .faceID: "Face ID"
@@ -281,11 +285,61 @@ enum Biometry {
         }
     }
 
-    /// Set when the device has biometrics but this build cannot use them (no keychain entitlement, i.e. an
-    /// unsigned development build). Shown instead of the toggle, so the option never fails after the fact.
+    /// Describes the quick-unlock hardware present on this device (biometry, companion, or both).
+    static var activeHardwareName: String {
+        let hasBiometry = BiometricKeyStore.biometryKind != .none
+        let hasCompanion = BiometricKeyStore.isCompanionHardwareReady
+        return switch (hasBiometry, hasCompanion) {
+        case (true, true): "\(name) or \(companionName)"
+        case (true, false): name
+        case (false, true): companionName
+        case (false, false): name
+        }
+    }
+
+    static func label(for mode: QuickUnlockMode) -> String {
+        switch mode {
+        case .disabled: "Master password only"
+        case .biometryOnly: name
+        case .companionOnly: companionName
+        case .biometryOrCompanion: "\(name) or \(companionName)"
+        }
+    }
+
+    static func unlockButtonTitle(for mode: QuickUnlockMode) -> String {
+        switch mode {
+        case .disabled: "Unlock with \(name)"
+        case .biometryOnly: "Unlock with \(name)"
+        case .companionOnly: "Unlock with \(companionName)"
+        case .biometryOrCompanion: "Unlock with \(name) or \(companionName)"
+        }
+    }
+
+    static func symbol(for mode: QuickUnlockMode) -> String {
+        switch mode {
+        case .disabled: symbol
+        case .biometryOnly: symbol
+        case .companionOnly: companionSymbol
+        case .biometryOrCompanion:
+            BiometricKeyStore.biometryKind == .none ? companionSymbol : symbol
+        }
+    }
+
+    /// Set when the device has biometrics or a paired Apple Watch, but this build cannot use them (no keychain
+    /// entitlement, i.e. an unsigned development build). Shown instead of the toggle, so the option never fails
+    /// after the fact.
     static var unavailableInThisBuild: String? {
-        guard !BiometricKeyStore.hasKeychainEntitlement, BiometricKeyStore.isBiometryHardwareReady else { return nil }
-        return "\(name) unlock needs the signed VaultKeep app. This development build is not signed with a keychain entitlement, so it unlocks with the master password only."
+        guard !BiometricKeyStore.hasKeychainEntitlement else { return nil }
+        let hasBiometry = BiometricKeyStore.isBiometryHardwareReady
+        let hasCompanion = BiometricKeyStore.isCompanionHardwareReady
+        guard hasBiometry || hasCompanion else { return nil }
+        let subject: String = switch (hasBiometry, hasCompanion) {
+        case (true, true): "\(name) and \(companionName)"
+        case (true, false): name
+        case (false, true): companionName
+        case (false, false): name
+        }
+        return "\(subject) unlock needs the signed VaultKeep app. This development build is not signed with a keychain entitlement, so it unlocks with the master password only."
     }
 }
 

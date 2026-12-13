@@ -27,7 +27,7 @@ public struct SettingsView: View {
         ("After 30 minutes", 1800), ("After 1 hour", 3600), ("Only when the device locks", 0),
     ]
 
-    private let biometryAvailable = BiometricKeyStore.isBiometryAvailable
+    @State private var capabilities = BiometricKeyStore.hardwareCapabilities
 
     public init(model: AppModel) {
         self.model = model
@@ -77,6 +77,7 @@ public struct SettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .onAppear { capabilities = BiometricKeyStore.hardwareCapabilities }
         .errorAlert($errorMessage)
         #else
         Form {
@@ -86,25 +87,108 @@ public struct SettingsView: View {
         }
         .formStyle(.grouped)
         .navigationTitle("Settings")
+        .onAppear { capabilities = BiometricKeyStore.hardwareCapabilities }
         .errorAlert($errorMessage)
         #endif
     }
 
     private var isUnlocked: Bool { model.session.vault != nil }
 
+    private var canConfigureBiometry: Bool {
+        (capabilities.hasKeychainEntitlement && capabilities.hasBiometry)
+            || model.session.quickUnlockMode.usesBiometry
+    }
+
+    private var canConfigureCompanion: Bool {
+        #if os(macOS)
+        (capabilities.hasKeychainEntitlement && capabilities.hasCompanion)
+            || model.session.quickUnlockMode.usesCompanion
+        #else
+        false
+        #endif
+    }
+
+    private var hasQuickUnlockControl: Bool {
+        canConfigureBiometry || canConfigureCompanion
+    }
+
+    private var quickUnlockFooterSubject: String {
+        switch (canConfigureBiometry, canConfigureCompanion) {
+        case (true, true): "\(Biometry.name) and \(Biometry.companionName)"
+        case (true, false): Biometry.name
+        case (false, true): Biometry.companionName
+        case (false, false): Biometry.name
+        }
+    }
+
+    private var biometryToggleBinding: Binding<Bool> {
+        Binding(
+            get: { model.session.quickUnlockMode.usesBiometry },
+            set: { enabled in
+                reportingErrors(to: $errorMessage) {
+                    let current = BiometricKeyStore.hardwareCapabilities
+                    capabilities = current
+                    let keepCompanion = model.session.quickUnlockMode.usesCompanion && current.hasCompanion
+                    let requested: QuickUnlockMode = switch (enabled, keepCompanion) {
+                    case (true, true): .biometryOrCompanion
+                    case (true, false): .biometryOnly
+                    case (false, true): .companionOnly
+                    case (false, false): .disabled
+                    }
+                    let target = enabled
+                        ? requested
+                        : UnlockMethodPolicy.effectiveMode(requested: requested, capabilities: current)
+                    try model.session.setQuickUnlockMode(target)
+                }
+            }
+        )
+    }
+
+    #if os(macOS)
+    private var companionToggleBinding: Binding<Bool> {
+        Binding(
+            get: { model.session.quickUnlockMode.usesCompanion },
+            set: { enabled in
+                reportingErrors(to: $errorMessage) {
+                    let current = BiometricKeyStore.hardwareCapabilities
+                    capabilities = current
+                    let keepBiometry = model.session.quickUnlockMode.usesBiometry && current.hasBiometry
+                    let requested: QuickUnlockMode = switch (keepBiometry, enabled) {
+                    case (true, true): .biometryOrCompanion
+                    case (true, false): .biometryOnly
+                    case (false, true): .companionOnly
+                    case (false, false): .disabled
+                    }
+                    let target = enabled
+                        ? requested
+                        : UnlockMethodPolicy.effectiveMode(requested: requested, capabilities: current)
+                    try model.session.setQuickUnlockMode(target)
+                }
+            }
+        )
+    }
+    #endif
+
     @ViewBuilder
     private var security: some View {
         Section {
-            if biometryAvailable || model.session.isBiometricUnlockEnabled {
-                Toggle("Unlock with \(Biometry.name)", isOn: Binding(
-                    get: { model.session.isBiometricUnlockEnabled },
-                    set: { enabled in
-                        reportingErrors(to: $errorMessage) {
-                            if enabled { try model.session.enableBiometrics() } else { try model.session.disableBiometrics() }
-                        }
-                    }))
+            if hasQuickUnlockControl {
+                if canConfigureBiometry {
+                    Toggle(isOn: biometryToggleBinding) {
+                        Label("Unlock with \(Biometry.name)", systemImage: Biometry.symbol)
+                    }
                     .controlSize(.mini)
                     .disabled(!isUnlocked)
+                }
+                #if os(macOS)
+                if canConfigureCompanion {
+                    Toggle(isOn: companionToggleBinding) {
+                        Label("Unlock with \(Biometry.companionName)", systemImage: Biometry.companionSymbol)
+                    }
+                    .controlSize(.mini)
+                    .disabled(!isUnlocked)
+                }
+                #endif
             } else {
                 BiometryUnavailableNote()
             }
@@ -122,9 +206,9 @@ public struct SettingsView: View {
         } header: {
             Label("Security", systemImage: "lock.shield")
         } footer: {
-            Text(isUnlocked || !(biometryAvailable || model.session.isBiometricUnlockEnabled)
+            Text(isUnlocked || !hasQuickUnlockControl
                  ? "VaultKeep always locks when the device locks, sleeps or (on iPhone and iPad) leaves the screen."
-                 : "Unlock VaultKeep to change \(Biometry.name) unlock.")
+                 : "Unlock VaultKeep to change \(quickUnlockFooterSubject) unlock.")
         }
     }
 
