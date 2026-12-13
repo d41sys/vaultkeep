@@ -30,5 +30,10 @@ enum VKLayout {
     static let editorMinHeight: CGFloat = 620
     static let editorIdealHeight: CGFloat = 680
 
+    static let generatorMinWidth: CGFloat = 460
+    static let generatorMinHeight: CGFloat = 500
+    static let importReviewMinWidth: CGFloat = 520
+    static let importReviewMinHeight: CGFloat = 560
+
     static let macControlHitArea: CGFloat = 28
 }

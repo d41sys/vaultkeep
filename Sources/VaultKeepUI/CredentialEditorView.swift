@@ -13,6 +13,7 @@ struct CredentialEditorView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: CredentialDraft
     @State private var showGenerator = false
+    @State private var showDiscardConfirmation = false
     @State private var errorMessage: String?
 
     init(model: AppModel, existing: Credential?, onSaved: @escaping (UUID) -> Void) {
@@ -25,6 +26,10 @@ struct CredentialEditorView: View {
 
     private var totpSecret: String { draft.totpSecret.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    private var hasUnsavedChanges: Bool {
+        EditorDirtyState.hasUnsavedChanges(original: original, current: draft)
+    }
+
     private var previewTitle: String {
         let trimmed = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { return trimmed }
@@ -33,20 +38,55 @@ struct CredentialEditorView: View {
     }
 
     var body: some View {
-        #if os(macOS)
-        macBody
-        #else
-        iosBody
-        #endif
+        Group {
+            #if os(macOS)
+            macBody
+            #else
+            iosBody
+            #endif
+        }
+        .interactiveDismissDisabled(hasUnsavedChanges)
+        .confirmationDialog(
+            "Discard changes?",
+            isPresented: $showDiscardConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Discard Changes", role: .destructive) {
+                wipeAndDismiss()
+            }
+            Button("Keep Editing", role: .cancel) {}
+        } message: {
+            Text("Your edits to this login have not been saved.")
+        }
+        .sheet(isPresented: $showGenerator) {
+            PasswordGeneratorView(model: model) { draft.password = $0 }
+                .privacyCover()
+        }
+        .onChange(of: draft) {
+            if model.session.vault != nil {
+                model.session.noteActivity()
+            }
+        }
+        .onChange(of: model.session.vault == nil) { _, isLocked in
+            if isLocked {
+                wipeAndDismiss()
+            }
+        }
+        .onDisappear {
+            showGenerator = false
+            showDiscardConfirmation = false
+            draft = CredentialDraft()
+        }
+        .errorAlert($errorMessage)
     }
 
     #if os(macOS)
     private var macBody: some View {
         VStack(spacing: 0) {
             // Sheet Header
-            HStack(spacing: 12) {
+            HStack(spacing: VKSpace.sm) {
                 MonogramAvatar(title: previewTitle, size: .medium)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: VKSpace.xxs) {
                     Text(existingID == nil ? "New login" : "Edit login")
                         .font(.headline)
                     Text(existingID == nil ? "Add credentials to your encrypted vault." : previewTitle)
@@ -63,17 +103,17 @@ struct CredentialEditorView: View {
                 .buttonStyle(.bordered)
                 .help("Mark as favorite")
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 14)
+            .padding(.horizontal, VKSpace.lg)
+            .padding(.vertical, VKSpace.sm)
 
             Divider()
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: VKSpace.lg) {
                     // Core Credentials
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: VKSpace.sm) {
                         VKSectionHeader(title: "Login Details", systemImage: "key.fill")
-                        VStack(alignment: .leading, spacing: 12) {
+                        VStack(alignment: .leading, spacing: VKSpace.sm) {
                             fieldRow("Title") {
                                 TextField("Title", text: $draft.title)
                                     .textFieldStyle(.roundedBorder)
@@ -85,7 +125,7 @@ struct CredentialEditorView: View {
                                     .plainTextEntry()
                             }
                             fieldRow("Password") {
-                                HStack(spacing: 8) {
+                                HStack(spacing: VKSpace.xs) {
                                     RevealableField(title: "Password", text: $draft.password)
                                         .textFieldStyle(.roundedBorder)
                                     Button {
@@ -101,16 +141,16 @@ struct CredentialEditorView: View {
                             }
                             if !draft.password.isEmpty {
                                 StrengthMeter(password: draft.password)
-                                    .padding(.top, 2)
+                                    .padding(.top, VKSpace.xxs)
                             }
                         }
                         .vkCard()
                     }
 
                     // Websites
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: VKSpace.xs) {
                         VKSectionHeader(title: "Websites", systemImage: "globe")
-                        VStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: VKSpace.xs) {
                             URLListEditor(urls: $draft.urls)
                                 .textFieldStyle(.roundedBorder)
                         }
@@ -119,9 +159,9 @@ struct CredentialEditorView: View {
                     }
 
                     // One-Time Code
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: VKSpace.xs) {
                         VKSectionHeader(title: "One-Time Code (2FA)", systemImage: "clock")
-                        VStack(alignment: .leading, spacing: 10) {
+                        VStack(alignment: .leading, spacing: VKSpace.sm) {
                             TextField("Secret key or otpauth:// link", text: $draft.totpSecret, axis: .vertical)
                                 .textFieldStyle(.roundedBorder)
                                 .font(.body.monospaced())
@@ -129,7 +169,7 @@ struct CredentialEditorView: View {
                             if !totpSecret.isEmpty {
                                 if let totp = TOTP(totpSecret) {
                                     TOTPCodeView(totp: totp)
-                                        .padding(VKSpace.sm - 2)
+                                        .padding(VKSpace.sm)
                                         .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.sm))
                                 } else {
                                     Label("Not a valid secret key or otpauth:// link.", systemImage: "exclamationmark.triangle")
@@ -145,9 +185,9 @@ struct CredentialEditorView: View {
                     }
 
                     // Tags
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: VKSpace.xs) {
                         VKSectionHeader(title: "Tags", systemImage: "tag")
-                        VStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: VKSpace.xs) {
                             TagEditor(tags: $draft.tags)
                                 .textFieldStyle(.roundedBorder)
                         }
@@ -155,9 +195,9 @@ struct CredentialEditorView: View {
                     }
 
                     // Custom Fields
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: VKSpace.xs) {
                         VKSectionHeader(title: "Custom Fields", systemImage: "list.bullet.rectangle")
-                        VStack(alignment: .leading, spacing: 10) {
+                        VStack(alignment: .leading, spacing: VKSpace.sm) {
                             CustomFieldsEditor(fields: $draft.customFields)
                                 .textFieldStyle(.roundedBorder)
                         }
@@ -166,7 +206,7 @@ struct CredentialEditorView: View {
                     }
 
                     // Notes
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: VKSpace.xs) {
                         VKSectionHeader(title: "Notes", systemImage: "note.text")
                         TextField("Notes", text: $draft.notes, axis: .vertical)
                             .textFieldStyle(.plain)
@@ -175,34 +215,33 @@ struct CredentialEditorView: View {
                             .vkCard()
                     }
                 }
-                .padding(20)
+                .padding(VKSpace.lg)
             }
 
             Divider()
 
             // Sheet Footer
             HStack {
-                Button("Cancel") { dismiss() }
+                Button("Cancel", action: requestCancel)
                     .keyboardShortcut(.cancelAction)
                 Spacer()
                 Button("Save", action: save)
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut("s", modifiers: .command)
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
+            .padding(.horizontal, VKSpace.lg)
+            .padding(.vertical, VKSpace.sm)
         }
-        .frame(minWidth: 520, idealWidth: 560, minHeight: 620, idealHeight: 680)
-        .sheet(isPresented: $showGenerator) {
-            PasswordGeneratorView(model: model) { draft.password = $0 }
-                .privacyCover()
-        }
-        .onChange(of: draft) { model.session.noteActivity() }
-        .errorAlert($errorMessage)
+        .frame(
+            minWidth: VKLayout.editorMinWidth,
+            idealWidth: VKLayout.editorIdealWidth,
+            minHeight: VKLayout.editorMinHeight,
+            idealHeight: VKLayout.editorIdealHeight
+        )
     }
 
     private func fieldRow<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: VKSpace.xxs) {
             Text(label)
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
@@ -277,20 +316,29 @@ struct CredentialEditorView: View {
             .navigationTitle(existingID == nil ? "New login" : "Edit login")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel", action: requestCancel)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save", action: save)
                         .keyboardShortcut("s", modifiers: .command)
                 }
             }
-            .sheet(isPresented: $showGenerator) {
-                PasswordGeneratorView(model: model) { draft.password = $0 }
-                    .privacyCover()
-            }
-            .onChange(of: draft) { model.session.noteActivity() }
-            .errorAlert($errorMessage)
         }
+    }
+
+    private func requestCancel() {
+        if hasUnsavedChanges {
+            showDiscardConfirmation = true
+        } else {
+            wipeAndDismiss()
+        }
+    }
+
+    private func wipeAndDismiss() {
+        showGenerator = false
+        showDiscardConfirmation = false
+        draft = CredentialDraft()
+        dismiss()
     }
 
     private func save() {
@@ -308,7 +356,7 @@ struct CredentialEditorView: View {
                 id = try model.session.add(cleaned).id
             }
             onSaved(id)
-            dismiss()
+            wipeAndDismiss()
         }
     }
 }
@@ -351,7 +399,7 @@ struct PasswordGeneratorView: View {
                         .font(.title3.monospaced())
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 4)
+                        .padding(.vertical, VKSpace.xxs)
                     if let problem {
                         Label(problem, systemImage: "exclamationmark.triangle")
                             .foregroundStyle(.orange)
@@ -402,13 +450,14 @@ struct PasswordGeneratorView: View {
             .navigationTitle("Password generator")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel") { wipeAndDismiss() }
                 }
                 if let onUse {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Use password") {
-                            onUse(generated)
-                            dismiss()
+                            let selected = generated
+                            onUse(selected)
+                            wipeAndDismiss()
                         }
                         .buttonStyle(.borderedProminent)
                         .disabled(generated.isEmpty)
@@ -417,10 +466,25 @@ struct PasswordGeneratorView: View {
             }
             .onAppear(perform: regenerate)
             .onChange(of: settings) { regenerate() }
+            .onChange(of: model.session.vault == nil) { _, isLocked in
+                if isLocked {
+                    wipeAndDismiss()
+                }
+            }
+            .onDisappear {
+                generated = ""
+                problem = nil
+            }
         }
         #if os(macOS)
-        .frame(minWidth: 460, minHeight: 500)
+        .frame(minWidth: VKLayout.generatorMinWidth, minHeight: VKLayout.generatorMinHeight)
         #endif
+    }
+
+    private func wipeAndDismiss() {
+        generated = ""
+        problem = nil
+        dismiss()
     }
 
     private func regenerate() {
@@ -440,6 +504,8 @@ struct PasswordGeneratorView: View {
             generated = ""
             problem = ErrorText.message(for: error)
         }
-        model.session.noteActivity()
+        if model.session.vault != nil {
+            model.session.noteActivity()
+        }
     }
 }

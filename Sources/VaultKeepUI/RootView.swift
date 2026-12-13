@@ -32,7 +32,7 @@ struct PrivacyCover: View {
     var body: some View {
         ZStack {
             Rectangle().fill(.background)
-            VStack(spacing: 12) {
+            VStack(spacing: VKSpace.sm) {
                 Image(systemName: "lock.shield.fill")
                     .font(.system(size: 64))
                     .foregroundStyle(.tint)
@@ -57,12 +57,19 @@ extension View {
 
 struct CredentialExchangeHandler: ViewModifier {
     let model: AppModel
+    @State private var wasUnlocked = false
 
     func body(content: Content) -> some View {
         if #available(iOS 26.0, macOS 26.0, *) {
             content
                 .onContinueUserActivity(ASCredentialExchangeActivity) { activity in
                     model.pendingImport = activity
+                }
+                .onChange(of: model.session.vault == nil, initial: true) { _, isLocked in
+                    if EditorDirtyState.shouldClearPendingImportOnLock(wasUnlocked: wasUnlocked, isLocked: isLocked) {
+                        model.pendingImport = nil
+                    }
+                    wasUnlocked = !isLocked
                 }
                 .sheet(isPresented: Binding(
                     get: { model.pendingImport != nil && model.session.vault != nil },
@@ -109,19 +116,34 @@ struct ImportReviewView: View {
             .navigationTitle("Import")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                    Button("Done") { wipeAndDismiss() }
                 }
             }
         }
         .task { await load() }
+        .onChange(of: model.session.vault == nil) { _, isLocked in
+            if isLocked {
+                wipeAndDismiss()
+            }
+        }
+        .onDisappear {
+            items = []
+            phase = .loading
+        }
         #if os(macOS)
-        .frame(minWidth: 520, minHeight: 560)
+        .frame(minWidth: VKLayout.importReviewMinWidth, minHeight: VKLayout.importReviewMinHeight)
         #endif
+    }
+
+    private func wipeAndDismiss() {
+        items = []
+        phase = .loading
+        dismiss()
     }
 
     private func loaded(_ preview: CredentialExchangeImport.Preview) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: VKSpace.sm) {
                 Text("\(preview.candidates.count) items from \(preview.exporterDisplayName). Review each one, then save it.")
                     .foregroundStyle(.secondary)
                 if preview.skippedPasskeys > 0 {
@@ -139,7 +161,7 @@ struct ImportReviewView: View {
                     DraftCard(model: model, item: item)
                 }
             }
-            .padding()
+            .padding(VKSpace.md)
         }
     }
 
@@ -151,9 +173,11 @@ struct ImportReviewView: View {
         }
         do {
             let preview = try await CredentialExchangeImport.preview(activity, against: vault)
+            guard !Task.isCancelled, model.session.vault != nil else { return }
             items = preview.candidates.map { DraftItem($0.draft) }
             phase = .loaded(preview)
         } catch {
+            guard !Task.isCancelled, model.session.vault != nil else { return }
             phase = .failed(ErrorText.message(for: error))
         }
     }
