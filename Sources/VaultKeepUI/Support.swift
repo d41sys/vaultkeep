@@ -280,6 +280,24 @@ enum Biometry {
         case .none: "lock.shield"
         }
     }
+
+    /// Set when the device has biometrics but this build cannot use them (no keychain entitlement, i.e. an
+    /// unsigned development build). Shown instead of the toggle, so the option never fails after the fact.
+    static var unavailableInThisBuild: String? {
+        guard !BiometricKeyStore.hasKeychainEntitlement, BiometricKeyStore.isBiometryHardwareReady else { return nil }
+        return "\(name) unlock needs the signed VaultKeep app. This development build is not signed with a keychain entitlement, so it unlocks with the master password only."
+    }
+}
+
+/// The note `Biometry.unavailableInThisBuild` describes, or nothing.
+struct BiometryUnavailableNote: View {
+    var body: some View {
+        if let note = Biometry.unavailableInThisBuild {
+            Label(note, systemImage: "info.circle")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+    }
 }
 
 // MARK: Password strength
@@ -323,16 +341,33 @@ struct PasswordStrength {
 struct StrengthMeter: View {
     let password: String
 
+    private var activeSegments: Int {
+        let bits = PasswordStrength(password).bits
+        switch bits {
+        case ..<40: return 1
+        case ..<60: return 2
+        case ..<80: return 3
+        default: return 4
+        }
+    }
+
     var body: some View {
         let strength = PasswordStrength(password)
-        HStack {
-            ProgressView(value: min(strength.bits, 100), total: 100)
-                .tint(strength.color)
+        HStack(spacing: 10) {
+            HStack(spacing: VKSpace.xxs) {
+                ForEach(1...4, id: \.self) { index in
+                    Capsule()
+                        .fill(index <= activeSegments ? strength.color : VKSurface.subtle)
+                        .frame(height: 4)
+                }
+            }
             Text("\(strength.label) · \(Int(strength.bits)) bits")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .font(.caption.monospacedDigit().weight(.medium))
+                .foregroundStyle(strength.color)
+                .fixedSize()
         }
         .accessibilityElement(children: .combine)
+        .accessibilityLabel("Password strength: \(strength.label), \(Int(strength.bits)) bits")
     }
 }
 
@@ -340,12 +375,18 @@ struct StrengthMeter: View {
 struct SecretText: View {
     let value: String
     let revealed: Bool
+    var fieldLabel: String = "secret"
 
     var body: some View {
-        Text(revealed ? value : String(repeating: "•", count: min(max(value.count, 8), 16)))
+        let text = Text(revealed ? value : String(repeating: "•", count: min(max(value.count, 8), 16)))
             .font(.body.monospaced())
-            .textSelection(.enabled)
             .lineLimit(revealed ? nil : 1)
+            .accessibilityLabel(revealed ? value : "Hidden \(fieldLabel)")
+        if revealed {
+            text.textSelection(.enabled)
+        } else {
+            text.textSelection(.disabled)
+        }
     }
 }
 
@@ -354,6 +395,10 @@ struct RevealableField: View {
     let title: String
     @Binding var text: String
     @State private var revealed = false
+
+    private var toggleLabel: String {
+        revealed ? "Hide \(title)" : "Show \(title)"
+    }
 
     var body: some View {
         HStack {
@@ -368,10 +413,21 @@ struct RevealableField: View {
             Button {
                 revealed.toggle()
             } label: {
-                Image(systemName: revealed ? "eye.slash" : "eye")
+                Label(toggleLabel, systemImage: revealed ? "eye.slash" : "eye")
+                    .labelStyle(.iconOnly)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    #if os(macOS)
+                    .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
+                    #else
+                    .frame(minWidth: VKSpace.xl + VKSpace.lg, minHeight: VKSpace.xl + VKSpace.lg)
+                    #endif
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
-            .accessibilityLabel(revealed ? "Hide" : "Show")
+            .vkHoverFill(cornerRadius: VKRadius.xs)
+            .help(toggleLabel)
+            .accessibilityLabel(toggleLabel)
         }
     }
 }
@@ -381,12 +437,7 @@ struct CopyButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: "doc.on.doc")
-        }
-        .buttonStyle(.borderless)
-        .help("Copy \(label)")
-        .accessibilityLabel("Copy \(label)")
+        CopyFeedbackButton(label: label, action: action)
     }
 }
 
@@ -493,28 +544,46 @@ struct CustomFieldsEditor: View {
 struct TOTPCodeView: View {
     let totp: TOTP
     var onCopy: ((String) -> Void)?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.vkAccent) private var accent
+    @ScaledMetric(relativeTo: .title2) private var codeFontSize: CGFloat = 24
+    @ScaledMetric(relativeTo: .caption2) private var timerFontSize: CGFloat = 11
+    @ScaledMetric(relativeTo: .title2) private var ringSize: CGFloat = 32
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let code = totp.code(at: context.date)
             let remaining = totp.remaining(at: context.date)
-            HStack {
+            let progress = max(0, min(1, Double(remaining) / Double(max(totp.period, 1))))
+            let ringColor: Color = remaining <= 5 ? .red : accent.swatchColor
+
+            HStack(spacing: VKSpace.sm) {
                 Text(groupedCode(code))
-                    .font(.title2.monospacedDigit().weight(.semibold))
+                    .font(.system(size: codeFontSize, weight: .semibold, design: .monospaced))
+                    .tracking(0.8)
+                    .contentTransition(.numericText())
+                    .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: code)
                     .textSelection(.enabled)
+                    .accessibilityLabel("One-time code \(QuickCommandMatcher.spokenDigits(code))")
                 Spacer()
-                Gauge(value: Double(remaining), in: 0...Double(totp.period)) {
-                    EmptyView()
-                } currentValueLabel: {
-                    Text("\(remaining)").font(.caption.monospacedDigit())
+                ZStack {
+                    Circle()
+                        .stroke(VKSurface.subtle, lineWidth: 3)
+                    Circle()
+                        .trim(from: 0, to: progress)
+                        .stroke(ringColor, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: remaining)
+                    Text("\(remaining)")
+                        .font(.system(size: timerFontSize, weight: .semibold, design: .monospaced))
+                        .contentTransition(.numericText(countsDown: true))
+                        .foregroundStyle(remaining <= 5 ? Color.red : Color.secondary)
                 }
-                .gaugeStyle(.accessoryCircularCapacity)
-                .tint(remaining <= 5 ? .red : .accentColor)
-                .scaleEffect(0.6)
-                .frame(width: 40, height: 40)
-                .accessibilityLabel("\(remaining) seconds left")
+                .frame(width: ringSize, height: ringSize)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(remaining) seconds remaining")
                 if let onCopy {
-                    CopyButton(label: "code") { onCopy(code) }
+                    CopyFeedbackButton(label: "code") { onCopy(code) }
                 }
             }
         }
