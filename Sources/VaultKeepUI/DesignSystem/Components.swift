@@ -50,6 +50,9 @@ struct VKHoverFillModifier: ViewModifier {
             .onHover { hovering in
                 isHovered = hovering
             }
+            .onDisappear {
+                isHovered = false
+            }
     }
 }
 
@@ -207,7 +210,7 @@ struct TagPill: View {
 
 // MARK: - Copy Controls with Inline Feedback
 
-/// Icon copy button with 28x28 pt Mac hit area, hover fill, and brief green checkmark feedback.
+/// Icon copy button with platform-appropriate hit area, hover fill, and brief green checkmark feedback.
 struct CopyFeedbackButton: View {
     let label: String
     let action: () -> Void
@@ -224,13 +227,19 @@ struct CopyFeedbackButton: View {
                 .labelStyle(.iconOnly)
                 .font(.callout)
                 .foregroundStyle(copied ? Color.green : Color.secondary)
-                .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
+                .frame(width: VKLayout.controlHitArea, height: VKLayout.controlHitArea)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
         .vkHoverFill(cornerRadius: VKRadius.xs)
         .help(copied ? "Copied \(label)" : "Copy \(label)")
         .accessibilityLabel("Copy \(label)")
+        .accessibilityValue(copied ? "Copied" : "")
+        .onDisappear {
+            resetTask?.cancel()
+            resetTask = nil
+            copied = false
+        }
     }
 
     private func performCopy() {
@@ -245,6 +254,7 @@ struct CopyFeedbackButton: View {
                 withAnimation(VKMotion.quick(reduceMotion: reduceMotion)) {
                     copied = false
                 }
+                resetTask = nil
             }
         }
     }
@@ -271,6 +281,12 @@ struct CopyActionPill: View {
         .controlSize(.regular)
         .fixedSize(horizontal: true, vertical: false)
         .accessibilityLabel(title)
+        .accessibilityValue(copied ? "Copied" : "")
+        .onDisappear {
+            resetTask?.cancel()
+            resetTask = nil
+            copied = false
+        }
     }
 
     private func performCopy() {
@@ -285,6 +301,7 @@ struct CopyActionPill: View {
                 withAnimation(VKMotion.quick(reduceMotion: reduceMotion)) {
                     copied = false
                 }
+                resetTask = nil
             }
         }
     }

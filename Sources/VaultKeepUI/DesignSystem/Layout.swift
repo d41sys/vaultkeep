@@ -30,5 +30,18 @@ enum VKLayout {
     static let editorMinHeight: CGFloat = 620
     static let editorIdealHeight: CGFloat = 680
 
+    static let pairingSheetMinWidth: CGFloat = 480
+    static let pairingSheetMinHeight: CGFloat = 580
+    static let pairingQRSize: CGFloat = 220
+    static let deviceBadgeSize: CGFloat = 44
+    static let statusDotSize: CGFloat = 8
+    static let emptyStateIconSize: CGFloat = 32
+    static let emptyStateMaxWidth: CGFloat = 420
+
     static let macControlHitArea: CGFloat = 28
+    #if os(iOS)
+    static let controlHitArea: CGFloat = 44
+    #else
+    static let controlHitArea: CGFloat = macControlHitArea
+    #endif
 }
