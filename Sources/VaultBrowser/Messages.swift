@@ -1,5 +1,8 @@
 import CryptoKit
 import Foundation
+#if os(macOS)
+import Security
+#endif
 
 /// Shared names and paths for the extension, the native host and the app.
 public enum BrowserConfiguration {
@@ -10,8 +13,47 @@ public enum BrowserConfiguration {
     public static let socketPathEnvironmentKey = "VAULTKEEP_BROWSER_SOCKET"
 
     /// `~/Library/Group Containers/<appGroupID>/browser.sock`, under the user's real home even inside the sandbox.
-    public static func defaultSocketPath(appGroupID: String = appGroupID) -> String {
+    /// Only a process signed with the app group may create this directory: macOS refuses `mkdir` there (EPERM)
+    /// for an unsigned or ad-hoc signed build.
+    public static func groupSocketPath(appGroupID: String = appGroupID) -> String {
         userHomeDirectory.appending(path: "Library/Group Containers/\(appGroupID)/\(socketFileName)").path(percentEncoded: false)
+    }
+
+    /// `~/Library/Application Support/VaultKeep/browser.sock`: where an unsigned development build listens. It is
+    /// the folder such a build keeps its vault in (`VaultSession.vaultDirectory`).
+    public static var developmentSocketPath: String {
+        userHomeDirectory.appending(path: "Library/Application Support/VaultKeep/\(socketFileName)").path(percentEncoded: false)
+    }
+
+    /// The path the app listens on: `$VAULTKEEP_BROWSER_SOCKET` if set, else the app group container when this
+    /// process is signed with `appGroupID`, else `developmentSocketPath`.
+    public static func defaultSocketPath(appGroupID: String = appGroupID,
+                                         environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
+        if let path = environment[socketPathEnvironmentKey], !path.isEmpty { return path }
+        return isEntitled(toAppGroup: appGroupID) ? groupSocketPath(appGroupID: appGroupID) : developmentSocketPath
+    }
+
+    /// Paths the native host tries, in order. The host has no app group of its own (the signed build embeds it
+    /// unentitled) and cannot tell which kind of app is running, so it tries the development socket, then the
+    /// group one; `BrowserSocketClient` uses the first that accepts a connection. A stale development socket
+    /// left by a crash refuses connections and is skipped.
+    public static func hostSocketPaths(appGroupID: String = appGroupID,
+                                       environment: [String: String] = ProcessInfo.processInfo.environment) -> [String] {
+        if let path = environment[socketPathEnvironmentKey], !path.isEmpty { return [path] }
+        return [developmentSocketPath, groupSocketPath(appGroupID: appGroupID)]
+    }
+
+    /// Whether this process's code signature grants `group`. macOS hands out group container URLs regardless,
+    /// so the entitlement is read from the signature.
+    public static func isEntitled(toAppGroup group: String) -> Bool {
+        #if os(macOS)
+        guard let task = SecTaskCreateFromSelf(nil),
+              let groups = SecTaskCopyValueForEntitlement(task, "com.apple.security.application-groups" as CFString, nil)
+        else { return false }
+        return (groups as? [String])?.contains(group) ?? false
+        #else
+        return true
+        #endif
     }
 
     /// The account's home directory. Inside an App Sandbox `NSHomeDirectory()` is the container instead.
