@@ -15,6 +15,8 @@
 # Set SKIP_BUILD=1 to reuse the last `swift build` output. Quit a running copy first: pkill -f VaultKeepMac
 # Set HOST_ONLY=1 to update only Contents/Helpers and the Chrome registration, leaving the app binary and Info.plist
 # of an existing bundle alone.
+# Set SKIP_REGISTER=1 to skip writing user-global NativeMessagingHosts manifests.
+# Destination paths under /tmp/, /private/tmp/, or /var/folders/ skip registration automatically unless FORCE_REGISTER=1.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -86,6 +88,23 @@ KEY=$(sed -n 's/^ *"key": *"\([^"]*\)".*/\1/p' Extensions/Chrome/manifest.json)
 [ -n "$KEY" ] || { echo "no \"key\" in Extensions/Chrome/manifest.json" >&2; exit 1; }
 EXTENSION_ID=$(printf %s "$KEY" | /usr/bin/base64 -D | shasum -a 256 | cut -c1-32 | tr 0-9a-f a-p)
 
-"$BUNDLE/Contents/Helpers/vaultkeep-browser-host" install --extension-id "$EXTENSION_ID"
+RESOLVED_BUNDLE=$(cd "$BUNDLE" && pwd -P)
+SKIP_REGISTER=${SKIP_REGISTER:-0}
+FORCE_REGISTER=${FORCE_REGISTER:-0}
+IS_TEMP_BUNDLE=0
+case "$BUNDLE" in
+  /tmp/*|/private/tmp/*|/var/folders/*|/private/var/folders/*) IS_TEMP_BUNDLE=1 ;;
+esac
+case "$RESOLVED_BUNDLE" in
+  /tmp/*|/private/tmp/*|/var/folders/*|/private/var/folders/*) IS_TEMP_BUNDLE=1 ;;
+esac
+
+if [ "$SKIP_REGISTER" = 1 ]; then
+  echo "registration: skipped (SKIP_REGISTER=1)"
+elif [ "$IS_TEMP_BUNDLE" = 1 ] && [ "$FORCE_REGISTER" != 1 ]; then
+  echo "registration: skipped for temporary bundle path ($RESOLVED_BUNDLE); set FORCE_REGISTER=1 to overwrite user Chrome manifests"
+else
+  "$BUNDLE/Contents/Helpers/vaultkeep-browser-host" install --extension-id "$EXTENSION_ID"
+fi
 echo "bundle:       $BUNDLE"
 echo "extension ID: $EXTENSION_ID"
