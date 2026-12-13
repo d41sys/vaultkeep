@@ -3,16 +3,86 @@ import VaultCore
 
 /// What the app persists between syncs (e.g. in the Keychain, since it holds pairing keys).
 public struct SyncState: Codable, Equatable, Sendable {
+    public static let pairingKeyLength = 32
+    public static let maxPairedDevices = 64
+    public static let maxDeviceNameLength = 256
+
+    public enum StateError: Error, Equatable, Sendable {
+        case invalidKeyLength(Int)
+        case deviceLimitReached(Int)
+        case invalidDeviceName
+    }
+
     public private(set) var pairedDevices: [UUID: PairedDevice] = [:]
     /// Per paired device: the value of its `UnlockedVault.sequence` up to which this device holds all its changes.
     public private(set) var watermarks: [UUID: UInt64] = [:]
 
+    private enum CodingKeys: String, CodingKey {
+        case pairedDevices, watermarks
+    }
+
     public init() {}
 
-    /// Adds or re-pairs a device. Re-pairing restarts from a full exchange.
-    public mutating func add(_ device: PairedDevice) {
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawDevices = try container.decode([UUID: PairedDevice].self, forKey: .pairedDevices)
+        let rawWatermarks = try container.decode([UUID: UInt64].self, forKey: .watermarks)
+
+        guard rawDevices.count <= Self.maxPairedDevices else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .pairedDevices,
+                in: container,
+                debugDescription: "Paired device count \(rawDevices.count) exceeds maximum of \(Self.maxPairedDevices)."
+            )
+        }
+
+        for (key, device) in rawDevices {
+            guard key == device.id else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .pairedDevices,
+                    in: container,
+                    debugDescription: "Paired device key \(key) does not match device id \(device.id)."
+                )
+            }
+            guard device.pairingKey.count == Self.pairingKeyLength else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .pairedDevices,
+                    in: container,
+                    debugDescription: "Pairing key length \(device.pairingKey.count) does not equal \(Self.pairingKeyLength)."
+                )
+            }
+            guard device.name.count <= Self.maxDeviceNameLength else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .pairedDevices,
+                    in: container,
+                    debugDescription: "Device name length \(device.name.count) exceeds maximum of \(Self.maxDeviceNameLength)."
+                )
+            }
+        }
+
+        pairedDevices = rawDevices
+        watermarks = rawWatermarks.filter { rawDevices[$0.key] != nil }
+    }
+
+    /// Validates and adds or re-pairs a device atomically. Re-pairing restarts from a full exchange.
+    public mutating func addValidated(_ device: PairedDevice) throws(StateError) {
+        guard device.pairingKey.count == Self.pairingKeyLength else {
+            throw .invalidKeyLength(device.pairingKey.count)
+        }
+        guard device.name.count <= Self.maxDeviceNameLength else {
+            throw .invalidDeviceName
+        }
+        guard pairedDevices[device.id] != nil || pairedDevices.count < Self.maxPairedDevices else {
+            throw .deviceLimitReached(Self.maxPairedDevices)
+        }
         pairedDevices[device.id] = device
         watermarks[device.id] = 0
+    }
+
+    /// Adds or re-pairs a device. Re-pairing restarts from a full exchange.
+    /// Invalid devices are ignored without modifying existing state.
+    public mutating func add(_ device: PairedDevice) {
+        _ = try? addValidated(device)
     }
 
     public mutating func remove(_ deviceID: UUID) {
@@ -25,7 +95,8 @@ public struct SyncState: Codable, Equatable, Sendable {
     /// Stores the peer's watermark from a completed sync. Ignored for a device unpaired in the meantime.
     public mutating func record(_ summary: SyncSummary) {
         guard pairedDevices[summary.peerID] != nil else { return }
-        watermarks[summary.peerID] = summary.peerWatermark
+        let current = watermarks[summary.peerID] ?? 0
+        watermarks[summary.peerID] = summary.peerReset ? summary.peerWatermark : max(current, summary.peerWatermark)
     }
 }
 
@@ -39,6 +110,26 @@ public struct SyncSummary: Equatable, Sendable {
     public var passwordChanged: Bool
     /// Pass to `SyncState.record` so the next sync with this peer pulls only newer changes.
     public var peerWatermark: UInt64
+    /// True when the peer's pre-merge sequence was lower than our stored watermark (e.g., backup restore).
+    public var peerReset: Bool = false
+
+    public init(
+        peerID: UUID,
+        recordsSent: Int,
+        recordsReceived: Int,
+        changedIDs: Set<UUID>,
+        passwordChanged: Bool,
+        peerWatermark: UInt64,
+        peerReset: Bool = false
+    ) {
+        self.peerID = peerID
+        self.recordsSent = recordsSent
+        self.recordsReceived = recordsReceived
+        self.changedIDs = changedIDs
+        self.passwordChanged = passwordChanged
+        self.peerWatermark = peerWatermark
+        self.peerReset = peerReset
+    }
 }
 
 /// One bidirectional incremental sync over an authenticated session. Both devices run `sync` at the same time.
@@ -78,8 +169,9 @@ public enum SyncEngine {
                             batchSize: Int = defaultBatchSize,
                             isolation: isolated (any Actor)? = #isolation) async throws -> SyncSummary {
         let peer = session.peerDeviceID
+        let localPulled = state.watermark(for: peer)
         try await session.send(encode(.hello(device: session.localDeviceID, vault: vault.vaultID,
-                                             pulled: state.watermark(for: peer))))
+                                             pulled: localPulled)))
         guard case let .hello(peerDevice, peerVault, pulled) = try await receiveControl(from: session) else {
             throw try await abort(session, .protocolViolation, SyncError.malformedMessage)
         }
@@ -97,15 +189,17 @@ public enum SyncEngine {
         async let sent: Void = send(frames, over: session)
         var received: [Credential] = []
         let peerPasswordKey: Versioned<PasswordWrappedKey>
+        let peerSentSequence: UInt64
         receiving: while true {
             switch try await receive(from: session) {
             case let .records(batch):
                 received += batch
-            case let .control(.end(count, passwordKey, _)):
+            case let .control(.end(count, passwordKey, peerSequence)):
                 guard count == received.count else {
                     throw try await abort(session, .protocolViolation, SyncError.malformedMessage)
                 }
                 peerPasswordKey = passwordKey
+                peerSentSequence = peerSequence
                 break receiving
             case let .control(.abort(reason)):
                 throw SyncError.rejectedByPeer(reason)
@@ -122,8 +216,10 @@ public enum SyncEngine {
         try await session.send(encode(.ack(sequence: resumeFrom)))
         switch try await receiveControl(from: session) {
         case let .ack(peerWatermark):
+            guard peerWatermark >= peerSentSequence else { throw SyncError.malformedMessage }
             return SyncSummary(peerID: peer, recordsSent: outgoing.count, recordsReceived: received.count,
-                               changedIDs: changed, passwordChanged: passwordChanged, peerWatermark: peerWatermark)
+                               changedIDs: changed, passwordChanged: passwordChanged, peerWatermark: peerWatermark,
+                               peerReset: peerSentSequence < localPulled)
         case let .abort(reason):
             throw SyncError.rejectedByPeer(reason)
         default:
