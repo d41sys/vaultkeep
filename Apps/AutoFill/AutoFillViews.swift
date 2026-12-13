@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SwiftUI
 import VaultCore
 import VaultPlatform
@@ -44,8 +45,10 @@ struct AutoFillRootView: View {
     private var title: String {
         switch model.mode {
         case .passwords: "Choose a Login"
+        case .passkeysAndPasswords: "Choose a Passkey or Login"
         case .oneTimeCodes: "Choose a Code"
         case .credential: "VaultKeep"
+        case .passkeyRegistration: "Create Passkey"
         case .configuration: "VaultKeep AutoFill"
         #if os(iOS)
         case .textToInsert: "Insert from VaultKeep"
@@ -84,8 +87,12 @@ struct AutoFillRootView: View {
         switch model.mode {
         case .passwords(let sites):
             CredentialPicker(model: model, sites: sites, kind: .password)
+        case .passkeysAndPasswords(let sites, let parameters):
+            CredentialPicker(model: model, sites: sites, kind: .password, passkeyParameters: parameters)
         case .oneTimeCodes(let sites):
             CredentialPicker(model: model, sites: sites, kind: .oneTimeCode)
+        case .passkeyRegistration(let request):
+            PasskeyRegistrationView(model: model, request: request)
         case .credential, .configuration:
             ProgressView()
         #if os(iOS)
@@ -126,9 +133,6 @@ struct UnlockView: View {
     var autoBiometrics: Bool
     var showsHeader = true
 
-    @State private var password = ""
-    @FocusState private var passwordFocused: Bool
-
     var body: some View {
         VStack(spacing: 16) {
             if showsHeader {
@@ -146,15 +150,11 @@ struct UnlockView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(model.isWorking)
-            }
-            VStack(spacing: 10) {
-                SecureField("Master password", text: $password)
-                    .textFieldStyle(.roundedBorder)
-                    .focused($passwordFocused)
-                    .onSubmit(submit)
-                    .frame(maxWidth: 320)
-                Button("Unlock with Password", action: submit)
-                    .disabled(password.isEmpty || model.isWorking)
+            } else {
+                Text("AutoFill requires \(model.biometryName). Open the VaultKeep app to enable \(model.biometryName) unlock.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
             }
             if model.isWorking {
                 ProgressView()
@@ -170,8 +170,6 @@ struct UnlockView: View {
         .task {
             if autoBiometrics && model.canUseBiometrics {
                 await model.unlockWithBiometrics()
-            } else {
-                passwordFocused = true
             }
         }
     }
@@ -184,14 +182,52 @@ struct UnlockView: View {
         case .none: "lock.open"
         }
     }
+}
 
-    private func submit() {
-        let typed = password
-        guard !typed.isEmpty else { return }
-        Task {
-            await model.unlock(password: typed)
-            if model.session.vault != nil { password = "" }
+// MARK: - Passkey registration
+
+struct PasskeyRegistrationView: View {
+    let model: AutoFillModel
+    let request: ASPasskeyCredentialRequest
+
+    private var identity: ASPasskeyCredentialIdentity? {
+        request.credentialIdentity as? ASPasskeyCredentialIdentity
+    }
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "person.badge.key.fill")
+                .font(.system(size: 44))
+                .foregroundStyle(.secondary)
+            Text("Save a Passkey")
+                .font(.title3.weight(.semibold))
+            if let identity {
+                VStack(spacing: 6) {
+                    Text(identity.relyingPartyIdentifier)
+                        .font(.headline)
+                    if !identity.userName.isEmpty {
+                        Text(identity.userName)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            Text("This passkey will be stored encrypted in VaultKeep and synced to your paired devices.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button {
+                Task { await model.confirmPasskeyRegistration(request) }
+            } label: {
+                Label("Create Passkey", systemImage: "key.fill")
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(model.isFinishing)
+            if model.isFinishing {
+                ProgressView()
+            }
         }
+        .padding(24)
     }
 }
 
@@ -203,22 +239,29 @@ struct CredentialPicker: View {
     let model: AutoFillModel
     let sites: [String]
     let kind: Kind
+    var passkeyParameters: ASPasskeyCredentialRequestParameters? = nil
 
     @State private var query = ""
     @State private var picking = false
 
     var body: some View {
+        let passkeys = passkeyParameters.map { model.passkeys(for: $0, query: query) } ?? []
         let sections = model.sections(sites: sites, query: query, include: include)
         VStack(spacing: 0) {
             SearchField(text: $query)
                 .padding([.horizontal, .bottom])
                 .padding(.top, 8)
-            if sections.matches.isEmpty && sections.others.isEmpty {
+            if passkeys.isEmpty && sections.matches.isEmpty && sections.others.isEmpty {
                 ContentUnavailableView(query.isEmpty ? emptyTitle : "No Results",
                                        systemImage: kind == .password ? "key" : "number",
                                        description: Text(query.isEmpty ? emptyDetail : "Nothing matches “\(query)”."))
             } else {
                 List {
+                    if let parameters = passkeyParameters, !passkeys.isEmpty {
+                        Section("Passkeys for \(parameters.relyingPartyIdentifier)") {
+                            ForEach(passkeys) { passkeyRow($0, parameters: parameters) }
+                        }
+                    }
                     if !sections.matches.isEmpty {
                         Section(suggestedHeader) {
                             ForEach(sections.matches) { row($0) }
@@ -267,6 +310,37 @@ struct CredentialPicker: View {
             }
         } label: {
             CredentialRow(credential: credential, showsCode: kind == .oneTimeCode)
+        }
+        .buttonStyle(.plain)
+        .disabled(picking)
+    }
+
+    private func passkeyRow(_ credential: Credential, parameters: ASPasskeyCredentialRequestParameters) -> some View {
+        Button {
+            guard !picking else { return }
+            picking = true
+            model.fillPasskey(credential, parameters: parameters)
+            picking = false
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "person.badge.key.fill")
+                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(credential.displayTitle)
+                        .lineLimit(1)
+                    let user = credential.passkey.value?.userName ?? credential.username.value
+                    Text(user.isEmpty ? "Passkey" : user)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Text("Passkey")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(picking)

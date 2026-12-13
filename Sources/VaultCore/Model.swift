@@ -7,6 +7,10 @@ public struct Stamp: Codable, Comparable, Hashable, Sendable {
     public var counter: UInt32
     public var node: UUID
 
+    /// Sentinel stamp earlier than every real clock value. Used when decoding legacy records missing a newer field,
+    /// so any real edit from another device wins on merge.
+    public static let zero = Stamp(millis: 0, counter: 0, node: UUID(uuidString: "00000000-0000-0000-0000-000000000000")!)
+
     public static func < (a: Stamp, b: Stamp) -> Bool {
         if a.millis != b.millis { return a.millis < b.millis }
         if a.counter != b.counter { return a.counter < b.counter }
@@ -88,11 +92,35 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
     public var customFields: Versioned<[CustomField]>
     public var tags: Versioned<[String]>
     public var favorite: Versioned<Bool>
+    public var passkey: Versioned<PasskeyCredential?>
     /// Newest first. Grow-only across devices: every password that stopped being current, on any device,
     /// including the loser of a concurrent edit, ends up here.
     public private(set) var passwordHistory: [PasswordHistoryEntry]
     /// Tombstone. Deleted records stay in the vault so the deletion reaches other devices.
     public var deleted: Versioned<Bool>
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, urls, username, password, notes, totpSecret, customFields, tags, favorite, passkey,
+             passwordHistory, deleted
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        title = try c.decode(Versioned<String>.self, forKey: .title)
+        urls = try c.decode(Versioned<[String]>.self, forKey: .urls)
+        username = try c.decode(Versioned<String>.self, forKey: .username)
+        password = try c.decode(Versioned<String>.self, forKey: .password)
+        notes = try c.decode(Versioned<String>.self, forKey: .notes)
+        totpSecret = try c.decode(Versioned<String>.self, forKey: .totpSecret)
+        customFields = try c.decode(Versioned<[CustomField]>.self, forKey: .customFields)
+        tags = try c.decode(Versioned<[String]>.self, forKey: .tags)
+        favorite = try c.decode(Versioned<Bool>.self, forKey: .favorite)
+        passkey = try c.decodeIfPresent(Versioned<PasskeyCredential?>.self, forKey: .passkey)
+            ?? Versioned(value: nil, stamp: .zero)
+        passwordHistory = try c.decode([PasswordHistoryEntry].self, forKey: .passwordHistory)
+        deleted = try c.decode(Versioned<Bool>.self, forKey: .deleted)
+    }
 
     init(id: UUID, draft: CredentialDraft, stamp s: Stamp) {
         self.id = id
@@ -105,13 +133,14 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
         customFields = .init(value: draft.customFields, stamp: s)
         tags = .init(value: draft.tags, stamp: s)
         favorite = .init(value: draft.favorite, stamp: s)
+        passkey = .init(value: draft.passkey, stamp: draft.passkey != nil ? s : .zero)
         passwordHistory = []
         deleted = .init(value: false, stamp: s)
     }
 
     public var lastModified: Stamp {
         [title.stamp, urls.stamp, username.stamp, password.stamp, notes.stamp, totpSecret.stamp,
-         customFields.stamp, tags.stamp, favorite.stamp, deleted.stamp].max()!
+         customFields.stamp, tags.stamp, favorite.stamp, passkey.stamp, deleted.stamp].max()!
     }
 
     /// Applies a local edit. Only changed fields get the new stamp, so concurrent edits to other fields survive.
@@ -123,6 +152,7 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
         set(&title, draft.title); set(&urls, draft.urls); set(&username, draft.username)
         set(&password, draft.password); set(&notes, draft.notes); set(&totpSecret, draft.totpSecret)
         set(&customFields, draft.customFields); set(&tags, draft.tags); set(&favorite, draft.favorite)
+        set(&passkey, draft.passkey)
     }
 
     /// Tombstones the record and wipes every secret, including history.
@@ -136,7 +166,7 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
     private mutating func wipe() {
         title.value = ""; urls.value = []; username.value = ""; password.value = ""; notes.value = ""
         totpSecret.value = ""; customFields.value = []; tags.value = []; favorite.value = false
-        passwordHistory = []
+        passkey.value = nil; passwordHistory = []
     }
 
     private mutating func archive(_ old: Versioned<String>) {
@@ -158,6 +188,7 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
         m.customFields = customFields.merged(with: other.customFields)
         m.tags = tags.merged(with: other.tags)
         m.favorite = favorite.merged(with: other.favorite)
+        m.passkey = passkey.merged(with: other.passkey)
         m.deleted = deleted.merged(with: other.deleted)
         if m.deleted.value {
             m.wipe()
@@ -189,20 +220,22 @@ public struct CredentialDraft: Equatable, Sendable {
     public var customFields: [CustomField]
     public var tags: [String]
     public var favorite: Bool
+    public var passkey: PasskeyCredential?
 
     public init(title: String = "", urls: [String] = [], username: String = "", password: String = "",
                 notes: String = "", totpSecret: String = "", customFields: [CustomField] = [],
-                tags: [String] = [], favorite: Bool = false) {
+                tags: [String] = [], favorite: Bool = false, passkey: PasskeyCredential? = nil) {
         self.title = title; self.urls = urls; self.username = username; self.password = password
         self.notes = notes; self.totpSecret = totpSecret; self.customFields = customFields
-        self.tags = tags; self.favorite = favorite
+        self.tags = tags; self.favorite = favorite; self.passkey = passkey
     }
 
     public init(_ c: Credential) {
         self.init(title: c.title.value, urls: c.urls.value, username: c.username.value,
                   password: c.password.value, notes: c.notes.value, totpSecret: c.totpSecret.value,
-                  customFields: c.customFields.value, tags: c.tags.value, favorite: c.favorite.value)
+                  customFields: c.customFields.value, tags: c.tags.value, favorite: c.favorite.value,
+                  passkey: c.passkey.value)
     }
 
-    public var isEmpty: Bool { username.isEmpty && password.isEmpty && totpSecret.isEmpty }
+    public var isEmpty: Bool { username.isEmpty && password.isEmpty && totpSecret.isEmpty && passkey == nil }
 }

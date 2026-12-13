@@ -164,6 +164,28 @@ public final class UnlockedVault {
 
     public subscript(id: UUID) -> Credential? { records[id].flatMap { $0.deleted.value ? nil : $0 } }
 
+    /// Live credentials carrying a passkey for `relyingPartyID`, optionally restricted to `allowedCredentialIDs`
+    /// when non-nil and non-empty.
+    public func passkeys(forRelyingParty relyingPartyID: String, allowedCredentialIDs: [Data]? = nil) -> [Credential] {
+        let target = relyingPartyID.lowercased()
+        let allowed = allowedCredentialIDs.flatMap { $0.isEmpty ? nil : Set($0) }
+        return credentials.filter { credential in
+            guard let passkey = credential.passkey.value else { return false }
+            guard passkey.relyingPartyID.lowercased() == target else { return false }
+            if let allowed { return allowed.contains(passkey.credentialID) }
+            return true
+        }
+    }
+
+    /// The live credential holding the exact passkey identified by `credentialID` and `relyingPartyID`.
+    public func passkey(credentialID: Data, relyingPartyID: String) -> Credential? {
+        let target = relyingPartyID.lowercased()
+        return credentials.first { credential in
+            guard let passkey = credential.passkey.value else { return false }
+            return passkey.credentialID == credentialID && passkey.relyingPartyID.lowercased() == target
+        }
+    }
+
     @discardableResult
     public func add(_ draft: CredentialDraft) -> Credential {
         let c = Credential(id: UUID(), draft: draft, stamp: clock.now())

@@ -59,10 +59,12 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
         show(.passwords(sites: Self.sites(serviceIdentifiers)))
     }
 
-    /// Passkeys are not offered (the extension does not declare `ProvidesPasskeys`), so this is the password list.
+    /// Lists matching passkeys (filtered by RP ID and allowedCredentials) alongside saved passwords.
+    /// Locks any cached session first so signing a passkey assertion always requires fresh biometric UV=1.
     public override func prepareCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier],
                                                requestParameters: ASPasskeyCredentialRequestParameters) {
-        show(.passwords(sites: Self.sites(serviceIdentifiers)))
+        model.session.lock()
+        show(.passkeysAndPasswords(sites: Self.sites(serviceIdentifiers), parameters: requestParameters))
     }
 
     public override func prepareOneTimeCodeCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
@@ -71,16 +73,52 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
 
     // MARK: Chosen identity
 
-    /// Fills silently only while this process still holds an unlocked vault; otherwise the system asks again
-    /// through `prepareInterfaceToProvideCredential(for:)`.
+    /// Fills passwords/OTPs silently only while this process still holds an unlocked vault.
+    /// Passkey assertions ALWAYS require fresh biometric verification (UV=1) via interactive UI.
     public override func provideCredentialWithoutUserInteraction(for credentialRequest: any ASCredentialRequest) {
+        if credentialRequest.type == .passkeyAssertion || credentialRequest.type == .passkeyRegistration {
+            show(.credential(credentialRequest))
+            model.cancel(.userInteractionRequired)
+            return
+        }
         show(.credential(credentialRequest))
         model.provide(credentialRequest)
     }
 
     public override func prepareInterfaceToProvideCredential(for credentialRequest: any ASCredentialRequest) {
+        if credentialRequest.type == .passkeyAssertion {
+            // Require fresh biometric unlock (UV=1); never silently sign from a cached unlocked session.
+            model.session.lock()
+            show(.credential(credentialRequest))
+            return
+        }
         show(.credential(credentialRequest))
         if model.session.vault != nil { model.provide(credentialRequest) }
+    }
+
+    // MARK: Passkey registration
+
+    public override func prepareInterface(forPasskeyRegistration registrationRequest: any ASCredentialRequest) {
+        guard let passkeyRequest = registrationRequest as? ASPasskeyCredentialRequest else {
+            show(.credential(registrationRequest))
+            model.cancel(.failed)
+            return
+        }
+        let algorithms = passkeyRequest.supportedAlgorithms
+        if !algorithms.isEmpty && !algorithms.contains(.ES256) {
+            show(.passkeyRegistration(passkeyRequest))
+            model.cancel(.failed)
+            return
+        }
+        // Require fresh biometric unlock (UV=1) before checking excluded credentials and creating a passkey.
+        model.session.lock()
+        show(.passkeyRegistration(passkeyRequest))
+    }
+
+    /// Background passkey registration is disabled so UV=1 is never forged without user verification.
+    public override func performWithoutUserInteractionIfPossible(passkeyRegistration: ASPasskeyCredentialRequest) {
+        show(.passkeyRegistration(passkeyRegistration))
+        model.cancel(.failed)
     }
 
     // MARK: Configuration and text
