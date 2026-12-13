@@ -39,6 +39,19 @@ public struct SyncSummary: Equatable, Sendable {
     public var passwordChanged: Bool
     /// Pass to `SyncState.record` so the next sync with this peer pulls only newer changes.
     public var peerWatermark: UInt64
+    /// Optional feature capabilities advertised by the peer in its `hello` message.
+    public var peerCapabilities: Set<String> = []
+
+    public init(peerID: UUID, recordsSent: Int, recordsReceived: Int, changedIDs: Set<UUID>,
+                passwordChanged: Bool, peerWatermark: UInt64, peerCapabilities: Set<String> = []) {
+        self.peerID = peerID
+        self.recordsSent = recordsSent
+        self.recordsReceived = recordsReceived
+        self.changedIDs = changedIDs
+        self.passwordChanged = passwordChanged
+        self.peerWatermark = peerWatermark
+        self.peerCapabilities = peerCapabilities
+    }
 }
 
 /// One bidirectional incremental sync over an authenticated session. Both devices run `sync` at the same time.
@@ -58,9 +71,11 @@ public struct SyncSummary: Equatable, Sendable {
 public enum SyncEngine {
     /// Default size of one record batch; a single record larger than this still goes alone in its own frame.
     public static let defaultBatchSize = 256 * 1024
+    /// Capabilities advertised in `Control.hello`.
+    public static let supportedCapabilities = ["item-kinds-v1"]
 
-    enum Control: Codable {
-        case hello(device: UUID, vault: UUID, pulled: UInt64)
+    enum Control: Codable, Equatable {
+        case hello(device: UUID, vault: UUID, pulled: UInt64, capabilities: [String]? = nil)
         case end(records: Int, passwordKey: Versioned<PasswordWrappedKey>, sequence: UInt64)
         case ack(sequence: UInt64)
         case abort(RejectReason)
@@ -79,8 +94,9 @@ public enum SyncEngine {
                             isolation: isolated (any Actor)? = #isolation) async throws -> SyncSummary {
         let peer = session.peerDeviceID
         try await session.send(encode(.hello(device: session.localDeviceID, vault: vault.vaultID,
-                                             pulled: state.watermark(for: peer))))
-        guard case let .hello(peerDevice, peerVault, pulled) = try await receiveControl(from: session) else {
+                                             pulled: state.watermark(for: peer),
+                                             capabilities: supportedCapabilities)))
+        guard case let .hello(peerDevice, peerVault, pulled, peerCapabilities) = try await receiveControl(from: session) else {
             throw try await abort(session, .protocolViolation, SyncError.malformedMessage)
         }
         guard peerDevice == peer else {
@@ -123,7 +139,8 @@ public enum SyncEngine {
         switch try await receiveControl(from: session) {
         case let .ack(peerWatermark):
             return SyncSummary(peerID: peer, recordsSent: outgoing.count, recordsReceived: received.count,
-                               changedIDs: changed, passwordChanged: passwordChanged, peerWatermark: peerWatermark)
+                               changedIDs: changed, passwordChanged: passwordChanged, peerWatermark: peerWatermark,
+                               peerCapabilities: Set(peerCapabilities ?? []))
         case let .abort(reason):
             throw SyncError.rejectedByPeer(reason)
         default:
