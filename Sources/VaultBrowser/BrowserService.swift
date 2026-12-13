@@ -265,27 +265,88 @@ public final class BrowserService {
               let scheme = c.scheme?.lowercased(), scheme == "https" || scheme == "http",
               c.user == nil, c.password == nil,
               c.percentEncodedUser == nil, c.percentEncodedPassword == nil,
+              let encodedHost = c.percentEncodedHost,
+              hasOnlyValidPercentEscapes(in: encodedHost),
               let rawHost = c.host
         else { return nil }
         if let port = c.port {
             guard (1...65535).contains(port) else { return nil }
         }
         var host = rawHost.lowercased()
-        if host.hasSuffix(".") {
-            host.removeLast()
+        let forbidden = CharacterSet.whitespacesAndNewlines
+            .union(.controlCharacters)
+            .union(CharacterSet(charactersIn: "@/\\?#%"))
+        guard host.unicodeScalars.allSatisfy({ !forbidden.contains($0) }) else { return nil }
+
+        let formattedHost: String
+        if host.hasPrefix("[") || host.hasSuffix("]") || host.contains(":") {
+            let inner: Substring
+            if host.hasPrefix("[") || host.hasSuffix("]") {
+                guard host.hasPrefix("["), host.hasSuffix("]") else { return nil }
+                inner = host.dropFirst().dropLast()
+            } else {
+                inner = Substring(host)
+            }
+            guard isValidIPv6Inner(inner) else { return nil }
+            formattedHost = "[\(inner)]"
+        } else {
+            if host.hasSuffix(".") {
+                host.removeLast()
+            }
+            guard !host.isEmpty,
+                  !host.hasPrefix("."),
+                  !host.hasSuffix("."),
+                  !host.contains(".."),
+                  !host.contains("["),
+                  !host.contains("]")
+            else { return nil }
+            formattedHost = host
         }
-        let forbidden = CharacterSet.whitespacesAndNewlines.union(.controlCharacters)
-        guard !host.isEmpty,
-              !host.hasPrefix("."),
-              !host.hasSuffix("."),
-              !host.contains(".."),
-              !host.contains("%"),
-              host.unicodeScalars.allSatisfy({ !forbidden.contains($0) })
-        else { return nil }
-        if host.hasPrefix("[") {
-            guard host.hasSuffix("]") else { return nil }
-        }
-        let formattedHost = (host.contains(":") && !host.hasPrefix("[")) ? "[\(host)]" : host
         return c.port.map { "\(scheme)://\(formattedHost):\($0)" } ?? "\(scheme)://\(formattedHost)"
+    }
+
+    private static func hasOnlyValidPercentEscapes(in encodedHost: String) -> Bool {
+        let bytes = Array(encodedHost.utf8)
+        var i = 0
+        while i < bytes.count {
+            if bytes[i] == 0x25 { // '%'
+                guard i + 2 < bytes.count,
+                      let hi = hexNibble(bytes[i + 1]),
+                      let lo = hexNibble(bytes[i + 2])
+                else { return false }
+                let value = (hi << 4) | lo
+                // Reject ASCII percent-escapes (%00-%7F); allow UTF-8 percent-escapes (%80-%FF) for IDNs.
+                guard value >= 0x80 else { return false }
+                i += 3
+            } else {
+                i += 1
+            }
+        }
+        return true
+    }
+
+    private static func hexNibble(_ byte: UInt8) -> UInt8? {
+        switch byte {
+        case 0x30...0x39: byte - 0x30
+        case 0x41...0x46: byte - 0x41 + 10
+        case 0x61...0x66: byte - 0x61 + 10
+        default: nil
+        }
+    }
+
+    private static func isValidIPv6Inner(_ inner: Substring) -> Bool {
+        guard !inner.isEmpty,
+              inner.contains(":"),
+              !inner.hasPrefix("."),
+              !inner.hasSuffix("."),
+              !inner.contains(".."),
+              inner.utf8.count == inner.count
+        else { return false }
+        return inner.utf8.allSatisfy { b in
+            (b >= 0x30 && b <= 0x39)
+                || (b >= 0x61 && b <= 0x66)
+                || b == 0x3A // ':'
+                || b == 0x2E // '.'
+        }
     }
 }

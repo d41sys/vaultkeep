@@ -265,21 +265,37 @@ import Testing
     }
 
     @Test func webOriginRejectsMaliciousURLsAndFormatsValidOrigins() async throws {
-        // Valid origins
+        // Valid origins (including IPv6, IPv4-mapped IPv6, punycode, and IDN)
         #expect(BrowserService.webOrigin("https://www.shop.com:8443/signup?x=1") == "https://www.shop.com:8443")
         #expect(BrowserService.webOrigin("http://localhost:3000/login") == "http://localhost:3000")
         #expect(BrowserService.webOrigin("https://EXAMPLE.COM./path") == "https://example.com")
         #expect(BrowserService.webOrigin("https://[::1]:8443/login") == "https://[::1]:8443")
         #expect(BrowserService.webOrigin("http://[::1]/") == "http://[::1]")
         #expect(BrowserService.webOrigin("https://[2001:db8::1]/session") == "https://[2001:db8::1]")
+        #expect(BrowserService.webOrigin("https://[::ffff:192.0.2.1]/login") == "https://[::ffff:192.0.2.1]")
+        let punycodeOrigin = BrowserService.webOrigin("https://xn--mnchen-3ya.de/login")
+        #expect(punycodeOrigin == "https://münchen.de" || punycodeOrigin == "https://xn--mnchen-3ya.de")
+        #expect(BrowserService.webOrigin("https://m%C3%BCnchen.de/login") == "https://münchen.de")
+        #expect(BrowserService.webOrigin("https://münchen.de/login") == "https://münchen.de")
 
-        // Rejected: userinfo (including empty userinfo), invalid ports, bad dots, control/whitespace, bad schemes
+        // Rejected: userinfo, ASCII percent-escape smuggling, invalid IPv6, invalid ports, bad dots, control/whitespace, bad schemes
         let rejected = [
             "https://user:pass@example.com",
             "https://user@example.com",
             "https://bank.com@evil.com/login",
             "https://@evil.com/login",
             "https://:@evil.com/login",
+            "https://evil.com%40bank.com/login",
+            "https://bank.com%2fevil.com/login",
+            "https://bank.com%3fevil.com/login",
+            "https://bank.com%23evil.com/login",
+            "https://evil%5cbank.com/login",
+            "https://evil%3abank.com/login",
+            "https://evil%2ebank.com/login",
+            "https://evil%ZZ.com/login",
+            "https://[not-ipv6]/login",
+            "https://[1234]/login",
+            "https://[]/login",
             "https://example.com:0/login",
             "https://example.com:65536/login",
             "https://example.com:99999/login",
