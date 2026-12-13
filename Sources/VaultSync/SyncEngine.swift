@@ -58,6 +58,10 @@ public struct SyncSummary: Equatable, Sendable {
 public enum SyncEngine {
     /// Default size of one record batch; a single record larger than this still goes alone in its own frame.
     public static let defaultBatchSize = 256 * 1024
+    /// Upper bound on record-batch frames accepted in one sync round.
+    public static let maxFramesPerSync = 10_000
+    /// Upper bound on total records accepted in one sync round.
+    public static let maxRecordsPerSync = 100_000
 
     enum Control: Codable {
         case hello(device: UUID, vault: UUID, pulled: UInt64)
@@ -77,43 +81,69 @@ public enum SyncEngine {
     public static func sync(_ vault: UnlockedVault, over session: SecureSession, state: SyncState,
                             batchSize: Int = defaultBatchSize,
                             isolation: isolated (any Actor)? = #isolation) async throws -> SyncSummary {
+        try await runSync(vault, over: session, state: state, batchSize: batchSize,
+                          maxFrames: Self.maxFramesPerSync, maxRecords: Self.maxRecordsPerSync,
+                          isolation: isolation)
+    }
+
+    static func runSync(_ vault: UnlockedVault, over session: SecureSession, state: SyncState,
+                        batchSize: Int = defaultBatchSize, maxFrames: Int, maxRecords: Int,
+                        isolation: isolated (any Actor)? = #isolation) async throws -> SyncSummary {
+        let clampedBatchSize = max(1, min(batchSize, SecureSession.maxPayloadSize))
         let peer = session.peerDeviceID
         try await session.send(encode(.hello(device: session.localDeviceID, vault: vault.vaultID,
                                              pulled: state.watermark(for: peer))))
         guard case let .hello(peerDevice, peerVault, pulled) = try await receiveControl(from: session) else {
-            throw try await abort(session, .protocolViolation, SyncError.malformedMessage)
+            throw await abort(session, .protocolViolation, SyncError.malformedMessage)
         }
         guard peerDevice == peer else {
-            throw try await abort(session, .unexpectedDevice, SyncError.unexpectedDevice(peerDevice))
+            throw await abort(session, .unexpectedDevice, SyncError.unexpectedDevice(peerDevice))
         }
-        guard peerVault == vault.vaultID else { throw try await abort(session, .vaultMismatch, SyncError.vaultMismatch) }
+        guard peerVault == vault.vaultID else { throw await abort(session, .vaultMismatch, SyncError.vaultMismatch) }
 
         let sentSequence = vault.sequence
         // A peer ahead of us means this vault was restored from an older copy; resend everything.
         let outgoing = vault.changes(since: pulled <= sentSequence ? pulled : 0)
-        var frames = try batches(outgoing, limit: batchSize)
+        var frames = try batches(outgoing, limit: clampedBatchSize)
         frames.append(try encode(.end(records: outgoing.count, passwordKey: vault.passwordKey, sequence: sentSequence)))
 
-        async let sent: Void = send(frames, over: session)
+        let sendTask = Task { try await send(frames, over: session) }
+        defer { sendTask.cancel() }
+        func stopSending() async {
+            sendTask.cancel()
+            _ = await sendTask.result
+        }
+
         var received: [Credential] = []
+        var framesReceived = 0
         let peerPasswordKey: Versioned<PasswordWrappedKey>
         receiving: while true {
             switch try await receive(from: session) {
             case let .records(batch):
+                framesReceived += 1
+                guard !batch.isEmpty,
+                      framesReceived <= maxFrames,
+                      batch.count <= maxRecords - received.count else {
+                    await stopSending()
+                    throw await abort(session, .protocolViolation, SyncError.malformedMessage)
+                }
                 received += batch
             case let .control(.end(count, passwordKey, _)):
                 guard count == received.count else {
-                    throw try await abort(session, .protocolViolation, SyncError.malformedMessage)
+                    await stopSending()
+                    throw await abort(session, .protocolViolation, SyncError.malformedMessage)
                 }
                 peerPasswordKey = passwordKey
                 break receiving
             case let .control(.abort(reason)):
+                await stopSending()
                 throw SyncError.rejectedByPeer(reason)
             case .control:
-                throw try await abort(session, .protocolViolation, SyncError.malformedMessage)
+                await stopSending()
+                throw await abort(session, .protocolViolation, SyncError.malformedMessage)
             }
         }
-        try await sent
+        try await sendTask.value
 
         let beforeMerge = vault.sequence
         let changed = vault.merge(received)
@@ -132,17 +162,23 @@ public enum SyncEngine {
     }
 
     private static func send(_ frames: [Data], over session: SecureSession) async throws {
-        for frame in frames { try await session.send(frame) }
+        for frame in frames {
+            try Task.checkCancellation()
+            try await session.send(frame)
+        }
     }
 
-    /// Tells the peer why we stop, then returns `error` for the caller to throw.
-    private static func abort(_ session: SecureSession, _ reason: RejectReason, _ error: SyncError) async throws -> SyncError {
-        try await session.send(encode(.abort(reason)))
+    /// Tells the peer why we stop (best-effort), then returns `error` for the caller to throw.
+    private static func abort(_ session: SecureSession, _ reason: RejectReason, _ error: SyncError) async -> SyncError {
+        if let frame = try? encode(.abort(reason)) {
+            try? await session.send(frame)
+        }
         return error
     }
 
     /// Splits records into `[recordsTag] + JSON array` payloads of at most `limit` bytes where possible.
     static func batches(_ records: [Credential], limit: Int) throws -> [Data] {
+        let clampedLimit = max(1, min(limit, SecureSession.maxPayloadSize))
         let encoder = JSONEncoder()
         var frames: [Data] = []
         var current = Data([recordsTag, UInt8(ascii: "[")])
@@ -157,7 +193,7 @@ public enum SyncEngine {
         for record in records {
             let json = try encoder.encode(record)
             // +2: the separating comma and the closing bracket.
-            if count > 0, current.count + json.count + 2 > limit { flush() }
+            if count > 0, current.count + json.count + 2 > clampedLimit { flush() }
             if count > 0 { current.append(UInt8(ascii: ",")) }
             current.append(json)
             count += 1
