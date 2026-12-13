@@ -87,6 +87,36 @@ private struct SeededRNG: RandomNumberGenerator {
         }
     }
 
+    @Test func nonASCIIPoolsFallbackWorksWithRequiredClassesAndMaxConsecutive() throws {
+        var rng = SeededRNG(state: 11)
+        let greek = Array("αβγδε")
+        let accented = Array("éèêë")
+        let symbols = Array("★☆♦♣")
+        let options = PasswordOptions(length: 12, required: [greek, accented, symbols], allowed: ["a", "b"], maxConsecutive: 2)
+        for _ in 0..<100 {
+            let p = try PasswordGenerator.password(options, using: &rng)
+            let chars = Array(p)
+            #expect(chars.count == 12)
+            #expect(chars.contains { greek.contains($0) })
+            #expect(chars.contains { accented.contains($0) })
+            #expect(chars.contains { symbols.contains($0) })
+            #expect(!chars.indices.dropFirst(2).contains { chars[$0] == chars[$0 - 1] && chars[$0] == chars[$0 - 2] })
+        }
+
+        // Tight pinning fallback on non-ASCII characters.
+        let tight = PasswordOptions(length: 4, required: [["α"], ["é"], ["★"], ["🔐"]], allowed: Array("abcdefgh"))
+        let pinned = try PasswordGenerator.password(tight, using: &rng)
+        #expect(Set(pinned) == Set("αé★🔐"))
+
+        // Error handling matches ASCII path.
+        #expect(throws: PasswordGenerator.Failure.emptyCharacterSet) {
+            try PasswordGenerator.password(PasswordOptions(length: 6, required: [["é"], []]), using: &rng)
+        }
+        #expect(throws: PasswordGenerator.Failure.unsatisfiable) {
+            try PasswordGenerator.password(PasswordOptions(length: 3, required: [], allowed: ["é"], maxConsecutive: 2), using: &rng)
+        }
+    }
+
     @Test func passphraseUsesWordListAndOptions() throws {
         #expect(PasswordGenerator.wordList.count == 1296)
         #expect(Set(PasswordGenerator.wordList).count == 1296)

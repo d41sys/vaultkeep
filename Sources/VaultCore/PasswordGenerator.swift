@@ -80,6 +80,117 @@ public enum PasswordGenerator {
     public static func password<R: RandomNumberGenerator>(_ options: PasswordOptions,
                                                           using rng: inout R) throws(Failure) -> String {
         guard options.length > 0 else { throw .invalidLength }
+        if let ascii = try asciiPassword(options, using: &rng) {
+            return ascii
+        }
+        return try unicodePassword(options, using: &rng)
+    }
+
+    /// Fast path when every character in `options` is single-byte ASCII (0..<128): uses `UInt128` bitmasks and a
+    /// reusable `[UInt8]` buffer instead of per-attempt `Set<Character>` allocations. Returns `nil` if any
+    /// character is non-ASCII so the caller falls back to `unicodePassword`.
+    private static func asciiPassword<R: RandomNumberGenerator>(_ options: PasswordOptions,
+                                                                using rng: inout R) throws(Failure) -> String? {
+        var poolMask: UInt128 = 0
+        for c in options.allowed {
+            guard let b = c.asciiValue else { return nil }
+            poolMask |= UInt128(1) << b
+        }
+        var requiredMasks: [UInt128] = []
+        requiredMasks.reserveCapacity(options.required.count)
+        for group in options.required {
+            var mask: UInt128 = 0
+            for c in group {
+                guard let b = c.asciiValue else { return nil }
+                mask |= UInt128(1) << b
+            }
+            guard mask != 0 else { throw .emptyCharacterSet }
+            requiredMasks.append(mask)
+            poolMask |= mask
+        }
+        guard poolMask != 0 else { throw .emptyCharacterSet }
+        guard requiredMasks.count <= options.length else { throw .unsatisfiable }
+
+        func bytes(from mask: UInt128) -> [UInt8] {
+            var out: [UInt8] = []
+            var bits = mask
+            while bits != 0 {
+                let b = UInt8(bits.trailingZeroBitCount)
+                out.append(b)
+                bits &= bits &- 1
+            }
+            return out
+        }
+
+        let pool = bytes(from: poolMask)
+        if let max = options.maxConsecutive, max < 1 || (pool.count == 1 && max < options.length) {
+            throw .unsatisfiable
+        }
+        let requiredBytes = requiredMasks.map(bytes(from:))
+        let length = options.length
+        let maxRun = options.maxConsecutive
+
+        var buf = [UInt8](repeating: 0, count: length)
+        var pinned = [Int](repeating: -1, count: length)
+        var positions = Array(0..<length)
+
+        for attempt in 0..<2000 {
+            let usePinned = attempt >= 1000
+            if usePinned {
+                for i in 0..<length { pinned[i] = -1 }
+                positions.shuffle(using: &rng)
+                for (reqIdx, pos) in zip(requiredBytes.indices, positions) {
+                    pinned[pos] = reqIdx
+                }
+            }
+
+            var presentMask: UInt128 = 0
+            var run = 0
+            var last: UInt8 = 0
+            var validRun = true
+
+            for i in 0..<length {
+                let candidates = usePinned && pinned[i] >= 0 ? requiredBytes[pinned[i]] : pool
+                let chosen: UInt8
+                if let maxRun, i > 0, run >= maxRun {
+                    // Pick uniformly from candidates != last (if any exist).
+                    let hasLast = candidates.contains(last)
+                    let available = hasLast ? candidates.count - 1 : candidates.count
+                    if available > 0 {
+                        var pick = Int.random(in: 0..<available, using: &rng)
+                        var selected = candidates[0]
+                        for c in candidates where c != last {
+                            if pick == 0 {
+                                selected = c
+                                break
+                            }
+                            pick -= 1
+                        }
+                        chosen = selected
+                    } else {
+                        chosen = candidates[Int.random(in: 0..<candidates.count, using: &rng)]
+                    }
+                } else {
+                    chosen = candidates[Int.random(in: 0..<candidates.count, using: &rng)]
+                }
+
+                buf[i] = chosen
+                presentMask |= UInt128(1) << chosen
+                run = (i > 0 && chosen == last) ? run + 1 : 1
+                last = chosen
+                if let maxRun, run > maxRun { validRun = false }
+            }
+
+            if validRun && requiredMasks.allSatisfy({ ($0 & presentMask) != 0 }) {
+                return String(decoding: buf, as: UTF8.self)
+            }
+        }
+        throw .unsatisfiable
+    }
+
+    /// General Unicode fallback for pools containing non-ASCII characters.
+    private static func unicodePassword<R: RandomNumberGenerator>(_ options: PasswordOptions,
+                                                                  using rng: inout R) throws(Failure) -> String {
         let required = options.required.map { Array(Set($0)) }
         guard !required.contains(where: \.isEmpty) else { throw .emptyCharacterSet }
         let pool = Array(Set(options.allowed).union(required.joined())).sorted()
