@@ -8,6 +8,7 @@ const MESSAGES = {
   'unknown-client': 'This browser is no longer connected to VaultKeep.',
   'unsupported-page': 'VaultKeep works on http and https pages only.',
   'no-fields': 'No login fields found on this page.',
+  'clipboard-unavailable': 'Could not copy to the system clipboard.',
 };
 
 const $ = (id) => document.getElementById(id);
@@ -32,9 +33,11 @@ function toast(text) {
   toastTimer = setTimeout(() => { $('toast').textContent = ''; }, 2000);
 }
 
-async function copy(text, what) {
-  await navigator.clipboard.writeText(text);
-  toast(`${what} copied`);
+async function copySecret(id, field, what) {
+  const result = await ask({ type: 'popup-copy', tabId, id, field });
+  if (!result.copied) throw new Error('clipboard-unavailable');
+  const suffix = result.clearAfterSeconds ? ` (clears in ${result.clearAfterSeconds}s)` : '';
+  toast(`${what} copied${suffix}`);
 }
 
 function button(label, onClick) {
@@ -42,18 +45,6 @@ function button(label, onClick) {
   b.textContent = label;
   b.addEventListener('click', () => onClick(b).catch((e) => say(e.message)));
   return b;
-}
-
-async function showCode(login, b) {
-  const { code, remaining } = await ask({ type: 'popup-totp', tabId, id: login.id });
-  b.textContent = '';
-  const span = document.createElement('span');
-  span.className = 'code';
-  span.textContent = code;
-  b.append(span, ` ${remaining}s`);
-  await copy(code, 'Code');
-  // Clicking again fetches and copies the current code.
-  setTimeout(() => { b.textContent = 'Code'; }, remaining * 1000);
 }
 
 function render() {
@@ -74,13 +65,10 @@ function render() {
         await ask({ type: 'popup-fill', tabId, id: login.id });
         window.close();
       }),
-      button('Copy username', () => copy(login.username, 'Username')),
-      button('Copy password', async () => {
-        const { value } = await ask({ type: 'popup-secret', tabId, id: login.id, field: 'password' });
-        await copy(value, 'Password');
-      }),
+      button('Copy username', () => copySecret(login.id, 'username', 'Username')),
+      button('Copy password', () => copySecret(login.id, 'password', 'Password')),
     );
-    if (login.hasTOTP) actions.append(button('Code', (b) => showCode(login, b)));
+    if (login.hasTOTP) actions.append(button('Copy code', () => copySecret(login.id, 'totp', 'Code')));
     li.append(title, user, actions);
     return li;
   });
@@ -135,8 +123,8 @@ $('search').addEventListener('input', render);
 
 $('generate').addEventListener('click', async () => {
   try {
-    const { password } = await ask({ type: 'generate' });
-    await copy(password, 'New password');
+    await ask({ type: 'generate', copy: true });
+    toast('New password copied');
   } catch (e) {
     say(e.message);
   }

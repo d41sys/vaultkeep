@@ -102,18 +102,16 @@ async function tabURL(tabId) {
   return tab.url;
 }
 
-async function logins(url) {
-  return (await call('get-logins', { url })).logins;
+async function listLogins(url) {
+  return (await call('list-logins', { url })).logins;
 }
 
 function summary(login) {
   return { id: login.id, title: login.title, username: login.username, hasTOTP: login.hasTOTP };
 }
 
-async function login(url, id) {
-  const found = (await logins(url)).find((l) => l.id === id);
-  if (!found) throw new VaultKeepError('not-found');
-  return found;
+async function getLogin(url, id) {
+  return call('get-login', { id, url });
 }
 
 /** Asks the tab's top frame to fill `id`; the content script fetches the secret for its own origin. */
@@ -137,20 +135,28 @@ const handlers = {
   'associate': () => associate(),
   'popup-list': async (m) => {
     const url = await tabURL(m.tabId);
-    return { url, logins: (await logins(url)).map(summary) };
+    return { url, logins: (await listLogins(url)).map(summary) };
   },
-  'popup-secret': async (m) => {
-    const l = await login(await tabURL(m.tabId), m.id);
-    return { value: m.field === 'username' ? l.username : l.password };
+  'popup-copy': async (m) => {
+    if (m.field !== 'username' && m.field !== 'password' && m.field !== 'totp') {
+      throw new VaultKeepError('bad-request');
+    }
+    return call('copy-secret', { id: m.id, url: await tabURL(m.tabId), field: m.field });
   },
   'popup-totp': async (m) => call('get-totp', { id: m.id, url: await tabURL(m.tabId) }),
   'popup-fill': (m) => fillTab(m.tabId, m.id),
-  'generate': async (m) => call('generate-password', m.length ? { length: m.length } : {}),
+  'generate': async (m, sender) => {
+    const payload = {};
+    if (m.length) payload.length = m.length;
+    // Content scripts must never ask the native host to write to the system clipboard.
+    if (!sender.tab && m.copy === true) payload.copy = true;
+    return call('generate-password', payload);
+  },
 
   // From content scripts; the URL is the sender's frame.
-  'list': async (_m, sender) => ({ logins: (await logins(frameURL(sender))).map(summary) }),
+  'list': async (_m, sender) => ({ logins: (await listLogins(frameURL(sender))).map(summary) }),
   'credentials': async (m, sender) => {
-    const l = await login(frameURL(sender), m.id);
+    const l = await getLogin(frameURL(sender), m.id);
     return { username: l.username, password: l.password };
   },
   'totp': async (m, sender) => call('get-totp', { id: m.id, url: frameURL(sender) }),
@@ -162,7 +168,7 @@ const handlers = {
   },
 };
 
-const popupOnly = new Set(['status', 'associate', 'popup-list', 'popup-secret', 'popup-totp', 'popup-fill']);
+const popupOnly = new Set(['status', 'associate', 'popup-list', 'popup-copy', 'popup-totp', 'popup-fill']);
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const handler = handlers[message?.type];
