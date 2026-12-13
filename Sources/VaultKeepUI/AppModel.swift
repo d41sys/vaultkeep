@@ -63,6 +63,18 @@ public final class AppModel {
                                       forKey: Self.autoLockKey)
         }
     }
+    /// Seconds before a secret copied by VaultKeep is cleared from the clipboard. Kept in the app's defaults.
+    public var clipboardClearSeconds: Int = 90 {
+        didSet {
+            let validated = clipboardClearSeconds > 0 ? clipboardClearSeconds : 90
+            if clipboardClearSeconds != validated {
+                clipboardClearSeconds = validated
+                return
+            }
+            session.clipboard.clearAfter = .seconds(validated)
+            UserDefaults.standard.set(validated, forKey: Self.clipboardClearKey)
+        }
+    }
     /// A Credential Exchange import the system handed over; reviewed once the vault is unlocked.
     public var pendingImport: NSUserActivity?
     /// A failure to show at the root, for errors whose screen went away (e.g. vault created but biometrics failed).
@@ -80,6 +92,7 @@ public final class AppModel {
     }
 
     private static let autoLockKey = "VaultKeepAutoLockSeconds"
+    private static let clipboardClearKey = "VaultKeepClipboardClearSeconds"
 
     @ObservationIgnored private var observedRevision = -1
     @ObservationIgnored private var wasUnlocked = false
@@ -100,6 +113,10 @@ public final class AppModel {
             autoLockInterval = seconds > 0 ? .seconds(seconds) : nil
         }
         session.autoLockInterval = autoLockInterval
+        if let seconds = UserDefaults.standard.object(forKey: Self.clipboardClearKey) as? Int, seconds > 0 {
+            clipboardClearSeconds = seconds
+        }
+        session.clipboard.clearAfter = .seconds(clipboardClearSeconds)
         observeSession()
     }
 

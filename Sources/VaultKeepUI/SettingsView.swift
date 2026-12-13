@@ -8,6 +8,8 @@ import VaultBrowser
 public struct SettingsView: View {
     let model: AppModel
     @State private var errorMessage: String?
+    @State private var showChangePassword = false
+    @State private var showBackups = false
     #if os(macOS)
     private enum SettingsTab: String, Hashable {
         case general
@@ -25,6 +27,11 @@ public struct SettingsView: View {
     private static let autoLockChoices: [(label: String, seconds: Int)] = [
         ("After 1 minute", 60), ("After 5 minutes", 300), ("After 15 minutes", 900),
         ("After 30 minutes", 1800), ("After 1 hour", 3600), ("Only when the device locks", 0),
+    ]
+
+    private static let clipboardClearChoices: [(label: String, seconds: Int)] = [
+        ("After 30 seconds", 30), ("After 1 minute", 60),
+        ("After 90 seconds", 90), ("After 3 minutes", 180),
     ]
 
     private let biometryAvailable = BiometricKeyStore.isBiometryAvailable
@@ -78,6 +85,12 @@ public struct SettingsView: View {
             }
         }
         .errorAlert($errorMessage)
+        .sheet(isPresented: $showChangePassword) {
+            ChangeMasterPasswordSheet(model: model)
+        }
+        .sheet(isPresented: $showBackups) {
+            BackupsManagerSheet(model: model)
+        }
         #else
         Form {
             security
@@ -87,6 +100,12 @@ public struct SettingsView: View {
         .formStyle(.grouped)
         .navigationTitle("Settings")
         .errorAlert($errorMessage)
+        .sheet(isPresented: $showChangePassword) {
+            ChangeMasterPasswordSheet(model: model)
+        }
+        .sheet(isPresented: $showBackups) {
+            BackupsManagerSheet(model: model)
+        }
         #endif
     }
 
@@ -115,6 +134,21 @@ public struct SettingsView: View {
                     Text(choice.label).tag(choice.seconds)
                 }
             }
+            Picker("Clear clipboard automatically", selection: Binding(
+                get: { model.clipboardClearSeconds },
+                set: { model.clipboardClearSeconds = $0 })) {
+                ForEach(Self.clipboardClearChoices, id: \.seconds) { choice in
+                    Text(choice.label).tag(choice.seconds)
+                }
+            }
+            LabeledContent("Master password") {
+                Button("Change Master Password…") { showChangePassword = true }
+                    .disabled(!isUnlocked)
+            }
+            LabeledContent("Backups") {
+                Button("Encrypted Backups…") { showBackups = true }
+                    .disabled(!isUnlocked)
+            }
             LabeledContent("Vault state") {
                 Button("Lock Vault") { model.session.lock() }
                     .disabled(!isUnlocked)
@@ -122,9 +156,9 @@ public struct SettingsView: View {
         } header: {
             Label("Security", systemImage: "lock.shield")
         } footer: {
-            Text(isUnlocked || !(biometryAvailable || model.session.isBiometricUnlockEnabled)
+            Text(isUnlocked
                  ? "VaultKeep always locks when the device locks, sleeps or (on iPhone and iPad) leaves the screen."
-                 : "Unlock VaultKeep to change \(Biometry.name) unlock.")
+                 : "Unlock VaultKeep to change \(Biometry.name) unlock, update your master password, or manage backups.")
         }
     }
 
