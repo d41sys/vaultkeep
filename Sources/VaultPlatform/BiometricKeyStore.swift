@@ -50,12 +50,35 @@ public struct BiometricKeyStore: Sendable {
         }
     }
 
+    /// Whether biometric unlock can work in this process: the hardware is ready and the build may use the
+    /// data-protection Keychain. False in unsigned development builds even on a Mac with Touch ID.
     public static var isBiometryAvailable: Bool {
+        hasKeychainEntitlement && isBiometryHardwareReady
+    }
+
+    /// Whether the device has enrolled biometrics, regardless of whether this build may store a key behind them.
+    public static var isBiometryHardwareReady: Bool {
         LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
     }
 
-    /// Throws `notAvailable`, `notEnrolled` or `lockout` when biometrics cannot currently authenticate.
+    /// The data-protection Keychain needs an application identifier from a provisioning profile. macOS builds
+    /// without one (unsigned or ad-hoc signed, e.g. `swift build`) get `errSecMissingEntitlement` on every call.
+    public static let hasKeychainEntitlement: Bool = {
+        #if os(macOS)
+        guard let task = SecTaskCreateFromSelf(nil) else { return false }
+        for name in ["com.apple.application-identifier", "keychain-access-groups"] {
+            if SecTaskCopyValueForEntitlement(task, name as CFString, nil) != nil { return true }
+        }
+        return false
+        #else
+        return true
+        #endif
+    }()
+
+    /// Throws `missingEntitlement`, `notAvailable`, `notEnrolled` or `lockout` when biometrics cannot currently
+    /// protect or release a key.
     public static func checkAvailability() throws(BiometricError) {
+        guard hasKeychainEntitlement else { throw .missingEntitlement }
         var error: NSError?
         guard LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
             throw error.map(Self.map) ?? .notAvailable

@@ -13,10 +13,188 @@ struct DevicesView: View {
         var id: String { rawValue }
     }
 
+    @Environment(\.vkAccent) private var accent
     @State private var sheet: Sheet?
     @State private var pendingUnpair: PairedDevice?
 
+    private var isVaultLocked: Bool {
+        if case .locked = model.session.state { true } else { false }
+    }
+
     var body: some View {
+        Group {
+            #if os(macOS)
+            macBody
+                .navigationTitle("Devices & Sync")
+            #else
+            iosBody
+            #endif
+        }
+        .sheet(item: $sheet) { sheet in
+            PairingSheet(model: model, mode: sheet == .host ? .host : .join)
+                .privacyCover()
+        }
+        .confirmationDialog("Unpair “\(pendingUnpair?.name ?? "")”?",
+                            isPresented: Binding(get: { pendingUnpair != nil },
+                                                 set: { if !$0 { pendingUnpair = nil } }),
+                            titleVisibility: .visible, presenting: pendingUnpair) { device in
+            Button("Unpair", role: .destructive) {
+                model.sync.unpair(device.id)
+                model.session.noteActivity()
+            }
+        } message: { _ in
+            Text("The devices stop syncing. Logins already on that device stay there.")
+        }
+        .onChange(of: isVaultLocked) { _, locked in
+            if locked {
+                if sheet == .host { sheet = nil }
+                pendingUnpair = nil
+            }
+        }
+    }
+
+    #if os(macOS)
+    private var macBody: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: VKSpace.xxs) {
+                    Text("Devices & Sync")
+                        .font(.title2.bold())
+                    Text("End-to-end encrypted sync directly over Wi-Fi and Bluetooth. Nothing passes through a server.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, VKSpace.xl)
+            .padding(.vertical, VKSpace.md)
+
+            Divider()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: VKSpace.lg) {
+                    if let storageError = model.sync.storageError {
+                        Label("Pairing data could not be read or saved: \(storageError)",
+                              systemImage: "exclamationmark.triangle.fill")
+                            .font(.callout)
+                            .foregroundStyle(.red)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .vkCard()
+                    }
+
+                    // This Device Card
+                    VStack(alignment: .leading, spacing: VKSpace.sm) {
+                        VKSectionHeader(title: "This Device", systemImage: "laptopcomputer")
+                        HStack(spacing: VKSpace.md) {
+                            Image(systemName: "laptopcomputer")
+                                .font(.title2)
+                                .foregroundStyle(.tint)
+                                .frame(width: VKLayout.deviceBadgeSize, height: VKLayout.deviceBadgeSize)
+                                .background(accent.swatchColor.opacity(0.12),
+                                            in: RoundedRectangle(cornerRadius: VKRadius.row))
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: VKSpace.xxs) {
+                                Text(model.sync.device.name)
+                                    .font(.headline)
+                                Text("Ready for peer-to-peer sync")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            HStack(spacing: VKSpace.xs) {
+                                Circle()
+                                    .fill(.green)
+                                    .frame(width: VKLayout.statusDotSize, height: VKLayout.statusDotSize)
+                                    .accessibilityHidden(true)
+                                Text("Active")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, VKSpace.sm)
+                            .padding(.vertical, VKSpace.xxs)
+                            .background(VKSurface.subtle, in: Capsule())
+                            .accessibilityElement(children: .combine)
+                        }
+                        .vkCard()
+                    }
+
+                    // Paired Devices Card
+                    VStack(alignment: .leading, spacing: VKSpace.sm) {
+                        VKSectionHeader(title: "Paired Devices", systemImage: "laptopcomputer.and.iphone")
+
+                        VStack(alignment: .leading, spacing: VKSpace.md) {
+                            if model.sync.pairedDevices.isEmpty {
+                                VStack(spacing: VKSpace.sm) {
+                                    Image(systemName: "arrow.triangle.2.circlepath.circle")
+                                        .font(.system(size: VKLayout.emptyStateIconSize, weight: .light))
+                                        .foregroundStyle(.tertiary)
+                                        .accessibilityHidden(true)
+                                    Text("No paired devices yet")
+                                        .font(.headline)
+                                    Text("Pair your iPhone, iPad, or another Mac to keep your vault automatically in sync whenever VaultKeep is open on both.")
+                                        .font(.callout)
+                                        .foregroundStyle(.secondary)
+                                        .multilineTextAlignment(.center)
+                                        .frame(maxWidth: VKLayout.emptyStateMaxWidth)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, VKSpace.sm)
+                            } else {
+                                VStack(spacing: 0) {
+                                    ForEach(Array(model.sync.pairedDevices.enumerated()), id: \.element.id) { index, device in
+                                        if index > 0 { Divider() }
+                                        HStack(spacing: VKSpace.sm) {
+                                            DeviceRow(device: device, status: model.sync.peers[device.id])
+                                            Button("Unpair", role: .destructive) {
+                                                pendingUnpair = device
+                                            }
+                                            .buttonStyle(.bordered)
+                                            .controlSize(.small)
+                                            .accessibilityLabel("Unpair \(device.name)")
+                                        }
+                                        .padding(.vertical, VKSpace.xs)
+                                        .contextMenu {
+                                            Button("Unpair", systemImage: "minus.circle", role: .destructive) {
+                                                pendingUnpair = device
+                                            }
+                                            .accessibilityLabel("Unpair \(device.name)")
+                                        }
+                                    }
+                                }
+                            }
+
+                            Divider()
+
+                            HStack(spacing: VKSpace.sm) {
+                                Button {
+                                    sheet = .host
+                                } label: {
+                                    Label("Pair a new device", systemImage: "qrcode")
+                                }
+                                .buttonStyle(.borderedProminent)
+
+                                Button {
+                                    sheet = .join
+                                } label: {
+                                    Label("Join another device", systemImage: "qrcode.viewfinder")
+                                }
+                                .buttonStyle(.bordered)
+
+                                Spacer()
+                            }
+                        }
+                        .vkCard()
+                    }
+                }
+                .padding(VKSpace.xl)
+                .frame(maxWidth: VKLayout.detailMaxWidth, alignment: .leading)
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+    #endif
+
+    private var iosBody: some View {
         NavigationStack {
             Form {
                 if let storageError = model.sync.storageError {
@@ -37,9 +215,11 @@ struct DevicesView: View {
                                 Button("Unpair", systemImage: "minus.circle", role: .destructive) {
                                     pendingUnpair = device
                                 }
+                                .accessibilityLabel("Unpair \(device.name)")
                             }
                             .swipeActions {
                                 Button("Unpair", role: .destructive) { pendingUnpair = device }
+                                    .accessibilityLabel("Unpair \(device.name)")
                             }
                     }
                 } header: {
@@ -65,21 +245,6 @@ struct DevicesView: View {
             }
             .formStyle(.grouped)
             .navigationTitle("Devices")
-            .sheet(item: $sheet) { sheet in
-                PairingSheet(model: model, mode: sheet == .host ? .host : .join)
-                    .privacyCover()
-            }
-            .confirmationDialog("Unpair “\(pendingUnpair?.name ?? "")”?",
-                                isPresented: Binding(get: { pendingUnpair != nil },
-                                                     set: { if !$0 { pendingUnpair = nil } }),
-                                titleVisibility: .visible, presenting: pendingUnpair) { device in
-                Button("Unpair", role: .destructive) {
-                    model.sync.unpair(device.id)
-                    model.session.noteActivity()
-                }
-            } message: { _ in
-                Text("The devices stop syncing. Logins already on that device stay there.")
-            }
         }
     }
 }
@@ -89,11 +254,12 @@ struct DeviceRow: View {
     let status: SyncCoordinator.PeerStatus?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: VKSpace.xxs) {
             HStack {
                 Circle()
                     .fill(status?.isConnected == true ? Color.green : Color.secondary)
-                    .frame(width: 8, height: 8)
+                    .frame(width: VKLayout.statusDotSize, height: VKLayout.statusDotSize)
+                    .accessibilityHidden(true)
                 Text(device.name).font(.headline)
                 Spacer()
                 Text(status?.isConnected == true ? "Connected" : "Not nearby")
@@ -126,6 +292,10 @@ struct PairingSheet: View {
     let mode: PairingMode
     @Environment(\.dismiss) private var dismiss
 
+    private var isVaultLocked: Bool {
+        if case .locked = model.session.state { true } else { false }
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -139,9 +309,14 @@ struct PairingSheet: View {
                 }
             }
         }
+        .onChange(of: isVaultLocked) { _, locked in
+            if locked && mode == .host {
+                dismiss()
+            }
+        }
         .onDisappear { model.sync.cancelPairing() }
         #if os(macOS)
-        .frame(minWidth: 460, minHeight: 560)
+        .frame(minWidth: VKLayout.pairingSheetMinWidth, minHeight: VKLayout.pairingSheetMinHeight)
         #endif
     }
 }
@@ -151,9 +326,15 @@ struct PairingSheet: View {
 struct PairingContent: View {
     let model: AppModel
     let mode: PairingMode
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var code = ""
     @State private var showScanner = false
+    @State private var isInviteExpired = false
     @State private var errorMessage: String?
+
+    private var isVaultLocked: Bool {
+        if case .locked = model.session.state { true } else { false }
+    }
 
     var body: some View {
         Group {
@@ -164,11 +345,11 @@ struct PairingContent: View {
                 hosting(invite)
             case .joining(let name):
                 Section {
-                    HStack(spacing: 12) {
+                    HStack(spacing: VKSpace.sm) {
                         ProgressView().controlSize(.small)
                         Text("Connecting to \(name)…")
                     }
-                    Button("Cancel", role: .cancel) { model.sync.cancelPairing() }
+                    Button("Cancel", role: .cancel) { cancelPairing() }
                 } footer: {
                     Text("Keep VaultKeep open on both devices, close to each other or on the same Wi-Fi.")
                 }
@@ -183,7 +364,7 @@ struct PairingContent: View {
                     Label(message, systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.red)
                     Button("Try again") {
-                        model.sync.cancelPairing()
+                        cancelPairing()
                         if mode == .host { host() }
                     }
                 }
@@ -191,6 +372,22 @@ struct PairingContent: View {
         }
         .onAppear {
             if mode == .host, model.sync.pairingStatus == .idle { host() }
+        }
+        .onDisappear {
+            code = ""
+            showScanner = false
+            isInviteExpired = false
+        }
+        .onChange(of: isVaultLocked) { _, locked in
+            if locked {
+                code = ""
+                showScanner = false
+            }
+        }
+        .onChange(of: errorMessage) { oldValue, newValue in
+            if oldValue != nil, newValue == nil {
+                code = ""
+            }
         }
         .errorAlert($errorMessage)
     }
@@ -201,37 +398,80 @@ struct PairingContent: View {
         }
     }
 
+    private var expiredInviteView: some View {
+        VStack(spacing: VKSpace.sm) {
+            Image(systemName: "clock.badge.exclamationmark")
+                .font(.title2)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text("This pairing code expired.")
+                .font(.headline)
+            Text("Generate a new code to pair your device.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button("New code", action: host)
+                .buttonStyle(.borderedProminent)
+        }
+        .padding(.vertical, VKSpace.xs)
+    }
+
     @ViewBuilder
     private func hosting(_ invite: PairingInvite) -> some View {
+        let expired = isInviteExpired || Date() >= invite.expires
         Section {
-            QRCodeView(text: invite.encoded)
-                .frame(maxWidth: .infinity)
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                let remaining = Int(invite.expires.timeIntervalSince(context.date).rounded(.up))
-                if remaining > 0 {
-                    Text("Expires in \(Duration.seconds(remaining).formatted(.time(pattern: .minuteSecond)))")
-                        .font(.callout.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
+            VStack(spacing: VKSpace.sm) {
+                if expired {
+                    expiredInviteView
                 } else {
-                    HStack {
-                        Text("This code expired.")
-                        Spacer()
-                        Button("New code", action: host)
+                    QRCodeView(text: invite.encoded)
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        let remaining = Int(invite.expires.timeIntervalSince(context.date).rounded(.up))
+                        if isInviteExpired || context.date >= invite.expires || remaining <= 0 {
+                            expiredInviteView
+                        } else {
+                            Label("Expires in \(Duration.seconds(remaining).formatted(.time(pattern: .minuteSecond)))",
+                                  systemImage: "clock")
+                                .font(.callout.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .contentTransition(.numericText(countsDown: true))
+                                .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: remaining)
+                        }
                     }
                 }
             }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, VKSpace.xs)
         } footer: {
-            Text("On the new device, open VaultKeep and choose “Join from another device” (or Devices › Join another device), then scan this code. Each code works once.")
+            if !expired {
+                Text("On the new device, open VaultKeep and choose “Join from another device” (or Devices › Join another device), then scan this code. Each code works once.")
+            }
         }
-        Section("Or enter the code by hand") {
-            Text(invite.encoded)
-                .font(.caption.monospaced())
-                .textSelection(.enabled)
-            Button {
-                model.copy(invite.encoded)
-            } label: {
-                Label("Copy code", systemImage: "doc.on.doc")
+        .task(id: invite.encoded) {
+            if Date() >= invite.expires {
+                isInviteExpired = true
+                return
+            }
+            isInviteExpired = false
+            let remaining = invite.expires.timeIntervalSinceNow
+            if remaining > 0 {
+                try? await Task.sleep(for: .seconds(remaining))
+            }
+            if !Task.isCancelled {
+                isInviteExpired = true
+            }
+        }
+
+        if !expired {
+            Section("Or enter the code by hand") {
+                Text(invite.encoded)
+                    .font(.caption.monospaced())
+                    .textSelection(.enabled)
+                    .padding(.vertical, VKSpace.xxs)
+                CopyActionPill(title: "Copy code", systemImage: "document.on.document") {
+                    model.copy(invite.encoded)
+                }
+                .id(invite.encoded)
             }
         }
     }
@@ -276,7 +516,10 @@ struct PairingContent: View {
     }
 
     private func host() {
-        reportingErrors(to: $errorMessage) { try model.sync.beginHosting() }
+        reportingErrors(to: $errorMessage) {
+            try model.sync.beginHosting()
+            isInviteExpired = false
+        }
         model.session.noteActivity()
     }
 
@@ -287,28 +530,48 @@ struct PairingContent: View {
         }
         model.session.noteActivity()
     }
+
+    private func cancelPairing() {
+        code = ""
+        model.sync.cancelPairing()
+    }
 }
 
 /// A QR code rendered with Core Image, drawn without smoothing so it stays sharp at any size.
 struct QRCodeView: View {
-    private let image: CGImage?
+    private static let context = CIContext(options: [.cacheIntermediates: false])
+    private static let qrScale: CGFloat = 8
+
+    let text: String
+    @State private var renderedImage: CGImage?
 
     init(text: String) {
-        image = Self.render(text)
+        self.text = text
+        _renderedImage = State(initialValue: Self.render(text))
     }
 
     var body: some View {
-        if let image {
-            Image(decorative: image, scale: 1)
-                .interpolation(.none)
-                .resizable()
-                .scaledToFit()
-                .frame(maxWidth: 240, maxHeight: 240)
-                .padding(12)
-                .background(.white, in: RoundedRectangle(cornerRadius: 12))
-                .accessibilityLabel("Pairing QR code")
-        } else {
-            Label("The QR code could not be drawn. Use the code below instead.", systemImage: "exclamationmark.triangle")
+        Group {
+            if let renderedImage {
+                Image(renderedImage, scale: 1, label: Text("Pairing QR code"))
+                    .interpolation(.none)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: VKLayout.pairingQRSize, maxHeight: VKLayout.pairingQRSize)
+                    .padding(VKSpace.md)
+                    // Physical QR scanners require a high-contrast white quiet zone even in Dark Mode.
+                    .background(.white, in: RoundedRectangle(cornerRadius: VKRadius.md))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: VKRadius.md)
+                            .strokeBorder(VKSurface.hairline, lineWidth: 1)
+                    }
+            } else {
+                Label("The QR code could not be drawn. Use the code below instead.",
+                      systemImage: "exclamationmark.triangle")
+            }
+        }
+        .onChange(of: text) { _, newText in
+            renderedImage = Self.render(newText)
         }
     }
 
@@ -316,7 +579,9 @@ struct QRCodeView: View {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(text.utf8)
         filter.correctionLevel = "M"
-        guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 8, y: 8)) else { return nil }
-        return CIContext().createCGImage(output, from: output.extent)
+        guard let output = filter.outputImage?.transformed(
+            by: CGAffineTransform(scaleX: Self.qrScale, y: Self.qrScale)
+        ) else { return nil }
+        return Self.context.createCGImage(output, from: output.extent)
     }
 }
