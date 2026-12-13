@@ -6,9 +6,9 @@ import VaultPlatform
 
 /// The extension's one vault session, shared by every view controller the system creates in this process.
 /// Reads the same Info.plist keys as the app's `AppConfiguration.fromBundle()` so both open one vault file and one
-/// biometric key. It never publishes AutoFill identities on save: the only writes here are learned URLs, and
-/// `AutoFillModel` republishes those itself before finishing the request, because a fire-and-forget publish can be
-/// cut off when the system suspends the extension.
+/// biometric key. It never publishes AutoFill identities asynchronously on save: `AutoFillModel` republishes them
+/// explicitly before finishing a request, because a fire-and-forget publish can be cut off when the system suspends
+/// the extension. AutoFill is strictly biometry-only and never runs Argon2.
 @MainActor
 enum ExtensionSession {
     static let shared: VaultSession = {
@@ -26,9 +26,13 @@ enum ExtensionSession {
 enum AutoFillMode {
     /// Pick a login; `sites` are the requesting domains/URLs, most specific first.
     case passwords(sites: [String])
+    /// Pick a passkey for `parameters` or fall back to a saved password for `sites`.
+    case passkeysAndPasswords(sites: [String], parameters: ASPasskeyCredentialRequestParameters)
     case oneTimeCodes(sites: [String])
     /// Unlock, then return the credential the user already chose in the QuickType bar or password menu.
     case credential(any ASCredentialRequest)
+    /// Unlock with fresh biometrics, confirm, and create a new passkey.
+    case passkeyRegistration(ASPasskeyCredentialRequest)
     case configuration
     #if os(iOS)
     case textToInsert
@@ -90,21 +94,21 @@ final class AutoFillModel {
         }
     }
 
-    // MARK: Unlock
+    // MARK: Unlock (biometry-only)
 
     func unlockWithBiometrics() async {
         guard !isWorking, case .locked = session.state else { return }
         isWorking = true
         defer { isWorking = false }
         do {
-            try await session.unlockWithBiometrics(reason: "Unlock VaultKeep to fill your login")
+            try await session.unlockWithBiometrics(reason: biometricReason)
             unlockError = nil
         } catch let error as BiometricError {
             unlockError = switch error {
             case .cancelled, .userFallback: nil
-            case .keyInvalidated: "\(biometryName) changed since it was set up. Unlock with your master password."
-            case .lockout: "\(biometryName) is locked. Unlock with your master password."
-            default: "\(biometryName) is unavailable. Unlock with your master password."
+            case .keyInvalidated: "\(biometryName) changed since it was set up. Open VaultKeep to re-enable \(biometryName)."
+            case .lockout: "\(biometryName) is locked. Unlock your device and try again."
+            default: "\(biometryName) is unavailable. Open VaultKeep to check your unlock settings."
             }
             return
         } catch {
@@ -114,27 +118,27 @@ final class AutoFillModel {
         await didUnlock()
     }
 
-    /// Runs Argon2 with the vault's stored parameters (32 MiB for the standard KDF), which fits the extension's
-    /// memory limit. Only ever called when the user types the master password; biometrics never derive a key.
-    func unlock(password: String) async {
-        guard !isWorking, !password.isEmpty, case .locked = session.state else { return }
-        isWorking = true
-        defer { isWorking = false }
-        do {
-            try await session.unlock(password: password)
-            unlockError = nil
-        } catch {
-            unlockError = message(for: error)
-            return
+    private var biometricReason: String {
+        switch mode {
+        case .passkeyRegistration:
+            "Authenticate to create a passkey in VaultKeep"
+        case .passkeysAndPasswords:
+            "Authenticate to use your passkey or login"
+        case .credential(let request) where request.type == .passkeyAssertion:
+            "Authenticate to sign in with your passkey"
+        default:
+            "Unlock VaultKeep to fill your login"
         }
-        await didUnlock()
     }
 
     private func message(for error: any Error) -> String {
         switch error {
-        case VaultError.wrongPasswordOrCorrupted: "Wrong master password."
-        case VaultSession.SessionError.noVault: "There is no vault yet. Create one in the VaultKeep app."
-        default: "Couldn't unlock the vault: \(error.localizedDescription)"
+        case VaultError.wrongPasswordOrCorrupted:
+            "Couldn't unlock the vault. Open VaultKeep to re-enable \(biometryName)."
+        case VaultSession.SessionError.noVault:
+            "There is no vault yet. Create one in the VaultKeep app."
+        default:
+            "Couldn't unlock the vault: \(error.localizedDescription)"
         }
     }
 
@@ -142,6 +146,11 @@ final class AutoFillModel {
         switch mode {
         case .credential(let request):
             provide(request)
+        case .passkeyRegistration(let request):
+            try? session.reloadFromDisk()
+            if hasExcludedCredential(for: request) {
+                cancel(.matchedExcludedCredential)
+            }
         case .configuration:
             // Fill the system's suggestion list now instead of waiting for the next save in the app.
             guard !finished, !isFinishing else { return }
@@ -177,6 +186,22 @@ final class AutoFillModel {
         return (matches.filter(found), others.filter(found))
     }
 
+    /// Passkeys matching `parameters.relyingPartyIdentifier` and `parameters.allowedCredentials`, filtered by `query`.
+    func passkeys(for parameters: ASPasskeyCredentialRequestParameters, query: String = "") -> [Credential] {
+        guard let vault = session.vault else { return [] }
+        let matching = vault.passkeys(forRelyingParty: parameters.relyingPartyIdentifier,
+                                      allowedCredentialIDs: parameters.allowedCredentials)
+        let needle = query.trimmingCharacters(in: .whitespaces)
+        guard !needle.isEmpty else { return matching }
+        return matching.filter { c in
+            let passkeyUser = c.passkey.value?.userName ?? ""
+            return c.title.value.localizedStandardContains(needle)
+                || c.username.value.localizedStandardContains(needle)
+                || passkeyUser.localizedStandardContains(needle)
+                || c.urls.value.contains { $0.localizedStandardContains(needle) }
+        }
+    }
+
     // MARK: Completing requests
 
     func fillPassword(_ credential: Credential, sites: [String]) async {
@@ -194,22 +219,127 @@ final class AutoFillModel {
         complete(oneTimeCode: totp)
     }
 
+    func fillPasskey(_ credential: Credential, parameters: ASPasskeyCredentialRequestParameters) {
+        guard !finished, !isFinishing else { return }
+        guard let passkey = credential.passkey.value,
+              passkey.relyingPartyID.lowercased() == parameters.relyingPartyIdentifier.lowercased()
+        else { return cancel(.credentialIdentityNotFound) }
+        if !parameters.allowedCredentials.isEmpty, !parameters.allowedCredentials.contains(passkey.credentialID) {
+            return cancel(.credentialIdentityNotFound)
+        }
+        isFinishing = true
+        do {
+            let output = try WebAuthn.signAssertion(passkey: passkey, clientDataHash: parameters.clientDataHash)
+            complete(passkeyAssertion: output, relyingParty: parameters.relyingPartyIdentifier)
+        } catch {
+            cancel(.failed)
+        }
+    }
+
+    /// Creates, persists, publishes, and returns a new ES256 passkey after fresh biometric verification.
+    func confirmPasskeyRegistration(_ request: ASPasskeyCredentialRequest) async {
+        guard !finished, !isFinishing else { return }
+        guard let identity = request.credentialIdentity as? ASPasskeyCredentialIdentity else {
+            return cancel(.failed)
+        }
+        let algorithms = request.supportedAlgorithms
+        guard algorithms.isEmpty || algorithms.contains(.ES256) else {
+            return cancel(.failed)
+        }
+        guard session.vault != nil else { return cancel(.userInteractionRequired) }
+        isFinishing = true
+        do {
+            try session.reloadFromDisk()
+            if hasExcludedCredential(for: request) {
+                cancel(.matchedExcludedCredential)
+                return
+            }
+            let created = try WebAuthn.createPasskey(
+                relyingPartyID: identity.relyingPartyIdentifier,
+                userHandle: identity.userHandle,
+                userName: identity.userName,
+                userDisplayName: identity.userName,
+                clientDataHash: request.clientDataHash
+            )
+            let draft = CredentialDraft(
+                title: identity.relyingPartyIdentifier,
+                urls: ["https://\(identity.relyingPartyIdentifier)"],
+                username: identity.userName,
+                passkey: created.credential
+            )
+            try session.add(draft)
+            if let vault = session.vault {
+                _ = try? await AutoFillIdentities.rebuild(from: vault.credentials)
+            }
+            let credential = ASPasskeyRegistrationCredential(
+                relyingParty: identity.relyingPartyIdentifier,
+                clientDataHash: request.clientDataHash,
+                credentialID: created.output.credentialID,
+                attestationObject: created.output.attestationObject
+            )
+            finish { $0.completeRegistrationRequest(using: credential, completionHandler: nil) }
+        } catch {
+            cancel(.failed)
+        }
+    }
+
     /// Answers a request for a credential the user picked from a system suggestion. Requires an unlocked vault.
     func provide(_ request: any ASCredentialRequest) {
         guard let vault = session.vault else { return cancel(.userInteractionRequired) }
-        guard let id = request.credentialIdentity.recordIdentifier.flatMap(UUID.init(uuidString:)),
-              let credential = vault[id]
-        else { return cancel(.credentialIdentityNotFound) }
         switch request.type {
         case .password:
+            guard let id = request.credentialIdentity.recordIdentifier.flatMap(UUID.init(uuidString:)),
+                  let credential = vault[id]
+            else { return cancel(.credentialIdentityNotFound) }
             complete(password: credential)
         case .oneTimeCode:
-            guard let totp = TOTP(credential.totpSecret.value) else { return cancel(.credentialIdentityNotFound) }
+            guard let id = request.credentialIdentity.recordIdentifier.flatMap(UUID.init(uuidString:)),
+                  let credential = vault[id],
+                  let totp = TOTP(credential.totpSecret.value)
+            else { return cancel(.credentialIdentityNotFound) }
             complete(oneTimeCode: totp)
-        case .passkeyAssertion, .passkeyRegistration:
+        case .passkeyAssertion:
+            guard let passkeyRequest = request as? ASPasskeyCredentialRequest,
+                  let identity = passkeyRequest.credentialIdentity as? ASPasskeyCredentialIdentity
+            else { return cancel(.failed) }
+            try? session.reloadFromDisk()
+            guard let latestVault = session.vault else { return cancel(.userInteractionRequired) }
+            let byRecord = identity.recordIdentifier
+                .flatMap(UUID.init(uuidString:))
+                .flatMap { latestVault[$0] }
+                .flatMap { c -> PasskeyCredential? in
+                    guard let pk = c.passkey.value,
+                          pk.credentialID == identity.credentialID,
+                          pk.relyingPartyID.lowercased() == identity.relyingPartyIdentifier.lowercased()
+                    else { return nil }
+                    return pk
+                }
+            let passkey = byRecord
+                ?? latestVault.passkey(credentialID: identity.credentialID,
+                                       relyingPartyID: identity.relyingPartyIdentifier)?.passkey.value
+            guard let passkey else { return cancel(.credentialIdentityNotFound) }
+            do {
+                let output = try WebAuthn.signAssertion(passkey: passkey, clientDataHash: passkeyRequest.clientDataHash)
+                complete(passkeyAssertion: output, relyingParty: identity.relyingPartyIdentifier)
+            } catch {
+                cancel(.failed)
+            }
+        case .passkeyRegistration:
             cancel(.failed)
         @unknown default:
             cancel(.failed)
+        }
+    }
+
+    private func hasExcludedCredential(for request: ASPasskeyCredentialRequest) -> Bool {
+        guard let vault = session.vault,
+              let identity = request.credentialIdentity as? ASPasskeyCredentialIdentity,
+              let excluded = request.excludedCredentials,
+              !excluded.isEmpty
+        else { return false }
+        let excludedIDs = Set(excluded.map(\.credentialID))
+        return vault.passkeys(forRelyingParty: identity.relyingPartyIdentifier).contains { credential in
+            credential.passkey.value.map { excludedIDs.contains($0.credentialID) } ?? false
         }
     }
 
@@ -237,6 +367,18 @@ final class AutoFillModel {
     private func complete(oneTimeCode totp: TOTP) {
         let code = ASOneTimeCodeCredential(code: totp.code())
         finish { $0.completeOneTimeCodeRequest(using: code, completionHandler: nil) }
+    }
+
+    private func complete(passkeyAssertion output: WebAuthn.AssertionOutput, relyingParty: String) {
+        let credential = ASPasskeyAssertionCredential(
+            userHandle: output.userHandle,
+            relyingParty: relyingParty,
+            signature: output.signature,
+            clientDataHash: output.clientDataHash,
+            authenticatorData: output.authenticatorData,
+            credentialID: output.credentialID
+        )
+        finish { $0.completeAssertionRequest(using: credential, completionHandler: nil) }
     }
 
     /// Self-learning AutoFill: a login picked from "All logins" gets the requesting site, so it is suggested there

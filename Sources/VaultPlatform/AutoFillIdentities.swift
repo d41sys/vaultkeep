@@ -1,4 +1,5 @@
 import AuthenticationServices
+import Foundation
 import VaultCore
 
 /// Publishes the vault's logins to the system AutoFill identity store, so QuickType and the password menu can
@@ -7,19 +8,23 @@ import VaultCore
 public enum AutoFillIdentities {
     /// One entry the identity store will hold. `recordIdentifier` is the credential's UUID string.
     public struct Entry: Hashable, Sendable {
-        public enum Kind: Hashable, Sendable { case password, oneTimeCode }
+        public enum Kind: Hashable, Sendable {
+            case password
+            case oneTimeCode
+            case passkey(credentialID: Data, userHandle: Data)
+        }
         public var kind: Kind
-        /// Registrable host as normalised by `URLMatcher.site` (lowercased, no `www.`).
+        /// Registrable host as normalised by `URLMatcher.site` (lowercased, no `www.`), or RP ID for passkeys.
         public var host: String
-        /// Username for passwords; for one-time codes, the username or else the title.
+        /// Username for passwords/passkeys; for one-time codes, the username or else the title.
         public var label: String
         public var recordIdentifier: String
         public var rank: Int
     }
 
-    /// One password entry per distinct (host, username) of each live credential with a password, and one
-    /// one-time-code entry per host of each credential whose TOTP secret parses. Credentials without a
-    /// parseable URL produce nothing. Favourites rank above the rest.
+    /// One password entry per distinct (host, username) of each live credential with a password, one
+    /// one-time-code entry per host of each credential whose TOTP secret parses, and one passkey entry
+    /// for each credential with a passkey (independent of saved web URLs). Favourites rank above the rest.
     public static func entries(for credentials: [Credential]) -> [Entry] {
         var result: [Entry] = []
         var seen = Set<Entry>()
@@ -37,21 +42,35 @@ public enum AutoFillIdentities {
                     add(Entry(kind: .oneTimeCode, host: host, label: label, recordIdentifier: id, rank: rank))
                 }
             }
+            if let passkey = c.passkey.value {
+                let label = passkey.userName.isEmpty ? c.username.value : passkey.userName
+                add(Entry(kind: .passkey(credentialID: passkey.credentialID, userHandle: passkey.userHandle),
+                          host: passkey.relyingPartyID, label: label, recordIdentifier: id, rank: rank))
+            }
         }
         return result
     }
 
     public static func identity(_ entry: Entry) -> any ASCredentialIdentity {
-        let service = ASCredentialServiceIdentifier(identifier: entry.host, type: .domain)
         switch entry.kind {
         case .password:
+            let service = ASCredentialServiceIdentifier(identifier: entry.host, type: .domain)
             let identity = ASPasswordCredentialIdentity(serviceIdentifier: service, user: entry.label,
                                                         recordIdentifier: entry.recordIdentifier)
             identity.rank = entry.rank
             return identity
         case .oneTimeCode:
+            let service = ASCredentialServiceIdentifier(identifier: entry.host, type: .domain)
             let identity = ASOneTimeCodeCredentialIdentity(serviceIdentifier: service, label: entry.label,
                                                            recordIdentifier: entry.recordIdentifier)
+            identity.rank = entry.rank
+            return identity
+        case let .passkey(credentialID, userHandle):
+            let identity = ASPasskeyCredentialIdentity(relyingPartyIdentifier: entry.host,
+                                                       userName: entry.label,
+                                                       credentialID: credentialID,
+                                                       userHandle: userHandle,
+                                                       recordIdentifier: entry.recordIdentifier)
             identity.rank = entry.rank
             return identity
         }
