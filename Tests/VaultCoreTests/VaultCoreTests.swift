@@ -4,7 +4,7 @@ import Testing
 @testable import VaultCore
 
 /// Cheap KDF so tests run fast; production uses KDFParams.standard().
-private func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations: 1, parallelism: 1, salt: randomBytes(16)) }
+private func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8, iterations: 1, parallelism: 1, salt: randomBytes(16)) }
 
 @Suite struct CryptoTests {
     @Test func argon2idMatchesReferenceVector() throws {
@@ -76,7 +76,7 @@ private func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations:
     /// Two devices that share one vault and one record.
     private func pair() throws -> (UnlockedVault, UnlockedVault, UUID) {
         let a = try UnlockedVault.create(password: "a", kdf: fastKDF())
-        let b = UnlockedVault.join(a.identity)
+        let b = try UnlockedVault.join(a.identity)
         let c = a.add(CredentialDraft(title: "Mail", username: "me", password: "one"))
         b.merge(a.changes(since: 0))
         return (a, b, c.id)
@@ -119,9 +119,9 @@ private func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations:
         b.merge(a.changes(since: 0)) // b has now seen a's edit, so b's next edit is later
         try edit(b, id) { $0.password = "from-b" }
 
-        let aFirst = UnlockedVault.join(a.identity)
+        let aFirst = try UnlockedVault.join(a.identity)
         aFirst.merge(a.changes(since: 0)); aFirst.merge(b.changes(since: 0))
-        let bFirst = UnlockedVault.join(a.identity)
+        let bFirst = try UnlockedVault.join(a.identity)
         bFirst.merge(b.changes(since: 0)); bFirst.merge(a.changes(since: 0))
         #expect(aFirst[id]?.password.value == "from-b")
         #expect(bFirst[id] == aFirst[id])
@@ -142,7 +142,7 @@ private func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations:
 
     @Test func incrementalPullAndRelayThroughThirdDevice() throws {
         let (a, b, _) = try pair()
-        let c = UnlockedVault.join(a.identity)
+        let c = try UnlockedVault.join(a.identity)
         let cPulledFromB = b.sequence
         c.merge(b.changes(since: 0))
 
@@ -192,6 +192,27 @@ private func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations:
     @Test func kdfParametersBeyondTheLimitsAreRefusedBeforeRunning() {
         let huge = KDFParams(memoryKiB: .max, iterations: .max, parallelism: 1, salt: randomBytes(16))
         #expect(throws: VaultError.unsupportedKDF) { try huge.deriveKey(password: "p") }
+    }
+
+    @Test func joinRejectsInvalidVaultIdentity() throws {
+        let a = try UnlockedVault.create(password: "a", kdf: fastKDF())
+        let valid = a.identity
+        #expect(valid.isValid)
+
+        var shortKey = valid
+        shortKey.vaultKey = Data(repeating: 1, count: 16)
+        #expect(!shortKey.isValid)
+        #expect(throws: VaultError.wrongPasswordOrCorrupted) { _ = try UnlockedVault.join(shortKey) }
+
+        var wrongVaultID = valid
+        wrongVaultID.vaultID = UUID()
+        #expect(!wrongVaultID.isValid)
+        #expect(throws: VaultError.wrongPasswordOrCorrupted) { _ = try UnlockedVault.join(wrongVaultID) }
+
+        var tamperedTag = valid
+        tamperedTag.passwordKey.value.tag[0] ^= 0xFF
+        #expect(!tamperedTag.isValid)
+        #expect(throws: VaultError.wrongPasswordOrCorrupted) { _ = try UnlockedVault.join(tamperedTag) }
     }
 
     @Test func clockStaysMonotonicWhenWallClockGoesBack() {
@@ -268,7 +289,36 @@ private func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations:
 
         try v.learn(url: "https://github.enterprise.io/login", for: gh.id)
         try v.learn(url: "https://github.com/settings", for: gh.id) // already matches: no change
+        try v.learn(url: "http://github.com/login", for: gh.id) // downgrade: ignored
+        try v.learn(url: "http://other.example/login", for: gh.id) // http on https login: ignored
         #expect(v[gh.id]?.urls.value == ["https://github.com", "https://github.enterprise.io"])
+
+        let httpOnly = v.add(CredentialDraft(title: "Router", urls: ["http://router.lan"], username: "admin"))
+        try v.learn(url: "http://admin.lan/login", for: httpOnly.id)
+        #expect(v[httpOnly.id]?.urls.value == ["http://router.lan", "http://admin.lan"])
+    }
+
+    @Test func urlNormalizationRejectsMalformedHostsAndPreservesPublicSuffixes() {
+        #expect(URLMatcher.site("https://example.com...")?.host == "example.com")
+        #expect(URLMatcher.site("https://...") == nil)
+        #expect(URLMatcher.site("https://example..com") == nil)
+        #expect(URLMatcher.site("https://.example.com") == nil)
+        #expect(URLMatcher.site("javascript:alert(1)") == nil)
+        #expect(URLMatcher.site("javascript:80/x") == nil)
+        #expect(URLMatcher.site("mailto:alice@example.com") == nil)
+        #expect(URLMatcher.site("data:text/html,hi") == nil)
+        #expect(URLMatcher.site("file:///etc/passwd") == nil)
+
+        // Never strip `www.` down to a TLD or 2-label public suffix.
+        #expect(URLMatcher.site("https://www.com")?.host == "www.com")
+        #expect(URLMatcher.site("https://www.co.uk")?.host == "www.co.uk")
+        #expect(URLMatcher.site("https://www.com.au")?.host == "www.com.au")
+        #expect(URLMatcher.site("https://www.github.io")?.host == "www.github.io")
+        #expect(URLMatcher.match(saved: "https://www.co.uk", requested: "https://bank.co.uk") == nil)
+
+        // Still strip `www.` for regular sites and 3-label domains.
+        #expect(URLMatcher.site("https://www.github.com")?.host == "github.com")
+        #expect(URLMatcher.site("https://www.example.co.uk")?.host == "example.co.uk")
     }
 }
 
@@ -345,6 +395,18 @@ private func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations:
         """)
         #expect(r == [CredentialDraft(title: "netflix.com", urls: ["https://www.netflix.com/login"],
                                       username: "me@example.com", password: "p@ss: word!")])
+    }
+
+    /// Several labeled fields on one line, as people type them into chat messages.
+    @Test func labelsOnOneLine() {
+        #expect(PasteParser.parse("GitHub user: me@example.com pass: hunter2-Correct-Horse url: github.com")
+            == [CredentialDraft(title: "GitHub", urls: ["https://github.com"], username: "me@example.com",
+                                password: "hunter2-Correct-Horse")])
+        #expect(PasteParser.parse("username=bob password=a b=c")
+            == [CredentialDraft(username: "bob", password: "a b=c")])
+        // One label stays one field, colons in the value included.
+        #expect(PasteParser.parse("Password: p@ss: word!")
+            == [CredentialDraft(password: "p@ss: word!")])
     }
 
     @Test func unlabeledSiteUserPassword() {

@@ -1,4 +1,8 @@
+import CryptoKit
 import Foundation
+#if canImport(MultipeerConnectivity)
+import MultipeerConnectivity
+#endif
 import Synchronization
 import Testing
 @testable import VaultCore
@@ -6,7 +10,7 @@ import Testing
 
 // MARK: Harness
 
-private func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations: 1, parallelism: 1, salt: randomBytes(16)) }
+private func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8, iterations: 1, parallelism: 1, salt: randomBytes(16)) }
 
 /// One end of an in-memory link. `inbox` is what this end receives; `peerInbox` is where its sends go.
 private final class MemoryChannel: SyncChannel {
@@ -74,6 +78,7 @@ private actor Device {
     }
 
     var vaultID: UUID? { vault?.vaultID }
+    var identity: VaultIdentity? { vault?.identity }
     var passwordKey: Versioned<PasswordWrappedKey>? { vault?.passwordKey }
 
     @discardableResult
@@ -108,16 +113,18 @@ private actor Device {
     func join(_ scanned: String, over channel: any SyncChannel, now: Date = Date()) async throws -> PairedDevice {
         let result = try await Pairing.join(PairingInvite(scanned: scanned), as: info, currentVaultID: vault?.vaultID,
                                             over: channel, now: now)
-        if vault == nil { vault = UnlockedVault.join(result.identity) }
+        if vault == nil { vault = try UnlockedVault.join(result.identity) }
         state.add(result.device)
         return result.device
     }
 
-    func sync(with peer: UUID, over channel: any SyncChannel, batchSize: Int = SyncEngine.defaultBatchSize) async throws -> SyncSummary {
+    func sync(with peer: UUID, over channel: any SyncChannel, batchSize: Int = SyncEngine.defaultBatchSize,
+              maxRecords: Int = SyncEngine.maxRecordsPerSync) async throws -> SyncSummary {
         let session = info.id.uuidString < peer.uuidString
             ? try await SecureSession.initiate(over: channel, as: info.id, to: state.pairedDevices[peer]!)
             : try await SecureSession.accept(over: channel, as: info.id, pairedDevices: state.pairedDevices)
-        let summary = try await SyncEngine.sync(vault!, over: session, state: state, batchSize: batchSize)
+        let summary = try await SyncEngine.sync(vault!, over: session, state: state, batchSize: batchSize,
+                                                maxRecords: maxRecords)
         state.record(summary)
         return summary
     }
@@ -218,6 +225,45 @@ private func sync(_ a: Device, _ b: Device, batchSize: Int = SyncEngine.defaultB
         #expect(failure(j) == .rejectedByPeer(.vaultMismatch))
         #expect(await !sameVault(other, mac))
     }
+
+    @Test func invalidVaultIdentityIsRejectedByHostAndJoiner() async throws {
+        let mac = try Device("Mac"), phone = try Device("iPhone", password: nil)
+        let invite = await mac.invite()
+        var forged = try #require(await mac.identity)
+        forged.passwordKey.value.tag[0] ^= 0xFF
+        #expect(!forged.isValid)
+
+        // Pairing.host refuses to host with an invalid identity before touching the wire.
+        let (ca, _) = MemoryChannel.pair()
+        await #expect(throws: SyncError.malformedMessage) {
+            try await Pairing.host(invite, identity: forged, over: ca)
+        }
+        #expect(ca.sent == 0)
+
+        // A malicious host sending an invalid VaultIdentity in `.welcome` is rejected by `Pairing.join`
+        // with `.refuse(.protocolViolation)` on the wire and `SyncError.malformedMessage` thrown.
+        let badIdentity = forged
+        let (h, j) = await run({ channel in
+            let outcome = try await Handshake.respond(over: channel, purpose: .pairing, local: invite.deviceID) { _ throws(SyncError) in
+                SymmetricKey(data: invite.secret)
+            }
+            let session = outcome.session
+            _ = try await session.receive() // .request
+            let welcome = try JSONEncoder().encode(Pairing.Message.welcome(name: "Malicious", identity: badIdentity))
+            try await session.send(welcome)
+            let response = try JSONDecoder().decode(Pairing.Message.self, from: await session.receive())
+            return response
+        }, { channel in
+            try await Pairing.join(invite, as: phone.info, currentVaultID: nil, over: channel)
+        })
+        #expect(failure(j) == .malformedMessage)
+        let hostReceived = try h.get()
+        if case .refuse(.protocolViolation) = hostReceived {
+            // expected
+        } else {
+            Issue.record("expected .refuse(.protocolViolation), got \(hostReceived)")
+        }
+    }
 }
 
 // MARK: Session
@@ -305,6 +351,68 @@ private func sync(_ a: Device, _ b: Device, batchSize: Int = SyncEngine.defaultB
         await #expect(throws: SyncError.frameTooLarge) { try await a.send(Data(count: SecureSession.maxPayloadSize + 1)) }
         inbox.inbox.put(Data(count: SecureSession.maxFrameSize + 1))
         await #expect(throws: SyncError.frameTooLarge) { try await b.receive() }
+    }
+
+    @Test func overlappingSendsAreSerializedInOrder() async throws {
+        final class YieldingChannel: SyncChannel {
+            let inner: MemoryChannel
+            init(_ inner: MemoryChannel) { self.inner = inner }
+            func send(_ data: Data) async throws {
+                // Suspend on every send to force actor reentrancy if `SecureSession.send` were unserialized.
+                await Task.yield()
+                try await inner.send(data)
+            }
+            func receive() async throws -> Data { try await inner.receive() }
+        }
+
+        let aID = UUID(), bID = UUID(), key = randomBytes(32)
+        let (ca, cb) = MemoryChannel.pair()
+        let ya = YieldingChannel(ca)
+        async let sa = SecureSession.initiate(over: ya, as: aID, to: PairedDevice(id: bID, name: "b", pairingKey: key, pairedAt: Date()))
+        async let sb = SecureSession.accept(over: cb, as: bID,
+                                            pairedDevices: [aID: PairedDevice(id: aID, name: "a", pairingKey: key, pairedAt: Date())])
+        let (sender, receiver) = try await (sa, sb)
+
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for i in 0..<25 {
+                group.addTask { try await sender.send(Data("msg-\(i)".utf8)) }
+            }
+            try await group.waitForAll()
+        }
+
+        var received: Set<String> = []
+        for _ in 0..<25 {
+            let payload = try await receiver.receive()
+            received.insert(String(decoding: payload, as: UTF8.self))
+        }
+        #expect(received.count == 25)
+    }
+
+    @Test func sendFailureLatchesSessionFailedAndCounterOverflowIsGuarded() async throws {
+        final class FailingSendChannel: SyncChannel {
+            let shouldFail = Mutex(true)
+            func send(_ data: Data) async throws {
+                if shouldFail.withLock({ $0 }) { throw SyncError.channelClosed }
+            }
+            func receive() async throws -> Data { throw SyncError.channelClosed }
+        }
+
+        let failing = FailingSendChannel()
+        let key = SymmetricKey(size: .bits256)
+        let session = SecureSession(channel: failing, local: UUID(), peer: UUID(), sendKey: key, receiveKey: key)
+        await #expect(throws: SyncError.channelClosed) { try await session.send(Data("one".utf8)) }
+        // Even if the underlying channel recovered, the latched session never reuses or skips counters.
+        failing.shouldFail.withLock { $0 = false }
+        await #expect(throws: SyncError.authenticationFailed) { try await session.send(Data("two".utf8)) }
+
+        let (ca, _) = MemoryChannel.pair()
+        let sendMaxed = SecureSession(channel: ca, local: UUID(), peer: UUID(), sendKey: key, receiveKey: key,
+                                      sendCounter: .max)
+        await #expect(throws: SyncError.authenticationFailed) { try await sendMaxed.send(Data("x".utf8)) }
+
+        let recvMaxed = SecureSession(channel: ca, local: UUID(), peer: UUID(), sendKey: key, receiveKey: key,
+                                      receiveCounter: .max)
+        await #expect(throws: SyncError.authenticationFailed) { _ = try await recvMaxed.receive() }
     }
 }
 
@@ -421,7 +529,63 @@ private func sync(_ a: Device, _ b: Device, batchSize: Int = SyncEngine.defaultB
         #expect(state.watermark(for: mac.info.id) > 0)
         #expect(try JSONDecoder().decode(SyncState.self, from: JSONEncoder().encode(state)) == state)
     }
+
+    @Test func syncRejectsExcessiveIncomingRecordsBeforeMerging() async throws {
+        let mac = try Device("Mac"), phone = try Device("iPhone", password: nil)
+        for i in 0..<6 { await mac.add("item-\(i)") }
+        try await pair(host: mac, joiner: phone)
+
+        let (mID, pID) = (mac.info.id, phone.info.id)
+        let (rm, rp) = await run({ channel in
+            try await mac.sync(with: pID, over: channel)
+        }, { channel in
+            try await phone.sync(with: mID, over: channel, maxRecords: 5)
+        })
+        #expect(failure(rp) == .frameTooLarge)
+        #expect(failure(rm) == .rejectedByPeer(.protocolViolation))
+        #expect(await phone.titles().isEmpty)
+    }
 }
+
+#if canImport(MultipeerConnectivity)
+@Suite struct MultipeerDiscoveryCapTests {
+    @Test func unknownDiscoveryFloodCannotEvictOrBlockPairedOrJoiningPeers() {
+        let local = DeviceInfo(id: UUID(), name: "Local")
+        let pairedID = UUID()
+        let inviterID = UUID()
+        let transport = MultipeerTransport(device: local, pairedDeviceIDs: [pairedID])
+        transport.setPairingMode(.joining(inviterID: inviterID))
+
+        // Fill table to cap with unknown peers.
+        for i in 0..<MultipeerTransport.maxDiscoveredPeers {
+            let added = transport.recordDiscoveredPeer(MCPeerID(displayName: "unknown-\(i)"), device: UUID())
+            #expect(added)
+        }
+        #expect(transport.discoveredPeerSnapshot.count == MultipeerTransport.maxDiscoveredPeers)
+
+        // Another unknown peer is rejected when full.
+        let extraUnknown = MCPeerID(displayName: "unknown-overflow")
+        #expect(!transport.recordDiscoveredPeer(extraUnknown, device: UUID()))
+        #expect(transport.discoveredPeerSnapshot[extraUnknown] == nil)
+
+        // Paired peer and active joining inviter both evict unknown peers and are retained.
+        let pairedPeer = MCPeerID(displayName: "real-paired")
+        let inviterPeer = MCPeerID(displayName: "real-inviter")
+        #expect(transport.recordDiscoveredPeer(pairedPeer, device: pairedID))
+        #expect(transport.recordDiscoveredPeer(inviterPeer, device: inviterID))
+        #expect(transport.discoveredPeerSnapshot.count == MultipeerTransport.maxDiscoveredPeers)
+        #expect(transport.discoveredPeerSnapshot[pairedPeer] == pairedID)
+        #expect(transport.discoveredPeerSnapshot[inviterPeer] == inviterID)
+
+        // Further unknown floods cannot evict the paired or joining peer.
+        for i in 0..<20 {
+            #expect(!transport.recordDiscoveredPeer(MCPeerID(displayName: "flood-\(i)"), device: UUID()))
+        }
+        #expect(transport.discoveredPeerSnapshot[pairedPeer] == pairedID)
+        #expect(transport.discoveredPeerSnapshot[inviterPeer] == inviterID)
+    }
+}
+#endif
 
 @Suite struct MailboxTests {
     @Test func deliversInOrderThenReportsClose() async throws {
