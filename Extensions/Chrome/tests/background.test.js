@@ -15,12 +15,14 @@ function area() {
 }
 
 /** The app: approves every connect request, then answers signed requests from the approved key only. */
-function fakeApp() {
+function fakeApp(customHandler) {
   const keys = new Map();
   const seen = [];
+  const payloads = [];
   async function respond(request) {
     seen.push(request.action);
     const payload = JSON.parse(request.payload);
+    payloads.push({ action: request.action, payload });
     if (request.action === 'associate') keys.set(request.clientID, payload.key);
     const stored = keys.get(request.clientID);
     if (!stored) return { error: 'unknown-client' };
@@ -28,12 +30,15 @@ function fakeApp() {
     const expected = await signRequest(key, request.action, request.clientID, payload,
       { nonce: request.nonce, timestamp: request.timestamp });
     if (expected.mac !== request.mac) return { error: 'bad-mac' };
-    const result = JSON.stringify(request.action === 'associate' ? { clientID: request.clientID } : { state: 'unlocked' });
+    const body = request.action === 'associate'
+      ? { clientID: request.clientID }
+      : (customHandler ? customHandler(request.action, payload) : { state: 'unlocked' });
+    const result = JSON.stringify(body);
     const k = await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
     const mac = await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(canonicalResponse(request.nonce, result)));
     return { payload: result, mac: bytesToBase64(new Uint8Array(mac)) };
   }
-  return { keys, seen, respond };
+  return { keys, seen, payloads, respond };
 }
 
 let launches = 0;
@@ -49,9 +54,10 @@ async function startWorker(chrome) {
   });
 }
 
-function browser(app, local = area(), session = area()) {
+function browser(app, local = area(), session = area(), tabs = new Map()) {
   return {
     storage: { local, session },
+    tabs: { get: async (id) => tabs.get(id) ?? {} },
     runtime: { id: 'ext', onInstalled: { addListener() {} }, sendNativeMessage: (_host, request) => app.respond(request) },
   };
 }
@@ -95,4 +101,71 @@ test('before the app approved this session, pages get unknown-client and nothing
   assert.deepEqual(await send({ type: 'list' }, page), { ok: false, error: 'unknown-client' });
   assert.deepEqual(await send({ type: 'save', username: 'u', password: 'p' }, page), { ok: true, result: { result: 'not-associated' } });
   assert.deepEqual(app.seen, []);
+});
+
+test('popup-list and list forward domain warnings even when logins are empty', async () => {
+  const warning = {
+    kind: 'deceptive-subdomain',
+    visitedHost: 'github.com.evil.io',
+    similarToHost: 'github.com',
+    message: 'This address includes github.com inside a different domain (evil.io).',
+  };
+  const app = fakeApp((action, payload) => {
+    if (action === 'get-logins' && payload.url.includes('evil.io')) {
+      return { logins: [], warnings: [warning] };
+    }
+    if (action === 'get-logins') {
+      return { logins: [{ id: '1', title: 'GitHub', username: 'octo', password: 'secret', hasTOTP: false }] };
+    }
+    return { state: 'unlocked' };
+  });
+  const tabs = new Map([
+    [1, { id: 1, url: 'https://github.com.evil.io/login' }],
+    [2, { id: 2, url: 'https://github.com/login' }],
+  ]);
+  const send = await startWorker(browser(app, area(), area(), tabs));
+  assert.equal((await send({ type: 'associate' })).ok, true);
+
+  const popupPhish = await send({ type: 'popup-list', tabId: 1 });
+  assert.deepEqual(popupPhish, {
+    ok: true,
+    result: { url: 'https://github.com.evil.io/login', logins: [], warnings: [warning] },
+  });
+
+  const phishPage = { id: 'ext', tab: { id: 1, url: 'https://github.com.evil.io/login' }, frameId: 0, url: 'https://github.com.evil.io/login' };
+  assert.deepEqual(await send({ type: 'list' }, phishPage), {
+    ok: true,
+    result: { logins: [], warnings: [warning] },
+  });
+
+  const clean = await send({ type: 'popup-list', tabId: 2 });
+  assert.deepEqual(clean, {
+    ok: true,
+    result: {
+      url: 'https://github.com/login',
+      logins: [{ id: '1', title: 'GitHub', username: 'octo', hasTOTP: false }],
+      warnings: [],
+    },
+  });
+
+  // Secret lookup still resolves cleanly through loginsResult.
+  assert.deepEqual(await send({ type: 'popup-secret', tabId: 2, id: '1', field: 'password' }), {
+    ok: true,
+    result: { value: 'secret' },
+  });
+});
+
+test('generate validates and forwards characters and passphrase options', async () => {
+  const app = fakeApp((action) => (action === 'generate-password' ? { password: 'apple-bacon-cedar-daisy-eagle' } : { state: 'unlocked' }));
+  const send = await startWorker(browser(app));
+  assert.equal((await send({ type: 'associate' })).ok, true);
+
+  assert.equal((await send({ type: 'generate', mode: 'passphrase', wordCount: 5 })).ok, true);
+  assert.deepEqual(app.payloads.at(-1), { action: 'generate-password', payload: { mode: 'passphrase', wordCount: 5 } });
+
+  assert.equal((await send({ type: 'generate', mode: 'characters', length: 24 })).ok, true);
+  assert.deepEqual(app.payloads.at(-1), { action: 'generate-password', payload: { mode: 'characters', length: 24 } });
+
+  assert.equal((await send({ type: 'generate', mode: 'invalid', length: Number.NaN, wordCount: 'bad' })).ok, true);
+  assert.deepEqual(app.payloads.at(-1), { action: 'generate-password', payload: {} });
 });

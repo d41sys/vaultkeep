@@ -102,8 +102,12 @@ async function tabURL(tabId) {
   return tab.url;
 }
 
-async function logins(url) {
-  return (await call('get-logins', { url })).logins;
+async function loginsResult(url) {
+  const result = await call('get-logins', { url });
+  return {
+    logins: Array.isArray(result.logins) ? result.logins : [],
+    warnings: Array.isArray(result.warnings) ? result.warnings : [],
+  };
 }
 
 function summary(login) {
@@ -111,7 +115,8 @@ function summary(login) {
 }
 
 async function login(url, id) {
-  const found = (await logins(url)).find((l) => l.id === id);
+  const { logins: list } = await loginsResult(url);
+  const found = list.find((l) => l.id === id);
   if (!found) throw new VaultKeepError('not-found');
   return found;
 }
@@ -137,7 +142,8 @@ const handlers = {
   'associate': () => associate(),
   'popup-list': async (m) => {
     const url = await tabURL(m.tabId);
-    return { url, logins: (await logins(url)).map(summary) };
+    const { logins: list, warnings } = await loginsResult(url);
+    return { url, logins: list.map(summary), warnings };
   },
   'popup-secret': async (m) => {
     const l = await login(await tabURL(m.tabId), m.id);
@@ -145,10 +151,19 @@ const handlers = {
   },
   'popup-totp': async (m) => call('get-totp', { id: m.id, url: await tabURL(m.tabId) }),
   'popup-fill': (m) => fillTab(m.tabId, m.id),
-  'generate': async (m) => call('generate-password', m.length ? { length: m.length } : {}),
+  'generate': async (m) => {
+    const payload = {};
+    if (m.mode === 'passphrase' || m.mode === 'characters') payload.mode = m.mode;
+    if (typeof m.length === 'number' && Number.isFinite(m.length)) payload.length = Math.trunc(m.length);
+    if (typeof m.wordCount === 'number' && Number.isFinite(m.wordCount)) payload.wordCount = Math.trunc(m.wordCount);
+    return call('generate-password', payload);
+  },
 
   // From content scripts; the URL is the sender's frame.
-  'list': async (_m, sender) => ({ logins: (await logins(frameURL(sender))).map(summary) }),
+  'list': async (_m, sender) => {
+    const { logins: list, warnings } = await loginsResult(frameURL(sender));
+    return { logins: list.map(summary), warnings };
+  },
   'credentials': async (m, sender) => {
     const l = await login(frameURL(sender), m.id);
     return { username: l.username, password: l.password };

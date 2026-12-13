@@ -207,10 +207,15 @@
         .title { display: block; font-weight: 600; }
         .sub { display: block; color: #6e6e73; font-size: 12px; }
         .note { padding: 6px 8px; color: #6e6e73; }
+        .warning { padding: 6px 8px; margin-bottom: 4px; border-radius: 6px; font-size: 12px;
+                   background: #fff4e5; color: #7a2e0e; border: 1px solid #f0b469; }
+        .warning-title { display: block; font-weight: 600; margin-bottom: 2px; }
+        .warning-body { display: block; line-height: 1.35; }
         @media (prefers-color-scheme: dark) {
           .menu { background: #2c2c2e; color: #f5f5f7; border-color: #3a3a3c; }
           .item:hover, .item:focus { background: #3a3a5c; }
           .sub, .note { color: #a1a1a6; }
+          .warning { background: #3d2415; color: #ffd4a8; border-color: #8c4a1c; }
         }
       </style>
       <button class="icon" hidden aria-label="VaultKeep"><svg viewBox="0 0 16 16"><path d="M8 1a4 4 0 0 0-4 4v2H3v8h10V7h-1V5a4 4 0 0 0-4-4zm-2 6V5a2 2 0 1 1 4 0v2z"/></svg></button>
@@ -365,12 +370,29 @@
     return MESSAGES[response.error] ?? 'VaultKeep is unavailable right now.';
   }
 
+  function warningItem(warning) {
+    const li = document.createElement('li');
+    li.className = 'warning';
+    li.setAttribute('role', 'alert');
+    const title = document.createElement('span');
+    title.className = 'warning-title';
+    title.textContent = warning.similarToHost ? `Look-alike domain (${warning.similarToHost})` : 'Look-alike domain warning';
+    const body = document.createElement('span');
+    body.className = 'warning-body';
+    body.textContent = typeof warning.message === 'string' && warning.message
+      ? warning.message
+      : 'This address resembles one of your saved sites.';
+    li.append(title, body);
+    return li;
+  }
+
   async function openMenu() {
     const target = current;
     ui.menu.hidden = false;
     note('Loading…');
     const list = await ask({ type: 'list' });
     if (current !== target) return;
+    const warningNodes = (list.ok && Array.isArray(list.result.warnings) ? list.result.warnings : []).map(warningItem);
     const items = [];
     if (target.kind === 'new-password') {
       items.push(item('Generate strong password', 'Fills the new password fields', async (visible) => {
@@ -398,9 +420,16 @@
         items.push(item(login.title, login.username, (visible) => fillFromVault(target.group, login.id, visible)));
       }
     }
-    if (!items.length) return note(target.kind === 'otp' ? 'No one-time codes saved for this site.' : 'No saved logins for this site.');
+    if (!items.length) {
+      const emptyText = target.kind === 'otp' ? 'No one-time codes saved for this site.' : 'No saved logins for this site.';
+      if (!warningNodes.length) return note(emptyText);
+      const li = document.createElement('li');
+      li.className = 'note';
+      li.textContent = emptyText;
+      items.push(li);
+    }
     promote();
-    ui.menu.replaceChildren(...items);
+    ui.menu.replaceChildren(...warningNodes, ...items);
     menuShownAt = performance.now();
   }
 

@@ -1,5 +1,21 @@
-:root { color-scheme: light dark; --muted: #6e6e73; --accent: #2f6fed; --line: #d0d0d5; }
-@media (prefers-color-scheme: dark) { :root { --muted: #a1a1a6; --line: #3a3a3c; } }
+:root {
+  color-scheme: light dark;
+  --muted: #6e6e73;
+  --accent: #2f6fed;
+  --line: #d0d0d5;
+  --warn-bg: #fff4e5;
+  --warn-border: #f0b469;
+  --warn-text: #7a2e0e;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --muted: #a1a1a6;
+    --line: #3a3a3c;
+    --warn-bg: #3d2415;
+    --warn-border: #8c4a1c;
+    --warn-text: #ffd4a8;
+  }
+}
 body { width: 340px; margin: 0; padding: 12px; font: 13px -apple-system, system-ui, sans-serif; }
 header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 8px; }
 #site { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -13,5 +29,14 @@ li { padding: 8px 0; border-bottom: 1px solid var(--line); }
 .code { font: 600 15px ui-monospace, Menlo, monospace; letter-spacing: 1px; }
 button { font: inherit; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; width: 100%; padding: 6px; }
-footer { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; }
-#toast { color: var(--muted); }
+.warnings { margin: 0 0 8px; max-height: none; overflow: visible; }
+.warning { padding: 8px; margin-bottom: 6px; border: 1px solid var(--warn-border); border-radius: 6px; background: var(--warn-bg); color: var(--warn-text); font-size: 12px; }
+.warning:last-child { margin-bottom: 0; }
+.warning-title { font-weight: 600; margin-bottom: 2px; }
+.warning-body { line-height: 1.35; }
+footer { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.gen-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.mode-toggle { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+button.mode { border: 0; border-radius: 0; padding: 3px 8px; font-size: 12px; }
+button.mode.active { background: var(--accent); color: #fff; }
+#toast { color: var(--muted); min-height: 16px; }
