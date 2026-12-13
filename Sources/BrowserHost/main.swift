@@ -1,53 +1,53 @@
 import Foundation
 import VaultBrowser
 
-// Chrome starts the host as `vaultkeep-browser-host chrome-extension://<id>/` and talks over stdin/stdout.
+// The browser starts the host as `vaultkeep-browser-host chrome-extension://<id>/` and talks over stdin/stdout.
 // Run by hand, `install --extension-id <id>...` registers this binary with every installed Chromium browser.
 
-let usage = """
-    usage: vaultkeep-browser-host [--socket <path>]              relay (started by the browser)
-           vaultkeep-browser-host install --extension-id <id>... register with installed browsers
-           vaultkeep-browser-host uninstall                      remove the registration
-    The socket path defaults to $\(BrowserConfiguration.socketPathEnvironmentKey), then \(BrowserConfiguration.defaultSocketPath()).
-    """
-
-func fail(_ message: String) -> Never {
-    FileHandle.standardError.write(Data("\(message)\n".utf8))
-    exit(2)
-}
-
-func values(of flag: String, in args: [String]) -> [String] {
-    args.indices.filter { args[$0] == flag }.map { i in
-        guard i + 1 < args.count else { fail(usage) }
-        return args[i + 1]
+private func fail(_ message: String, includeUsage: Bool = false, status: Int32 = 2) -> Never {
+    var output = "\(message)\n"
+    if includeUsage {
+        output += "\(BrowserHostCLI.usage)\n"
     }
+    FileHandle.standardError.write(Data(output.utf8))
+    exit(status)
 }
 
-let args = Array(CommandLine.arguments.dropFirst())
+let command: BrowserHostCLI.Command
+do {
+    command = try BrowserHostCLI.parse(Array(CommandLine.arguments.dropFirst()))
+} catch {
+    fail("error: \(error)", includeUsage: true, status: 2)
+}
 
-switch args.first {
-case "install":
-    guard let executable = Bundle.main.executableURL?.resolvingSymlinksInPath() else { fail("cannot locate own executable") }
-    let ids = values(of: "--extension-id", in: args)
-    guard !ids.isEmpty else { fail(usage) }
+switch command {
+case .help:
+    print(BrowserHostCLI.usage)
+
+case .install(let extensionIDs):
+    guard let executable = Bundle.main.executableURL?.resolvingSymlinksInPath() else {
+        fail("cannot locate own executable")
+    }
     do {
-        let manifest = try NativeHostManifest(hostPath: executable.path(percentEncoded: false), extensionIDs: ids)
-        for url in try manifest.install() { print(url.path(percentEncoded: false)) }
+        let manifest = try NativeHostManifest(hostPath: executable.path(percentEncoded: false), extensionIDs: extensionIDs)
+        for url in try manifest.install() {
+            print(url.path(percentEncoded: false))
+        }
     } catch {
         fail("install failed: \(error)")
     }
-case "uninstall":
+
+case .uninstall:
     do {
-        for url in try NativeHostManifest.uninstall() { print(url.path(percentEncoded: false)) }
+        for url in try NativeHostManifest.uninstall() {
+            print(url.path(percentEncoded: false))
+        }
     } catch {
         fail("uninstall failed: \(error)")
     }
-case "-h", "--help", "help":
-    print(usage)
-default:
+
+case .relay(let socketPath):
     signal(SIGPIPE, SIG_IGN)
-    let path = values(of: "--socket", in: args).last
-        ?? ProcessInfo.processInfo.environment[BrowserConfiguration.socketPathEnvironmentKey]
-        ?? BrowserConfiguration.defaultSocketPath()
-    exit(NativeMessagingRelay.run(client: BrowserSocketClient(path: path)))
+    let paths = socketPath.map { [$0] } ?? BrowserConfiguration.hostSocketPaths()
+    exit(NativeMessagingRelay.run(client: BrowserSocketClient(paths: paths)))
 }
