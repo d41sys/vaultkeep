@@ -84,7 +84,9 @@ public enum QuickSearchNavigation {
             let authority = trimmed[..<delimiterIndex]
             guard !authority.isEmpty else { return nil }
 
-            if authority.contains(":") {
+            if authority.hasPrefix("[") {
+                // Validated as a bracketed IPv6 literal below.
+            } else if authority.contains(":") {
                 let parts = authority.split(separator: ":", omittingEmptySubsequences: false)
                 guard parts.count == 2 else { return nil }
                 let hostPart = parts[0]
@@ -102,13 +104,28 @@ public enum QuickSearchNavigation {
             candidate = "https://\(trimmed)"
         }
 
+        // Validate raw authority before URLComponents parsing to block percent-encoded authority/host smuggling
+        // (e.g. %40, %2f, %5c, %00, %20, %3a, %23, %3f) while preserving Unicode/Punycode IDN hosts and
+        // percent-encoded paths/queries/fragments.
+        guard let schemeSeparator = candidate.range(of: "://") else { return nil }
+        let afterScheme = candidate[schemeSeparator.upperBound...]
+        let authorityEnd = afterScheme.firstIndex { $0 == "/" || $0 == "?" || $0 == "#" } ?? afterScheme.endIndex
+        let rawAuthority = afterScheme[..<authorityEnd]
+        guard !rawAuthority.isEmpty,
+              !rawAuthority.contains(where: { $0 == "%" || $0 == "@" || $0 == "\\" })
+        else {
+            return nil
+        }
+
         guard let components = URLComponents(string: candidate),
               let scheme = components.scheme?.lowercased(),
               scheme == "http" || scheme == "https",
               components.user == nil,
               components.password == nil,
+              components.percentEncodedUser == nil,
+              components.percentEncodedPassword == nil,
               let host = components.host,
-              !host.isEmpty
+              isValidHost(host, rawAuthority: rawAuthority)
         else {
             return nil
         }
@@ -118,5 +135,70 @@ public enum QuickSearchNavigation {
         }
 
         return components.url
+    }
+
+    private static func isValidHost(_ host: String, rawAuthority: Substring) -> Bool {
+        guard !host.isEmpty else { return false }
+
+        for scalar in host.unicodeScalars {
+            if scalar.value <= 0x20
+                || scalar.value == 0x7F
+                || CharacterSet.controlCharacters.contains(scalar)
+                || CharacterSet.whitespacesAndNewlines.contains(scalar)
+            {
+                return false
+            }
+            switch scalar {
+            case "%", "@", "/", "\\", "?", "#":
+                return false
+            default:
+                break
+            }
+        }
+
+        if rawAuthority.hasPrefix("[") {
+            guard let closeBracket = rawAuthority.firstIndex(of: "]") else { return false }
+            let ipv6Body = rawAuthority[rawAuthority.index(after: rawAuthority.startIndex)..<closeBracket]
+            guard isValidIPv6Body(ipv6Body) else { return false }
+
+            let afterBracket = rawAuthority[rawAuthority.index(after: closeBracket)...]
+            if !afterBracket.isEmpty {
+                guard afterBracket.first == ":" else { return false }
+                let portPart = afterBracket.dropFirst()
+                guard !portPart.isEmpty,
+                      portPart.allSatisfy({ $0.isASCII && $0.isNumber }),
+                      let port = Int(portPart),
+                      (1...65535).contains(port)
+                else {
+                    return false
+                }
+            }
+
+            let decodedBody: Substring
+            if host.hasPrefix("[") && host.hasSuffix("]") {
+                decodedBody = host.dropFirst().dropLast()
+            } else {
+                decodedBody = host[...]
+            }
+            return isValidIPv6Body(decodedBody)
+        } else {
+            return !host.contains(where: { $0 == ":" || $0 == "[" || $0 == "]" })
+        }
+    }
+
+    private static func isValidIPv6Body(_ body: Substring) -> Bool {
+        guard !body.isEmpty, body.contains(":") else { return false }
+        return body.unicodeScalars.allSatisfy { scalar in
+            switch scalar.value {
+            case 0x30...0x39, // 0-9
+                 0x41...0x46, // A-F
+                 0x61...0x66, // a-f
+                 0x3A,        // :
+                 0x2E:        // .
+                true
+            default:
+                false
+            }
+        }
     }
 }
