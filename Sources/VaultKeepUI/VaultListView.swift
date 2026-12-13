@@ -32,9 +32,17 @@ struct MainView: View {
     @State private var selectedCredentialID: UUID?
     @State private var search = ""
     @State private var editor: EditorTarget?
+    @State private var showCommandPalette = false
     @State private var pendingDelete: Credential?
     @State private var errorMessage: String?
     @FocusState private var searchFocused: Bool
+
+    private var activeSelectedCredential: Credential? {
+        guard model.session.vault != nil else { return nil }
+        guard sidebarSelection != .paste && sidebarSelection != .devices else { return nil }
+        guard let selectedCredentialID else { return nil }
+        return model.credential(selectedCredentialID)
+    }
 
     private var allTags: [String] {
         Set(model.credentials.flatMap(\.tags.value))
@@ -120,6 +128,25 @@ struct MainView: View {
         .onChange(of: model.openPasteRequestCount) {
             sidebarSelection = .paste
         }
+        .onChange(of: model.commandPaletteRequestCount) {
+            guard model.session.vault != nil else { return }
+            showCommandPalette = true
+        }
+        .onChange(of: model.copyPasswordRequestCount) {
+            guard let credential = activeSelectedCredential, !credential.password.value.isEmpty else { return }
+            model.copy(credential.password.value)
+        }
+        .onChange(of: model.copyUsernameRequestCount) {
+            guard let credential = activeSelectedCredential, !credential.username.value.isEmpty else { return }
+            model.copy(credential.username.value)
+        }
+        .onChange(of: model.copyTOTPRequestCount) {
+            guard let credential = activeSelectedCredential, let totp = credential.totp else { return }
+            model.copy(totp.code())
+        }
+        .onChange(of: model.session.vault == nil) { _, isLocked in
+            if isLocked { showCommandPalette = false }
+        }
         .onChange(of: sidebarSelection) { _, newValue in
             model.session.noteActivity()
             if case .tag(let tag) = newValue, !allTags.contains(tag) {
@@ -147,6 +174,35 @@ struct MainView: View {
                     }
                 }
             }
+            .privacyCover()
+        }
+        .sheet(isPresented: $showCommandPalette) {
+            CommandPaletteView(model: model, onSelectCredential: { id in
+                if sidebarSelection == .paste || sidebarSelection == .devices {
+                    sidebarSelection = .allLogins
+                } else if case .favorites = sidebarSelection, model.credential(id)?.favorite.value != true {
+                    sidebarSelection = .allLogins
+                } else if case .tag(let tag) = sidebarSelection, model.credential(id)?.tags.value.contains(tag) != true {
+                    sidebarSelection = .allLogins
+                }
+                search = ""
+                selectedCredentialID = id
+            }, onAction: { action in
+                switch action {
+                case .newLogin:
+                    editor = .new
+                case .pasteAndParse:
+                    sidebarSelection = .paste
+                case .devicesAndSync:
+                    sidebarSelection = .devices
+                case .allLogins:
+                    sidebarSelection = .allLogins
+                case .favorites:
+                    sidebarSelection = .favorites
+                case .lockVault:
+                    model.session.lock()
+                }
+            })
             .privacyCover()
         }
         .confirmationDialog("Delete “\(pendingDelete?.displayTitle ?? "")”?",
@@ -194,6 +250,8 @@ struct MainView: View {
                     .background(VKSurface.subtle, in: Capsule())
             }
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(count.map { "\(title), \($0)" } ?? title)
     }
 
     private func macVaultWorkspace(filterTitle: String, filter: VaultFilter) -> some View {
@@ -480,6 +538,35 @@ struct VaultListView: View {
             }
             .privacyCover()
         }
+        .sheet(isPresented: $showCommandPalette) {
+            CommandPaletteView(model: model, onSelectCredential: { id in
+                if sidebarSelection == .paste || sidebarSelection == .devices {
+                    sidebarSelection = .allLogins
+                } else if case .favorites = sidebarSelection, model.credential(id)?.favorite.value != true {
+                    sidebarSelection = .allLogins
+                } else if case .tag(let tag) = sidebarSelection, model.credential(id)?.tags.value.contains(tag) != true {
+                    sidebarSelection = .allLogins
+                }
+                search = ""
+                selectedCredentialID = id
+            }, onAction: { action in
+                switch action {
+                case .newLogin:
+                    editor = .new
+                case .pasteAndParse:
+                    sidebarSelection = .paste
+                case .devicesAndSync:
+                    sidebarSelection = .devices
+                case .allLogins:
+                    sidebarSelection = .allLogins
+                case .favorites:
+                    sidebarSelection = .favorites
+                case .lockVault:
+                    model.session.lock()
+                }
+            })
+            .privacyCover()
+        }
         .confirmationDialog("Delete “\(pendingDelete?.displayTitle ?? "")”?",
                             isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
                             titleVisibility: .visible, presenting: pendingDelete) { credential in
@@ -637,6 +724,14 @@ struct CredentialRow: View {
         return credential.primaryHost
     }
 
+    private var accessibilitySummary: String {
+        var parts = [credential.displayTitle]
+        if let subtitle { parts.append(subtitle) }
+        if credential.totp != nil { parts.append("has one-time code") }
+        if credential.favorite.value { parts.append("favorite") }
+        return parts.joined(separator: ", ")
+    }
+
     var body: some View {
         HStack(spacing: 11) {
             MonogramAvatar(title: credential.displayTitle, seed: credential.avatarSeed, size: .medium)
@@ -668,5 +763,7 @@ struct CredentialRow: View {
                 }
             }
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(accessibilitySummary)
     }
 }

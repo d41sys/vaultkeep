@@ -242,6 +242,7 @@ struct PasteChatView: View {
     @State private var conversation = PasteConversation()
     @State private var input = ""
     @Environment(\.vkAccent) private var accent
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var inputFocused: Bool
 
     private static let bottomID = "bottom"
@@ -321,10 +322,14 @@ struct PasteChatView: View {
                     .frame(maxWidth: .infinity)
                 }
                 .onChange(of: conversation.entries.count) {
-                    withAnimation { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+                    withAnimation(VKMotion.ui(reduceMotion: reduceMotion)) {
+                        proxy.scrollTo(Self.bottomID, anchor: .bottom)
+                    }
                 }
                 .onChange(of: conversation.isParsing) {
-                    withAnimation { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+                    withAnimation(VKMotion.ui(reduceMotion: reduceMotion)) {
+                        proxy.scrollTo(Self.bottomID, anchor: .bottom)
+                    }
                 }
             }
 

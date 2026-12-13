@@ -375,12 +375,18 @@ struct StrengthMeter: View {
 struct SecretText: View {
     let value: String
     let revealed: Bool
+    var fieldLabel: String = "secret"
 
     var body: some View {
-        Text(revealed ? value : String(repeating: "•", count: min(max(value.count, 8), 16)))
+        let text = Text(revealed ? value : String(repeating: "•", count: min(max(value.count, 8), 16)))
             .font(.body.monospaced())
-            .textSelection(.enabled)
             .lineLimit(revealed ? nil : 1)
+            .accessibilityLabel(revealed ? value : "Hidden \(fieldLabel)")
+        if revealed {
+            text.textSelection(.enabled)
+        } else {
+            text.textSelection(.disabled)
+        }
     }
 }
 
@@ -389,6 +395,10 @@ struct RevealableField: View {
     let title: String
     @Binding var text: String
     @State private var revealed = false
+
+    private var toggleLabel: String {
+        revealed ? "Hide \(title)" : "Show \(title)"
+    }
 
     var body: some View {
         HStack {
@@ -403,10 +413,21 @@ struct RevealableField: View {
             Button {
                 revealed.toggle()
             } label: {
-                Image(systemName: revealed ? "eye.slash" : "eye")
+                Label(toggleLabel, systemImage: revealed ? "eye.slash" : "eye")
+                    .labelStyle(.iconOnly)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    #if os(macOS)
+                    .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
+                    #else
+                    .frame(minWidth: VKSpace.xl + VKSpace.lg, minHeight: VKSpace.xl + VKSpace.lg)
+                    #endif
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
-            .accessibilityLabel(revealed ? "Hide" : "Show")
+            .vkHoverFill(cornerRadius: VKRadius.xs)
+            .help(toggleLabel)
+            .accessibilityLabel(toggleLabel)
         }
     }
 }
@@ -525,6 +546,9 @@ struct TOTPCodeView: View {
     var onCopy: ((String) -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.vkAccent) private var accent
+    @ScaledMetric(relativeTo: .title2) private var codeFontSize: CGFloat = 24
+    @ScaledMetric(relativeTo: .caption2) private var timerFontSize: CGFloat = 11
+    @ScaledMetric(relativeTo: .title2) private var ringSize: CGFloat = 32
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -535,11 +559,12 @@ struct TOTPCodeView: View {
 
             HStack(spacing: VKSpace.sm) {
                 Text(groupedCode(code))
-                    .font(.system(size: 24, weight: .semibold, design: .monospaced))
+                    .font(.system(size: codeFontSize, weight: .semibold, design: .monospaced))
                     .tracking(0.8)
                     .contentTransition(.numericText())
                     .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: code)
                     .textSelection(.enabled)
+                    .accessibilityLabel("One-time code \(QuickCommandMatcher.spokenDigits(code))")
                 Spacer()
                 ZStack {
                     Circle()
@@ -550,12 +575,13 @@ struct TOTPCodeView: View {
                         .rotationEffect(.degrees(-90))
                         .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: remaining)
                     Text("\(remaining)")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .font(.system(size: timerFontSize, weight: .semibold, design: .monospaced))
                         .contentTransition(.numericText(countsDown: true))
                         .foregroundStyle(remaining <= 5 ? Color.red : Color.secondary)
                 }
-                .frame(width: 32, height: 32)
-                .accessibilityLabel("\(remaining) seconds left")
+                .frame(width: ringSize, height: ringSize)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(remaining) seconds remaining")
                 if let onCopy {
                     CopyFeedbackButton(label: "code") { onCopy(code) }
                 }

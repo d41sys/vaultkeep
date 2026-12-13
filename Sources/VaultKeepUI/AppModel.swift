@@ -49,10 +49,14 @@ public final class AppModel {
     public let theme: VKThemeStore
     #if os(macOS)
     public let browser: BrowserCoordinator
-    /// Command triggers observed by the active macOS main window (so ⌘N, ⌘F, ⇧⌘P work reliably from the menu bar).
+    /// Command triggers observed by the active macOS main window (so menu-bar shortcuts work reliably).
     public var newLoginRequestCount = 0
     public var focusSearchRequestCount = 0
     public var openPasteRequestCount = 0
+    public var commandPaletteRequestCount = 0
+    public var copyPasswordRequestCount = 0
+    public var copyUsernameRequestCount = 0
+    public var copyTOTPRequestCount = 0
     #endif
 
     /// Idle time before the vault locks itself; nil never. Kept in the app's defaults.
@@ -134,6 +138,26 @@ public final class AppModel {
     public func requestOpenPaste() {
         guard session.vault != nil else { return }
         openPasteRequestCount &+= 1
+    }
+
+    public func requestCommandPalette() {
+        guard session.vault != nil else { return }
+        commandPaletteRequestCount &+= 1
+    }
+
+    public func requestCopyPassword() {
+        guard session.vault != nil else { return }
+        copyPasswordRequestCount &+= 1
+    }
+
+    public func requestCopyUsername() {
+        guard session.vault != nil else { return }
+        copyUsernameRequestCount &+= 1
+    }
+
+    public func requestCopyTOTP() {
+        guard session.vault != nil else { return }
+        copyTOTPRequestCount &+= 1
     }
     #endif
 

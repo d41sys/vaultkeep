@@ -244,7 +244,7 @@ struct CredentialDetailView: View {
                                 Text("Password")
                                     .font(.caption.weight(.medium))
                                     .foregroundStyle(.secondary)
-                                SecretText(value: c.password.value, revealed: revealPassword)
+                                SecretText(value: c.password.value, revealed: revealPassword, fieldLabel: "password")
                             }
                             Spacer(minLength: 8)
                             Button {
@@ -356,7 +356,7 @@ struct CredentialDetailView: View {
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.secondary)
                             if field.isSecret {
-                                SecretText(value: field.value, revealed: revealedFields.contains(index))
+                                SecretText(value: field.value, revealed: revealedFields.contains(index), fieldLabel: label)
                             } else {
                                 Text(field.value).textSelection(.enabled)
                             }
@@ -454,6 +454,7 @@ struct CredentialDetailView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Previous passwords (\(c.passwordHistory.count))")
+            .accessibilityValue(historyExpanded ? "Expanded" : "Collapsed")
 
             if historyExpanded {
                 Divider()
@@ -463,7 +464,7 @@ struct CredentialDetailView: View {
                         if index > 0 { Divider() }
                         HStack(alignment: .center, spacing: 10) {
                             VStack(alignment: .leading, spacing: 3) {
-                                SecretText(value: entry.password, revealed: revealedHistory.contains(entry.stamp))
+                                SecretText(value: entry.password, revealed: revealedHistory.contains(entry.stamp), fieldLabel: "previous password")
                                 Text("Set \(entry.stamp.date.formatted(date: .abbreviated, time: .shortened))")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)

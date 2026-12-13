@@ -32,6 +32,12 @@ struct VaultKeepMacApp: App {
             }
 
             CommandMenu("Vault") {
+                Button("Command Palette…") {
+                    model.requestCommandPalette()
+                }
+                .keyboardShortcut("k", modifiers: .command)
+                .disabled(model.session.vault == nil)
+
                 Button("Find Logins") {
                     model.requestFocusSearch()
                 }
@@ -42,6 +48,26 @@ struct VaultKeepMacApp: App {
                     model.requestOpenPaste()
                 }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
+                .disabled(model.session.vault == nil)
+
+                Divider()
+
+                Button("Copy Password") {
+                    model.requestCopyPassword()
+                }
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+                .disabled(model.session.vault == nil)
+
+                Button("Copy Username") {
+                    model.requestCopyUsername()
+                }
+                .keyboardShortcut("c", modifiers: [.command, .option])
+                .disabled(model.session.vault == nil)
+
+                Button("Copy One-Time Code") {
+                    model.requestCopyTOTP()
+                }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
                 .disabled(model.session.vault == nil)
 
                 Divider()

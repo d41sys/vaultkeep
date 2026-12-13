@@ -262,15 +262,24 @@ public struct SettingsView: View {
     @ViewBuilder
     private var shortcuts: some View {
         Section {
+            shortcutRow("Command Palette", keys: "⌘K")
             shortcutRow("New Login", keys: "⌘N")
             shortcutRow("Find Logins", keys: "⌘F")
-            shortcutRow("Edit Selected Login", keys: "⌘E")
             shortcutRow("Paste & Parse", keys: "⇧⌘P")
             shortcutRow("Lock Vault", keys: "⌃⌘L")
             shortcutRow("Show or Hide Sidebar", keys: "⌃⌘S")
             shortcutRow("Settings", keys: "⌘,")
         } header: {
-            Label("Keyboard Shortcuts", systemImage: "keyboard")
+            Label("Navigation & Vault", systemImage: "keyboard")
+        }
+
+        Section {
+            shortcutRow("Edit Selected Login", keys: "⌘E")
+            shortcutRow("Copy Password", keys: "⇧⌘C")
+            shortcutRow("Copy Username", keys: "⌥⌘C")
+            shortcutRow("Copy One-Time Code", keys: "⇧⌘T")
+        } header: {
+            Label("Selected Login", systemImage: "key")
         } footer: {
             Text("Every action is also available from the Vault, File, and View menus in the menu bar.")
         }
