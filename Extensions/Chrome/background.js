@@ -38,7 +38,25 @@ async function isAssociated() {
 }
 
 // Earlier builds kept the key on disk.
-chrome.runtime.onInstalled.addListener(() => { chrome.storage.local.remove(['key', 'associated']); });
+if (globalThis.chrome?.runtime?.onInstalled) {
+  chrome.runtime.onInstalled.addListener(() => { chrome.storage.local.remove(['key', 'associated']); });
+}
+
+/** Detects a readable browser brand name for the app's association prompt. */
+export function detectBrowserBrand(nav = globalThis.navigator) {
+  const fromData = nav?.userAgentData?.brands?.find(
+    (b) => typeof b?.brand === 'string' && b.brand.trim() && !/not.?a.?brand|chromium/i.test(b.brand),
+  )?.brand;
+  if (fromData) return fromData;
+  const ua = typeof nav?.userAgent === 'string' ? nav.userAgent : '';
+  if (/\bFirefox\b/i.test(ua)) return 'Firefox';
+  if (/Edg(?:A|iOS)?\//i.test(ua)) return 'Edge';
+  if (/OPR\//i.test(ua)) return 'Opera';
+  if (/Vivaldi\//i.test(ua)) return 'Vivaldi';
+  if (/\bBrave\b/i.test(ua) || Boolean(nav?.brave)) return 'Brave';
+  if (/Chrome\//i.test(ua)) return 'Chrome';
+  return 'Chromium';
+}
 
 /**
  * Sends one signed request to the app and returns its verified result. Throws VaultKeepError: `unknown-client`,
@@ -64,7 +82,7 @@ async function call(action, payload) {
 
 async function associate() {
   const { key } = await identity();
-  const brand = navigator.userAgentData?.brands?.find((b) => !/not.?a.?brand|chromium/i.test(b.brand))?.brand ?? 'Chromium';
+  const brand = detectBrowserBrand();
   const result = await call('associate', { key: bytesToBase64(key), name: `${brand} extension` });
   await chrome.storage.session.set({ associated: true });
   return { clientID: result.clientID };
@@ -164,15 +182,17 @@ const handlers = {
 
 const popupOnly = new Set(['status', 'associate', 'popup-list', 'popup-secret', 'popup-totp', 'popup-fill']);
 
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  const handler = handlers[message?.type];
-  if (sender.id !== chrome.runtime.id || !handler) return false;
-  // Extension pages have no tab; content scripts must not reach popup-only actions.
-  if (popupOnly.has(message.type) && sender.tab) return false;
-  if (!popupOnly.has(message.type) && message.type !== 'generate' && !sender.tab) return false;
-  handler(message, sender).then(
-    (result) => sendResponse({ ok: true, result }),
-    (error) => sendResponse({ ok: false, error: error instanceof VaultKeepError ? error.code : 'internal-error' }),
-  );
-  return true;
-});
+if (globalThis.chrome?.runtime?.onMessage) {
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    const handler = handlers[message?.type];
+    if (sender.id !== chrome.runtime.id || !handler) return false;
+    // Extension pages have no tab; content scripts must not reach popup-only actions.
+    if (popupOnly.has(message.type) && sender.tab) return false;
+    if (!popupOnly.has(message.type) && message.type !== 'generate' && !sender.tab) return false;
+    handler(message, sender).then(
+      (result) => sendResponse({ ok: true, result }),
+      (error) => sendResponse({ ok: false, error: error instanceof VaultKeepError ? error.code : 'internal-error' }),
+    );
+    return true;
+  });
+}
