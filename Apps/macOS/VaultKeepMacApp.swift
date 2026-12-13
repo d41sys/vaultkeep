@@ -17,6 +17,7 @@ struct VaultKeepMacApp: App {
         WindowGroup("VaultKeep", id: MacWindowID.main) {
             MainWindow(model: model)
                 .vkThemed(model.theme)
+                .vkScreenCaptureProtected(model.blocksScreenCapture)
         }
         .defaultSize(width: 1060, height: 680)
         .commands {
@@ -64,6 +65,7 @@ struct VaultKeepMacApp: App {
         Settings {
             SettingsView(model: model)
                 .vkThemed(model.theme)
+                .vkScreenCaptureProtected(model.blocksScreenCapture)
         }
         .windowResizability(.contentSize)
 

@@ -37,6 +37,10 @@ public struct AppConfiguration: Sendable {
     public var biometricKeyStore: BiometricKeyStore {
         BiometricKeyStore(accessGroup: keychainAccessGroup)
     }
+
+    public var unlockGuardStore: UnlockGuardStore {
+        UnlockGuardStore(accessGroup: keychainAccessGroup)
+    }
 }
 
 /// Everything the app's UI talks to. One instance per app process.
@@ -47,6 +51,7 @@ public final class AppModel {
     public let session: VaultSession
     public let sync: SyncCoordinator
     public let theme: VKThemeStore
+    public let unlockGuard: UnlockGuardStore
     #if os(macOS)
     public let browser: BrowserCoordinator
     /// Command triggers observed by the active macOS main window (so ⌘N, ⌘F, ⇧⌘P work reliably from the menu bar).
@@ -62,6 +67,25 @@ public final class AppModel {
             UserDefaults.standard.set(autoLockInterval.map { Int($0.components.seconds) } ?? 0,
                                       forKey: Self.autoLockKey)
         }
+    }
+    /// Prevents macOS screen capture and recording of VaultKeep windows. UX preference kept in defaults.
+    public var blocksScreenCapture: Bool = true {
+        didSet {
+            UserDefaults.standard.set(blocksScreenCapture, forKey: Self.blockScreenCaptureKey)
+        }
+    }
+    /// Keychain-backed failed-unlock attempt state and local-wipe threshold (never stored in defaults).
+    public private(set) var unlockGuardRecord: UnlockGuardRecord = UnlockGuardRecord()
+
+    public var wipeThreshold: WipeThreshold { unlockGuardRecord.wipeThreshold }
+    public var failedUnlockAttempts: Int { unlockGuardRecord.state.failedAttempts }
+    public var unlockLockedUntil: Date? { unlockGuardRecord.state.lockedUntil }
+    public var remainingAttemptsBeforeWipe: Int? {
+        UnlockPolicy.remainingAttemptsBeforeWipe(state: unlockGuardRecord.state, threshold: unlockGuardRecord.wipeThreshold)
+    }
+
+    public func remainingUnlockCooldown(at now: Date = Date()) -> TimeInterval {
+        UnlockPolicy.remainingCooldown(for: unlockGuardRecord.state, now: now)
     }
     /// A Credential Exchange import the system handed over; reviewed once the vault is unlocked.
     public var pendingImport: NSUserActivity?
@@ -80,6 +104,7 @@ public final class AppModel {
     }
 
     private static let autoLockKey = "VaultKeepAutoLockSeconds"
+    private static let blockScreenCaptureKey = "VaultKeepBlockScreenCapture"
 
     @ObservationIgnored private var observedRevision = -1
     @ObservationIgnored private var wasUnlocked = false
@@ -87,6 +112,7 @@ public final class AppModel {
     public init(configuration: AppConfiguration = .fromBundle()) {
         self.configuration = configuration
         self.theme = VKThemeStore()
+        self.unlockGuard = configuration.unlockGuardStore
         let session = VaultSession(store: configuration.vaultStore, biometrics: configuration.biometricKeyStore)
         self.session = session
         let sync = SyncCoordinator(session: session, device: Self.localDevice(appGroup: configuration.appGroup),
@@ -99,7 +125,11 @@ public final class AppModel {
         if let seconds = UserDefaults.standard.object(forKey: Self.autoLockKey) as? Int {
             autoLockInterval = seconds > 0 ? .seconds(seconds) : nil
         }
+        if let blockCapture = UserDefaults.standard.object(forKey: Self.blockScreenCaptureKey) as? Bool {
+            blocksScreenCapture = blockCapture
+        }
         session.autoLockInterval = autoLockInterval
+        refreshUnlockGuard()
         observeSession()
     }
 
@@ -107,6 +137,7 @@ public final class AppModel {
     public func activate() {
         try? session.reloadFromDisk()
         session.lockIfIdle()
+        refreshUnlockGuard()
         sync.start()
         #if os(macOS)
         browser.start(socketPath: BrowserConfiguration.defaultSocketPath(appGroupID: configuration.appGroup))
@@ -137,6 +168,81 @@ public final class AppModel {
     }
     #endif
 
+    /// Reloads the unlock guard record from Keychain for the current vault.
+    public func refreshUnlockGuard() {
+        guard let vaultID = currentVaultID() else {
+            unlockGuardRecord = UnlockGuardRecord()
+            return
+        }
+        guard UnlockGuardStore.isSupported else {
+            unlockGuardRecord.wipeThreshold = .off
+            return
+        }
+        if let stored = try? unlockGuard.load(for: vaultID) {
+            unlockGuardRecord = stored
+        }
+    }
+
+    /// Updates the local-wipe threshold in Keychain. Requires an unlocked vault and Keychain support.
+    public func setWipeThreshold(_ threshold: WipeThreshold) throws {
+        guard let vaultID = session.vault?.vaultID else {
+            throw VaultSession.SessionError.locked
+        }
+        guard UnlockGuardStore.isSupported else { return }
+        var updated = (try? unlockGuard.load(for: vaultID)) ?? unlockGuardRecord
+        updated.wipeThreshold = threshold
+        try unlockGuard.save(updated, for: vaultID)
+        unlockGuardRecord = updated
+    }
+
+    /// Records a failed master-password attempt (`VaultError.wrongPasswordOrCorrupted` only).
+    /// Returns `true` if the configured wipe threshold was reached and the local vault was erased.
+    @discardableResult
+    public func recordFailedPasswordAttempt(now: Date = Date()) async -> Bool {
+        let vaultID = currentVaultID()
+        let current: UnlockGuardRecord
+        if UnlockGuardStore.isSupported, let vaultID {
+            current = (try? unlockGuard.load(for: vaultID)) ?? unlockGuardRecord
+        } else {
+            current = unlockGuardRecord
+        }
+
+        let effectiveThreshold: WipeThreshold = UnlockGuardStore.isSupported ? current.wipeThreshold : .off
+        let outcome = UnlockPolicy.recordFailure(state: current.state, threshold: effectiveThreshold, now: now)
+
+        if outcome.shouldWipe {
+            await UnlockGuardStore.wipeLocalVault(session: session, guardStore: unlockGuard)
+            unlockGuardRecord = UnlockGuardRecord()
+            errorMessage = "Too many failed password attempts. The local vault copy on this device has been erased."
+            return true
+        }
+
+        let updated = UnlockGuardRecord(state: outcome.nextState, wipeThreshold: effectiveThreshold)
+        if UnlockGuardStore.isSupported, let vaultID {
+            try? unlockGuard.save(updated, for: vaultID)
+        }
+        unlockGuardRecord = updated
+        return false
+    }
+
+    private func currentVaultID() -> UUID? {
+        session.vault?.vaultID ?? (try? UnlockedVault.vaultID(in: session.store.load()))
+    }
+
+    private func resetUnlockAttemptsOnSuccess() {
+        guard let vaultID = session.vault?.vaultID else { return }
+        guard UnlockGuardStore.isSupported else {
+            unlockGuardRecord = UnlockGuardRecord(state: .initial, wipeThreshold: .off)
+            return
+        }
+        let existing = (try? unlockGuard.load(for: vaultID)) ?? unlockGuardRecord
+        let reset = UnlockPolicy.recordSuccess(record: existing)
+        if reset != existing {
+            try? unlockGuard.save(reset, for: vaultID)
+        }
+        unlockGuardRecord = reset
+    }
+
     /// Re-arms itself on every change: local saves and unlocks wake the sync loops; a lock ends syncs that still
     /// hold the vault and declines a browser save nobody can complete any more.
     private func observeSession() {
@@ -147,6 +253,9 @@ public final class AppModel {
             Task { @MainActor in
                 guard let self else { return }
                 let unlocked = self.session.vault != nil
+                if unlocked && !self.wasUnlocked {
+                    self.resetUnlockAttemptsOnSuccess()
+                }
                 if self.session.revision != self.observedRevision || (unlocked && !self.wasUnlocked) {
                     self.sync.vaultDidChange()
                 }

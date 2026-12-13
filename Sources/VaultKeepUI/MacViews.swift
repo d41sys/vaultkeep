@@ -114,6 +114,7 @@ public struct QuickSearchView: View {
         }
         .padding(VKSpace.md - 2)
         .frame(width: VKLayout.menuBarWidth)
+        .vkScreenCaptureProtected(model.blocksScreenCapture)
     }
 
     private var results: [Credential] {
@@ -386,6 +387,7 @@ public struct BrowserRequestView: View {
             if model.browser.pendingAssociation != nil { model.browser.answerAssociation(false) }
             if model.browser.pendingSave != nil { model.browser.answerSave(.decline) }
         }
+        .vkScreenCaptureProtected(model.blocksScreenCapture)
     }
 }
 

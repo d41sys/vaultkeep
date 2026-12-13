@@ -115,6 +115,30 @@ public struct SettingsView: View {
                     Text(choice.label).tag(choice.seconds)
                 }
             }
+            #if os(macOS)
+            Toggle("Block screen capture", isOn: Binding(
+                get: { model.blocksScreenCapture },
+                set: { model.blocksScreenCapture = $0 }))
+                .controlSize(.mini)
+            #endif
+            Picker("Erase local vault after failed passwords", selection: Binding(
+                get: { model.wipeThreshold },
+                set: { threshold in
+                    reportingErrors(to: $errorMessage) {
+                        try model.setWipeThreshold(threshold)
+                    }
+                })) {
+                ForEach(WipeThreshold.allCases) { choice in
+                    Text(wipeThresholdLabel(choice)).tag(choice)
+                }
+            }
+            .disabled(!isUnlocked || !UnlockGuardStore.isSupported)
+            if !UnlockGuardStore.isSupported {
+                Label("Automatic local vault erase needs a signed build with Keychain access so failed-attempt counts cannot be bypassed.",
+                      systemImage: "info.circle")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
             LabeledContent("Vault state") {
                 Button("Lock Vault") { model.session.lock() }
                     .disabled(!isUnlocked)
@@ -122,9 +146,23 @@ public struct SettingsView: View {
         } header: {
             Label("Security", systemImage: "lock.shield")
         } footer: {
-            Text(isUnlocked || !(biometryAvailable || model.session.isBiometricUnlockEnabled)
-                 ? "VaultKeep always locks when the device locks, sleeps or (on iPhone and iPad) leaves the screen."
-                 : "Unlock VaultKeep to change \(Biometry.name) unlock.")
+            Text(securityFooterText)
+        }
+    }
+
+    private var securityFooterText: String {
+        if !isUnlocked && (biometryAvailable || model.session.isBiometricUnlockEnabled || UnlockGuardStore.isSupported) {
+            return "Unlock VaultKeep to change \(Biometry.name) unlock or local vault erase settings."
+        }
+        return "VaultKeep always locks when the device locks, sleeps or (on iPhone and iPad) leaves the screen. Erasing the local vault only removes data on this device and never deletes synced copies."
+    }
+
+    private func wipeThresholdLabel(_ choice: WipeThreshold) -> String {
+        switch choice {
+        case .off: "Off"
+        case .five: "5 failed attempts"
+        case .ten: "10 failed attempts"
+        case .twenty: "20 failed attempts"
         }
     }
 

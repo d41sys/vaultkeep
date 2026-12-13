@@ -298,8 +298,10 @@ struct JoinVaultView: View {
 struct UnlockView: View {
     let model: AppModel
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var password = ""
     @State private var isUnlocking = false
+    @State private var cooldownRemainingSeconds = 0
     /// One automatic biometric prompt per return to the foreground; the prompt itself deactivates the scene on
     /// iOS, so prompting on every `.active` would loop after a cancel.
     @State private var didAutoPrompt = false
@@ -310,15 +312,17 @@ struct UnlockView: View {
     @State private var errorMessage: String?
     @FocusState private var passwordFocused: Bool
 
+    private var isCoolingDown: Bool { cooldownRemainingSeconds > 0 }
+
     var body: some View {
         ZStack {
             #if os(macOS)
             Color(nsColor: .windowBackgroundColor).ignoresSafeArea()
             #endif
-            VStack(spacing: 20) {
+            VStack(spacing: VKSpace.lg) {
                 VaultShieldEmblem(symbol: "lock.fill", size: 60)
 
-                VStack(spacing: 6) {
+                VStack(spacing: VKSpace.xxs) {
                     Text("VaultKeep is locked")
                         .font(.title2.bold())
                     Text("Enter your master password to unlock your vault.")
@@ -327,24 +331,82 @@ struct UnlockView: View {
                         .multilineTextAlignment(.center)
                 }
 
-                VStack(spacing: 12) {
+                if model.wipeThreshold != .off,
+                   model.failedUnlockAttempts > 0,
+                   let remaining = model.remainingAttemptsBeforeWipe {
+                    HStack(alignment: .top, spacing: VKSpace.xs) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.callout)
+                            .foregroundStyle(.primary)
+                        VStack(alignment: .leading, spacing: VKSpace.xxs) {
+                            Text(remaining == 1
+                                 ? "1 attempt remaining before local vault erase"
+                                 : "\(remaining) attempts remaining before local vault erase")
+                                .font(.callout.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .contentTransition(.numericText(countsDown: true))
+                                .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: remaining)
+                            Text("After \(model.wipeThreshold.rawValue) failed passwords, the local vault copy on this device will be erased.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(VKSpace.sm)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(VKSurface.warningFill, in: RoundedRectangle(cornerRadius: VKRadius.row))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: VKRadius.row)
+                            .strokeBorder(VKSurface.warningBorder, lineWidth: 1)
+                    }
+                }
+
+                VStack(spacing: VKSpace.sm) {
                     SecureField("Master password", text: $password)
                         .textContentType(.password)
                         .textFieldStyle(.roundedBorder)
                         .focused($passwordFocused)
                         .onSubmit(unlockWithPassword)
-                        .disabled(isUnlocking)
+                        .disabled(isUnlocking || isCoolingDown)
+
+                    if isCoolingDown {
+                        HStack(spacing: VKSpace.xs) {
+                            Image(systemName: "clock")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                            Text("Try again in \(formattedCooldown(cooldownRemainingSeconds))")
+                                .font(.callout.monospacedDigit().weight(.medium))
+                                .foregroundStyle(.secondary)
+                                .contentTransition(.numericText(countsDown: true))
+                                .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: cooldownRemainingSeconds)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, VKSpace.sm)
+                        .padding(.vertical, VKSpace.xs)
+                        .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.sm))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: VKRadius.sm)
+                                .strokeBorder(VKSurface.hairline, lineWidth: 1)
+                        }
+                    }
 
                     Button(action: unlockWithPassword) {
-                        HStack(spacing: 8) {
+                        HStack(spacing: VKSpace.xs) {
                             if isUnlocking { ProgressView().controlSize(.small) }
-                            Text(isUnlocking ? "Unlocking…" : "Unlock")
+                            if isCoolingDown {
+                                Text("Wait \(formattedCooldown(cooldownRemainingSeconds))")
+                                    .monospacedDigit()
+                                    .contentTransition(.numericText(countsDown: true))
+                                    .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: cooldownRemainingSeconds)
+                            } else {
+                                Text(isUnlocking ? "Unlocking…" : "Unlock")
+                            }
                         }
                         .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
-                    .disabled(password.isEmpty || isUnlocking)
+                    .disabled(password.isEmpty || isUnlocking || isCoolingDown)
 
                     if model.session.isBiometricUnlockEnabled {
                         Button {
@@ -359,13 +421,25 @@ struct UnlockView: View {
                     }
                 }
             }
-            .padding(28)
+            .padding(VKSpace.xl + VKSpace.xxs)
             .vkCard(padding: 0, cornerRadius: VKRadius.lg, elevated: true)
-            .frame(maxWidth: 400)
-            .padding(32)
+            .frame(maxWidth: VKLayout.lockCardWidth)
+            .padding(VKSpace.xxl)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: model.unlockLockedUntil) {
+            while !Task.isCancelled {
+                let remaining = Int(ceil(model.remainingUnlockCooldown(at: Date())))
+                if remaining != cooldownRemainingSeconds {
+                    cooldownRemainingSeconds = remaining
+                }
+                guard remaining > 0 else { break }
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+        }
         .onAppear {
+            model.refreshUnlockGuard()
+            cooldownRemainingSeconds = Int(ceil(model.remainingUnlockCooldown(at: Date())))
             #if os(macOS)
             // On the Mac the lock screen appears right after Lock, idle auto-lock or screen lock, often while
             // another app is in front: prompt only the first time per launch, and only if VaultKeep is active.
@@ -401,8 +475,17 @@ struct UnlockView: View {
         }
     }
 
+    private func formattedCooldown(_ seconds: Int) -> String {
+        if seconds >= 60 {
+            let minutes = seconds / 60
+            let remainder = seconds % 60
+            return remainder == 0 ? "\(minutes)m" : "\(minutes)m \(remainder)s"
+        }
+        return "\(seconds)s"
+    }
+
     private func unlockWithPassword() {
-        guard !password.isEmpty, !isUnlocking else { return }
+        guard !password.isEmpty, !isUnlocking, !isCoolingDown else { return }
         isUnlocking = true
         let entered = password
         Task {
@@ -411,6 +494,12 @@ struct UnlockView: View {
                 try await model.session.unlock(password: entered)
                 password = ""
             } catch {
+                if let vaultError = error as? VaultError, vaultError == .wrongPasswordOrCorrupted {
+                    password = ""
+                    let wiped = await model.recordFailedPasswordAttempt()
+                    if wiped { return }
+                    cooldownRemainingSeconds = Int(ceil(model.remainingUnlockCooldown(at: Date())))
+                }
                 errorMessage = ErrorText.message(for: error)
             }
         }
