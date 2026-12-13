@@ -32,7 +32,7 @@ enum ErrorText {
         switch error {
         case let error as DraftError:
             switch error {
-            case .empty: return "Enter at least a title, a username or a password."
+            case .empty: return "Enter a title or at least one detail for this item."
             case .invalidTOTP: return "The one-time code secret is not a valid base32 key or otpauth:// link."
             }
         case let error as VaultError:
@@ -179,26 +179,151 @@ extension AppModel {
     }
 }
 
+extension ItemKind {
+    var displayName: String {
+        switch self {
+        case .login: "Login"
+        case .secureNote: "Secure Note"
+        case .wifi: "Wi-Fi"
+        case .card: "Card"
+        case .identity: "Identity"
+        case .bankAccount: "Bank Account"
+        }
+    }
+
+    var pluralName: String {
+        switch self {
+        case .login: "Logins"
+        case .secureNote: "Secure Notes"
+        case .wifi: "Wi-Fi Networks"
+        case .card: "Cards"
+        case .identity: "Identities"
+        case .bankAccount: "Bank Accounts"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .login: "key.fill"
+        case .secureNote: "doc.text.fill"
+        case .wifi: "wifi"
+        case .card: "creditcard.fill"
+        case .identity: "person.text.rectangle.fill"
+        case .bankAccount: "building.columns.fill"
+        }
+    }
+}
+
+extension WiFiDetails.Security {
+    var displayName: String {
+        switch self {
+        case .wpa: "WPA / WPA2 / WPA3"
+        case .wep: "WEP"
+        case .nopass: "Open (No Password)"
+        }
+    }
+}
+
 extension Credential {
     var displayTitle: String {
         if !title.value.isEmpty { return title.value }
-        if let host = urls.value.lazy.compactMap({ URLMatcher.site($0)?.host }).first { return host }
-        return username.value.isEmpty ? "Untitled" : username.value
+        switch kind.value {
+        case .login:
+            if let host = urls.value.lazy.compactMap({ URLMatcher.site($0)?.host }).first { return host }
+            return username.value.isEmpty ? "Untitled" : username.value
+        case .secureNote:
+            if let firstLine = notes.value.split(whereSeparator: \.isNewline).first {
+                let trimmed = firstLine.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { return String(trimmed.prefix(48)) }
+            }
+            return "Untitled Note"
+        case .wifi:
+            if let ssid = wifi.value?.ssid, !ssid.isEmpty { return ssid }
+            return "Untitled Wi-Fi"
+        case .card:
+            if let card = card.value {
+                let parts = [card.brand, card.cardholderName].filter { !$0.isEmpty }
+                if !parts.isEmpty { return parts.joined(separator: " · ") }
+            }
+            return "Untitled Card"
+        case .identity:
+            if let identity = identity.value {
+                if !identity.fullName.isEmpty { return identity.fullName }
+                if !identity.email.isEmpty { return identity.email }
+            }
+            return "Untitled Identity"
+        case .bankAccount:
+            if let bank = bankAccount.value {
+                if !bank.bankName.isEmpty { return bank.bankName }
+                if !bank.accountHolder.isEmpty { return bank.accountHolder }
+            }
+            return "Untitled Bank Account"
+        }
+    }
+
+    /// Non-secret secondary text for list rows. Never displays raw secret values.
+    var rowSubtitle: String? {
+        switch kind.value {
+        case .login:
+            if !username.value.isEmpty { return username.value }
+            return primaryHost
+        case .secureNote:
+            return kind.value.displayName
+        case .wifi:
+            if let wifi = wifi.value {
+                if !wifi.ssid.isEmpty && wifi.ssid != displayTitle { return wifi.ssid }
+                return wifi.security.displayName
+            }
+            return kind.value.displayName
+        case .card:
+            if let card = card.value {
+                let parts = [card.brand, card.cardholderName].filter { !$0.isEmpty && $0 != displayTitle }
+                if !parts.isEmpty { return parts.joined(separator: " · ") }
+            }
+            return kind.value.displayName
+        case .identity:
+            if let identity = identity.value {
+                if !identity.email.isEmpty && identity.email != displayTitle { return identity.email }
+                if !identity.fullName.isEmpty && identity.fullName != displayTitle { return identity.fullName }
+            }
+            return kind.value.displayName
+        case .bankAccount:
+            if let bank = bankAccount.value {
+                if !bank.accountHolder.isEmpty && bank.accountHolder != displayTitle { return bank.accountHolder }
+                if !bank.bankName.isEmpty && bank.bankName != displayTitle { return bank.bankName }
+            }
+            return kind.value.displayName
+        }
     }
 
     var totp: TOTP? { totpSecret.value.isEmpty ? nil : TOTP(totpSecret.value) }
 
-    /// Case-insensitive match on title, username, websites and tags.
+    /// Case-insensitive match on non-secret metadata only (never matches passwords, TOTP secrets,
+    /// card numbers, CVVs, document numbers, bank account numbers, or IBANs).
     func matches(_ query: String) -> Bool {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return true }
-        func has(_ s: String) -> Bool { s.localizedCaseInsensitiveContains(q) }
-        return has(title.value) || has(username.value) || urls.value.contains(where: has) || tags.value.contains(where: has)
+        func has(_ s: String?) -> Bool {
+            guard let s, !s.isEmpty else { return false }
+            return s.localizedCaseInsensitiveContains(q)
+        }
+        return has(title.value)
+            || has(username.value)
+            || has(kind.value.displayName)
+            || urls.value.contains(where: has)
+            || tags.value.contains(where: has)
+            || has(wifi.value?.ssid)
+            || has(card.value?.cardholderName)
+            || has(card.value?.brand)
+            || has(identity.value?.fullName)
+            || has(identity.value?.email)
+            || has(bankAccount.value?.bankName)
+            || has(bankAccount.value?.accountHolder)
     }
 }
 
 extension CredentialDraft {
-    /// Trimmed, empty websites and tags dropped, title defaulted from the website; throws if nothing to save or
+    /// Trimmed, empty websites and tags dropped, title defaulted from kind metadata; throws if nothing to save or
     /// the TOTP secret does not parse.
     func cleaned() throws -> CredentialDraft {
         var d = self
@@ -210,9 +335,85 @@ extension CredentialDraft {
         var seen = Set<String>()
         d.tags = d.tags.map(trim).filter { !$0.isEmpty && seen.insert($0).inserted }
         d.customFields = d.customFields.filter { !trim($0.name).isEmpty || !$0.value.isEmpty }
+
+        if var wifi = d.wifi {
+            wifi.ssid = trim(wifi.ssid)
+            d.wifi = wifi.isEmpty ? nil : wifi
+        }
+        if var card = d.card {
+            card.cardholderName = trim(card.cardholderName)
+            card.number = trim(card.number)
+            card.cvv = trim(card.cvv)
+            card.brand = trim(card.brand)
+            if let month = card.expiryMonth, !(1...12).contains(month) { card.expiryMonth = nil }
+            if let year = card.expiryYear, year <= 0 { card.expiryYear = nil }
+            d.card = card.isEmpty ? nil : card
+        }
+        if var identity = d.identity {
+            identity.fullName = trim(identity.fullName)
+            identity.email = trim(identity.email)
+            identity.phone = trim(identity.phone)
+            identity.address = trim(identity.address)
+            identity.documentNumber = trim(identity.documentNumber)
+            d.identity = identity.isEmpty ? nil : identity
+        }
+        if var bank = d.bankAccount {
+            bank.bankName = trim(bank.bankName)
+            bank.accountHolder = trim(bank.accountHolder)
+            bank.accountNumber = trim(bank.accountNumber)
+            bank.routingNumber = trim(bank.routingNumber)
+            bank.iban = trim(bank.iban)
+            bank.swiftBIC = trim(bank.swiftBIC)
+            d.bankAccount = bank.isEmpty ? nil : bank
+        }
+        if let expiresAt = d.expiresAt {
+            d.expiresAt = Date(timeIntervalSince1970: floor(expiresAt.timeIntervalSince1970))
+        }
+
         if !d.totpSecret.isEmpty, TOTP(d.totpSecret) == nil { throw DraftError.invalidTOTP }
-        if d.title.isEmpty, let host = d.urls.lazy.compactMap({ URLMatcher.site($0)?.host }).first { d.title = host }
-        guard !d.title.isEmpty || !d.username.isEmpty || !d.password.isEmpty else { throw DraftError.empty }
+
+        if d.title.isEmpty {
+            switch d.kind {
+            case .login:
+                if let host = d.urls.lazy.compactMap({ URLMatcher.site($0)?.host }).first { d.title = host }
+            case .secureNote:
+                break
+            case .wifi:
+                if let ssid = d.wifi?.ssid, !ssid.isEmpty { d.title = ssid }
+            case .card:
+                if let card = d.card {
+                    if !card.brand.isEmpty { d.title = card.brand }
+                    else if !card.cardholderName.isEmpty { d.title = card.cardholderName }
+                }
+            case .identity:
+                if let identity = d.identity {
+                    if !identity.fullName.isEmpty { d.title = identity.fullName }
+                    else if !identity.email.isEmpty { d.title = identity.email }
+                }
+            case .bankAccount:
+                if let bank = d.bankAccount {
+                    if !bank.bankName.isEmpty { d.title = bank.bankName }
+                    else if !bank.accountHolder.isEmpty { d.title = bank.accountHolder }
+                }
+            }
+        }
+
+        let hasContent: Bool
+        switch d.kind {
+        case .login:
+            hasContent = !d.title.isEmpty || !d.username.isEmpty || !d.password.isEmpty || !d.totpSecret.isEmpty
+        case .secureNote:
+            hasContent = !d.title.isEmpty || !trim(d.notes).isEmpty
+        case .wifi:
+            hasContent = !d.title.isEmpty || !(d.wifi?.isEmpty ?? true) || !d.password.isEmpty
+        case .card:
+            hasContent = !d.title.isEmpty || !(d.card?.isEmpty ?? true)
+        case .identity:
+            hasContent = !d.title.isEmpty || !(d.identity?.isEmpty ?? true)
+        case .bankAccount:
+            hasContent = !d.title.isEmpty || !(d.bankAccount?.isEmpty ?? true)
+        }
+        guard hasContent else { throw DraftError.empty }
         return d
     }
 
@@ -240,6 +441,7 @@ extension CredentialDraft {
         }
         take(\.title); take(\.urls); take(\.username); take(\.password); take(\.notes)
         take(\.totpSecret); take(\.customFields); take(\.tags); take(\.favorite)
+        take(\.kind); take(\.expiresAt); take(\.wifi); take(\.card); take(\.identity); take(\.bankAccount)
         return result
     }
 }
@@ -278,6 +480,24 @@ enum Biometry {
         case .touchID: "touchid"
         case .opticID: "opticid"
         case .none: "lock.shield"
+        }
+    }
+
+    /// Set when the device has biometrics but this build cannot use them (no keychain entitlement, i.e. an
+    /// unsigned development build). Shown instead of the toggle, so the option never fails after the fact.
+    static var unavailableInThisBuild: String? {
+        guard !BiometricKeyStore.hasKeychainEntitlement, BiometricKeyStore.isBiometryHardwareReady else { return nil }
+        return "\(name) unlock needs the signed VaultKeep app. This development build is not signed with a keychain entitlement, so it unlocks with the master password only."
+    }
+}
+
+/// The note `Biometry.unavailableInThisBuild` describes, or nothing.
+struct BiometryUnavailableNote: View {
+    var body: some View {
+        if let note = Biometry.unavailableInThisBuild {
+            Label(note, systemImage: "info.circle")
+                .font(.callout)
+                .foregroundStyle(.secondary)
         }
     }
 }
@@ -323,16 +543,33 @@ struct PasswordStrength {
 struct StrengthMeter: View {
     let password: String
 
+    private var activeSegments: Int {
+        let bits = PasswordStrength(password).bits
+        switch bits {
+        case ..<40: return 1
+        case ..<60: return 2
+        case ..<80: return 3
+        default: return 4
+        }
+    }
+
     var body: some View {
         let strength = PasswordStrength(password)
-        HStack {
-            ProgressView(value: min(strength.bits, 100), total: 100)
-                .tint(strength.color)
+        HStack(spacing: 10) {
+            HStack(spacing: VKSpace.xxs) {
+                ForEach(1...4, id: \.self) { index in
+                    Capsule()
+                        .fill(index <= activeSegments ? strength.color : VKSurface.subtle)
+                        .frame(height: 4)
+                }
+            }
             Text("\(strength.label) · \(Int(strength.bits)) bits")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .font(.caption.monospacedDigit().weight(.medium))
+                .foregroundStyle(strength.color)
+                .fixedSize()
         }
         .accessibilityElement(children: .combine)
+        .accessibilityLabel("Password strength: \(strength.label), \(Int(strength.bits)) bits")
     }
 }
 
@@ -381,12 +618,7 @@ struct CopyButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: "doc.on.doc")
-        }
-        .buttonStyle(.borderless)
-        .help("Copy \(label)")
-        .accessibilityLabel("Copy \(label)")
+        CopyFeedbackButton(label: label, action: action)
     }
 }
 
@@ -493,28 +725,41 @@ struct CustomFieldsEditor: View {
 struct TOTPCodeView: View {
     let totp: TOTP
     var onCopy: ((String) -> Void)?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.vkAccent) private var accent
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let code = totp.code(at: context.date)
             let remaining = totp.remaining(at: context.date)
-            HStack {
+            let progress = max(0, min(1, Double(remaining) / Double(max(totp.period, 1))))
+            let ringColor: Color = remaining <= 5 ? .red : accent.swatchColor
+
+            HStack(spacing: VKSpace.sm) {
                 Text(groupedCode(code))
-                    .font(.title2.monospacedDigit().weight(.semibold))
+                    .font(.system(size: 24, weight: .semibold, design: .monospaced))
+                    .tracking(0.8)
+                    .contentTransition(.numericText())
+                    .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: code)
                     .textSelection(.enabled)
                 Spacer()
-                Gauge(value: Double(remaining), in: 0...Double(totp.period)) {
-                    EmptyView()
-                } currentValueLabel: {
-                    Text("\(remaining)").font(.caption.monospacedDigit())
+                ZStack {
+                    Circle()
+                        .stroke(VKSurface.subtle, lineWidth: 3)
+                    Circle()
+                        .trim(from: 0, to: progress)
+                        .stroke(ringColor, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: remaining)
+                    Text("\(remaining)")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .contentTransition(.numericText(countsDown: true))
+                        .foregroundStyle(remaining <= 5 ? Color.red : Color.secondary)
                 }
-                .gaugeStyle(.accessoryCircularCapacity)
-                .tint(remaining <= 5 ? .red : .accentColor)
-                .scaleEffect(0.6)
-                .frame(width: 40, height: 40)
+                .frame(width: 32, height: 32)
                 .accessibilityLabel("\(remaining) seconds left")
                 if let onCopy {
-                    CopyButton(label: "code") { onCopy(code) }
+                    CopyFeedbackButton(label: "code") { onCopy(code) }
                 }
             }
         }
