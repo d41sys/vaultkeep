@@ -327,10 +327,21 @@ struct GeneratedPassword: Hashable {
     /// Strong, alphanumeric and passphrase suggestions; only a rule-conforming strong password when the site
     /// publishes password rules, since the other kinds could break them. Nil when the rules admit no password.
     static func suggestions(rules: String?) -> [GeneratedPassword]? {
+        suggestions(primaryRules: rules, quirksRules: nil)
+    }
+
+    /// Resolves `primaryRules` first (treating empty/whitespace-only as absent), falling back to `quirksRules`,
+    /// and finally to the standard three suggestions when neither rule string is present. Returns `nil` when rules
+    /// were supplied but cannot be satisfied.
+    static func suggestions(primaryRules: String?, quirksRules: String?) -> [GeneratedPassword]? {
+        let hasPrimary = primaryRules?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        let hasQuirks = quirksRules?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
         do {
-            if let rules, !rules.isEmpty {
-                return [GeneratedPassword(kind: .strong,
-                                          value: try PasswordGenerator.password(PasswordRules(parsing: rules).options()))]
+            if hasPrimary || hasQuirks {
+                guard let options = PasswordRules.resolvedOptions(primary: primaryRules, fallback: quirksRules) else {
+                    return nil
+                }
+                return [GeneratedPassword(kind: .strong, value: try PasswordGenerator.password(options))]
             }
             return [
                 GeneratedPassword(kind: .strong, value: try PasswordGenerator.password(PasswordOptions())),
