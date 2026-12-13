@@ -51,19 +51,49 @@ public enum BrowserSaveDecision: Equatable, Sendable {
 @MainActor
 public final class BrowserService {
     public static let maxClockSkew: TimeInterval = 60
+    public static let maxAssociateNonces = 256
+    public static let maxNoncesPerClient = 4096
 
     public private(set) var clients: [BrowserClient]
 
     public static let passwordLengthRange = 8...128
     public static let defaultPasswordLength = 20
 
+    private struct NonceTable {
+        var entries: [String: Int64] = [:]
+        var earliestTimestamp: Int64 = .max
+
+        mutating func prune(olderThan cutoff: Int64) {
+            guard !entries.isEmpty, earliestTimestamp < cutoff else { return }
+            var nextEarliest = Int64.max
+            entries = entries.filter { _, ts in
+                guard ts >= cutoff else { return false }
+                if ts < nextEarliest { nextEarliest = ts }
+                return true
+            }
+            earliestTimestamp = nextEarliest
+        }
+
+        mutating func record(_ nonce: String, timestamp: Int64, cap: Int, cutoff: Int64) -> BrowserErrorCode? {
+            prune(olderThan: cutoff)
+            if entries[nonce] != nil { return .replayedNonce }
+            if entries.count >= cap { return .denied }
+            entries[nonce] = timestamp
+            if timestamp < earliestTimestamp { earliestTimestamp = timestamp }
+            return nil
+        }
+    }
+
     private let provider: any BrowserVaultProvider
     private let approveAssociation: @MainActor (BrowserAssociationRequest) async -> Bool
     private let confirmSave: @MainActor (BrowserSaveRequest) async -> BrowserSaveDecision
     private let clientsDidChange: @MainActor ([BrowserClient]) -> Void
+    private let copyToClipboard: (@Sendable @MainActor (String) -> Int?)?
     private let now: () -> Date
-    /// clientID -> nonce -> request timestamp, kept until the timestamp is too old to pass the freshness check.
-    private var seenNonces: [String: [String: Int64]] = [:]
+    /// Unauthenticated `.associate` nonces, isolated from authenticated clients.
+    private var seenAssociateNonces = NonceTable()
+    /// Authenticated clientID -> live nonces within the freshness window.
+    private var seenNonces: [String: NonceTable] = [:]
     private var associationPending = false
 
     /// - Parameters:
@@ -71,15 +101,17 @@ public final class BrowserService {
     ///   - approveAssociation: asks the user whether to trust a new extension install.
     ///   - confirmSave: asks the user whether to save or update a submitted login.
     ///   - clientsDidChange: persist the list (Keychain); called after an approval or revocation.
+    ///   - copyToClipboard: copies a secret to the native pasteboard and returns the auto-clear duration in seconds.
     public init(provider: any BrowserVaultProvider,
                 clients: [BrowserClient] = [],
                 approveAssociation: @escaping @MainActor (BrowserAssociationRequest) async -> Bool,
                 confirmSave: @escaping @MainActor (BrowserSaveRequest) async -> BrowserSaveDecision,
                 clientsDidChange: @escaping @MainActor ([BrowserClient]) -> Void = { _ in },
+                copyToClipboard: (@Sendable @MainActor (String) -> Int?)? = nil,
                 now: @escaping () -> Date = Date.init) {
         self.provider = provider; self.clients = clients
         self.approveAssociation = approveAssociation; self.confirmSave = confirmSave
-        self.clientsDidChange = clientsDidChange; self.now = now
+        self.clientsDidChange = clientsDidChange; self.copyToClipboard = copyToClipboard; self.now = now
     }
 
     public func revoke(clientID: String) {
@@ -119,15 +151,32 @@ public final class BrowserService {
 
         let nowMillis = Int64((now().timeIntervalSince1970 * 1000).rounded())
         let skew = Int64(Self.maxClockSkew * 1000)
-        guard request.timestamp >= nowMillis - skew, request.timestamp <= nowMillis + skew else {
+        let cutoff = nowMillis - skew
+        guard request.timestamp >= cutoff, request.timestamp <= nowMillis + skew else {
             return .failure(.staleRequest)
         }
-        for (client, nonces) in seenNonces {
-            let live = nonces.filter { $0.value >= nowMillis - skew }
-            seenNonces[client] = live.isEmpty ? nil : live
+        if request.action == .associate {
+            let assocKey = "\(request.clientID)\n\(request.nonce)"
+            if let error = seenAssociateNonces.record(assocKey, timestamp: request.timestamp,
+                                                      cap: Self.maxAssociateNonces, cutoff: cutoff) {
+                return .failure(error)
+            }
+        } else {
+            seenAssociateNonces.prune(olderThan: cutoff)
+            for client in Array(seenNonces.keys) where client != request.clientID {
+                seenNonces[client]?.prune(olderThan: cutoff)
+                if seenNonces[client]?.entries.isEmpty == true {
+                    seenNonces[client] = nil
+                }
+            }
+            var table = seenNonces[request.clientID] ?? NonceTable()
+            if let error = table.record(request.nonce, timestamp: request.timestamp,
+                                        cap: Self.maxNoncesPerClient, cutoff: cutoff) {
+                seenNonces[request.clientID] = table.entries.isEmpty ? nil : table
+                return .failure(error)
+            }
+            seenNonces[request.clientID] = table
         }
-        guard seenNonces[request.clientID]?[request.nonce] == nil else { return .failure(.replayedNonce) }
-        seenNonces[request.clientID, default: [:]][request.nonce] = request.timestamp
 
         do throws(BrowserErrorCode) {
             switch request.action {
@@ -136,10 +185,19 @@ public final class BrowserService {
             case .status:
                 let state: BrowserResult.Status.State = provider.vault == nil ? .locked : .unlocked
                 return .success(BrowserResult.Status(state: state), nonce: request.nonce, key: key)
+            case .listLogins:
+                return .success(try listLogins(try decode(BrowserPayload.Logins.self, request.payload)),
+                                nonce: request.nonce, key: key)
+            case .getLogin:
+                return .success(try getLogin(try decode(BrowserPayload.GetLogin.self, request.payload)),
+                                nonce: request.nonce, key: key)
             case .getLogins:
                 return .success(try logins(try decode(BrowserPayload.Logins.self, request.payload)), nonce: request.nonce, key: key)
             case .getTOTP:
                 return .success(try totp(try decode(BrowserPayload.TOTP.self, request.payload)), nonce: request.nonce, key: key)
+            case .copySecret:
+                return .success(try copySecret(try decode(BrowserPayload.CopySecret.self, request.payload)),
+                                nonce: request.nonce, key: key)
             case .saveLogin:
                 return .success(try await save(try decode(BrowserPayload.SaveLogin.self, request.payload)),
                                 nonce: request.nonce, key: key)
@@ -149,6 +207,9 @@ public final class BrowserService {
                                  Self.passwordLengthRange.upperBound)
                 let password: String
                 do { password = try PasswordGenerator.password(PasswordOptions(length: length)) } catch { throw .badRequest }
+                if p.copy == true {
+                    _ = copyToClipboard?(password)
+                }
                 return .success(BrowserResult.GeneratedPassword(password: password), nonce: request.nonce, key: key)
             }
         } catch {
@@ -171,12 +232,31 @@ public final class BrowserService {
         return .init(clientID: clientID)
     }
 
+    private func listLogins(_ p: BrowserPayload.Logins) throws(BrowserErrorCode) -> BrowserResult.LoginSummaries {
+        guard Self.webOrigin(p.url) != nil else { throw .badRequest }
+        guard let vault = provider.vault else { throw .locked }
+        return .init(logins: vault.credentials(matching: p.url).map {
+            .init(id: $0.id, title: $0.title.value, username: $0.username.value,
+                  hasTOTP: Self.validTOTP($0.totpSecret.value) != nil)
+        })
+    }
+
+    private func getLogin(_ p: BrowserPayload.GetLogin) throws(BrowserErrorCode) -> BrowserResult.Login {
+        guard Self.webOrigin(p.url) != nil else { throw .badRequest }
+        guard let vault = provider.vault else { throw .locked }
+        guard let c = vault[p.id],
+              c.urls.value.contains(where: { URLMatcher.match(saved: $0, requested: p.url) != nil })
+        else { throw .notFound }
+        return .init(id: c.id, title: c.title.value, username: c.username.value, password: c.password.value,
+                     hasTOTP: Self.validTOTP(c.totpSecret.value) != nil)
+    }
+
     private func logins(_ p: BrowserPayload.Logins) throws(BrowserErrorCode) -> BrowserResult.Logins {
         guard Self.webOrigin(p.url) != nil else { throw .badRequest }
         guard let vault = provider.vault else { throw .locked }
         return .init(logins: vault.credentials(matching: p.url).map {
             .init(id: $0.id, title: $0.title.value, username: $0.username.value, password: $0.password.value,
-                  hasTOTP: TOTP($0.totpSecret.value) != nil)
+                  hasTOTP: Self.validTOTP($0.totpSecret.value) != nil)
         })
     }
 
@@ -184,10 +264,32 @@ public final class BrowserService {
         guard Self.webOrigin(p.url) != nil else { throw .badRequest }
         guard let vault = provider.vault else { throw .locked }
         guard let c = vault[p.id], c.urls.value.contains(where: { URLMatcher.match(saved: $0, requested: p.url) != nil }),
-              let totp = TOTP(c.totpSecret.value)
+              let totp = Self.validTOTP(c.totpSecret.value)
         else { throw .notFound }
         let date = now()
         return .init(code: totp.code(at: date), remaining: totp.remaining(at: date))
+    }
+
+    private func copySecret(_ p: BrowserPayload.CopySecret) throws(BrowserErrorCode) -> BrowserResult.Copied {
+        guard Self.webOrigin(p.url) != nil else { throw .badRequest }
+        guard let vault = provider.vault else { throw .locked }
+        guard let c = vault[p.id],
+              c.urls.value.contains(where: { URLMatcher.match(saved: $0, requested: p.url) != nil })
+        else { throw .notFound }
+        let secret: String
+        switch p.field {
+        case .username:
+            secret = c.username.value
+        case .password:
+            secret = c.password.value
+        case .totp:
+            guard let totp = Self.validTOTP(c.totpSecret.value) else { throw .notFound }
+            secret = totp.code(at: now())
+        }
+        guard let copyToClipboard else {
+            return .init(copied: false, clearAfterSeconds: nil)
+        }
+        return .init(copied: true, clearAfterSeconds: copyToClipboard(secret))
     }
 
     private func save(_ p: BrowserPayload.SaveLogin) async throws(BrowserErrorCode) -> BrowserResult.SaveLogin {
@@ -227,6 +329,11 @@ public final class BrowserService {
     }
 
     // MARK: Helpers
+
+    private static func validTOTP(_ secret: String) -> TOTP? {
+        guard let totp = TOTP(secret), !totp.secret.isEmpty else { return nil }
+        return totp
+    }
 
     private func decode<T: Decodable>(_ type: T.Type, _ payload: String) throws(BrowserErrorCode) -> T {
         do { return try JSONDecoder().decode(T.self, from: Data(payload.utf8)) } catch { throw .badRequest }

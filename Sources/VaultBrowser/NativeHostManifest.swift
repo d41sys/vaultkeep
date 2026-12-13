@@ -85,10 +85,20 @@ public struct NativeHostManifest: Codable, Equatable, Sendable {
         let fm = FileManager.default
         var written: [URL] = []
         for browser in Browser.allCases {
-            let profile = applicationSupport.appending(path: browser.profileDirectory, directoryHint: .isDirectory)
-            guard browser == .chrome || fm.fileExists(atPath: profile.path(percentEncoded: false)) else { continue }
             let url = Self.manifestURL(for: browser, applicationSupport: applicationSupport)
-            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let dir = url.deletingLastPathComponent()
+            if browser == .chrome {
+                try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            } else {
+                let profile = applicationSupport.appending(path: browser.profileDirectory, directoryHint: .isDirectory)
+                var isDir: ObjCBool = false
+                guard fm.fileExists(atPath: profile.path(percentEncoded: false), isDirectory: &isDir),
+                      isDir.boolValue
+                else { continue }
+                if !fm.fileExists(atPath: dir.path(percentEncoded: false)) {
+                    try fm.createDirectory(at: dir, withIntermediateDirectories: false)
+                }
+            }
             try data.write(to: url, options: .atomic)
             written.append(url)
         }

@@ -68,8 +68,11 @@ public enum BrowserConfiguration {
 public enum BrowserAction: String, Codable, Sendable, CaseIterable {
     case associate
     case status
+    case listLogins = "list-logins"
+    case getLogin = "get-login"
     case getLogins = "get-logins"
     case getTOTP = "get-totp"
+    case copySecret = "copy-secret"
     case saveLogin = "save-login"
     case generatePassword = "generate-password"
 }
@@ -197,10 +200,17 @@ public enum BrowserPayload {
         public init(key: String, name: String) { self.key = key; self.name = name }
     }
 
-    /// `get-logins`. Full http(s) URL of the frame being filled.
+    /// `list-logins` / `get-logins`. Full http(s) URL of the frame being filled.
     public struct Logins: Codable, Equatable, Sendable {
         public var url: String
         public init(url: String) { self.url = url }
+    }
+
+    /// `get-login`. Fetches a single credential matching `url`.
+    public struct GetLogin: Codable, Equatable, Sendable {
+        public var id: UUID
+        public var url: String
+        public init(id: UUID, url: String) { self.id = id; self.url = url }
     }
 
     /// `get-totp`.
@@ -208,6 +218,22 @@ public enum BrowserPayload {
         public var id: UUID
         public var url: String
         public init(id: UUID, url: String) { self.id = id; self.url = url }
+    }
+
+    /// `copy-secret`. Copies one field to the native pasteboard without returning the secret over IPC.
+    public struct CopySecret: Codable, Equatable, Sendable {
+        public enum Field: String, Codable, Sendable {
+            case username
+            case password
+            case totp
+        }
+
+        public var id: UUID
+        public var url: String
+        public var field: Field
+        public init(id: UUID, url: String, field: Field) {
+            self.id = id; self.url = url; self.field = field
+        }
     }
 
     /// `save-login`.
@@ -223,7 +249,11 @@ public enum BrowserPayload {
     /// `generate-password`. Length defaults to 20 and is clamped to `BrowserService.passwordLengthRange`.
     public struct GeneratePassword: Codable, Equatable, Sendable {
         public var length: Int?
-        public init(length: Int? = nil) { self.length = length }
+        public var copy: Bool?
+        public init(length: Int? = nil, copy: Bool? = nil) {
+            self.length = length
+            self.copy = copy
+        }
     }
 }
 
@@ -236,6 +266,21 @@ public enum BrowserResult {
     public struct Status: Codable, Equatable, Sendable {
         public enum State: String, Codable, Sendable { case locked, unlocked }
         public var state: State
+    }
+
+    public struct LoginSummary: Codable, Equatable, Sendable {
+        public var id: UUID
+        public var title: String
+        public var username: String
+        public var hasTOTP: Bool
+        public init(id: UUID, title: String, username: String, hasTOTP: Bool) {
+            self.id = id; self.title = title; self.username = username; self.hasTOTP = hasTOTP
+        }
+    }
+
+    public struct LoginSummaries: Codable, Equatable, Sendable {
+        public var logins: [LoginSummary]
+        public init(logins: [LoginSummary]) { self.logins = logins }
     }
 
     public struct Login: Codable, Equatable, Sendable {
@@ -254,6 +299,14 @@ public enum BrowserResult {
         public var code: String
         /// Seconds until the code expires.
         public var remaining: Int
+    }
+
+    public struct Copied: Codable, Equatable, Sendable {
+        public var copied: Bool
+        public var clearAfterSeconds: Int?
+        public init(copied: Bool, clearAfterSeconds: Int? = nil) {
+            self.copied = copied; self.clearAfterSeconds = clearAfterSeconds
+        }
     }
 
     public struct SaveLogin: Codable, Equatable, Sendable {

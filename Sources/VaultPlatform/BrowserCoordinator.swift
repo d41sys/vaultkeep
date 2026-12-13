@@ -53,7 +53,12 @@ public final class BrowserCoordinator: BrowserVaultProvider {
                 guard let self, self.pendingSave == nil else { return .decline }
                 return await withCheckedContinuation { self.pendingSave = .init(request: request, reply: $0) }
             },
-            clientsDidChange: { [weak self] clients in self?.persist(clients) })
+            clientsDidChange: { [weak self] clients in self?.persist(clients) },
+            copyToClipboard: { [weak self] secret in
+                guard let self else { return nil }
+                self.session.clipboard.copy(secret)
+                return Int(self.session.clipboard.clearAfter.components.seconds)
+            })
     }
 
     // MARK: BrowserVaultProvider
