@@ -113,7 +113,11 @@ private func minimalTestKDF() -> KDFParams {
         let username = stampedString(prefix: "u")
         let password = stampedString(prefix: "p")
         let notes = stampedString(prefix: "n")
-        let totp = Versioned(value: rng.nextBool() ? "JBSWY3DPEHPK3PXP" : "", stamp: pickStamp(base: creationStamp.millis + 1))
+        let totpStamp = pickStamp(base: creationStamp.millis + 1)
+        let totp = Versioned(
+            value: (totpStamp.millis + UInt64(totpStamp.counter)) % 2 == 0 ? "JBSWY3DPEHPK3PXP" : "",
+            stamp: totpStamp
+        )
         let cfStamp = pickStamp(base: creationStamp.millis + 1)
         let customFields = Versioned(
             value: [CustomField(name: "k\(cfStamp.counter)", value: "v\(cfStamp.millis)", isSecret: cfStamp.counter % 2 == 0)],
