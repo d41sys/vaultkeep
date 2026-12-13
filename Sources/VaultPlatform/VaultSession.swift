@@ -37,6 +37,12 @@ public final class VaultSession {
     public private(set) var state: State
     /// Whether a biometric-protected copy of the vault key exists for this vault.
     public private(set) var isBiometricUnlockEnabled = false
+    /// Active Travel Mode state for the current vault.
+    public private(set) var travelMode = TravelModeConfig(isEnabled: false)
+    /// True only while an ephemeral RAM-only decoy vault is open. Never persisted.
+    public private(set) var isDecoySession = false
+    /// Whether a Keychain duress policy is configured for this vault (always `false` in decoy mode).
+    public private(set) var isDuressConfigured = false
     /// The last failure publishing AutoFill identities, cleared by the next success.
     public private(set) var autoFillError: (any Error)?
     /// Increments whenever vault contents may have changed (unlock, local edit, merge from disk or sync).
@@ -46,6 +52,8 @@ public final class VaultSession {
     @ObservationIgnored public let store: VaultStore
     @ObservationIgnored public let biometrics: BiometricKeyStore
     @ObservationIgnored public let clipboard: ClipboardService
+    @ObservationIgnored public let travelStore: TravelModeStore
+    @ObservationIgnored public let duressStore: DuressStore
     @ObservationIgnored public var publishesAutoFillIdentities: Bool
     /// Nil disables idle locking (system events still lock).
     @ObservationIgnored public var autoLockInterval: Duration? {
@@ -64,12 +72,20 @@ public final class VaultSession {
         self.store = store
         self.biometrics = biometrics
         self.clipboard = clipboard
+        self.travelStore = TravelModeStore(directory: store.directory)
+        self.duressStore = DuressStore(accessGroup: biometrics.accessGroup)
         self.autoLockInterval = autoLockInterval
         self.publishesAutoFillIdentities = publishesAutoFillIdentities
         state = store.exists ? .locked : .noVault
-        if let id = try? storedVaultID() { isBiometricUnlockEnabled = biometrics.hasKey(for: id) }
+        if let id = try? storedVaultID() {
+            isBiometricUnlockEnabled = biometrics.hasKey(for: id)
+            travelMode = travelStore.load(for: id)
+            isDuressConfigured = duressStore.hasConfig(for: id)
+        }
         if observesSystemEvents { observers = NotificationObservers(session: self) }
     }
+
+    public var isDuressSupported: Bool { DuressStore.isSupported }
 
     public var vault: UnlockedVault? {
         if case .unlocked(let vault) = state { vault } else { nil }
@@ -84,7 +100,6 @@ public final class VaultSession {
         let vault = try await Self.create(password: password, kdf: kdf)
         try store.save(vault)
         didUnlock(vault)
-        publishAutoFill(vault)
         if enableBiometrics { try self.enableBiometrics() }
     }
 
@@ -99,7 +114,19 @@ public final class VaultSession {
     /// Key derivation runs off the main actor.
     public func unlock(password: String) async throws {
         let data = try loadVaultData()
-        didUnlock(try await Self.open(data, password: password))
+        do {
+            didUnlock(try await Self.open(data, password: password))
+        } catch let error as VaultError where error == .wrongPasswordOrCorrupted {
+            guard DuressStore.isSupported,
+                  let vaultID = try? UnlockedVault.vaultID(in: data),
+                  let config = try? duressStore.load(for: vaultID) else {
+                throw error
+            }
+            // Sequential off-main-actor verification keeps peak memory within 32 MiB.
+            let matched = await Self.verifyDuress(passcode: password, config: config)
+            guard matched else { throw error }
+            try await handleDuressTrigger(passcode: password, config: config)
+        }
     }
 
     /// Shows the biometric prompt with `reason`. On `BiometricError.keyInvalidated` the stored key is gone or
@@ -124,19 +151,172 @@ public final class VaultSession {
         autoLockTask?.cancel()
         autoLockTask = nil
         clipboard.clearIfUnchanged()
-        if case .unlocked = state { state = .locked }
+        let wasDecoy = isDecoySession
+        isDecoySession = false
+        if case .unlocked = state {
+            state = store.exists ? .locked : .noVault
+        }
+        if wasDecoy {
+            refreshLockedMetadata()
+            revision += 1
+        }
     }
 
     /// Stores the vault key behind the current biometric enrollment.
     public func enableBiometrics() throws {
+        if isDecoySession { throw BiometricError.notAvailable }
         let vault = try unlockedVault()
         try biometrics.store(vault.vaultKeyData, for: vault.vaultID)
         isBiometricUnlockEnabled = true
     }
 
     public func disableBiometrics() throws {
+        if isDecoySession {
+            isBiometricUnlockEnabled = false
+            return
+        }
         try biometrics.delete(for: vault?.vaultID ?? storedVaultID())
         isBiometricUnlockEnabled = false
+    }
+
+    // MARK: Travel Mode
+
+    /// Enables Travel Mode so only credentials carrying a safe tag are exposed across the app, browser, and AutoFill.
+    public func enableTravelMode(safeTags: [String] = [TravelModeConfig.defaultSafeTag]) throws {
+        let vault = try unlockedVault()
+        noteActivity()
+        let config = TravelModeConfig(isEnabled: true, safeTags: safeTags)
+        if isDecoySession {
+            vault.travelFilter = config
+            travelMode = config
+            revision += 1
+            return
+        }
+        try travelStore.save(config, for: vault.vaultID)
+        vault.travelFilter = config
+        travelMode = config
+        revision += 1
+        publishAutoFill(vault)
+    }
+
+    /// Updates the configured safe tags without changing whether Travel Mode is currently enabled.
+    public func updateTravelModeTags(_ safeTags: [String]) throws {
+        let vault = try unlockedVault()
+        noteActivity()
+        let config = TravelModeConfig(isEnabled: travelMode.isEnabled, safeTags: safeTags)
+        if isDecoySession {
+            vault.travelFilter = config.isEnabled ? config : nil
+            travelMode = config
+            revision += 1
+            return
+        }
+        try travelStore.save(config, for: vault.vaultID)
+        vault.travelFilter = config.isEnabled ? config : nil
+        travelMode = config
+        revision += 1
+        if config.isEnabled { publishAutoFill(vault) }
+    }
+
+    /// Disables Travel Mode after verifying the master password off the main actor.
+    public func disableTravelMode(password: String) async throws {
+        let vault = try unlockedVault()
+        noteActivity()
+        let wrappedKey = vault.passwordKey.value
+        try await Self.verifyPassword(password, against: wrappedKey)
+        guard self.vault === vault else { throw SessionError.locked }
+        let disabled = TravelModeConfig(isEnabled: false, safeTags: travelMode.safeTags)
+        if isDecoySession {
+            vault.travelFilter = nil
+            travelMode = disabled
+            revision += 1
+            return
+        }
+        try travelStore.save(disabled, for: vault.vaultID)
+        vault.travelFilter = nil
+        travelMode = disabled
+        revision += 1
+        publishAutoFill(vault)
+    }
+
+    /// Disables Travel Mode after biometric verification.
+    public func disableTravelModeWithBiometrics(reason: String) async throws {
+        if isDecoySession { throw BiometricError.notAvailable }
+        let vault = try unlockedVault()
+        guard isBiometricUnlockEnabled else { throw BiometricError.notAvailable }
+        noteActivity()
+        var releasedKey: Data
+        do {
+            releasedKey = try await biometrics.load(for: vault.vaultID, reason: reason)
+        } catch {
+            if error == .keyInvalidated {
+                try? biometrics.delete(for: vault.vaultID)
+                isBiometricUnlockEnabled = false
+            }
+            throw error
+        }
+        defer { Self.zeroize(&releasedKey) }
+        guard self.vault === vault, !isDecoySession else { throw SessionError.locked }
+        var expectedKey = vault.vaultKeyData
+        defer { Self.zeroize(&expectedKey) }
+        guard DuressPolicy.constantTimeEqual(releasedKey, expectedKey) else {
+            throw BiometricError.authenticationFailed
+        }
+        let disabled = TravelModeConfig(isEnabled: false, safeTags: travelMode.safeTags)
+        try travelStore.save(disabled, for: vault.vaultID)
+        vault.travelFilter = nil
+        travelMode = disabled
+        revision += 1
+        publishAutoFill(vault)
+    }
+
+    // MARK: Duress Policy
+
+    /// Returns the stored duress configuration for the unlocked real vault, or `nil` when locked,
+    /// unsupported, unconfigured, or in a decoy session.
+    public func loadDuressConfig() -> DuressConfig? {
+        guard !isDecoySession, let vault, DuressStore.isSupported else { return nil }
+        return try? duressStore.load(for: vault.vaultID)
+    }
+
+    /// Configures or updates the Keychain-only duress policy after verifying the current master password.
+    public func configureDuress(masterPassword: String,
+                                duressPasscode: String,
+                                action: DuressAction,
+                                decoyItems: [DecoyItem],
+                                kdf: KDFParams = .standard()) async throws {
+        if isDecoySession { throw VaultError.wrongPasswordOrCorrupted }
+        let vault = try unlockedVault()
+        guard DuressStore.isSupported else { throw DuressStoreError.missingEntitlement }
+        guard !duressPasscode.isEmpty else { throw DuressError.emptyPasscode }
+        guard masterPassword.precomposedStringWithCanonicalMapping != duressPasscode.precomposedStringWithCanonicalMapping else {
+            throw DuressError.matchesMasterPassword
+        }
+        noteActivity()
+        let wrappedKey = vault.passwordKey.value
+        try await Self.verifyPassword(masterPassword, against: wrappedKey)
+        guard self.vault === vault, !isDecoySession else { throw SessionError.locked }
+        let config = try await Self.configureDuressPolicy(passcode: duressPasscode,
+                                                          action: action,
+                                                          decoyItems: decoyItems,
+                                                          vaultID: vault.vaultID,
+                                                          kdf: kdf)
+        guard self.vault === vault, !isDecoySession else { throw SessionError.locked }
+        try duressStore.save(config)
+        isDuressConfigured = true
+        revision += 1
+    }
+
+    /// Removes the stored duress policy after verifying the current master password.
+    public func removeDuress(masterPassword: String) async throws {
+        if isDecoySession { throw VaultError.wrongPasswordOrCorrupted }
+        let vault = try unlockedVault()
+        noteActivity()
+        let wrappedKey = vault.passwordKey.value
+        try await Self.verifyPassword(masterPassword, against: wrappedKey)
+        guard self.vault === vault, !isDecoySession else { throw SessionError.locked }
+        try duressStore.delete(for: vault.vaultID)
+        isDuressConfigured = false
+        revision += 1
     }
 
     // MARK: Auto-lock
@@ -209,27 +389,41 @@ public final class VaultSession {
     /// password change). It does not count as user activity, so merges from other devices never postpone auto-lock.
     public func save() throws {
         let vault = try unlockedVault()
+        if isDecoySession {
+            revision += 1
+            return
+        }
         try store.save(vault)
         revision += 1
         publishAutoFill(vault)
     }
 
     /// Catches up with what another process did to the vault file. Unlocked: merges the changes the AutoFill
-    /// extension (or the app) saved. Otherwise: notices a vault that was created or removed, and biometric unlock
-    /// that was switched on or off, since this session started.
+    /// extension (or the app) saved, and re-reads Travel Mode state. Otherwise: notices a vault that was created
+    /// or removed, and biometric unlock / Travel Mode / duress status changes since this session started.
     public func reloadFromDisk() throws {
+        if isDecoySession { return }
         guard case .unlocked(let vault) = state else {
             switch (state, store.exists) {
             case (.noVault, true): state = .locked
             case (.locked, false): state = .noVault
             default: break
             }
-            let enabled = (try? storedVaultID()).map(biometrics.hasKey(for:)) ?? false
-            if enabled != isBiometricUnlockEnabled { isBiometricUnlockEnabled = enabled }
+            refreshLockedMetadata()
             return
         }
-        guard store.exists, !(try vault.absorb(store.load())).isEmpty else { return }
-        revision += 1
+        var changed = false
+        if store.exists, !(try vault.absorb(store.load())).isEmpty {
+            changed = true
+        }
+        let loadedTravel = travelStore.load(for: vault.vaultID)
+        let nextFilter: TravelModeConfig? = loadedTravel.isEnabled ? loadedTravel : nil
+        if vault.travelFilter != nextFilter || travelMode != loadedTravel {
+            vault.travelFilter = nextFilter
+            travelMode = loadedTravel
+            changed = true
+        }
+        if changed { revision += 1 }
     }
 
     // MARK: Helpers
@@ -251,17 +445,86 @@ public final class VaultSession {
         try UnlockedVault.vaultID(in: loadVaultData())
     }
 
-    private func didUnlock(_ vault: UnlockedVault) {
+    private func didUnlock(_ vault: UnlockedVault, isDecoy: Bool = false) {
+        if isDecoy {
+            isDecoySession = true
+            vault.travelFilter = nil
+            travelMode = TravelModeConfig(isEnabled: false)
+            isBiometricUnlockEnabled = false
+            isDuressConfigured = false
+            state = .unlocked(vault)
+            revision += 1
+            noteActivity()
+            scheduleAutoLock()
+            return
+        }
+        isDecoySession = false
+        let loadedTravel = travelStore.load(for: vault.vaultID)
+        vault.travelFilter = loadedTravel.isEnabled ? loadedTravel : nil
+        travelMode = loadedTravel
+        isBiometricUnlockEnabled = biometrics.hasKey(for: vault.vaultID)
+        isDuressConfigured = duressStore.hasConfig(for: vault.vaultID)
         state = .unlocked(vault)
         revision += 1
-        isBiometricUnlockEnabled = biometrics.hasKey(for: vault.vaultID)
         noteActivity()
         scheduleAutoLock()
+        publishAutoFill(vault)
+    }
+
+    private func handleDuressTrigger(passcode: String, config: DuressConfig) async throws {
+        switch config.action {
+        case .decoyVault:
+            let decoy = try await Self.makeDecoyVault(passcode: passcode, items: config.decoyItems, kdf: config.kdf)
+            didUnlock(decoy, isDecoy: true)
+        case .fakeError:
+            throw VaultError.wrongPasswordOrCorrupted
+        case .wipeLocal:
+            await wipeLocalVault(vaultID: config.vaultID)
+        }
+    }
+
+    /// Performs a local-only destructive wipe without emitting CRDT tombstones or syncing to paired devices.
+    private func wipeLocalVault(vaultID: UUID) async {
+        lock()
+        // Delete biometric key BEFORE deleting the vault file so storedVaultID() still resolves if needed.
+        try? disableBiometrics()
+        try? biometrics.delete(for: vaultID)
+
+        let fm = FileManager.default
+        try? fm.removeItem(at: store.vaultURL)
+        try? fm.removeItem(at: store.backupsURL)
+        try? fm.removeItem(at: store.directory.appending(path: "vault.lock"))
+        try? travelStore.remove()
+        try? duressStore.delete(for: vaultID)
+        try? await AutoFillIdentities.removeAll()
+
+        isDecoySession = false
+        isBiometricUnlockEnabled = false
+        isDuressConfigured = false
+        travelMode = TravelModeConfig(isEnabled: false)
+        state = .noVault
+        revision += 1
+    }
+
+    private func refreshLockedMetadata() {
+        if let id = try? storedVaultID() {
+            let enabled = biometrics.hasKey(for: id)
+            if enabled != isBiometricUnlockEnabled { isBiometricUnlockEnabled = enabled }
+            let loadedTravel = travelStore.load(for: id)
+            if loadedTravel != travelMode { travelMode = loadedTravel }
+            let configured = duressStore.hasConfig(for: id)
+            if configured != isDuressConfigured { isDuressConfigured = configured }
+        } else {
+            if isBiometricUnlockEnabled { isBiometricUnlockEnabled = false }
+            let defaultTravel = TravelModeConfig(isEnabled: false)
+            if travelMode != defaultTravel { travelMode = defaultTravel }
+            if isDuressConfigured { isDuressConfigured = false }
+        }
     }
 
     /// Identity-store updates run in order, so an older snapshot can never overwrite a newer one.
     private func publishAutoFill(_ vault: UnlockedVault) {
-        guard publishesAutoFillIdentities else { return }
+        guard publishesAutoFillIdentities, !isDecoySession else { return }
         let credentials = vault.credentials
         let previous = autoFillTask
         autoFillTask = Task { [weak self] in
@@ -285,6 +548,36 @@ public final class VaultSession {
 
     private nonisolated static func open(_ data: Data, vaultKey: Data) async throws -> sending UnlockedVault {
         try UnlockedVault.open(data, vaultKey: vaultKey)
+    }
+
+    private nonisolated static func verifyPassword(_ password: String, against wrapped: PasswordWrappedKey) async throws {
+        _ = try wrapped.unwrap(password: password)
+    }
+
+    private nonisolated static func verifyDuress(passcode: String, config: DuressConfig) async -> Bool {
+        DuressPolicy.verify(passcode: passcode, against: config)
+    }
+
+    private nonisolated static func configureDuressPolicy(passcode: String,
+                                                          action: DuressAction,
+                                                          decoyItems: [DecoyItem],
+                                                          vaultID: UUID,
+                                                          kdf: KDFParams) async throws -> DuressConfig {
+        try DuressPolicy.configure(passcode: passcode, action: action, decoyItems: decoyItems, vaultID: vaultID, kdf: kdf)
+    }
+
+    private nonisolated static func makeDecoyVault(passcode: String,
+                                                   items: [DecoyItem],
+                                                   kdf: KDFParams) async throws -> sending UnlockedVault {
+        try DuressPolicy.makeDecoyVault(passcode: passcode, items: items, kdf: kdf)
+    }
+
+    private static func zeroize(_ data: inout Data) {
+        data.withUnsafeMutableBytes { (buf: UnsafeMutableRawBufferPointer) in
+            if let base = buf.baseAddress {
+                _ = memset_s(base, buf.count, 0, buf.count)
+            }
+        }
     }
 
     // MARK: Location
