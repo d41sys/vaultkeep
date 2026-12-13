@@ -4,6 +4,7 @@
 import {
   HOST_NAME, VaultKeepError, base64ToBytes, bytesToBase64, randomToken, signRequest, verifyResponse,
 } from './lib/protocol.js';
+import { isWebURL, resolveFrameURL } from './lib/origin.js';
 
 // The HMAC key and the "connected" flag live in chrome.storage.session: held in memory, never written to disk,
 // readable only by this worker and extension pages, and gone when the browser quits or the extension reloads.
@@ -76,29 +77,27 @@ async function status() {
   return { associated: true, state: result.state };
 }
 
-function isWebURL(url) {
-  try {
-    const { protocol } = new URL(url);
-    return protocol === 'https:' || protocol === 'http:';
-  } catch {
-    return false;
-  }
+function requireTabId(tabId) {
+  if (!Number.isInteger(tabId) || tabId < 0) throw new VaultKeepError('bad-request');
+  return tabId;
+}
+
+function requireId(id) {
+  if (typeof id !== 'string' || id.trim().length === 0) throw new VaultKeepError('bad-request');
+  return id;
 }
 
 /** URL of the frame a content-script message came from, refusing frames not same-origin with their tab. */
 function frameURL(sender) {
-  const url = sender.url;
-  if (!sender.tab || !url || !isWebURL(url)) throw new VaultKeepError('unsupported-page');
-  if (sender.frameId !== 0) {
-    const top = sender.tab.url;
-    if (!top || !isWebURL(top) || new URL(top).origin !== new URL(url).origin) throw new VaultKeepError('cross-origin-frame');
-  }
-  return url;
+  const resolved = resolveFrameURL(sender);
+  if (!resolved.ok) throw new VaultKeepError(resolved.error);
+  return resolved.url;
 }
 
 async function tabURL(tabId) {
-  const tab = await chrome.tabs.get(tabId);
-  if (!tab.url || !isWebURL(tab.url)) throw new VaultKeepError('unsupported-page');
+  const validTabId = requireTabId(tabId);
+  const tab = await chrome.tabs.get(validTabId);
+  if (!tab?.url || !isWebURL(tab.url)) throw new VaultKeepError('unsupported-page');
   return tab.url;
 }
 
@@ -118,20 +117,22 @@ async function login(url, id) {
 
 /** Asks the tab's top frame to fill `id`; the content script fetches the secret for its own origin. */
 async function fillTab(tabId, id) {
-  const message = { type: 'fill-request', id };
+  const validTabId = requireTabId(tabId);
+  const validId = requireId(id);
+  const message = { type: 'fill-request', id: validId };
   try {
-    await chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
+    await chrome.tabs.sendMessage(validTabId, message, { frameId: 0 });
   } catch {
     // Page loaded before the extension was installed or reloaded: inject and retry once.
     await chrome.scripting.executeScript({
-      target: { tabId, frameIds: [0] }, files: ['lib/forms.js', 'lib/ui-guard.js', 'content.js'],
+      target: { tabId: validTabId, frameIds: [0] }, files: ['lib/forms.js', 'lib/ui-guard.js', 'content.js'],
     });
-    await chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
+    await chrome.tabs.sendMessage(validTabId, message, { frameId: 0 });
   }
   return {};
 }
 
-const handlers = {
+const handlers = Object.assign(Object.create(null), {
   // From the popup.
   'status': () => status(),
   'associate': () => associate(),
@@ -140,37 +141,55 @@ const handlers = {
     return { url, logins: (await logins(url)).map(summary) };
   },
   'popup-secret': async (m) => {
-    const l = await login(await tabURL(m.tabId), m.id);
+    if (m.field !== 'username' && m.field !== 'password') throw new VaultKeepError('bad-request');
+    const id = requireId(m.id);
+    const l = await login(await tabURL(m.tabId), id);
     return { value: m.field === 'username' ? l.username : l.password };
   },
-  'popup-totp': async (m) => call('get-totp', { id: m.id, url: await tabURL(m.tabId) }),
+  'popup-totp': async (m) => {
+    const id = requireId(m.id);
+    return call('get-totp', { id, url: await tabURL(m.tabId) });
+  },
   'popup-fill': (m) => fillTab(m.tabId, m.id),
-  'generate': async (m) => call('generate-password', m.length ? { length: m.length } : {}),
+  'generate': async (m, sender) => {
+    if (sender.tab) frameURL(sender);
+    if (m.length !== undefined) {
+      if (!Number.isInteger(m.length) || m.length < 8 || m.length > 128) throw new VaultKeepError('bad-request');
+      return call('generate-password', { length: m.length });
+    }
+    return call('generate-password', {});
+  },
 
   // From content scripts; the URL is the sender's frame.
   'list': async (_m, sender) => ({ logins: (await logins(frameURL(sender))).map(summary) }),
   'credentials': async (m, sender) => {
-    const l = await login(frameURL(sender), m.id);
+    const url = frameURL(sender);
+    const id = requireId(m.id);
+    const l = await login(url, id);
     return { username: l.username, password: l.password };
   },
-  'totp': async (m, sender) => call('get-totp', { id: m.id, url: frameURL(sender) }),
+  'totp': async (m, sender) => {
+    const url = frameURL(sender);
+    const id = requireId(m.id);
+    return call('get-totp', { id, url });
+  },
   'save': async (m, sender) => {
     const url = frameURL(sender);
     if (typeof m.password !== 'string' || !m.password) throw new VaultKeepError('bad-request');
     if (!(await isAssociated())) return { result: 'not-associated' };
     return call('save-login', { url, username: typeof m.username === 'string' ? m.username : '', password: m.password });
   },
-};
+});
 
 const popupOnly = new Set(['status', 'associate', 'popup-list', 'popup-secret', 'popup-totp', 'popup-fill']);
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  const handler = handlers[message?.type];
-  if (sender.id !== chrome.runtime.id || !handler) return false;
+  const type = message?.type;
+  if (sender?.id !== chrome.runtime.id || typeof type !== 'string' || !Object.hasOwn(handlers, type)) return false;
   // Extension pages have no tab; content scripts must not reach popup-only actions.
-  if (popupOnly.has(message.type) && sender.tab) return false;
-  if (!popupOnly.has(message.type) && message.type !== 'generate' && !sender.tab) return false;
-  handler(message, sender).then(
+  if (popupOnly.has(type) && sender.tab) return false;
+  if (!popupOnly.has(type) && type !== 'generate' && !sender.tab) return false;
+  handlers[type](message, sender).then(
     (result) => sendResponse({ ok: true, result }),
     (error) => sendResponse({ ok: false, error: error instanceof VaultKeepError ? error.code : 'internal-error' }),
   );
