@@ -167,6 +167,36 @@ public final class VKThemeStore {
 // MARK: - Palette
 
 enum VKPalette {
+    /// 4-state adaptive semantic status colors (Light, Dark, High-Contrast Light, High-Contrast Dark).
+    static let danger: Color = .vkDynamic(
+        light: (0.78, 0.14, 0.16, 1.0),
+        dark: (1.00, 0.42, 0.40, 1.0),
+        highContrastLight: (0.64, 0.07, 0.09, 1.0),
+        highContrastDark: (1.00, 0.54, 0.52, 1.0)
+    )
+
+    static let warning: Color = .vkDynamic(
+        light: (0.74, 0.34, 0.04, 1.0),
+        dark: (1.00, 0.62, 0.24, 1.0),
+        highContrastLight: (0.58, 0.24, 0.00, 1.0),
+        highContrastDark: (1.00, 0.72, 0.38, 1.0)
+    )
+
+    /// Deep amber/ochre in light modes for strong WCAG contrast on light surfaces.
+    static let caution: Color = .vkDynamic(
+        light: (0.58, 0.40, 0.02, 1.0),
+        dark: (0.96, 0.76, 0.26, 1.0),
+        highContrastLight: (0.45, 0.30, 0.00, 1.0),
+        highContrastDark: (1.00, 0.84, 0.40, 1.0)
+    )
+
+    static let success: Color = .vkDynamic(
+        light: (0.11, 0.50, 0.24, 1.0),
+        dark: (0.30, 0.82, 0.48, 1.0),
+        highContrastLight: (0.06, 0.39, 0.17, 1.0),
+        highContrastDark: (0.44, 0.90, 0.58, 1.0)
+    )
+
     /// Curated, deterministic badge palette (top, bottom) for credential monograms.
     private static let badgePalettes: [(Color, Color)] = [
         (Color(red: 0.25, green: 0.45, blue: 0.88), Color(red: 0.18, green: 0.34, blue: 0.74)), // Cobalt

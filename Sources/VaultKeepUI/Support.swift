@@ -302,38 +302,13 @@ struct BiometryUnavailableNote: View {
 
 // MARK: Password strength
 
-/// A rough brute-force estimate: length times the bits of the character classes used.
-struct PasswordStrength {
-    let bits: Double
-
-    init(_ password: String) {
-        var pool = 0
-        let scalars = password.unicodeScalars
-        if scalars.contains(where: { ("a"..."z").contains($0) }) { pool += 26 }
-        if scalars.contains(where: { ("A"..."Z").contains($0) }) { pool += 26 }
-        if scalars.contains(where: { ("0"..."9").contains($0) }) { pool += 10 }
-        if scalars.contains(where: { $0.isASCII && !CharacterSet.alphanumerics.contains($0) }) { pool += 33 }
-        if scalars.contains(where: { !$0.isASCII }) { pool += 100 }
-        // Repeating one character adds nothing; count distinct characters toward length past the first few.
-        let effectiveLength = min(password.count, Set(password).count * 3)
-        bits = pool == 0 ? 0 : Double(effectiveLength) * log2(Double(pool))
-    }
-
-    var label: String {
-        switch bits {
-        case ..<40: "Weak"
-        case ..<60: "Fair"
-        case ..<80: "Good"
-        default: "Strong"
-        }
-    }
-
+extension VaultCore.PasswordStrength {
     var color: Color {
-        switch bits {
-        case ..<40: .red
-        case ..<60: .orange
-        case ..<80: .yellow
-        default: .green
+        switch level {
+        case .weak: VKPalette.danger
+        case .fair: VKPalette.warning
+        case .good: VKPalette.caution
+        case .strong: VKPalette.success
         }
     }
 }
@@ -341,19 +316,10 @@ struct PasswordStrength {
 struct StrengthMeter: View {
     let password: String
 
-    private var activeSegments: Int {
-        let bits = PasswordStrength(password).bits
-        switch bits {
-        case ..<40: return 1
-        case ..<60: return 2
-        case ..<80: return 3
-        default: return 4
-        }
-    }
-
     var body: some View {
         let strength = PasswordStrength(password)
-        HStack(spacing: 10) {
+        let activeSegments = strength.level.rawValue + 1
+        HStack(spacing: VKSpace.xs) {
             HStack(spacing: VKSpace.xxs) {
                 ForEach(1...4, id: \.self) { index in
                     Capsule()
@@ -531,7 +497,7 @@ struct TOTPCodeView: View {
             let code = totp.code(at: context.date)
             let remaining = totp.remaining(at: context.date)
             let progress = max(0, min(1, Double(remaining) / Double(max(totp.period, 1))))
-            let ringColor: Color = remaining <= 5 ? .red : accent.swatchColor
+            let ringColor: Color = remaining <= 5 ? VKPalette.danger : accent.swatchColor
 
             HStack(spacing: VKSpace.sm) {
                 Text(groupedCode(code))
@@ -552,7 +518,7 @@ struct TOTPCodeView: View {
                     Text("\(remaining)")
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
                         .contentTransition(.numericText(countsDown: true))
-                        .foregroundStyle(remaining <= 5 ? Color.red : Color.secondary)
+                        .foregroundStyle(remaining <= 5 ? VKPalette.danger : Color.secondary)
                 }
                 .frame(width: 32, height: 32)
                 .accessibilityLabel("\(remaining) seconds left")

@@ -11,6 +11,7 @@ struct MainView: View {
     private enum SidebarItem: Hashable {
         case allLogins
         case favorites
+        case securityHealth
         case paste
         case devices
         case tag(String)
@@ -49,6 +50,14 @@ struct MainView: View {
         model.credentials.filter { $0.tags.value.contains(tag) }.count
     }
 
+    private var securityAudit: VaultSecurityAudit {
+        VaultSecurityAudit.analyze(model.credentials)
+    }
+
+    private var isToolSelection: Bool {
+        sidebarSelection == .paste || sidebarSelection == .devices || sidebarSelection == .securityHealth
+    }
+
     var body: some View {
         NavigationSplitView {
             List(selection: $sidebarSelection) {
@@ -60,6 +69,15 @@ struct MainView: View {
                 }
 
                 Section("Tools") {
+                    let issueCount = securityAudit.highPriorityIssueCount
+                    sidebarRow(
+                        "Security Health",
+                        systemImage: issueCount > 0 ? "exclamationmark.shield.fill" : "checkmark.shield.fill",
+                        iconColor: issueCount > 0 ? VKPalette.danger : nil,
+                        count: issueCount > 0 ? issueCount : nil,
+                        badgeColor: issueCount > 0 ? VKPalette.danger : nil
+                    )
+                    .tag(SidebarItem.securityHealth)
                     sidebarRow("Paste & Parse", systemImage: "text.bubble.fill")
                         .tag(SidebarItem.paste)
                     sidebarRow("Devices & Sync", systemImage: "laptopcomputer.and.iphone",
@@ -87,6 +105,8 @@ struct MainView: View {
                     macVaultWorkspace(filterTitle: "Favorites", filter: .favorites)
                 case .tag(let tag):
                     macVaultWorkspace(filterTitle: tag, filter: .tag(tag))
+                case .securityHealth:
+                    SecurityAuditView(model: model)
                 case .paste:
                     PasteChatView(model: model)
                 case .devices:
@@ -112,7 +132,7 @@ struct MainView: View {
             editor = .new
         }
         .onChange(of: model.focusSearchRequestCount) {
-            if sidebarSelection == .paste || sidebarSelection == .devices {
+            if isToolSelection {
                 sidebarSelection = .allLogins
             }
             searchFocused = true
@@ -137,7 +157,7 @@ struct MainView: View {
                 case .new:
                     CredentialEditorView(model: model, existing: nil) { id in
                         selectedCredentialID = id
-                        if sidebarSelection == .paste || sidebarSelection == .devices {
+                        if isToolSelection {
                             sidebarSelection = .allLogins
                         }
                     }
@@ -177,8 +197,14 @@ struct MainView: View {
         }
     }
 
-    private func sidebarRow(_ title: String, systemImage: String, iconColor: Color? = nil, count: Int? = nil) -> some View {
-        HStack(spacing: 8) {
+    private func sidebarRow(
+        _ title: String,
+        systemImage: String,
+        iconColor: Color? = nil,
+        count: Int? = nil,
+        badgeColor: Color? = nil
+    ) -> some View {
+        HStack(spacing: VKSpace.xs) {
             Image(systemName: systemImage)
                 .foregroundStyle(iconColor ?? .secondary)
                 .frame(width: 18)
@@ -188,10 +214,11 @@ struct MainView: View {
             if let count {
                 Text("\(count)")
                     .font(.caption.monospacedDigit().weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
-                    .background(VKSurface.subtle, in: Capsule())
+                    .contentTransition(.numericText())
+                    .foregroundStyle(badgeColor ?? .secondary)
+                    .padding(.horizontal, VKSpace.xs)
+                    .padding(.vertical, VKSpace.xxs / 2)
+                    .background(badgeColor.map { $0.opacity(0.14) } ?? VKSurface.subtle, in: Capsule())
             }
         }
     }
@@ -434,8 +461,13 @@ struct VaultListView: View {
     @State private var tagFilter: String?
     @State private var selection: UUID?
     @State private var editor: EditorTarget?
+    @State private var showSecurityHealth = false
     @State private var pendingDelete: Credential?
     @State private var errorMessage: String?
+
+    private var highPriorityIssueCount: Int {
+        VaultSecurityAudit.analyze(model.credentials).highPriorityIssueCount
+    }
 
     private var allTags: [String] {
         Set(model.credentials.flatMap(\.tags.value)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
@@ -477,6 +509,17 @@ struct VaultListView: View {
                 case .edit(let credential):
                     CredentialEditorView(model: model, existing: credential) { selection = $0 }
                 }
+            }
+            .privacyCover()
+        }
+        .sheet(isPresented: $showSecurityHealth) {
+            NavigationStack {
+                SecurityAuditView(model: model)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showSecurityHealth = false }
+                        }
+                    }
             }
             .privacyCover()
         }
@@ -602,6 +645,23 @@ struct VaultListView: View {
                                                     : "line.3.horizontal.decrease.circle.fill")
             }
             .disabled(allTags.isEmpty)
+        }
+        ToolbarItem {
+            Button {
+                model.session.noteActivity()
+                showSecurityHealth = true
+            } label: {
+                Label(
+                    highPriorityIssueCount > 0 ? "Security Health (\(highPriorityIssueCount))" : "Security Health",
+                    systemImage: highPriorityIssueCount > 0 ? "exclamationmark.shield.fill" : "checkmark.shield"
+                )
+                .foregroundStyle(highPriorityIssueCount > 0 ? VKPalette.danger : Color.primary)
+            }
+            .accessibilityLabel(
+                highPriorityIssueCount > 0
+                    ? "Security Health, \(highPriorityIssueCount) high-priority \(highPriorityIssueCount == 1 ? "issue" : "issues")"
+                    : "Security Health"
+            )
         }
         ToolbarItem {
             Button {
