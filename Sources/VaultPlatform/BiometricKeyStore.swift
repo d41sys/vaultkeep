@@ -41,6 +41,7 @@ public struct BiometricKeyStore: Sendable {
 
     public static var biometryKind: BiometryKind {
         let context = LAContext()
+        defer { context.invalidate() }
         _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
         return switch context.biometryType {
         case .touchID: .touchID
@@ -58,7 +59,9 @@ public struct BiometricKeyStore: Sendable {
 
     /// Whether the device has enrolled biometrics, regardless of whether this build may store a key behind them.
     public static var isBiometryHardwareReady: Bool {
-        LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        let context = LAContext()
+        defer { context.invalidate() }
+        return context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
     }
 
     /// The data-protection Keychain needs an application identifier from a provisioning profile. macOS builds
@@ -79,8 +82,10 @@ public struct BiometricKeyStore: Sendable {
     /// protect or release a key.
     public static func checkAvailability() throws(BiometricError) {
         guard hasKeychainEntitlement else { throw .missingEntitlement }
+        let context = LAContext()
+        defer { context.invalidate() }
         var error: NSError?
-        guard LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
+        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
             throw error.map(Self.map) ?? .notAvailable
         }
     }
@@ -95,11 +100,14 @@ public struct BiometricKeyStore: Sendable {
             throw .notAvailable
         }
         try delete(for: vaultID)
-        var attributes = baseQuery(vaultID)
-        attributes[kSecValueData] = key
-        attributes[kSecAttrAccessControl] = access
-        attributes[kSecAttrLabel] = "VaultKeep vault key"
-        try Self.check(SecItemAdd(attributes as CFDictionary, nil))
+        let status: OSStatus = autoreleasepool {
+            var attributes = baseQuery(vaultID)
+            attributes[kSecValueData] = key
+            attributes[kSecAttrAccessControl] = access
+            attributes[kSecAttrLabel] = "VaultKeep vault key"
+            return SecItemAdd(attributes as CFDictionary, nil)
+        }
+        try Self.check(status)
     }
 
     /// Shows the biometric prompt with `reason` and returns the key. The blocking Keychain call runs on a
@@ -108,7 +116,9 @@ public struct BiometricKeyStore: Sendable {
         let result: Result<Data, BiometricError> = await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 let context = LAContext()
+                defer { context.invalidate() }
                 context.localizedReason = reason
+                context.touchIDAuthenticationAllowableReuseDuration = 0
                 var query = baseQuery(vaultID)
                 query[kSecReturnData] = true
                 query[kSecMatchLimit] = kSecMatchLimitOne
@@ -117,6 +127,14 @@ public struct BiometricKeyStore: Sendable {
                 let status = SecItemCopyMatching(query as CFDictionary, &item)
                 if status == errSecSuccess, let data = item as? Data {
                     continuation.resume(returning: .success(data))
+                } else if status == errSecAuthFailed {
+                    var policyError: NSError?
+                    _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &policyError)
+                    if let policyError, Self.map(policyError) == .lockout {
+                        continuation.resume(returning: .failure(.lockout))
+                    } else {
+                        continuation.resume(returning: .failure(.authenticationFailed))
+                    }
                 } else {
                     continuation.resume(returning: .failure(Self.map(status == errSecSuccess ? errSecDecode : status)))
                 }
@@ -128,6 +146,7 @@ public struct BiometricKeyStore: Sendable {
     /// Whether a key is stored for `vaultID`, without prompting. An invalidated item reads as absent.
     public func hasKey(for vaultID: UUID) -> Bool {
         let context = LAContext()
+        defer { context.invalidate() }
         context.interactionNotAllowed = true
         var query = baseQuery(vaultID)
         query[kSecUseAuthenticationContext] = context
