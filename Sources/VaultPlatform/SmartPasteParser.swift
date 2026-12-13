@@ -18,6 +18,36 @@ public enum SmartPasteParser {
         public var source: Source
     }
 
+    /// Untrusted candidate login returned by an on-device model before verbatim verification.
+    public struct ModelCandidate: Equatable, Sendable {
+        public var title: String
+        public var urls: [String]
+        public var username: String
+        public var password: String
+        public var totp: String
+        public var notes: String
+
+        public init(
+            title: String = "",
+            urls: [String] = [],
+            username: String = "",
+            password: String = "",
+            totp: String = "",
+            notes: String = ""
+        ) {
+            self.title = title
+            self.urls = urls
+            self.username = username
+            self.password = password
+            self.totp = totp
+            self.notes = notes
+        }
+    }
+
+    public static let maxModelInputCharacters = 8_000
+    public static let maxModelDrafts = 20
+    public static let maxTitleCharacters = 120
+
     /// Never throws: if the model is unavailable, fails or finds nothing usable, the rule result is returned.
     public static func parse(_ text: String) async -> Result {
         let ruleDrafts = PasteParser.parse(text)
@@ -31,11 +61,67 @@ public enum SmartPasteParser {
         return rules
     }
 
+    /// Keeps only strictly valid http(s) URLs whose normalized host occurs in `text`, deduplicated in order.
+    public static func verifiedURLs(_ urls: [String], in text: String) -> [String] {
+        let lowered = text.lowercased()
+        var result: [String] = []
+        var seen = Set<String>()
+        for raw in urls {
+            guard let (sanitized, site) = CredentialExchangeSanitizer.sanitizeWebURL(raw),
+                  lowered.contains(site.host)
+            else { continue }
+            if seen.insert(sanitized).inserted {
+                result.append(sanitized)
+            }
+        }
+        return result
+    }
+
+    /// Verifies one untrusted model candidate against `text` (bounded to `maxModelInputCharacters`).
+    public static func verify(_ candidate: ModelCandidate, in text: String) -> CredentialDraft? {
+        let sourceText = text.count > maxModelInputCharacters ? String(text.prefix(maxModelInputCharacters)) : text
+        func verbatim(_ value: String) -> String {
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !trimmed.isEmpty && sourceText.contains(trimmed) ? trimmed : ""
+        }
+        let cleanedTitle = String(
+            String(candidate.title.unicodeScalars.filter { !CredentialExchangeSanitizer.isControlScalar($0) })
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .prefix(maxTitleCharacters)
+        )
+        let urls = verifiedURLs(candidate.urls, in: sourceText)
+        let totpRaw = verbatim(candidate.totp)
+        let totpSecret = TOTP(totpRaw).map { !$0.secret.isEmpty } == true ? totpRaw : ""
+        let draft = CredentialDraft(
+            title: cleanedTitle,
+            urls: urls,
+            username: verbatim(candidate.username),
+            password: verbatim(candidate.password),
+            notes: verbatim(candidate.notes),
+            totpSecret: totpSecret
+        )
+        return draft.isEmpty ? nil : draft
+    }
+
+    /// Verifies up to `maxModelDrafts` valid candidates against `text` (bounded to `maxModelInputCharacters`).
+    public static func verify(_ candidates: [ModelCandidate], in text: String) -> [CredentialDraft] {
+        let sourceText = text.count > maxModelInputCharacters ? String(text.prefix(maxModelInputCharacters)) : text
+        var drafts: [CredentialDraft] = []
+        for candidate in candidates {
+            if drafts.count >= maxModelDrafts { break }
+            if let draft = verify(candidate, in: sourceText) {
+                drafts.append(draft)
+            }
+        }
+        return drafts
+    }
+
     #if canImport(FoundationModels)
     @available(iOS 26.0, macOS 26.0, *)
     private static func modelDrafts(_ text: String) async -> [CredentialDraft]? {
         let model = SystemLanguageModel.default
         guard model.availability == .available else { return nil }
+        let boundedText = String(text.prefix(maxModelInputCharacters))
         let session = LanguageModelSession(model: model, instructions: """
             Extract every website or app login from the user's text. Copy usernames, emails, passwords, \
             one-time-code secrets and notes exactly as written, character for character. Never invent, \
@@ -44,27 +130,16 @@ public enum SmartPasteParser {
             """)
         let response: LanguageModelSession.Response<ExtractedLogins>
         do {
-            response = try await session.respond(to: text, generating: ExtractedLogins.self,
+            response = try await session.respond(to: boundedText, generating: ExtractedLogins.self,
                                                  options: GenerationOptions(sampling: .greedy))
         } catch {
             return nil
         }
-        return response.content.logins.compactMap { verified($0, in: text) }
-    }
-
-    @available(iOS 26.0, macOS 26.0, *)
-    private static func verified(_ login: ExtractedLogin, in text: String) -> CredentialDraft? {
-        func verbatim(_ value: String) -> String {
-            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            return !trimmed.isEmpty && text.contains(trimmed) ? trimmed : ""
+        let candidates = response.content.logins.map {
+            ModelCandidate(title: $0.title, urls: $0.urls, username: $0.username, password: $0.password,
+                           totp: $0.totp, notes: $0.notes)
         }
-        let lowered = text.lowercased()
-        let urls = login.urls.filter { URLMatcher.site($0).map { lowered.contains($0.host) } ?? false }
-        let draft = CredentialDraft(
-            title: login.title.trimmingCharacters(in: .whitespacesAndNewlines),
-            urls: urls, username: verbatim(login.username), password: verbatim(login.password),
-            notes: verbatim(login.notes), totpSecret: TOTP(verbatim(login.totp)) != nil ? verbatim(login.totp) : "")
-        return draft.username.isEmpty && draft.password.isEmpty ? nil : draft
+        return verify(candidates, in: boundedText)
     }
     #endif
 }
