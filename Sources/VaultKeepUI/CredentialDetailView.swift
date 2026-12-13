@@ -15,6 +15,7 @@ struct CredentialDetailView: View {
     @State private var revealedHistory: Set<Stamp> = []
     @State private var historyExpanded = false
     @State private var isEditing = false
+    @State private var showShareHandoff = false
     @State private var showDeleteConfirmation = false
     @State private var errorMessage: String?
 
@@ -32,6 +33,13 @@ struct CredentialDetailView: View {
                                   systemImage: credential.favorite.value ? "star.fill" : "star")
                         }
                     }
+                    ToolbarItem {
+                        Button {
+                            showShareHandoff = true
+                        } label: {
+                            Label("Share Encrypted…", systemImage: "square.and.arrow.up")
+                        }
+                    }
                     ToolbarItem(placement: .primaryAction) {
                         Button("Edit") { isEditing = true }
                             .keyboardShortcut("e", modifiers: .command)
@@ -40,6 +48,10 @@ struct CredentialDetailView: View {
                 #endif
                 .sheet(isPresented: $isEditing) {
                     CredentialEditorView(model: model, existing: credential) { _ in }
+                        .privacyCover()
+                }
+                .sheet(isPresented: $showShareHandoff) {
+                    ShareItemHandoffSheet(model: model, credential: credential)
                         .privacyCover()
                 }
                 .confirmationDialog("Delete “\(credential.displayTitle)”?",
@@ -186,6 +198,19 @@ struct CredentialDetailView: View {
                 }
                 .buttonStyle(.bordered)
                 .help(c.favorite.value ? "Remove from favorites" : "Add to favorites")
+
+                Button {
+                    showShareHandoff = true
+                } label: {
+                    if compact {
+                        Label("Share Encrypted…", systemImage: "square.and.arrow.up")
+                            .labelStyle(.iconOnly)
+                    } else {
+                        Label("Share Encrypted…", systemImage: "square.and.arrow.up")
+                    }
+                }
+                .buttonStyle(.bordered)
+                .help("Share Encrypted…")
 
                 Button("Edit", systemImage: "pencil") {
                     isEditing = true

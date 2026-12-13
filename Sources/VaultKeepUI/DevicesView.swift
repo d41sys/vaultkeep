@@ -14,6 +14,7 @@ struct DevicesView: View {
     }
 
     @State private var sheet: Sheet?
+    @State private var showReceiveHandoff = false
     @State private var pendingUnpair: PairedDevice?
 
     var body: some View {
@@ -22,6 +23,10 @@ struct DevicesView: View {
             .navigationTitle("Devices & Sync")
             .sheet(item: $sheet) { sheet in
                 PairingSheet(model: model, mode: sheet == .host ? .host : .join)
+                    .privacyCover()
+            }
+            .sheet(isPresented: $showReceiveHandoff) {
+                ReceiveItemHandoffSheet(model: model)
                     .privacyCover()
             }
             .confirmationDialog("Unpair “\(pendingUnpair?.name ?? "")”?",
@@ -165,6 +170,28 @@ struct DevicesView: View {
                         }
                         .vkCard()
                     }
+
+                    // Encrypted Item Handoff Card
+                    VStack(alignment: .leading, spacing: VKSpace.xs) {
+                        VKSectionHeader(title: "Encrypted Item Handoff", systemImage: "lock.doc")
+
+                        VStack(alignment: .leading, spacing: VKSpace.sm) {
+                            Text("Receive a single end-to-end encrypted login via QR code or .vkhandoff file from a paired or nearby device.")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+
+                            HStack(spacing: VKSpace.sm) {
+                                Button {
+                                    showReceiveHandoff = true
+                                } label: {
+                                    Label("Receive Encrypted Item…", systemImage: "tray.and.arrow.down")
+                                }
+                                .buttonStyle(.bordered)
+                                Spacer()
+                            }
+                        }
+                        .vkCard()
+                    }
                 }
                 .padding(24)
                 .frame(maxWidth: 680, alignment: .leading)
@@ -220,11 +247,26 @@ struct DevicesView: View {
                 Section("This device") {
                     LabeledContent("Name", value: model.sync.device.name)
                 }
+                Section {
+                    Button {
+                        showReceiveHandoff = true
+                    } label: {
+                        Label("Receive Encrypted Item…", systemImage: "tray.and.arrow.down")
+                    }
+                } header: {
+                    Text("Encrypted Item Handoff")
+                } footer: {
+                    Text("Receive a single end-to-end encrypted login via QR code or .vkhandoff file from a paired or nearby device.")
+                }
             }
             .formStyle(.grouped)
             .navigationTitle("Devices")
             .sheet(item: $sheet) { sheet in
                 PairingSheet(model: model, mode: sheet == .host ? .host : .join)
+                    .privacyCover()
+            }
+            .sheet(isPresented: $showReceiveHandoff) {
+                ReceiveItemHandoffSheet(model: model)
                     .privacyCover()
             }
             .confirmationDialog("Unpair “\(pendingUnpair?.name ?? "")”?",
