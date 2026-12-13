@@ -1,6 +1,7 @@
 import AuthenticationServices
 import SwiftUI
 import VaultCore
+import VaultPlatform
 #if os(iOS)
 import UIKit
 #else
@@ -83,6 +84,17 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
         if model.session.vault != nil { model.provide(credentialRequest) }
     }
 
+    // MARK: Credential updates
+
+    /// Handles system reports that a relying party no longer uses a password for `(domain, userName)`.
+    /// Runs silently in the background without UI, biometrics, Argon2, or vault modification.
+    public override func reportUnusedPasswordCredential(forDomain domain: String, userName: String) {
+        Task(priority: .utility) {
+            await UnusedCredentialStore.shared.recordUnused(domain: domain, username: userName)
+            _ = try? await AutoFillIdentities.removePasswordIdentities(forDomain: domain, userName: userName)
+        }
+    }
+
     // MARK: Configuration and text
 
     public override func prepareInterfaceForExtensionConfiguration() {
@@ -114,7 +126,10 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
     public override func performWithoutUserInteraction(generatePasswordsRequest: ASGeneratePasswordsRequest) {
         let rules = Self.rules(generatePasswordsRequest)
         show(.generatePasswords(site: generatePasswordsRequest.serviceIdentifier.identifier, rules: rules))
-        guard let passwords = GeneratedPassword.suggestions(rules: rules) else { return model.cancel(.failed) }
+        guard let passwords = GeneratedPassword.suggestions(
+            primaryRules: generatePasswordsRequest.passwordFieldPasswordRules,
+            quirksRules: generatePasswordsRequest.passwordRulesFromQuirks
+        ) else { return model.cancel(.failed) }
         model.completeGenerated(passwords)
     }
 
@@ -133,7 +148,15 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
 
     @available(iOS 26.2, *)
     private static func rules(_ request: ASGeneratePasswordsRequest) -> String? {
-        request.passwordFieldPasswordRules ?? request.passwordRulesFromQuirks
+        if let effective = PasswordRules.effectiveRuleText(primary: request.passwordFieldPasswordRules,
+                                                           fallback: request.passwordRulesFromQuirks) {
+            return effective
+        }
+        let primary = request.passwordFieldPasswordRules?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let primary, !primary.isEmpty { return request.passwordFieldPasswordRules }
+        let quirks = request.passwordRulesFromQuirks?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let quirks, !quirks.isEmpty { return request.passwordRulesFromQuirks }
+        return nil
     }
     #endif
 

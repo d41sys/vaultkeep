@@ -42,6 +42,8 @@
 				<true/>
 				<key>ProvidesTextToInsert</key>
 				<true/>
+				<key>SupportsCredentialUpdate</key>
+				<true/>
 				<key>ShowsConfigurationUI</key>
 				<true/>
 			</dict>
