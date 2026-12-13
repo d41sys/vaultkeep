@@ -157,10 +157,22 @@ private final class ChromeConnection: @unchecked Sendable {
         #expect(github.logins.map(\.password) == ["hunter2-gh"])
         let other = try await call(.getLogins, BrowserPayload.Logins(url: "https://evil.example/login"), as: BrowserResult.Logins.self)
         #expect(other.logins.isEmpty)
+        #expect(other.warnings == nil)
+
+        // Look-alike phishing domain through the real host returns signed warnings with zero logins.
+        let phish = try await call(.getLogins, BrowserPayload.Logins(url: "https://github.com.evil.io/login"),
+                                   as: BrowserResult.Logins.self)
+        #expect(phish.logins.isEmpty)
+        #expect(phish.warnings?.first?.kind == .deceptiveSubdomain)
+        #expect(phish.warnings?.first?.similarToHost == "github.com")
 
         let generated = try await call(.generatePassword, BrowserPayload.GeneratePassword(length: 24),
                                        as: BrowserResult.GeneratedPassword.self)
         #expect(generated.password.count == 24)
+
+        let phrase = try await call(.generatePassword, BrowserPayload.GeneratePassword(mode: .passphrase, wordCount: 5),
+                                    as: BrowserResult.GeneratedPassword.self)
+        #expect(phrase.password.split(separator: "-").count == 5)
 
         // Locking the vault is reported, not answered with secrets.
         provider.vault = nil
@@ -274,5 +286,50 @@ private final class ChromeConnection: @unchecked Sendable {
         let reply = try await chrome.send(Data(#"{"action":"status"}"#.utf8))
         #expect(reply == Data(#"{"error":"app-not-running"}"#.utf8))
         #expect(await chrome.close() == 0)
+    }
+
+    @Test func realHostInstallsAndUninstallsFirefoxAndChromiumManifests() throws {
+        let host = try #require(hostBinary(), "build the vaultkeep-browser-host product first (swift build)")
+        let root = FileManager.default.temporaryDirectory.appending(path: "vkb-cli-manifest-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+
+        func run(_ arguments: [String]) throws -> (status: Int32, stdout: String) {
+            let process = Process()
+            process.executableURL = host
+            process.arguments = arguments
+            let out = Pipe()
+            process.standardOutput = out
+            process.standardError = Pipe()
+            try process.run()
+            process.waitUntilExit()
+            let data = out.fileHandleForReading.readDataToEndOfFile()
+            return (process.terminationStatus, String(decoding: data, as: UTF8.self))
+        }
+
+        let ffID = "vaultkeep@vaultkeep.dev"
+        let installFF = try run(["install", "--firefox-extension-id", ffID, "--application-support", root.path(percentEncoded: false)])
+        #expect(installFF.status == 0)
+        let ffURL = FirefoxManifest.manifestURL(applicationSupport: root)
+        #expect(FileManager.default.fileExists(atPath: ffURL.path(percentEncoded: false)))
+        let decodedFF = try JSONDecoder().decode(FirefoxManifest.self, from: Data(contentsOf: ffURL))
+        #expect(decodedFF.allowedExtensions == [ffID])
+        #expect(decodedFF.path == host.resolvingSymlinksInPath().path(percentEncoded: false))
+
+        let installBoth = try run([
+            "install",
+            "--extension-id", NativeHostManifest.developmentExtensionID,
+            "--firefox-extension-id", ffID,
+            "--application-support", root.path(percentEncoded: false),
+        ])
+        #expect(installBoth.status == 0)
+        let chromeURL = NativeHostManifest.manifestURL(for: .chrome, applicationSupport: root)
+        #expect(FileManager.default.fileExists(atPath: chromeURL.path(percentEncoded: false)))
+        #expect(FileManager.default.fileExists(atPath: ffURL.path(percentEncoded: false)))
+
+        let uninstall = try run(["uninstall", "--application-support", root.path(percentEncoded: false)])
+        #expect(uninstall.status == 0)
+        #expect(!FileManager.default.fileExists(atPath: chromeURL.path(percentEncoded: false)))
+        #expect(!FileManager.default.fileExists(atPath: ffURL.path(percentEncoded: false)))
     }
 }

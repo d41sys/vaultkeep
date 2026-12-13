@@ -220,10 +220,24 @@ public enum BrowserPayload {
         }
     }
 
-    /// `generate-password`. Length defaults to 20 and is clamped to `BrowserService.passwordLengthRange`.
+    /// `generate-password`. In `.characters` mode (default), length defaults to 20 and is clamped to
+    /// `BrowserService.passwordLengthRange`. In `.passphrase` mode, word count defaults to 5 and is clamped to
+    /// `BrowserService.passphraseWordCountRange`.
     public struct GeneratePassword: Codable, Equatable, Sendable {
+        public enum Mode: String, Codable, Equatable, Sendable {
+            case characters
+            case passphrase
+        }
+
         public var length: Int?
-        public init(length: Int? = nil) { self.length = length }
+        public var mode: Mode?
+        public var wordCount: Int?
+
+        public init(length: Int? = nil, mode: Mode? = nil, wordCount: Int? = nil) {
+            self.length = length
+            self.mode = mode
+            self.wordCount = wordCount
+        }
     }
 }
 
@@ -248,6 +262,12 @@ public enum BrowserResult {
 
     public struct Logins: Codable, Equatable, Sendable {
         public var logins: [Login]
+        public var warnings: [DomainWarning]?
+
+        public init(logins: [Login], warnings: [DomainWarning]? = nil) {
+            self.logins = logins
+            self.warnings = warnings
+        }
     }
 
     public struct TOTP: Codable, Equatable, Sendable {
