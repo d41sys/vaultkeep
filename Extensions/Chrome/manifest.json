@@ -2,6 +2,7 @@
   "manifest_version": 3,
   "name": "VaultKeep",
   "version": "0.1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtLYzy6O/gknhw+EP/lxI6ZuT91xVjcvkglyfkT8Qt4perI4OPwKYmKR3ZDBO/xZE+HsugV2MGaRTmiOMGR333FXLCWMMgpWVzWkmHuNzkWUwxE143In19HKpNZ+zaVo7m/8VqetF3dYuAjHAk/GvKJCZ2HZc/C+t6++6oR4vmU0DUZ0flXX50b2tyvt9WJTqLJ/enG4C3GRzp2sjMYPL2Tu4HMJzN0j0kWnlf6WpNFDaguWXHv5FOFZQUAN/XfvLT51XfyEJU6tLEq1LBhBJwceanVjrLVkZFw21+5EfP2bWRP4FaUtmAKHUl5O4MO1FPGc9CDC5s2BvD9od9VrWdQIDAQAB",
   "description": "Fill and save passwords from the VaultKeep app on your Mac.",
   "minimum_chrome_version": "116",
   "permissions": ["nativeMessaging", "activeTab", "storage", "scripting"],
