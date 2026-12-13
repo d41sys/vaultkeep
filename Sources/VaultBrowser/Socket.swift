@@ -97,8 +97,40 @@ public final class BrowserSocketServer: Sendable {
         let probe = socket(AF_UNIX, SOCK_STREAM, 0)
         guard probe >= 0 else { throw .system(call: "socket", errno: errno) }
         defer { close(probe) }
+        _ = fcntl(probe, F_SETFD, FD_CLOEXEC)
         if address.withSockaddr({ connect(probe, $0, $1) }) == 0 { throw .alreadyRunning }
         unlink(path)
+    }
+
+    internal static func socketTimeoutTimeval(_ seconds: TimeInterval) -> timeval {
+        guard seconds.isFinite else {
+            return timeval(tv_sec: 0, tv_usec: 1_000)
+        }
+        let clamped = min(max(seconds, 0.001), 86_400)
+        var sec = Int(clamped.rounded(.towardZero))
+        var usec = Int32(((clamped - Double(sec)) * 1_000_000).rounded())
+        if usec >= 1_000_000 {
+            sec += 1
+            usec = 0
+        }
+        if sec == 0 && usec < 1_000 {
+            usec = 1_000
+        }
+        return timeval(tv_sec: sec, tv_usec: usec)
+    }
+
+    internal static func configureAcceptedSocket(_ fd: Int32, timeout: TimeInterval = idleTimeout) {
+        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK)
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        var on: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        var timeoutVal = socketTimeoutTimeval(timeout)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeoutVal, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeoutVal, socklen_t(MemoryLayout<timeval>.size))
+    }
+
+    internal func activeConnectionFDs() -> [Int32] {
+        state.withLock { Array($0.connections) }
     }
 
     private func acceptPending(_ listener: Int32) {
@@ -112,12 +144,7 @@ public final class BrowserSocketServer: Sendable {
                 return true
             }
             guard admitted else { close(fd); continue }
-            _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK)
-            _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
-            var on: Int32 = 1
-            setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-            var timeout = timeval(tv_sec: Int(Self.idleTimeout), tv_usec: 0)
-            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+            Self.configureAcceptedSocket(fd)
             serve(FrameChannel(fd: fd))
         }
     }
@@ -186,13 +213,22 @@ public struct BrowserSocketClient: Sendable {
         }
     }
 
-    private func connectFirst() throws -> Int32 {
+    internal static let sendTimeout: TimeInterval = 5
+
+    internal static func configureClientSocket(_ fd: Int32, sendTimeout: TimeInterval = sendTimeout) {
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        var on: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        var timeoutVal = BrowserSocketServer.socketTimeoutTimeval(sendTimeout)
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeoutVal, socklen_t(MemoryLayout<timeval>.size))
+    }
+
+    internal func connectFirst() throws -> Int32 {
         for path in paths {
             guard let address = try? SocketAddress(path) else { continue }
             let fd = socket(AF_UNIX, SOCK_STREAM, 0)
             guard fd >= 0 else { throw BrowserSocketError.system(call: "socket", errno: errno) }
-            var on: Int32 = 1
-            setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+            Self.configureClientSocket(fd)
             if address.withSockaddr({ connect(fd, $0, $1) }) == 0 { return fd }
             close(fd)
         }
