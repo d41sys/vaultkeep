@@ -9,6 +9,7 @@ let package = Package(
         .library(name: "VaultSync", targets: ["VaultSync"]),
         .library(name: "VaultBrowser", targets: ["VaultBrowser"]),
         .library(name: "VaultPlatform", targets: ["VaultPlatform"]),
+        .executable(name: "vaultkeep", targets: ["VaultCLI"]),
         .executable(name: "vaultkeep-browser-host", targets: ["BrowserHost"]),
         .library(name: "VaultKeepUI", targets: ["VaultKeepUI"]),
     ],
@@ -31,6 +32,8 @@ let package = Package(
                           exclude: ["Info.plist", "VaultKeep.entitlements"]),
         .target(name: "AutoFillExtension", dependencies: ["VaultPlatform"], path: "Apps/AutoFill",
                 exclude: ["Info-iOS.plist", "Info-macOS.plist", "AutoFill-iOS.entitlements", "AutoFill-macOS.entitlements"]),
+        // Read-only command-line interface and local disk secret scanner.
+        .executableTarget(name: "VaultCLI", dependencies: ["VaultCore"]),
         // Native messaging host Chrome launches; relays messages to the app's Unix socket.
         .executableTarget(name: "BrowserHost", dependencies: ["VaultBrowser"]),
         .testTarget(name: "VaultCoreTests", dependencies: ["VaultCore"]),
