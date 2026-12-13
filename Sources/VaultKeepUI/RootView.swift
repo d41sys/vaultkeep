@@ -32,10 +32,8 @@ struct PrivacyCover: View {
     var body: some View {
         ZStack {
             Rectangle().fill(.background)
-            VStack(spacing: 12) {
-                Image(systemName: "lock.shield.fill")
-                    .font(.system(size: 64))
-                    .foregroundStyle(.tint)
+            VStack(spacing: VKSpace.sm) {
+                VaultShieldEmblem()
                 Text("VaultKeep")
                     .font(.title2.bold())
             }
@@ -115,13 +113,13 @@ struct ImportReviewView: View {
         }
         .task { await load() }
         #if os(macOS)
-        .frame(minWidth: 520, minHeight: 560)
+        .frame(minWidth: VKLayout.importReviewMinWidth, minHeight: VKLayout.importReviewMinHeight)
         #endif
     }
 
     private func loaded(_ preview: CredentialExchangeImport.Preview) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: VKSpace.sm) {
                 Text("\(preview.candidates.count) items from \(preview.exporterDisplayName). Review each one, then save it.")
                     .foregroundStyle(.secondary)
                 if preview.skippedPasskeys > 0 {
@@ -139,7 +137,7 @@ struct ImportReviewView: View {
                     DraftCard(model: model, item: item)
                 }
             }
-            .padding()
+            .padding(VKSpace.md)
         }
     }
 

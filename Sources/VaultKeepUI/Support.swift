@@ -330,10 +330,10 @@ struct PasswordStrength {
 
     var color: Color {
         switch bits {
-        case ..<40: .red
-        case ..<60: .orange
-        case ..<80: .yellow
-        default: .green
+        case ..<40: VKPalette.danger
+        case ..<60: VKPalette.warning
+        case ..<80: VKPalette.caution
+        default: VKPalette.success
         }
     }
 }
@@ -353,7 +353,7 @@ struct StrengthMeter: View {
 
     var body: some View {
         let strength = PasswordStrength(password)
-        HStack(spacing: 10) {
+        HStack(spacing: VKSpace.sm) {
             HStack(spacing: VKSpace.xxs) {
                 ForEach(1...4, id: \.self) { index in
                     Capsule()
@@ -400,13 +400,14 @@ struct RevealableField: View {
                 }
             }
             .plainTextEntry()
-            Button {
+            Button(revealed ? "Hide \(title.lowercased())" : "Show \(title.lowercased())",
+                   systemImage: revealed ? "eye.slash" : "eye") {
                 revealed.toggle()
-            } label: {
-                Image(systemName: revealed ? "eye.slash" : "eye")
             }
-            .buttonStyle(.borderless)
-            .accessibilityLabel(revealed ? "Hide" : "Show")
+            .labelStyle(.iconOnly)
+            .foregroundStyle(.secondary)
+            .buttonStyle(VKIconButtonStyle())
+            .help(revealed ? "Hide \(title.lowercased())" : "Show \(title.lowercased())")
         }
     }
 }
@@ -430,13 +431,12 @@ struct URLListEditor: View {
             HStack {
                 TextField("https://example.com", text: $urls.element(index, default: ""))
                     .urlEntry()
-                Button(role: .destructive) {
+                Button("Remove website", systemImage: "minus.circle.fill", role: .destructive) {
                     if urls.indices.contains(index) { urls.remove(at: index) }
-                } label: {
-                    Image(systemName: "minus.circle.fill")
                 }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Remove website")
+                .labelStyle(.iconOnly)
+                .buttonStyle(VKIconButtonStyle())
+                .help("Remove website")
             }
         }
         Button {
@@ -459,13 +459,12 @@ struct TagEditor: View {
             HStack {
                 Label(tag, systemImage: "tag")
                 Spacer()
-                Button(role: .destructive) {
+                Button("Remove tag \(tag)", systemImage: "minus.circle.fill", role: .destructive) {
                     tags.removeAll { $0 == tag }
-                } label: {
-                    Image(systemName: "minus.circle.fill")
                 }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Remove tag \(tag)")
+                .labelStyle(.iconOnly)
+                .buttonStyle(VKIconButtonStyle())
+                .help("Remove tag \(tag)")
             }
         }
         HStack {
@@ -495,13 +494,12 @@ struct CustomFieldsEditor: View {
                     TextField("Name", text: field.name)
                     Toggle("Secret", isOn: field.isSecret)
                         .fixedSize()
-                    Button(role: .destructive) {
+                    Button("Remove field", systemImage: "minus.circle.fill", role: .destructive) {
                         if fields.indices.contains(index) { fields.remove(at: index) }
-                    } label: {
-                        Image(systemName: "minus.circle.fill")
                     }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Remove field")
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(VKIconButtonStyle())
+                    .help("Remove field")
                 }
                 if field.wrappedValue.isSecret {
                     RevealableField(title: "Value", text: field.value)
@@ -531,7 +529,7 @@ struct TOTPCodeView: View {
             let code = totp.code(at: context.date)
             let remaining = totp.remaining(at: context.date)
             let progress = max(0, min(1, Double(remaining) / Double(max(totp.period, 1))))
-            let ringColor: Color = remaining <= 5 ? .red : accent.swatchColor
+            let ringColor: Color = remaining <= 5 ? VKPalette.danger : accent.swatchColor
 
             HStack(spacing: VKSpace.sm) {
                 Text(groupedCode(code))
@@ -552,7 +550,7 @@ struct TOTPCodeView: View {
                     Text("\(remaining)")
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
                         .contentTransition(.numericText(countsDown: true))
-                        .foregroundStyle(remaining <= 5 ? Color.red : Color.secondary)
+                        .foregroundStyle(remaining <= 5 ? VKPalette.danger : Color.secondary)
                 }
                 .frame(width: 32, height: 32)
                 .accessibilityLabel("\(remaining) seconds left")

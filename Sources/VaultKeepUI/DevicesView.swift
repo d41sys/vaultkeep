@@ -13,6 +13,7 @@ struct DevicesView: View {
         var id: String { rawValue }
     }
 
+    @Environment(\.vkAccent) private var accent
     @State private var sheet: Sheet?
     @State private var pendingUnpair: PairedDevice?
 
@@ -44,7 +45,7 @@ struct DevicesView: View {
     private var macBody: some View {
         VStack(spacing: 0) {
             HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: VKSpace.xxs) {
                     Text("Devices & Sync")
                         .font(.title2.bold())
                     Text("End-to-end encrypted sync directly over Wi-Fi and Bluetooth. Nothing passes through a server.")
@@ -53,32 +54,32 @@ struct DevicesView: View {
                 }
                 Spacer()
             }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 16)
+            .padding(.horizontal, VKSpace.xl)
+            .padding(.vertical, VKSpace.md)
 
             Divider()
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: VKSpace.lg) {
                     if let storageError = model.sync.storageError {
                         Label("Pairing data could not be read or saved: \(storageError)",
                               systemImage: "exclamationmark.triangle.fill")
                             .font(.callout)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(VKPalette.danger)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .vkCard()
                     }
 
                     // This Device Card
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: VKSpace.sm) {
                         VKSectionHeader(title: "This Device", systemImage: "laptopcomputer")
-                        HStack(spacing: 14) {
+                        HStack(spacing: VKSpace.md) {
                             Image(systemName: "laptopcomputer")
                                 .font(.title2)
-                                .foregroundStyle(.tint)
+                                .foregroundStyle(accent.accentTextColor)
                                 .frame(width: 44, height: 44)
-                                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: VKRadius.row))
-                            VStack(alignment: .leading, spacing: 2) {
+                                .background(accent.swatchColor.opacity(0.12), in: RoundedRectangle(cornerRadius: VKRadius.row))
+                            VStack(alignment: .leading, spacing: VKSpace.xxs) {
                                 Text(model.sync.device.name)
                                     .font(.headline)
                                 Text("Ready for peer-to-peer sync")
@@ -86,28 +87,28 @@ struct DevicesView: View {
                                     .foregroundStyle(.secondary)
                             }
                             Spacer()
-                            HStack(spacing: 6) {
+                            HStack(spacing: VKSpace.xs) {
                                 Circle()
-                                    .fill(Color.green)
+                                    .fill(VKPalette.success)
                                     .frame(width: 7, height: 7)
                                 Text("Active")
                                     .font(.caption.weight(.medium))
                                     .foregroundStyle(.secondary)
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
+                            .padding(.horizontal, VKSpace.sm)
+                            .padding(.vertical, VKSpace.xxs)
                             .background(VKSurface.subtle, in: Capsule())
                         }
                         .vkCard()
                     }
 
                     // Paired Devices Card
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: VKSpace.sm) {
                         VKSectionHeader(title: "Paired Devices", systemImage: "laptopcomputer.and.iphone")
 
-                        VStack(alignment: .leading, spacing: 14) {
+                        VStack(alignment: .leading, spacing: VKSpace.md) {
                             if model.sync.pairedDevices.isEmpty {
-                                VStack(spacing: 10) {
+                                VStack(spacing: VKSpace.sm) {
                                     Image(systemName: "arrow.triangle.2.circlepath.circle")
                                         .font(.system(size: 32, weight: .light))
                                         .foregroundStyle(.tertiary)
@@ -117,15 +118,15 @@ struct DevicesView: View {
                                         .font(.callout)
                                         .foregroundStyle(.secondary)
                                         .multilineTextAlignment(.center)
-                                        .frame(maxWidth: 420)
+                                        .frame(maxWidth: VKLayout.onboardingCardWidth)
                                 }
                                 .frame(maxWidth: .infinity)
-                                .padding(.vertical, 12)
+                                .padding(.vertical, VKSpace.sm)
                             } else {
                                 VStack(spacing: 0) {
                                     ForEach(Array(model.sync.pairedDevices.enumerated()), id: \.element.id) { index, device in
                                         if index > 0 { Divider() }
-                                        HStack(spacing: 12) {
+                                        HStack(spacing: VKSpace.sm) {
                                             DeviceRow(device: device, status: model.sync.peers[device.id])
                                             Button("Unpair", role: .destructive) {
                                                 pendingUnpair = device
@@ -133,7 +134,7 @@ struct DevicesView: View {
                                             .buttonStyle(.bordered)
                                             .controlSize(.small)
                                         }
-                                        .padding(.vertical, 8)
+                                        .padding(.vertical, VKSpace.xs)
                                         .contextMenu {
                                             Button("Unpair", systemImage: "minus.circle", role: .destructive) {
                                                 pendingUnpair = device
@@ -145,7 +146,7 @@ struct DevicesView: View {
 
                             Divider()
 
-                            HStack(spacing: 10) {
+                            HStack(spacing: VKSpace.sm) {
                                 Button {
                                     sheet = .host
                                 } label: {
@@ -166,8 +167,8 @@ struct DevicesView: View {
                         .vkCard()
                     }
                 }
-                .padding(24)
-                .frame(maxWidth: 680, alignment: .leading)
+                .padding(VKSpace.xl)
+                .frame(maxWidth: VKLayout.detailMaxWidth, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
         }
@@ -181,7 +182,7 @@ struct DevicesView: View {
                     Section {
                         Label("Pairing data could not be read or saved: \(storageError)",
                               systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
+                            .foregroundStyle(VKPalette.danger)
                     }
                 }
                 Section {
@@ -247,10 +248,10 @@ struct DeviceRow: View {
     let status: SyncCoordinator.PeerStatus?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: VKSpace.xxs) {
             HStack {
                 Circle()
-                    .fill(status?.isConnected == true ? Color.green : Color.secondary)
+                    .fill(status?.isConnected == true ? VKPalette.success : Color.secondary)
                     .frame(width: 8, height: 8)
                 Text(device.name).font(.headline)
                 Spacer()
@@ -270,7 +271,7 @@ struct DeviceRow: View {
             if let error = status?.lastError {
                 Text(error)
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(VKPalette.danger)
             }
         }
         .accessibilityElement(children: .combine)
@@ -299,7 +300,7 @@ struct PairingSheet: View {
         }
         .onDisappear { model.sync.cancelPairing() }
         #if os(macOS)
-        .frame(minWidth: 480, minHeight: 580)
+        .frame(minWidth: VKLayout.pairingMinWidth, minHeight: VKLayout.pairingMinHeight)
         #endif
     }
 }
@@ -309,6 +310,7 @@ struct PairingSheet: View {
 struct PairingContent: View {
     let model: AppModel
     let mode: PairingMode
+    @Environment(\.vkAccent) private var accent
     @State private var code = ""
     @State private var showScanner = false
     @State private var copiedCode = false
@@ -323,7 +325,7 @@ struct PairingContent: View {
                 hosting(invite)
             case .joining(let name):
                 Section {
-                    HStack(spacing: 12) {
+                    HStack(spacing: VKSpace.sm) {
                         ProgressView().controlSize(.small)
                         Text("Connecting to \(name)…")
                     }
@@ -335,12 +337,12 @@ struct PairingContent: View {
                 Section {
                     Label("Paired with \(name). Your vault now syncs between the two devices.",
                           systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+                        .foregroundStyle(VKPalette.success)
                 }
             case .failed(let message):
                 Section {
                     Label(message, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
+                        .foregroundStyle(VKPalette.danger)
                     Button("Try again") {
                         model.sync.cancelPairing()
                         if mode == .host { host() }
@@ -363,7 +365,7 @@ struct PairingContent: View {
     @ViewBuilder
     private func hosting(_ invite: PairingInvite) -> some View {
         Section {
-            VStack(spacing: 12) {
+            VStack(spacing: VKSpace.sm) {
                 QRCodeView(text: invite.encoded)
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     let remaining = Int(invite.expires.timeIntervalSince(context.date).rounded(.up))
@@ -382,7 +384,7 @@ struct PairingContent: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
+            .padding(.vertical, VKSpace.xs)
         } footer: {
             Text("On the new device, open VaultKeep and choose “Join from another device” (or Devices › Join another device), then scan this code. Each code works once.")
         }
@@ -390,7 +392,7 @@ struct PairingContent: View {
             Text(invite.encoded)
                 .font(.caption.monospaced())
                 .textSelection(.enabled)
-                .padding(.vertical, 2)
+                .padding(.vertical, VKSpace.xxs)
             Button {
                 model.copy(invite.encoded)
                 copiedCode = true
@@ -400,8 +402,8 @@ struct PairingContent: View {
                 }
             } label: {
                 Label(copiedCode ? "Copied code" : "Copy code",
-                      systemImage: copiedCode ? "checkmark" : "doc.on.doc")
-                    .foregroundStyle(copiedCode ? Color.green : Color.accentColor)
+                      systemImage: copiedCode ? "checkmark" : "document.on.document")
+                    .foregroundStyle(copiedCode ? VKPalette.success : accent.accentTextColor)
             }
         }
     }
@@ -473,10 +475,10 @@ struct QRCodeView: View {
                 .interpolation(.none)
                 .resizable()
                 .scaledToFit()
-                .frame(maxWidth: 220, maxHeight: 220)
-                .padding(14)
-                .background(.white, in: RoundedRectangle(cornerRadius: VKRadius.md))
-                .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
+                .frame(maxWidth: VKLayout.qrCodeSize, maxHeight: VKLayout.qrCodeSize)
+                .padding(VKSpace.md)
+                .background(VKPalette.qrBackground, in: RoundedRectangle(cornerRadius: VKRadius.md))
+                .shadow(color: VKPalette.qrShadow, radius: VKRadius.sm, y: 2)
                 .accessibilityLabel("Pairing QR code")
         } else {
             Label("The QR code could not be drawn. Use the code below instead.", systemImage: "exclamationmark.triangle")

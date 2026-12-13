@@ -70,12 +70,12 @@ public struct QuickSearchView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: VKSpace.sm) {
             switch model.session.state {
             case .unlocked: unlocked
             case .locked: locked
             case .noVault:
-                VStack(spacing: 10) {
+                VStack(spacing: VKSpace.sm) {
                     VaultShieldEmblem(symbol: "lock.shield.fill", size: 42)
                     Text("Set up VaultKeep to start saving passwords.")
                         .font(.callout)
@@ -85,15 +85,15 @@ public struct QuickSearchView: View {
                         .buttonStyle(.borderedProminent)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
+                .padding(.vertical, VKSpace.xs)
             }
             if let errorMessage {
                 Text(errorMessage)
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(VKPalette.danger)
             }
             Divider()
-            HStack(spacing: 12) {
+            HStack(spacing: VKSpace.sm) {
                 Button {
                     showMainWindow(openWindow)
                 } label: {
@@ -112,7 +112,7 @@ public struct QuickSearchView: View {
             }
             .buttonStyle(.borderless)
         }
-        .padding(VKSpace.md - 2)
+        .padding(VKSpace.md)
         .frame(width: VKLayout.menuBarWidth)
     }
 
@@ -125,7 +125,7 @@ public struct QuickSearchView: View {
 
     @ViewBuilder
     private var unlocked: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: VKSpace.xs) {
             Image(systemName: "magnifyingglass")
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -140,18 +140,18 @@ public struct QuickSearchView: View {
                     }
                 }
             if !query.isEmpty {
-                Button {
+                Button("Clear search", systemImage: "xmark.circle.fill") {
                     query = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Clear search")
+                .labelStyle(.iconOnly)
+                .foregroundStyle(.secondary)
+                .buttonStyle(VKIconButtonStyle())
+                .help("Clear search")
             }
         }
-        .padding(.horizontal, VKSpace.sm - 2)
-        .padding(.vertical, VKSpace.xs - 1)
+        .frame(minHeight: VKLayout.controlHitArea)
+        .padding(.horizontal, VKSpace.sm)
+        .padding(.vertical, VKSpace.xxs)
         .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.sm))
         .overlay {
             RoundedRectangle(cornerRadius: VKRadius.sm)
@@ -160,7 +160,7 @@ public struct QuickSearchView: View {
 
         let results = results
         if results.isEmpty {
-            VStack(spacing: 6) {
+            VStack(spacing: VKSpace.xs) {
                 Image(systemName: query.isEmpty ? "star" : "magnifyingglass")
                     .font(.title3)
                     .foregroundStyle(.tertiary)
@@ -171,44 +171,44 @@ public struct QuickSearchView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 14)
+            .padding(.vertical, VKSpace.md)
         } else if results.count <= 6 {
-            VStack(spacing: 5) {
+            VStack(spacing: VKSpace.xxs) {
                 ForEach(results) { credential in
                     quickRow(credential)
                 }
             }
         } else {
             ScrollView {
-                VStack(spacing: 5) {
+                VStack(spacing: VKSpace.xxs) {
                     ForEach(results) { credential in
                         quickRow(credential)
                     }
                 }
             }
-            .frame(height: 320)
+            .frame(height: VKLayout.menuBarScrollHeight)
         }
 
         if let copied {
-            HStack(spacing: 6) {
+            HStack(spacing: VKSpace.xs) {
                 Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
+                    .foregroundStyle(VKPalette.success)
                 Text("Copied \(copied)")
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(.green)
+                    .foregroundStyle(VKPalette.success)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
+            .padding(.horizontal, VKSpace.sm)
+            .padding(.vertical, VKSpace.xxs)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(VKSurface.successFill, in: RoundedRectangle(cornerRadius: VKRadius.xs))
         }
     }
 
     private func quickRow(_ credential: Credential) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: VKSpace.sm) {
             MonogramAvatar(title: credential.displayTitle, seed: credential.avatarSeed, size: .small)
 
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: VKSpace.xxs) {
                 Text(credential.displayTitle)
                     .font(.callout.weight(.medium))
                     .lineLimit(1)
@@ -221,54 +221,41 @@ public struct QuickSearchView: View {
                 }
             }
 
-            Spacer(minLength: 4)
+            Spacer(minLength: VKSpace.xxs)
 
-            HStack(spacing: 4) {
+            HStack(spacing: VKSpace.xxs) {
                 if !credential.username.value.isEmpty {
-                    Button {
+                    Button("Copy username", systemImage: "person") {
                         copy(credential.username.value, what: "username")
-                    } label: {
-                        Label("Copy username", systemImage: "person")
-                            .labelStyle(.iconOnly)
-                            .font(.callout)
-                            .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
-                            .contentShape(Rectangle())
                     }
-                    .vkHoverFill(cornerRadius: VKRadius.xs)
+                    .labelStyle(.iconOnly)
+                    .font(.callout)
+                    .buttonStyle(VKIconButtonStyle())
                     .help("Copy username")
                 }
                 if !credential.password.value.isEmpty {
-                    Button {
+                    Button("Copy password", systemImage: "key") {
                         copy(credential.password.value, what: "password")
-                    } label: {
-                        Label("Copy password", systemImage: "key")
-                            .labelStyle(.iconOnly)
-                            .font(.callout)
-                            .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
-                            .contentShape(Rectangle())
                     }
-                    .vkHoverFill(cornerRadius: VKRadius.xs)
+                    .labelStyle(.iconOnly)
+                    .font(.callout)
+                    .buttonStyle(VKIconButtonStyle())
                     .help("Copy password")
                 }
                 if let totp = credential.totp {
-                    Button {
+                    Button("Copy one-time code", systemImage: "clock") {
                         copy(totp.code(), what: "one-time code")
-                    } label: {
-                        Label("Copy one-time code", systemImage: "clock")
-                            .labelStyle(.iconOnly)
-                            .font(.callout)
-                            .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
-                            .contentShape(Rectangle())
                     }
-                    .vkHoverFill(cornerRadius: VKRadius.xs)
+                    .labelStyle(.iconOnly)
+                    .font(.callout)
+                    .buttonStyle(VKIconButtonStyle())
                     .help("Copy one-time code")
                 }
             }
             .foregroundStyle(.secondary)
         }
-        .buttonStyle(.borderless)
         .padding(.horizontal, VKSpace.xs)
-        .padding(.vertical, VKSpace.xs - 2)
+        .padding(.vertical, VKSpace.xs)
         .background(VKSurface.card, in: RoundedRectangle(cornerRadius: VKRadius.row))
         .overlay {
             RoundedRectangle(cornerRadius: VKRadius.row)
@@ -278,11 +265,11 @@ public struct QuickSearchView: View {
 
     @ViewBuilder
     private var locked: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: VKSpace.sm) {
             VaultShieldEmblem(symbol: "lock.fill", size: 42)
             Text("VaultKeep is locked")
                 .font(.headline)
-            VStack(spacing: 8) {
+            VStack(spacing: VKSpace.xs) {
                 if model.session.isBiometricUnlockEnabled {
                     Button {
                         unlockWithBiometrics()
@@ -303,7 +290,7 @@ public struct QuickSearchView: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 6)
+        .padding(.vertical, VKSpace.xs)
     }
 
     private func copy(_ value: String, what: String) {
@@ -372,10 +359,10 @@ public struct BrowserRequestView: View {
             } else {
                 Text("No browser requests are waiting.")
                     .foregroundStyle(.secondary)
-                    .padding(40)
+                    .padding(VKSpace.xxl)
             }
         }
-        .frame(width: 460)
+        .frame(width: VKLayout.browserRequestWidth)
         .fixedSize(horizontal: false, vertical: true)
         // Closes after an answer and also when a request goes away by itself (e.g. declined because the vault locked).
         .onChange(of: model.browser.pendingAssociation == nil && model.browser.pendingSave == nil,
@@ -394,10 +381,10 @@ struct AssociationPrompt: View {
     let answer: (Bool) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: VKSpace.md) {
+            HStack(spacing: VKSpace.sm) {
                 VaultShieldEmblem(symbol: "puzzlepiece.extension.fill", size: 44)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: VKSpace.xxs) {
                     Text("Connect browser extension?")
                         .font(.title3.bold())
                     Text("“\(request.name)” wants to fill and save passwords.")
@@ -406,7 +393,7 @@ struct AssociationPrompt: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: VKSpace.xs) {
                 Text("EXTENSION ID")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.tertiary)
@@ -415,7 +402,7 @@ struct AssociationPrompt: View {
                     .textSelection(.enabled)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .vkCard(padding: 12)
+            .vkCard(padding: VKSpace.sm)
 
             Text("Approve only if you just clicked Connect in the VaultKeep browser extension.")
                 .font(.caption)
@@ -430,7 +417,7 @@ struct AssociationPrompt: View {
                     .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(22)
+        .padding(VKSpace.xl)
     }
 }
 
@@ -449,10 +436,10 @@ struct SavePrompt: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: VKSpace.md) {
+            HStack(spacing: VKSpace.sm) {
                 MonogramAvatar(title: draft.title.isEmpty ? request.url : draft.title, size: .medium)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: VKSpace.xxs) {
                     Text("Save this login?")
                         .font(.title3.bold())
                     Text(request.url)
@@ -464,7 +451,7 @@ struct SavePrompt: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: VKSpace.sm) {
                 TextField("Title", text: $draft.title)
                     .textFieldStyle(.roundedBorder)
                 TextField("Username", text: $draft.username)
@@ -473,10 +460,10 @@ struct SavePrompt: View {
                 RevealableField(title: "Password", text: $draft.password)
                     .textFieldStyle(.roundedBorder)
             }
-            .vkCard(padding: 14)
+            .vkCard(padding: VKSpace.md)
 
             if !request.duplicates.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: VKSpace.xs) {
                     Picker("Or update", selection: $updateTarget) {
                         ForEach(request.duplicates) { credential in
                             Text(credential.username.value.isEmpty ? credential.displayTitle
@@ -504,7 +491,7 @@ struct SavePrompt: View {
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(22)
+        .padding(VKSpace.xl)
         .errorAlert($errorMessage)
     }
 }

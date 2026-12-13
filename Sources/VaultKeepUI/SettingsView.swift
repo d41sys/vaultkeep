@@ -62,9 +62,7 @@ public struct SettingsView: View {
                     browser
                 }
                 .formStyle(.grouped)
-                .scrollDisabled(true)
-                .frame(width: VKLayout.settingsWidth)
-                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: VKLayout.settingsWidth, height: VKLayout.settingsBrowserHeight)
             }
 
             Tab("Shortcuts", systemImage: "keyboard", value: SettingsTab.shortcuts.rawValue) {
@@ -131,46 +129,18 @@ public struct SettingsView: View {
     @ViewBuilder
     private var appearance: some View {
         Section {
+            #if os(macOS)
             LabeledContent("Accent color") {
-                HStack(spacing: VKSpace.xs) {
-                    ForEach(VKAccent.all) { accent in
-                        let isSelected = model.theme.accentID == accent.id
-                        Button {
-                            model.theme.accentID = accent.id
-                        } label: {
-                            ZStack {
-                                if accent.id == VKAccent.system.id {
-                                    Circle()
-                                        .fill(
-                                            AngularGradient(
-                                                colors: [.blue, .purple, .pink, .orange, .green, .blue],
-                                                center: .center
-                                            )
-                                        )
-                                } else {
-                                    Circle()
-                                        .fill(accent.swatchColor)
-                                }
-                                if isSelected {
-                                    Circle()
-                                        .strokeBorder(Color.primary, lineWidth: 2)
-                                        .padding(-3)
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 10, weight: .bold))
-                                        .foregroundStyle(accent.onAccentColor)
-                                }
-                            }
-                            .frame(width: 20, height: 20)
-                            .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help(accent.name)
-                        .accessibilityLabel("\(accent.name) accent color")
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
-                    }
+                accentSwatches
+            }
+            #else
+            VStack(alignment: .leading, spacing: VKSpace.xs) {
+                Text("Accent color")
+                ScrollView(.horizontal, showsIndicators: false) {
+                    accentSwatches
                 }
             }
+            #endif
             LabeledContent("Selected") {
                 Text(model.theme.accent.name)
                     .foregroundStyle(.secondary)
@@ -178,7 +148,47 @@ public struct SettingsView: View {
         } header: {
             Label("Accent Color", systemImage: "paintpalette")
         } footer: {
+            #if os(iOS)
+            Text("System follows the accent color chosen in Settings. Light and Dark appearance automatically follow iOS.")
+            #else
             Text("System follows the accent color chosen in System Settings. Light and Dark appearance automatically follow macOS.")
+            #endif
+        }
+    }
+
+    private var accentSwatches: some View {
+        HStack(spacing: VKSpace.xs) {
+            ForEach(VKAccent.all) { accent in
+                let isSelected = model.theme.accentID == accent.id
+                Button {
+                    model.theme.accentID = accent.id
+                } label: {
+                    ZStack {
+                        if accent.id == VKAccent.system.id {
+                            Circle()
+                                .fill(VKPalette.systemAccentWheel)
+                        } else {
+                            Circle()
+                                .fill(accent.swatchColor)
+                        }
+                        if isSelected {
+                            Circle()
+                                .strokeBorder(Color.primary, lineWidth: 2)
+                                .padding(-3)
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(accent.onAccentColor)
+                        }
+                    }
+                    .frame(width: 20, height: 20)
+                    .frame(width: VKLayout.controlHitArea, height: VKLayout.controlHitArea)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(accent.name)
+                .accessibilityLabel("\(accent.name) accent color")
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
         }
     }
 
@@ -193,7 +203,7 @@ public struct SettingsView: View {
             if let error = model.session.autoFillError {
                 Label("AutoFill suggestions could not be updated: \(ErrorText.message(for: error))",
                       systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(VKPalette.warning)
             }
         } header: {
             Label("AutoFill", systemImage: "rectangle.and.pencil.and.ellipsis")
@@ -206,7 +216,7 @@ public struct SettingsView: View {
         Section {
             if let serverError = model.browser.serverError {
                 Label("Browser connection problem: \(serverError)", systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red)
+                    .foregroundStyle(VKPalette.danger)
             }
             if model.browser.clients.isEmpty {
                 Text("No browser extensions are connected.")
@@ -244,7 +254,7 @@ public struct SettingsView: View {
             if !installedManifests.isEmpty {
                 VStack(alignment: .leading, spacing: VKSpace.xxs) {
                     Label("Installed for:", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+                        .foregroundStyle(VKPalette.success)
                     ForEach(installedManifests, id: \.self) { url in
                         Text(url.path(percentEncoded: false))
                             .font(.caption.monospaced())
@@ -282,7 +292,7 @@ public struct SettingsView: View {
                 .font(.callout.monospaced().weight(.medium))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, VKSpace.xs)
-                .padding(.vertical, 2)
+                .padding(.vertical, VKSpace.xxs)
                 .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.xs))
         }
     }
