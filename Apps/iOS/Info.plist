@@ -33,6 +33,10 @@
 		<string>_vaultkeep-sync._tcp</string>
 		<string>_vaultkeep-sync._udp</string>
 	</array>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>ASCredentialExchangeActivity</string>
+	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>VaultKeep scans the pairing code shown on your other device.</string>
 	<key>UILaunchScreen</key>

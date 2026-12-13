@@ -21,13 +21,13 @@ public struct TOTP: Equatable, Sendable {
         if s.lowercased().hasPrefix("otpauth://") || s.lowercased().hasPrefix("steam://") {
             guard let comps = URLComponents(string: s) else { return nil }
             if comps.scheme?.lowercased() == "steam" {
-                guard let key = Base32.decode(comps.host ?? "") else { return nil }
+                guard let key = Base32.decode(comps.host ?? ""), !key.isEmpty else { return nil }
                 self.init(secret: key, digits: 5, isSteam: true)
                 return
             }
             guard comps.host?.lowercased() == "totp" else { return nil }
             let q = Dictionary((comps.queryItems ?? []).map { ($0.name.lowercased(), $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
-            guard let key = q["secret"].flatMap(Base32.decode) else { return nil }
+            guard let key = q["secret"].flatMap(Base32.decode), !key.isEmpty else { return nil }
             let algorithm = Algorithm(rawValue: (q["algorithm"] ?? "SHA1").uppercased()) ?? .sha1
             let digits = Int(q["digits"] ?? "") ?? 6
             let period = Int(q["period"] ?? "") ?? 30

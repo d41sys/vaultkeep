@@ -84,7 +84,6 @@ public final class VaultSession {
         let vault = try await Self.create(password: password, kdf: kdf)
         try store.save(vault)
         didUnlock(vault)
-        publishAutoFill(vault)
         if enableBiometrics { try self.enableBiometrics() }
     }
 
@@ -230,6 +229,7 @@ public final class VaultSession {
         }
         guard store.exists, !(try vault.absorb(store.load())).isEmpty else { return }
         revision += 1
+        publishAutoFill(vault)
     }
 
     // MARK: Helpers
@@ -257,6 +257,7 @@ public final class VaultSession {
         isBiometricUnlockEnabled = biometrics.hasKey(for: vault.vaultID)
         noteActivity()
         scheduleAutoLock()
+        publishAutoFill(vault)
     }
 
     /// Identity-store updates run in order, so an older snapshot can never overwrite a newer one.

@@ -210,7 +210,7 @@ public final class UnlockedVault {
         var changed = Set<UUID>()
         for r in remote {
             clock.observe(r.lastModified)
-            let merged = records[r.id].map { $0.merged(with: r) } ?? r
+            let merged = records[r.id].map { $0.merged(with: r) } ?? r.merged(with: r)
             if merged != records[r.id] {
                 store(merged)
                 changed.insert(r.id)
