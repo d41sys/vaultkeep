@@ -59,7 +59,7 @@
     let depth = 0;
     while (cur && depth++ < 512) {
       const style = getStyle(cur);
-      if (!style) return cur === el ? false : true;
+      if (!style) return false;
       if (style.display === 'none') return false;
       if (style.visibility === 'hidden' || style.visibility === 'collapse') return false;
       if (style.opacity !== undefined && style.opacity !== '' && Number(style.opacity) <= 0) return false;
@@ -68,7 +68,7 @@
       if (next === cur) break;
       cur = next;
     }
-    return true;
+    return !cur;
   }
 
   /**
@@ -104,13 +104,32 @@
   }
 
   /**
-   * Probes `doc.elementsFromPoint(x, y)` to confirm `host` (or a descendant) is the topmost painted element.
-   * Returns `undefined` when `elementsFromPoint` is unavailable so minimal environments stay compatible.
+   * Probes `elementsFromPoint(x, y)` to confirm `host` (or a descendant) is the topmost painted element.
+   * For real `Document` instances, invokes `Document.prototype.elementsFromPoint` directly so DOM clobbering
+   * (e.g. `<form name="elementsFromPoint">`) cannot shadow the method or fail open. For non-`Document` stubs,
+   * returns `undefined` only when `elementsFromPoint` is absent, and fails closed (`false`) if clobbered or throwing.
    */
   function topHitMatchesHostAt(doc, host, x, y) {
-    if (!doc || typeof doc.elementsFromPoint !== 'function') return undefined;
+    if (!doc) return undefined;
+    const isRealDocument = typeof Document === 'function' && doc instanceof Document;
+    let probe;
+    if (isRealDocument) {
+      probe = Document.prototype?.elementsFromPoint;
+      if (typeof probe !== 'function') return false;
+    } else if (doc.elementsFromPoint === undefined) {
+      return undefined;
+    } else if (typeof doc.elementsFromPoint !== 'function') {
+      return false;
+    } else {
+      probe = doc.elementsFromPoint;
+    }
     if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
-    const hits = doc.elementsFromPoint(x, y);
+    let hits;
+    try {
+      hits = probe.call(doc, x, y);
+    } catch {
+      return false;
+    }
     return Array.isArray(hits) && hits.length > 0 && (hits[0] === host || Boolean(host?.contains?.(hits[0])));
   }
 
@@ -205,6 +224,7 @@
    * synchronously after the async digest to prevent duplicate prompts on simultaneous Enter + submit events.
    */
   function createOfferedStore({ maxEntries = MAX_OFFERED, cryptoObj = globalThis.crypto, salt } = {}) {
+    const limit = Math.max(1, Number.isFinite(maxEntries) ? Math.floor(maxEntries) : MAX_OFFERED);
     const storeSalt = salt ?? (() => {
       const buf = new Uint8Array(16);
       if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
@@ -230,7 +250,7 @@
     async function claim(username, password) {
       const digest = await keyFor(username, password);
       if (entries.has(digest)) return false;
-      while (entries.size >= maxEntries) {
+      while (entries.size >= limit) {
         const oldest = entries.values().next().value;
         entries.delete(oldest);
       }
@@ -247,7 +267,7 @@
     };
   }
 
-  if (typeof module === 'object' && module.exports) {
+  if (typeof module === 'object' && module !== null && module.exports) {
     module.exports = {
       MIN_FIELD_SIZE,
       MAX_OFFERED,

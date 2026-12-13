@@ -105,6 +105,21 @@ test('isFieldVisible rejects hidden fields, honeypots, clipped fields, and negat
   const minSized = makeField({ rect: { left: 10, top: 10, right: 14, bottom: 14, width: 4, height: 4 } });
   assert.equal(content.isFieldVisible(minSized, env), true);
   assert.equal(content.isFieldFillable(minSized, env), true);
+
+  // Ancestor depth cap (> 512 hops) must fail closed so an attacker cannot hide an invisible wrapper beyond the cap.
+  let chain512 = null;
+  for (let i = 0; i < 511; i++) chain512 = { _style: { ...baseStyle }, parentElement: chain512 };
+  assert.equal(content.isFieldVisible(makeField({ parentElement: chain512 }), env), true);
+
+  const deepHiddenRoot = { _style: { ...baseStyle, opacity: '0' }, parentElement: null };
+  let chain513 = deepHiddenRoot;
+  for (let i = 0; i < 512; i++) chain513 = { _style: { ...baseStyle }, parentElement: chain513 };
+  assert.equal(content.isFieldVisible(makeField({ parentElement: chain513 }), env), false);
+
+  // Even without an invisible root, exceeding 512 ancestors fails closed.
+  let deepVisible = null;
+  for (let i = 0; i < 512; i++) deepVisible = { _style: { ...baseStyle }, parentElement: deepVisible };
+  assert.equal(content.isFieldVisible(makeField({ parentElement: deepVisible }), env), false);
 });
 
 test('isFieldFillable rejects disabled and readOnly fields and fillLoginFields guards against TOCTOU hiding', () => {
@@ -138,7 +153,7 @@ test('isFieldFillable rejects disabled and readOnly fields and fillLoginFields g
   assert.deepEqual(filled, [[userField, 'alice@example.com']]);
 });
 
-test('topHitMatchesHostAt detects host hits, descendants, occluded overlays, and missing API', () => {
+test('topHitMatchesHostAt detects host hits, descendants, occluded overlays, DOM clobbering, and missing API', () => {
   const child = {};
   const host = { contains: (node) => node === child };
   const dialog = {};
@@ -149,6 +164,36 @@ test('topHitMatchesHostAt detects host hits, descendants, occluded overlays, and
   assert.equal(content.topHitMatchesHostAt({ elementsFromPoint: () => [dialog, host] }, host, 10, 10), false);
   assert.equal(content.topHitMatchesHostAt({ elementsFromPoint: () => [] }, host, 10, 10), false);
   assert.equal(content.topHitMatchesHostAt({ elementsFromPoint: () => [host] }, host, Number.NaN, 10), false);
+
+  // DOM clobbering (e.g. <form name="elementsFromPoint">) must fail closed (false), never fail open (undefined).
+  assert.equal(content.topHitMatchesHostAt({ elementsFromPoint: { tagName: 'FORM' } }, host, 10, 10), false);
+  assert.equal(content.topHitMatchesHostAt({ elementsFromPoint: null }, host, 10, 10), false);
+  assert.equal(content.topHitMatchesHostAt({ elementsFromPoint: () => { throw new Error('clobbered'); } }, host, 10, 10), false);
+
+  // For real Document instances, Document.prototype.elementsFromPoint bypasses clobbered own properties on document.
+  const prevDocument = globalThis.Document;
+  try {
+    let protoHits = [dialog, host];
+    class FakeDocument {}
+    FakeDocument.prototype.elementsFromPoint = function () { return protoHits; };
+    globalThis.Document = FakeDocument;
+
+    const clobberedDoc = new FakeDocument();
+    clobberedDoc.elementsFromPoint = { tagName: 'FORM' };
+    assert.equal(content.topHitMatchesHostAt(clobberedDoc, host, 10, 10), false);
+
+    protoHits = [host];
+    assert.equal(content.topHitMatchesHostAt(clobberedDoc, host, 10, 10), true);
+
+    // If Document.prototype.elementsFromPoint is missing or throws, fail closed (false).
+    FakeDocument.prototype.elementsFromPoint = () => { throw new Error('boom'); };
+    assert.equal(content.topHitMatchesHostAt(clobberedDoc, host, 10, 10), false);
+    delete FakeDocument.prototype.elementsFromPoint;
+    assert.equal(content.topHitMatchesHostAt(clobberedDoc, host, 10, 10), false);
+  } finally {
+    if (prevDocument === undefined) delete globalThis.Document;
+    else globalThis.Document = prevDocument;
+  }
 });
 
 test('pure-JS SHA-256 matches WebCrypto crypto.subtle on standard and boundary vectors', async () => {
@@ -223,6 +268,12 @@ test('offered store retains only salted SHA-256 digests, supports LAN http:// fa
   assert.equal(capped.size, 64);
   // Claiming entry 0 again evicted entry 1.
   assert.equal(await capped.claim('user1', 'pass1'), true);
+
+  // maxEntries <= 0 clamps to 1 instead of looping infinitely.
+  const minCap = content.createOfferedStore({ maxEntries: 0, cryptoObj: lanCrypto });
+  assert.equal(await minCap.claim('u1', 'p1'), true);
+  assert.equal(await minCap.claim('u2', 'p2'), true);
+  assert.equal(minCap.size, 1);
 });
 
 test('offered store prevents duplicate save prompts on concurrent Enter + submit race', async () => {
