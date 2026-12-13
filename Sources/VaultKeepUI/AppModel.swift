@@ -46,8 +46,13 @@ public final class AppModel {
     public let configuration: AppConfiguration
     public let session: VaultSession
     public let sync: SyncCoordinator
+    public let theme: VKThemeStore
     #if os(macOS)
     public let browser: BrowserCoordinator
+    /// Command triggers observed by the active macOS main window (so ⌘N, ⌘F, ⇧⌘P work reliably from the menu bar).
+    public var newLoginRequestCount = 0
+    public var focusSearchRequestCount = 0
+    public var openPasteRequestCount = 0
     #endif
 
     /// Idle time before the vault locks itself; nil never. Kept in the app's defaults.
@@ -56,6 +61,18 @@ public final class AppModel {
             session.autoLockInterval = autoLockInterval
             UserDefaults.standard.set(autoLockInterval.map { Int($0.components.seconds) } ?? 0,
                                       forKey: Self.autoLockKey)
+        }
+    }
+    /// Seconds before a secret copied by VaultKeep is cleared from the clipboard. Kept in the app's defaults.
+    public var clipboardClearSeconds: Int = 90 {
+        didSet {
+            let validated = clipboardClearSeconds > 0 ? clipboardClearSeconds : 90
+            if clipboardClearSeconds != validated {
+                clipboardClearSeconds = validated
+                return
+            }
+            session.clipboard.clearAfter = .seconds(validated)
+            UserDefaults.standard.set(validated, forKey: Self.clipboardClearKey)
         }
     }
     /// A Credential Exchange import the system handed over; reviewed once the vault is unlocked.
@@ -75,12 +92,14 @@ public final class AppModel {
     }
 
     private static let autoLockKey = "VaultKeepAutoLockSeconds"
+    private static let clipboardClearKey = "VaultKeepClipboardClearSeconds"
 
     @ObservationIgnored private var observedRevision = -1
     @ObservationIgnored private var wasUnlocked = false
 
     public init(configuration: AppConfiguration = .fromBundle()) {
         self.configuration = configuration
+        self.theme = VKThemeStore()
         let session = VaultSession(store: configuration.vaultStore, biometrics: configuration.biometricKeyStore)
         self.session = session
         let sync = SyncCoordinator(session: session, device: Self.localDevice(appGroup: configuration.appGroup),
@@ -94,6 +113,10 @@ public final class AppModel {
             autoLockInterval = seconds > 0 ? .seconds(seconds) : nil
         }
         session.autoLockInterval = autoLockInterval
+        if let seconds = UserDefaults.standard.object(forKey: Self.clipboardClearKey) as? Int, seconds > 0 {
+            clipboardClearSeconds = seconds
+        }
+        session.clipboard.clearAfter = .seconds(clipboardClearSeconds)
         observeSession()
     }
 
@@ -113,6 +136,23 @@ public final class AppModel {
         sync.stop()
         #endif
     }
+
+    #if os(macOS)
+    public func requestNewLogin() {
+        guard session.vault != nil else { return }
+        newLoginRequestCount &+= 1
+    }
+
+    public func requestFocusSearch() {
+        guard session.vault != nil else { return }
+        focusSearchRequestCount &+= 1
+    }
+
+    public func requestOpenPaste() {
+        guard session.vault != nil else { return }
+        openPasteRequestCount &+= 1
+    }
+    #endif
 
     /// Re-arms itself on every change: local saves and unlocks wake the sync loops; a lock ends syncs that still
     /// hold the vault and declines a browser save nobody can complete any more.

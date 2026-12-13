@@ -8,6 +8,32 @@ import UIKit
 import AppKit
 #endif
 
+/// Metadata for one local encrypted backup file in `VaultStore.backupsURL`.
+public struct BackupInfo: Identifiable, Equatable, Sendable {
+    public var id: URL { url }
+    public let url: URL
+    public let createdAt: Date
+    public let byteCount: Int
+
+    public init(url: URL, createdAt: Date, byteCount: Int) {
+        self.url = url
+        self.createdAt = createdAt
+        self.byteCount = byteCount
+    }
+}
+
+public enum PasswordChangeError: Error, LocalizedError, Equatable, Sendable {
+    /// Another device synced a newer master-password change while Argon2 derivation was in flight.
+    case superseded
+
+    public var errorDescription: String? {
+        switch self {
+        case .superseded:
+            "Your master password was updated on another device while this change was in progress. Try again."
+        }
+    }
+}
+
 /// The app's single owner of the vault: lock state, unlocking, persistence, auto-lock and AutoFill publishing.
 ///
 /// Persistence is immediate: every mutation helper (and `save()`, for changes made directly on `vault`, such as
@@ -202,6 +228,66 @@ public final class VaultSession {
         try unlockedVault().learn(url: url, for: id)
         noteActivity()
         try save()
+    }
+
+    // MARK: Master Password & Backups
+
+    /// Verifies `current` and re-wraps the vault key under `newPassword` off the main actor, then adopts and
+    /// persists the updated wrapping on `@MainActor`. Biometric unlock stays valid because the vault key itself
+    /// does not change.
+    public func changePassword(current: String, to newPassword: String, kdf: KDFParams = .standard()) async throws {
+        let capturedVault = try unlockedVault()
+        noteActivity()
+        let context = capturedVault.preparePasswordChange()
+        let newWrapped = try await Task.detached(priority: .userInitiated) {
+            try context.verifyAndWrap(current: current, new: newPassword, kdf: kdf)
+        }.value
+        guard self.vault === capturedVault else { throw SessionError.locked }
+        guard capturedVault.adoptPreparedPasswordKey(newWrapped) else {
+            throw PasswordChangeError.superseded
+        }
+        noteActivity()
+        try save()
+    }
+
+    /// Lists encrypted backup snapshots in `store.backupsURL`, newest first.
+    public func listBackups() throws -> [BackupInfo] {
+        try store.backups().map { url in
+            let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            let createdAt = VaultStore.backupDate(for: url) ?? values?.contentModificationDate ?? .distantPast
+            let byteCount = values?.fileSize ?? 0
+            return BackupInfo(url: url, createdAt: createdAt, byteCount: byteCount)
+        }
+    }
+
+    /// Immediately writes an encrypted backup of the current on-disk vault file.
+    @discardableResult
+    public func createBackupNow() throws -> URL {
+        _ = try unlockedVault()
+        noteActivity()
+        return try store.createBackup()
+    }
+
+    /// Decrypts and previews the effect of restoring the backup at `url` without mutating the vault.
+    public func previewBackup(at url: URL, mode: UnlockedVault.RestoreMode = .mergeAndRevert) throws -> UnlockedVault.RestorePreview {
+        let vault = try unlockedVault()
+        let data = try store.loadBackup(at: url)
+        return try vault.previewRestore(from: data, mode: mode)
+    }
+
+    /// Absorbs any concurrent disk changes (e.g. from AutoFill), takes a safety backup of the current vault,
+    /// applies a CRDT-safe restore from `url`, and persists the result.
+    @discardableResult
+    public func restoreBackup(at url: URL, mode: UnlockedVault.RestoreMode = .mergeAndRevert) throws -> UnlockedVault.RestoreSummary {
+        let vault = try unlockedVault()
+        try reloadFromDisk()
+        let data = try store.loadBackup(at: url)
+        _ = try vault.previewRestore(from: data, mode: mode)
+        _ = try store.createBackup()
+        let summary = try vault.restore(from: data, mode: mode)
+        noteActivity()
+        try save()
+        return summary
     }
 
     /// Merges changes another process (the AutoFill extension) saved, writes the vault and republishes AutoFill
