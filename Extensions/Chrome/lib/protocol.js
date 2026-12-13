@@ -58,7 +58,8 @@ export async function signRequest(keyBytes, action, clientID, payload,
 
 /**
  * Returns the parsed result of a response to the request that carried `nonce`. Throws VaultKeepError with the
- * app's error code, or `bad-mac` if the response was not signed with this client's key for this request.
+ * app's error code, `bad-mac` if the response was not signed with this client's key for this request, or
+ * `bad-response` if the response envelope or JSON payload is malformed.
  */
 export async function verifyResponse(keyBytes, nonce, response) {
   if (!response || typeof response !== 'object') throw new VaultKeepError('bad-response');
@@ -74,5 +75,9 @@ export async function verifyResponse(keyBytes, nonce, response) {
   const ok = await crypto.subtle.verify('HMAC', key, mac,
     new TextEncoder().encode(canonicalResponse(nonce, response.payload)));
   if (!ok) throw new VaultKeepError('bad-mac');
-  return JSON.parse(response.payload);
+  try {
+    return JSON.parse(response.payload);
+  } catch {
+    throw new VaultKeepError('bad-response');
+  }
 }

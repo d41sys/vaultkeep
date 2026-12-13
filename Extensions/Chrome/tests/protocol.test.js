@@ -47,6 +47,14 @@ test('surfaces app errors as VaultKeepError codes', async () => {
   await assert.rejects(verifyResponse(key, nonce, undefined), { code: 'bad-response' });
 });
 
+test('rejects malformed JSON payload even after a valid MAC as VaultKeepError bad-response', async () => {
+  for (const payload of ['{not valid json', '', '{']) {
+    const response = { payload, mac: await hmac(canonicalResponse(nonce, payload)) };
+    await assert.rejects(verifyResponse(key, nonce, response),
+      (e) => e instanceof VaultKeepError && e.code === 'bad-response');
+  }
+});
+
 test('random tokens are base64url and satisfy the app length limits', () => {
   const a = randomToken(18);
   const b = randomToken(18);
