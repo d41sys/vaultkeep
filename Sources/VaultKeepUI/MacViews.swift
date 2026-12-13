@@ -202,6 +202,8 @@ public struct QuickSearchView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(VKSurface.successFill, in: RoundedRectangle(cornerRadius: VKRadius.xs))
         }
+
+        AutoTypeStatusStrip(autoType: model.autoType)
     }
 
     private func quickRow(_ credential: Credential) -> some View {
@@ -223,7 +225,23 @@ public struct QuickSearchView: View {
 
             Spacer(minLength: 4)
 
-            HStack(spacing: 4) {
+            HStack(spacing: VKSpace.xxs) {
+                if model.autoType.canAutoType && (!credential.username.value.isEmpty || !credential.password.value.isEmpty) {
+                    Button {
+                        Task {
+                            await model.autoType.perform(credential: credential, session: model.session)
+                        }
+                    } label: {
+                        Label("Auto-Type", systemImage: "keyboard")
+                            .labelStyle(.iconOnly)
+                            .font(.callout)
+                            .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
+                            .contentShape(Rectangle())
+                    }
+                    .disabled(model.autoType.isTyping)
+                    .vkHoverFill(cornerRadius: VKRadius.xs)
+                    .help("Auto-Type into previous app (Esc to cancel)")
+                }
                 if !credential.username.value.isEmpty {
                     Button {
                         copy(credential.username.value, what: "username")

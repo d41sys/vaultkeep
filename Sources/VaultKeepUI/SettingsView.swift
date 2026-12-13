@@ -274,6 +274,8 @@ public struct SettingsView: View {
         } footer: {
             Text("Every action is also available from the Vault, File, and View menus in the menu bar.")
         }
+
+        AutoTypeSettingsSection(autoType: model.autoType)
     }
 
     private func shortcutRow(_ action: String, keys: String) -> some View {

@@ -49,6 +49,7 @@ public final class AppModel {
     public let theme: VKThemeStore
     #if os(macOS)
     public let browser: BrowserCoordinator
+    public let autoType = MacAutoTypeService()
     /// Command triggers observed by the active macOS main window (so ⌘N, ⌘F, ⇧⌘P work reliably from the menu bar).
     public var newLoginRequestCount = 0
     public var focusSearchRequestCount = 0
@@ -110,6 +111,7 @@ public final class AppModel {
         sync.start()
         #if os(macOS)
         browser.start(socketPath: BrowserConfiguration.defaultSocketPath(appGroupID: configuration.appGroup))
+        autoType.refreshAccessibilityStatus()
         #endif
     }
 
@@ -154,6 +156,7 @@ public final class AppModel {
                     self.sync.vaultDidLock()
                     #if os(macOS)
                     self.browser.answerSave(.decline)
+                    self.autoType.cancel(reason: "Vault locked")
                     #endif
                 }
                 self.observedRevision = self.session.revision
