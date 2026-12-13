@@ -34,7 +34,19 @@ struct MainView: View {
     @State private var editor: EditorTarget?
     @State private var pendingDelete: Credential?
     @State private var errorMessage: String?
+    @State private var handledNewLoginRequestCount: Int
+    @State private var handledFocusSearchRequestCount: Int
+    @State private var handledOpenPasteRequestCount: Int
+    @State private var handledEditLoginRequestCount: Int
     @FocusState private var searchFocused: Bool
+
+    init(model: AppModel) {
+        self.model = model
+        _handledNewLoginRequestCount = State(initialValue: model.handledNewLoginRequestCount)
+        _handledFocusSearchRequestCount = State(initialValue: model.handledFocusSearchRequestCount)
+        _handledOpenPasteRequestCount = State(initialValue: model.handledOpenPasteRequestCount)
+        _handledEditLoginRequestCount = State(initialValue: model.handledEditLoginRequestCount)
+    }
 
     private var allTags: [String] {
         Set(model.credentials.flatMap(\.tags.value))
@@ -55,7 +67,7 @@ struct MainView: View {
                 Section("Vault") {
                     sidebarRow("All Logins", systemImage: "key.fill", count: model.credentials.count)
                         .tag(SidebarItem.allLogins)
-                    sidebarRow("Favorites", systemImage: "star.fill", iconColor: .yellow, count: favoritesCount)
+                    sidebarRow("Favorites", systemImage: "star.fill", iconColor: VKPalette.favorite, count: favoritesCount)
                         .tag(SidebarItem.favorites)
                 }
 
@@ -108,17 +120,20 @@ struct MainView: View {
                 .help("Lock the vault (⌃⌘L)")
             }
         }
+        .onAppear {
+            consumePendingCommands()
+        }
         .onChange(of: model.newLoginRequestCount) {
-            editor = .new
+            consumePendingCommands()
         }
         .onChange(of: model.focusSearchRequestCount) {
-            if sidebarSelection == .paste || sidebarSelection == .devices {
-                sidebarSelection = .allLogins
-            }
-            searchFocused = true
+            consumePendingCommands()
         }
         .onChange(of: model.openPasteRequestCount) {
-            sidebarSelection = .paste
+            consumePendingCommands()
+        }
+        .onChange(of: model.editLoginRequestCount) {
+            consumePendingCommands()
         }
         .onChange(of: sidebarSelection) { _, newValue in
             model.session.noteActivity()
@@ -177,8 +192,40 @@ struct MainView: View {
         }
     }
 
+    private func consumePendingCommands() {
+        if handledNewLoginRequestCount != model.newLoginRequestCount {
+            handledNewLoginRequestCount = model.newLoginRequestCount
+            model.handledNewLoginRequestCount = model.newLoginRequestCount
+            editor = .new
+        }
+        if handledFocusSearchRequestCount != model.focusSearchRequestCount {
+            handledFocusSearchRequestCount = model.focusSearchRequestCount
+            model.handledFocusSearchRequestCount = model.focusSearchRequestCount
+            let switchedFromTool = sidebarSelection == .paste || sidebarSelection == .devices
+            if switchedFromTool {
+                sidebarSelection = .allLogins
+            }
+            searchFocused = true
+            if switchedFromTool {
+                Task { @MainActor in searchFocused = true }
+            }
+        }
+        if handledOpenPasteRequestCount != model.openPasteRequestCount {
+            handledOpenPasteRequestCount = model.openPasteRequestCount
+            model.handledOpenPasteRequestCount = model.openPasteRequestCount
+            sidebarSelection = .paste
+        }
+        if handledEditLoginRequestCount != model.editLoginRequestCount {
+            handledEditLoginRequestCount = model.editLoginRequestCount
+            model.handledEditLoginRequestCount = model.editLoginRequestCount
+            if let selectedCredentialID, let credential = model.credential(selectedCredentialID) {
+                editor = .edit(credential)
+            }
+        }
+    }
+
     private func sidebarRow(_ title: String, systemImage: String, iconColor: Color? = nil, count: Int? = nil) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: VKSpace.xs) {
             Image(systemName: systemImage)
                 .foregroundStyle(iconColor ?? .secondary)
                 .frame(width: 18)
@@ -189,8 +236,8 @@ struct MainView: View {
                 Text("\(count)")
                     .font(.caption.monospacedDigit().weight(.medium))
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
+                    .padding(.horizontal, VKSpace.xs)
+                    .padding(.vertical, VKSpace.xxs)
                     .background(VKSurface.subtle, in: Capsule())
             }
         }
@@ -201,7 +248,7 @@ struct MainView: View {
         return HStack(spacing: 0) {
             // Middle column: searchable credentials list
             VStack(spacing: 0) {
-                HStack(spacing: VKSpace.xs - 2) {
+                HStack(spacing: VKSpace.xs) {
                     Image(systemName: "magnifyingglass")
                         .font(.callout)
                         .foregroundStyle(.secondary)
@@ -215,17 +262,19 @@ struct MainView: View {
                         }
                         .labelStyle(.iconOnly)
                         .foregroundStyle(.secondary)
-                        .buttonStyle(.borderless)
+                        .buttonStyle(VKIconButtonStyle())
+                        .help("Clear search")
                     }
                 }
-                .padding(.horizontal, VKSpace.sm - 2)
-                .padding(.vertical, VKSpace.xs - 2)
+                .frame(minHeight: VKLayout.controlHitArea)
+                .padding(.horizontal, VKSpace.sm)
+                .padding(.vertical, VKSpace.xxs)
                 .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.sm))
                 .overlay {
                     RoundedRectangle(cornerRadius: VKRadius.sm)
                         .strokeBorder(VKSurface.hairline, lineWidth: 1)
                 }
-                .padding(.horizontal, VKSpace.md - 2)
+                .padding(.horizontal, VKSpace.md)
                 .padding(.vertical, VKSpace.sm)
 
                 Divider()
@@ -266,11 +315,11 @@ struct MainView: View {
                     }
                     .id(selectedCredentialID)
                 } else {
-                    VStack(spacing: 14) {
+                    VStack(spacing: VKSpace.md) {
                         Image(systemName: "key.viewfinder")
                             .font(.system(size: 40, weight: .light))
                             .foregroundStyle(.tertiary)
-                        VStack(spacing: 4) {
+                        VStack(spacing: VKSpace.xxs) {
                             Text("No login selected")
                                 .font(.title3.weight(.semibold))
                             Text("Select a login from the list, or press ⌘N to add a new one.")
@@ -279,7 +328,7 @@ struct MainView: View {
                                 .multilineTextAlignment(.center)
                         }
                         if model.credentials.isEmpty {
-                            HStack(spacing: 10) {
+                            HStack(spacing: VKSpace.sm) {
                                 Button {
                                     editor = .new
                                 } label: {
@@ -293,10 +342,10 @@ struct MainView: View {
                                 }
                                 .buttonStyle(.bordered)
                             }
-                            .padding(.top, 4)
+                            .padding(.top, VKSpace.xxs)
                         }
                     }
-                    .padding(32)
+                    .padding(VKSpace.xxl)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
@@ -309,7 +358,7 @@ struct MainView: View {
 
     @ViewBuilder
     private func listEmptyState(filter: VaultFilter) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: VKSpace.sm) {
             if model.credentials.isEmpty {
                 Image(systemName: "key.fill")
                     .font(.system(size: 28))
@@ -349,14 +398,14 @@ struct MainView: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(24)
+        .padding(VKSpace.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func macCredentialRow(_ credential: Credential) -> some View {
         CredentialRow(credential: credential)
             .tag(credential.id)
-            .padding(.vertical, 3)
+            .padding(.vertical, VKSpace.xxs)
             .contextMenu {
                 if !credential.username.value.isEmpty {
                     Button("Copy username", systemImage: "person") { model.copy(credential.username.value) }
@@ -532,14 +581,14 @@ struct VaultListView: View {
             } label: {
                 Label("Delete", systemImage: "trash")
             }
-            .tint(.red)
+            .tint(VKPalette.danger)
             Button {
                 toggleFavorite(credential)
             } label: {
                 Label(credential.favorite.value ? "Unfavorite" : "Favorite",
                       systemImage: credential.favorite.value ? "star.slash" : "star")
             }
-            .tint(.yellow)
+            .tint(VKPalette.favorite)
         }
         .swipeActions(edge: .leading) {
             if !credential.password.value.isEmpty {
@@ -548,7 +597,7 @@ struct VaultListView: View {
                 } label: {
                     Label("Copy password", systemImage: "key")
                 }
-                .tint(.blue)
+                .tint(VKPalette.actionPrimary)
             }
             if !credential.username.value.isEmpty {
                 Button {
@@ -556,7 +605,7 @@ struct VaultListView: View {
                 } label: {
                     Label("Copy username", systemImage: "person")
                 }
-                .tint(.indigo)
+                .tint(VKPalette.actionSecondary)
             }
         }
         .contextMenu {
@@ -638,9 +687,9 @@ struct CredentialRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 11) {
+        HStack(spacing: VKSpace.sm) {
             MonogramAvatar(title: credential.displayTitle, seed: credential.avatarSeed, size: .medium)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: VKSpace.xxs) {
                 Text(credential.displayTitle)
                     .font(.body.weight(.medium))
                     .lineLimit(1)
@@ -651,8 +700,8 @@ struct CredentialRow: View {
                         .lineLimit(1)
                 }
             }
-            Spacer(minLength: 4)
-            HStack(spacing: 6) {
+            Spacer(minLength: VKSpace.xxs)
+            HStack(spacing: VKSpace.xs) {
                 if credential.totp != nil {
                     Image(systemName: "clock")
                         .font(.caption2.weight(.medium))
@@ -663,7 +712,7 @@ struct CredentialRow: View {
                 if credential.favorite.value {
                     Image(systemName: "star.fill")
                         .font(.caption)
-                        .foregroundStyle(.yellow)
+                        .foregroundStyle(VKPalette.favorite)
                         .accessibilityLabel("Favorite")
                 }
             }

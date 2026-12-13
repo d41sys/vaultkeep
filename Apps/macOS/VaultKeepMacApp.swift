@@ -18,40 +18,9 @@ struct VaultKeepMacApp: App {
             MainWindow(model: model)
                 .vkThemed(model.theme)
         }
-        .defaultSize(width: 1060, height: 680)
+        .defaultSize(width: VKLayout.windowDefaultWidth, height: VKLayout.windowDefaultHeight)
         .commands {
-            SidebarCommands()
-            ToolbarCommands()
-
-            CommandGroup(replacing: .newItem) {
-                Button("New Login") {
-                    model.requestNewLogin()
-                }
-                .keyboardShortcut("n", modifiers: .command)
-                .disabled(model.session.vault == nil)
-            }
-
-            CommandMenu("Vault") {
-                Button("Find Logins") {
-                    model.requestFocusSearch()
-                }
-                .keyboardShortcut("f", modifiers: .command)
-                .disabled(model.session.vault == nil)
-
-                Button("Paste & Parse") {
-                    model.requestOpenPaste()
-                }
-                .keyboardShortcut("p", modifiers: [.command, .shift])
-                .disabled(model.session.vault == nil)
-
-                Divider()
-
-                Button("Lock Vault") {
-                    model.session.lock()
-                }
-                .keyboardShortcut("l", modifiers: [.command, .control])
-                .disabled(model.session.vault == nil)
-            }
+            VaultCommands(model: model)
         }
 
         Window("Browser Request", id: MacWindowID.browserRequest) {
@@ -73,9 +42,60 @@ struct VaultKeepMacApp: App {
         } label: {
             // The label is always alive, so it also opens browser prompts while no window is open.
             Image(systemName: model.session.vault == nil ? "lock.shield" : "lock.open")
+                .accessibilityLabel("VaultKeep")
                 .presentsBrowserRequests(model)
         }
         .menuBarExtraStyle(.window)
+    }
+}
+
+private struct VaultCommands: Commands {
+    let model: AppModel
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+        SidebarCommands()
+        ToolbarCommands()
+
+        CommandGroup(replacing: .newItem) {
+            Button("New Login") {
+                model.requestNewLogin()
+                showMainWindow(openWindow)
+            }
+            .keyboardShortcut("n", modifiers: .command)
+            .disabled(model.session.vault == nil)
+        }
+
+        CommandMenu("Vault") {
+            Button("Find Logins") {
+                model.requestFocusSearch()
+                showMainWindow(openWindow)
+            }
+            .keyboardShortcut("f", modifiers: .command)
+            .disabled(model.session.vault == nil)
+
+            Button("Edit Login") {
+                model.requestEditLogin()
+                showMainWindow(openWindow)
+            }
+            .keyboardShortcut("e", modifiers: .command)
+            .disabled(model.session.vault == nil)
+
+            Button("Paste & Parse") {
+                model.requestOpenPaste()
+                showMainWindow(openWindow)
+            }
+            .keyboardShortcut("p", modifiers: [.command, .shift])
+            .disabled(model.session.vault == nil)
+
+            Divider()
+
+            Button("Lock Vault") {
+                model.session.lock()
+            }
+            .keyboardShortcut("l", modifiers: [.command, .control])
+            .disabled(model.session.vault == nil)
+        }
     }
 }
 
@@ -86,8 +106,7 @@ private struct MainWindow: View {
     var body: some View {
         RootView(model: model)
             .handlesCredentialExchange(model)
-            .presentsBrowserRequests(model)
-            .frame(minWidth: 860, minHeight: 560)
+            .frame(minWidth: VKLayout.windowMinWidth, minHeight: VKLayout.windowMinHeight)
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { model.activate() }
             }

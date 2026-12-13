@@ -132,7 +132,7 @@ struct CredentialDetailView: View {
                             }
                             .foregroundStyle(accent.accentTextColor)
                             .padding(.horizontal, VKSpace.xs)
-                            .padding(.vertical, 3)
+                            .padding(.vertical, VKSpace.xxs)
                             .vkHoverFill(cornerRadius: VKRadius.xs)
                         }
                         .buttonStyle(.plain)
@@ -176,14 +176,13 @@ struct CredentialDetailView: View {
 
             #if os(macOS)
             HStack(spacing: VKSpace.xs) {
-                Button {
+                Button(c.favorite.value ? "Remove from favorites" : "Add to favorites",
+                       systemImage: c.favorite.value ? "star.fill" : "star") {
                     toggleFavorite(c)
-                } label: {
-                    Label(c.favorite.value ? "Remove from favorites" : "Add to favorites",
-                          systemImage: c.favorite.value ? "star.fill" : "star")
-                        .labelStyle(.iconOnly)
-                        .foregroundStyle(c.favorite.value ? Color.yellow : Color.secondary)
                 }
+                .labelStyle(.iconOnly)
+                .foregroundStyle(c.favorite.value ? VKPalette.favorite : Color.secondary)
+                .frame(minWidth: VKLayout.controlHitArea, minHeight: VKLayout.controlHitArea)
                 .buttonStyle(.bordered)
                 .help(c.favorite.value ? "Remove from favorites" : "Add to favorites")
 
@@ -191,15 +190,13 @@ struct CredentialDetailView: View {
                     isEditing = true
                 }
                 .buttonStyle(.bordered)
-                .keyboardShortcut("e", modifiers: .command)
                 .help("Edit login (⌘E)")
 
-                Button(role: .destructive) {
+                Button("Delete login", systemImage: "trash", role: .destructive) {
                     showDeleteConfirmation = true
-                } label: {
-                    Label("Delete login", systemImage: "trash")
-                        .labelStyle(.iconOnly)
                 }
+                .labelStyle(.iconOnly)
+                .frame(minWidth: VKLayout.controlHitArea, minHeight: VKLayout.controlHitArea)
                 .buttonStyle(.bordered)
                 .help("Delete login")
             }
@@ -211,13 +208,13 @@ struct CredentialDetailView: View {
     // MARK: - Credentials Card
 
     private func credentialsCard(_ c: Credential) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: VKSpace.sm) {
             VKSectionHeader(title: "Credentials", systemImage: "key.fill")
 
             VStack(alignment: .leading, spacing: 0) {
                 if !c.username.value.isEmpty {
-                    HStack(alignment: .center, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .center, spacing: VKSpace.sm) {
+                        VStack(alignment: .leading, spacing: VKSpace.xxs) {
                             Text("Username")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.secondary)
@@ -225,12 +222,12 @@ struct CredentialDetailView: View {
                                 .font(.body)
                                 .textSelection(.enabled)
                         }
-                        Spacer(minLength: 8)
+                        Spacer(minLength: VKSpace.xs)
                         CopyFeedbackButton(label: "username") {
                             model.copy(c.username.value)
                         }
                     }
-                    .padding(.vertical, 10)
+                    .padding(.vertical, VKSpace.sm)
                 }
 
                 if !c.username.value.isEmpty && !c.password.value.isEmpty {
@@ -238,29 +235,24 @@ struct CredentialDetailView: View {
                 }
 
                 if !c.password.value.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(alignment: .center, spacing: 10) {
-                            VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: VKSpace.xs) {
+                        HStack(alignment: .center, spacing: VKSpace.sm) {
+                            VStack(alignment: .leading, spacing: VKSpace.xxs) {
                                 Text("Password")
                                     .font(.caption.weight(.medium))
                                     .foregroundStyle(.secondary)
                                 SecretText(value: c.password.value, revealed: revealPassword)
                             }
-                            Spacer(minLength: 8)
-                            Button {
+                            Spacer(minLength: VKSpace.xs)
+                            Button(revealPassword ? "Hide password" : "Show password",
+                                   systemImage: revealPassword ? "eye.slash" : "eye") {
                                 revealPassword.toggle()
                                 model.session.noteActivity()
-                            } label: {
-                                Label(revealPassword ? "Hide password" : "Show password",
-                                      systemImage: revealPassword ? "eye.slash" : "eye")
-                                    .labelStyle(.iconOnly)
-                                    .font(.callout)
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
-                                    .contentShape(Rectangle())
                             }
-                            .buttonStyle(.borderless)
-                            .vkHoverFill(cornerRadius: VKRadius.xs)
+                            .labelStyle(.iconOnly)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .buttonStyle(VKIconButtonStyle())
                             .help(revealPassword ? "Hide password" : "Show password")
 
                             CopyFeedbackButton(label: "password") {
@@ -272,11 +264,11 @@ struct CredentialDetailView: View {
                             StrengthMeter(password: c.password.value)
                         }
                     }
-                    .padding(.vertical, 10)
+                    .padding(.vertical, VKSpace.sm)
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 4)
+            .padding(.horizontal, VKSpace.md)
+            .padding(.vertical, VKSpace.xxs)
             .vkCard(padding: 0)
         }
     }
@@ -284,7 +276,7 @@ struct CredentialDetailView: View {
     // MARK: - TOTP Card
 
     private func totpCard(_ c: Credential) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: VKSpace.sm) {
             VKSectionHeader(title: "One-Time Code", systemImage: "clock")
 
             Group {
@@ -293,7 +285,7 @@ struct CredentialDetailView: View {
                 } else {
                     Label("The saved secret is not a valid one-time code key. Edit the login to fix it.",
                           systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(VKPalette.warning)
                 }
             }
             .vkCard()
@@ -303,13 +295,13 @@ struct CredentialDetailView: View {
     // MARK: - Websites Card
 
     private func websitesCard(_ c: Credential) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: VKSpace.sm) {
             VKSectionHeader(title: "Websites", systemImage: "globe")
 
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(c.urls.value.enumerated()), id: \.offset) { index, url in
                     if index > 0 { Divider() }
-                    HStack(spacing: 10) {
+                    HStack(spacing: VKSpace.sm) {
                         Image(systemName: "link")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -319,7 +311,7 @@ struct CredentialDetailView: View {
                                 openURL(target)
                             }
                             .buttonStyle(.borderless)
-                            .foregroundStyle(.tint)
+                            .foregroundStyle(accent.accentTextColor)
                             .lineLimit(1)
                             .truncationMode(.middle)
                         } else {
@@ -328,14 +320,14 @@ struct CredentialDetailView: View {
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
-                        Spacer(minLength: 8)
+                        Spacer(minLength: VKSpace.xs)
                         CopyFeedbackButton(label: "website") { model.copy(url) }
                     }
-                    .padding(.vertical, 9)
+                    .padding(.vertical, VKSpace.xs)
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 4)
+            .padding(.horizontal, VKSpace.md)
+            .padding(.vertical, VKSpace.xxs)
             .vkCard(padding: 0)
         }
     }
@@ -343,15 +335,15 @@ struct CredentialDetailView: View {
     // MARK: - Custom Fields Card
 
     private func customFieldsCard(_ c: Credential) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: VKSpace.sm) {
             VKSectionHeader(title: "Custom Fields", systemImage: "list.bullet.rectangle")
 
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(c.customFields.value.enumerated()), id: \.offset) { index, field in
                     if index > 0 { Divider() }
                     let label = field.name.isEmpty ? "Field" : field.name
-                    HStack(alignment: .center, spacing: 10) {
-                        VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .center, spacing: VKSpace.sm) {
+                        VStack(alignment: .leading, spacing: VKSpace.xxs) {
                             Text(label)
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.secondary)
@@ -361,31 +353,26 @@ struct CredentialDetailView: View {
                                 Text(field.value).textSelection(.enabled)
                             }
                         }
-                        Spacer(minLength: 8)
+                        Spacer(minLength: VKSpace.xs)
                         if field.isSecret {
-                            Button {
+                            Button(revealedFields.contains(index) ? "Hide \(label)" : "Show \(label)",
+                                   systemImage: revealedFields.contains(index) ? "eye.slash" : "eye") {
                                 revealedFields.formSymmetricDifference([index])
                                 model.session.noteActivity()
-                            } label: {
-                                Label(revealedFields.contains(index) ? "Hide \(label)" : "Show \(label)",
-                                      systemImage: revealedFields.contains(index) ? "eye.slash" : "eye")
-                                    .labelStyle(.iconOnly)
-                                    .font(.callout)
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
-                                    .contentShape(Rectangle())
                             }
-                            .buttonStyle(.borderless)
-                            .vkHoverFill(cornerRadius: VKRadius.xs)
+                            .labelStyle(.iconOnly)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .buttonStyle(VKIconButtonStyle())
                             .help(revealedFields.contains(index) ? "Hide \(label)" : "Show \(label)")
                         }
                         CopyFeedbackButton(label: label) { model.copy(field.value) }
                     }
-                    .padding(.vertical, 10)
+                    .padding(.vertical, VKSpace.sm)
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 4)
+            .padding(.horizontal, VKSpace.md)
+            .padding(.vertical, VKSpace.xxs)
             .vkCard(padding: 0)
         }
     }
@@ -393,10 +380,10 @@ struct CredentialDetailView: View {
     // MARK: - Tags Card
 
     private func tagsCard(_ c: Credential) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: VKSpace.sm) {
             VKSectionHeader(title: "Tags", systemImage: "tag")
 
-            TagFlowLayout(spacing: 8) {
+            TagFlowLayout(spacing: VKSpace.xs) {
                 ForEach(c.tags.value, id: \.self) { tag in
                     TagPill(text: tag)
                 }
@@ -409,10 +396,10 @@ struct CredentialDetailView: View {
     // MARK: - Notes Card
 
     private func notesCard(_ c: Credential) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: VKSpace.sm) {
             VKSectionHeader(title: "Notes", systemImage: "note.text")
 
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .top, spacing: VKSpace.sm) {
                 Text(c.notes.value)
                     .font(.body)
                     .textSelection(.enabled)
@@ -457,41 +444,36 @@ struct CredentialDetailView: View {
 
             if historyExpanded {
                 Divider()
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, VKSpace.md)
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(c.passwordHistory.enumerated()), id: \.element.stamp) { index, entry in
                         if index > 0 { Divider() }
-                        HStack(alignment: .center, spacing: 10) {
-                            VStack(alignment: .leading, spacing: 3) {
+                        HStack(alignment: .center, spacing: VKSpace.sm) {
+                            VStack(alignment: .leading, spacing: VKSpace.xxs) {
                                 SecretText(value: entry.password, revealed: revealedHistory.contains(entry.stamp))
                                 Text("Set \(entry.stamp.date.formatted(date: .abbreviated, time: .shortened))")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
-                            Spacer(minLength: 8)
-                            Button {
+                            Spacer(minLength: VKSpace.xs)
+                            Button(revealedHistory.contains(entry.stamp) ? "Hide old password" : "Show old password",
+                                   systemImage: revealedHistory.contains(entry.stamp) ? "eye.slash" : "eye") {
                                 revealedHistory.formSymmetricDifference([entry.stamp])
                                 model.session.noteActivity()
-                            } label: {
-                                Label(revealedHistory.contains(entry.stamp) ? "Hide old password" : "Show old password",
-                                      systemImage: revealedHistory.contains(entry.stamp) ? "eye.slash" : "eye")
-                                    .labelStyle(.iconOnly)
-                                    .font(.callout)
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
-                                    .contentShape(Rectangle())
                             }
-                            .buttonStyle(.borderless)
-                            .vkHoverFill(cornerRadius: VKRadius.xs)
+                            .labelStyle(.iconOnly)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .buttonStyle(VKIconButtonStyle())
                             .help(revealedHistory.contains(entry.stamp) ? "Hide old password" : "Show old password")
 
                             CopyFeedbackButton(label: "old password") { model.copy(entry.password) }
                         }
-                        .padding(.vertical, 10)
+                        .padding(.vertical, VKSpace.sm)
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.bottom, 4)
+                .padding(.horizontal, VKSpace.md)
+                .padding(.bottom, VKSpace.xxs)
             }
         }
         .vkCard(padding: 0)
@@ -516,7 +498,7 @@ struct CredentialDetailView: View {
 // MARK: - Flow Layout for Tag Chips
 
 private struct TagFlowLayout: Layout {
-    var spacing: CGFloat = 8
+    var spacing: CGFloat = VKSpace.xs
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let maxWidth = proposal.width ?? .infinity

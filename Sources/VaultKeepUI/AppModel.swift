@@ -49,10 +49,17 @@ public final class AppModel {
     public let theme: VKThemeStore
     #if os(macOS)
     public let browser: BrowserCoordinator
-    /// Command triggers observed by the active macOS main window (so ⌘N, ⌘F, ⇧⌘P work reliably from the menu bar).
+    /// Command triggers observed by the active macOS main window (so ⌘N, ⌘F, ⌘E, ⇧⌘P work reliably from the menu bar).
     public var newLoginRequestCount = 0
     public var focusSearchRequestCount = 0
     public var openPasteRequestCount = 0
+    public var editLoginRequestCount = 0
+
+    /// Last command counters consumed by `MainView` so closed-window commands fire once on appear and never replay.
+    @ObservationIgnored var handledNewLoginRequestCount = 0
+    @ObservationIgnored var handledFocusSearchRequestCount = 0
+    @ObservationIgnored var handledOpenPasteRequestCount = 0
+    @ObservationIgnored var handledEditLoginRequestCount = 0
     #endif
 
     /// Idle time before the vault locks itself; nil never. Kept in the app's defaults.
@@ -135,6 +142,11 @@ public final class AppModel {
         guard session.vault != nil else { return }
         openPasteRequestCount &+= 1
     }
+
+    public func requestEditLogin() {
+        guard session.vault != nil else { return }
+        editLoginRequestCount &+= 1
+    }
     #endif
 
     /// Re-arms itself on every change: local saves and unlocks wake the sync loops; a lock ends syncs that still
@@ -154,6 +166,10 @@ public final class AppModel {
                     self.sync.vaultDidLock()
                     #if os(macOS)
                     self.browser.answerSave(.decline)
+                    self.handledNewLoginRequestCount = self.newLoginRequestCount
+                    self.handledFocusSearchRequestCount = self.focusSearchRequestCount
+                    self.handledOpenPasteRequestCount = self.openPasteRequestCount
+                    self.handledEditLoginRequestCount = self.editLoginRequestCount
                     #endif
                 }
                 self.observedRevision = self.session.revision
