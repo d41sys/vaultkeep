@@ -8,16 +8,20 @@
 </head>
 <body>
   <header>
-    <strong>VaultKeep</strong>
+    <h1>VaultKeep</h1>
     <span id="site"></span>
   </header>
-  <p id="message" hidden></p>
-  <button id="connect" class="primary" hidden>Connect to VaultKeep</button>
-  <input id="search" type="search" placeholder="Search logins for this site" autocomplete="off" hidden>
-  <ul id="logins"></ul>
+  <main>
+    <div class="live-region" role="status" aria-live="polite" aria-atomic="true">
+      <p id="message" hidden></p>
+    </div>
+    <button id="connect" type="button" class="primary" hidden>Connect to VaultKeep</button>
+    <input id="search" type="search" placeholder="Search logins for this site" aria-label="Search logins for this site" autocomplete="off" hidden>
+    <ul id="logins" aria-label="Saved logins for this site"></ul>
+  </main>
   <footer>
-    <button id="generate">Generate password</button>
-    <span id="toast" role="status"></span>
+    <button id="generate" type="button">Generate password</button>
+    <span id="toast" role="status" aria-live="polite" aria-atomic="true"></span>
   </footer>
 </body>
 </html>
