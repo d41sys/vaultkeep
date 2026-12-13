@@ -126,9 +126,6 @@ struct UnlockView: View {
     var autoBiometrics: Bool
     var showsHeader = true
 
-    @State private var password = ""
-    @FocusState private var passwordFocused: Bool
-
     var body: some View {
         VStack(spacing: 16) {
             if showsHeader {
@@ -146,15 +143,11 @@ struct UnlockView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(model.isWorking)
-            }
-            VStack(spacing: 10) {
-                SecureField("Master password", text: $password)
-                    .textFieldStyle(.roundedBorder)
-                    .focused($passwordFocused)
-                    .onSubmit(submit)
-                    .frame(maxWidth: 320)
-                Button("Unlock with Password", action: submit)
-                    .disabled(password.isEmpty || model.isWorking)
+            } else {
+                Text("Open VaultKeep and enable \(model.biometryName) in Settings to unlock AutoFill.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
             }
             if model.isWorking {
                 ProgressView()
@@ -170,8 +163,6 @@ struct UnlockView: View {
         .task {
             if autoBiometrics && model.canUseBiometrics {
                 await model.unlockWithBiometrics()
-            } else {
-                passwordFocused = true
             }
         }
     }
@@ -182,15 +173,6 @@ struct UnlockView: View {
         case .touchID: "touchid"
         case .opticID: "opticid"
         case .none: "lock.open"
-        }
-    }
-
-    private func submit() {
-        let typed = password
-        guard !typed.isEmpty else { return }
-        Task {
-            await model.unlock(password: typed)
-            if model.session.vault != nil { password = "" }
         }
     }
 }

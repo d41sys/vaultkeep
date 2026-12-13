@@ -102,9 +102,12 @@ final class AutoFillModel {
         } catch let error as BiometricError {
             unlockError = switch error {
             case .cancelled, .userFallback: nil
-            case .keyInvalidated: "\(biometryName) changed since it was set up. Unlock with your master password."
-            case .lockout: "\(biometryName) is locked. Unlock with your master password."
-            default: "\(biometryName) is unavailable. Unlock with your master password."
+            case .keyInvalidated:
+                "\(biometryName) changed since it was set up. Open VaultKeep to unlock and re-enable \(biometryName)."
+            case .lockout:
+                "\(biometryName) is locked. Open VaultKeep to unlock your vault."
+            default:
+                "\(biometryName) is unavailable. Open VaultKeep and check \(biometryName) in Settings."
             }
             return
         } catch {
@@ -114,27 +117,16 @@ final class AutoFillModel {
         await didUnlock()
     }
 
-    /// Runs Argon2 with the vault's stored parameters (32 MiB for the standard KDF), which fits the extension's
-    /// memory limit. Only ever called when the user types the master password; biometrics never derive a key.
-    func unlock(password: String) async {
-        guard !isWorking, !password.isEmpty, case .locked = session.state else { return }
-        isWorking = true
-        defer { isWorking = false }
-        do {
-            try await session.unlock(password: password)
-            unlockError = nil
-        } catch {
-            unlockError = message(for: error)
-            return
-        }
-        await didUnlock()
-    }
-
     private func message(for error: any Error) -> String {
         switch error {
-        case VaultError.wrongPasswordOrCorrupted: "Wrong master password."
-        case VaultSession.SessionError.noVault: "There is no vault yet. Create one in the VaultKeep app."
-        default: "Couldn't unlock the vault: \(error.localizedDescription)"
+        case VaultError.wrongPasswordOrCorrupted:
+            "\(biometryName) unlock is out of date. Open VaultKeep to unlock your vault and re-enable \(biometryName)."
+        case VaultSession.SessionError.locked:
+            "VaultKeep locked before unlocking finished. Try \(biometryName) again."
+        case VaultSession.SessionError.noVault:
+            "There is no vault yet. Create one in the VaultKeep app."
+        default:
+            "Couldn't unlock the vault: \(error.localizedDescription)"
         }
     }
 

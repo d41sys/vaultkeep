@@ -24,13 +24,20 @@ public enum BiometricError: Error, Equatable {
     case keychain(OSStatus)
 }
 
+public protocol BiometricKeyStoring: Sendable {
+    func hasKey(for vaultID: UUID) -> Bool
+    func store(_ key: Data, for vaultID: UUID) throws(BiometricError)
+    func load(for vaultID: UUID, reason: String) async throws(BiometricError) -> Data
+    func delete(for vaultID: UUID) throws(BiometricError)
+}
+
 /// Keeps a vault's raw key in the data-protection Keychain, released only by the currently enrolled biometrics.
 ///
 /// Items are `kSecClassGenericPassword` with service `service`, account = vault id, accessible
 /// `WhenUnlockedThisDeviceOnly` (never synced, never in backups) and access control `.biometryCurrentSet`.
 /// `accessGroup` must be a keychain access group shared by the app and its AutoFill extension, or nil for the
 /// app's default group.
-public struct BiometricKeyStore: Sendable {
+public struct BiometricKeyStore: BiometricKeyStoring, Sendable {
     public var service: String
     public var accessGroup: String?
 
@@ -50,12 +57,35 @@ public struct BiometricKeyStore: Sendable {
         }
     }
 
+    /// Whether biometric unlock can work in this process: the hardware is ready and the build may use the
+    /// data-protection Keychain. False in unsigned development builds even on a Mac with Touch ID.
     public static var isBiometryAvailable: Bool {
+        hasKeychainEntitlement && isBiometryHardwareReady
+    }
+
+    /// Whether the device has enrolled biometrics, regardless of whether this build may store a key behind them.
+    public static var isBiometryHardwareReady: Bool {
         LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
     }
 
-    /// Throws `notAvailable`, `notEnrolled` or `lockout` when biometrics cannot currently authenticate.
+    /// The data-protection Keychain needs an application identifier from a provisioning profile. macOS builds
+    /// without one (unsigned or ad-hoc signed, e.g. `swift build`) get `errSecMissingEntitlement` on every call.
+    public static let hasKeychainEntitlement: Bool = {
+        #if os(macOS)
+        guard let task = SecTaskCreateFromSelf(nil) else { return false }
+        for name in ["com.apple.application-identifier", "keychain-access-groups"] {
+            if SecTaskCopyValueForEntitlement(task, name as CFString, nil) != nil { return true }
+        }
+        return false
+        #else
+        return true
+        #endif
+    }()
+
+    /// Throws `missingEntitlement`, `notAvailable`, `notEnrolled` or `lockout` when biometrics cannot currently
+    /// protect or release a key.
     public static func checkAvailability() throws(BiometricError) {
+        guard hasKeychainEntitlement else { throw .missingEntitlement }
         var error: NSError?
         guard LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
             throw error.map(Self.map) ?? .notAvailable
@@ -64,6 +94,7 @@ public struct BiometricKeyStore: Sendable {
 
     /// Replaces any stored key for `vaultID`. Never prompts.
     public func store(_ key: Data, for vaultID: UUID) throws(BiometricError) {
+        guard key.count == 32 else { throw .keychain(errSecParam) }
         try Self.checkAvailability()
         var cfError: Unmanaged<CFError>?
         guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly,

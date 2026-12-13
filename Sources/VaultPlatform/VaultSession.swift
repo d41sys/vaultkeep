@@ -53,21 +53,37 @@ public final class VaultSession {
     }
     @ObservationIgnored public var locksOnBackground = true
 
+    @ObservationIgnored private let biometricStore: any BiometricKeyStoring
+    @ObservationIgnored private let openWithPassword: @Sendable (Data, String) async throws -> sending UnlockedVault
+    @ObservationIgnored private var lockGeneration: UInt64 = 0
+    @ObservationIgnored private var lastPublishedEntries: [AutoFillIdentities.Entry]?
     @ObservationIgnored private var lastActivity = ContinuousClock.now
     @ObservationIgnored private var autoLockTask: Task<Void, Never>?
     @ObservationIgnored private var autoFillTask: Task<Void, Never>?
     @ObservationIgnored private var observers: NotificationObservers?
 
-    public init(store: VaultStore, biometrics: BiometricKeyStore = BiometricKeyStore(),
-                clipboard: ClipboardService = ClipboardService(), autoLockInterval: Duration? = .seconds(300),
-                publishesAutoFillIdentities: Bool = true, observesSystemEvents: Bool = true) {
+    public convenience init(store: VaultStore, biometrics: BiometricKeyStore = BiometricKeyStore(),
+                            clipboard: ClipboardService = ClipboardService(), autoLockInterval: Duration? = .seconds(300),
+                            publishesAutoFillIdentities: Bool = true, observesSystemEvents: Bool = true) {
+        self.init(store: store, biometricStore: biometrics, biometrics: biometrics, clipboard: clipboard,
+                  autoLockInterval: autoLockInterval, publishesAutoFillIdentities: publishesAutoFillIdentities,
+                  observesSystemEvents: observesSystemEvents, openWithPassword: Self.open(_:password:))
+    }
+
+    internal init(store: VaultStore, biometricStore: any BiometricKeyStoring,
+                  biometrics: BiometricKeyStore = BiometricKeyStore(),
+                  clipboard: ClipboardService = ClipboardService(), autoLockInterval: Duration? = .seconds(300),
+                  publishesAutoFillIdentities: Bool = false, observesSystemEvents: Bool = false,
+                  openWithPassword: @escaping @Sendable (Data, String) async throws -> sending UnlockedVault = VaultSession.open(_:password:)) {
         self.store = store
+        self.biometricStore = biometricStore
         self.biometrics = biometrics
         self.clipboard = clipboard
         self.autoLockInterval = autoLockInterval
         self.publishesAutoFillIdentities = publishesAutoFillIdentities
+        self.openWithPassword = openWithPassword
         state = store.exists ? .locked : .noVault
-        if let id = try? storedVaultID() { isBiometricUnlockEnabled = biometrics.hasKey(for: id) }
+        if let id = try? storedVaultID() { isBiometricUnlockEnabled = biometricStore.hasKey(for: id) }
         if observesSystemEvents { observers = NotificationObservers(session: self) }
     }
 
@@ -81,8 +97,12 @@ public final class VaultSession {
     /// still exists and stays unlocked; the error is rethrown.
     public func createVault(password: String, enableBiometrics: Bool, kdf: KDFParams = .standard()) async throws {
         guard !store.exists else { throw SessionError.vaultExists }
+        let generation = lockGeneration
         let vault = try await Self.create(password: password, kdf: kdf)
+        guard lockGeneration == generation else { throw SessionError.locked }
+        guard !store.exists else { throw SessionError.vaultExists }
         try store.save(vault)
+        lastPublishedEntries = nil
         didUnlock(vault)
         publishAutoFill(vault)
         if enableBiometrics { try self.enableBiometrics() }
@@ -93,13 +113,17 @@ public final class VaultSession {
     public func adoptJoinedVault(_ vault: UnlockedVault) throws {
         guard !store.exists else { throw SessionError.vaultExists }
         try store.save(vault)
+        lastPublishedEntries = nil
         didUnlock(vault)
     }
 
     /// Key derivation runs off the main actor.
     public func unlock(password: String) async throws {
         let data = try loadVaultData()
-        didUnlock(try await Self.open(data, password: password))
+        let generation = lockGeneration
+        let vault = try await openWithPassword(data, password)
+        guard lockGeneration == generation else { throw SessionError.locked }
+        didUnlock(vault)
     }
 
     /// Shows the biometric prompt with `reason`. On `BiometricError.keyInvalidated` the stored key is gone or
@@ -107,22 +131,44 @@ public final class VaultSession {
     public func unlockWithBiometrics(reason: String) async throws {
         let data = try loadVaultData()
         let id = try UnlockedVault.vaultID(in: data)
+        let generation = lockGeneration
         let key: Data
         do {
-            key = try await biometrics.load(for: id, reason: reason)
+            key = try await biometricStore.load(for: id, reason: reason)
         } catch {
             if error == .keyInvalidated {
-                try? biometrics.delete(for: id)
+                try? biometricStore.delete(for: id)
                 isBiometricUnlockEnabled = false
             }
             throw error
         }
-        didUnlock(try await Self.open(data, vaultKey: key))
+        guard lockGeneration == generation else { throw SessionError.locked }
+        guard key.count == 32 else {
+            try? biometricStore.delete(for: id)
+            isBiometricUnlockEnabled = false
+            throw VaultError.wrongPasswordOrCorrupted
+        }
+        let vault: UnlockedVault
+        do {
+            vault = try await Self.open(data, vaultKey: key)
+        } catch VaultError.wrongPasswordOrCorrupted {
+            if lockGeneration == generation {
+                try? biometricStore.delete(for: id)
+                isBiometricUnlockEnabled = false
+            }
+            throw VaultError.wrongPasswordOrCorrupted
+        }
+        guard lockGeneration == generation else { throw SessionError.locked }
+        didUnlock(vault)
     }
 
     public func lock() {
+        lockGeneration &+= 1
         autoLockTask?.cancel()
         autoLockTask = nil
+        autoFillTask?.cancel()
+        autoFillTask = nil
+        lastPublishedEntries = nil
         clipboard.clearIfUnchanged()
         if case .unlocked = state { state = .locked }
     }
@@ -130,12 +176,12 @@ public final class VaultSession {
     /// Stores the vault key behind the current biometric enrollment.
     public func enableBiometrics() throws {
         let vault = try unlockedVault()
-        try biometrics.store(vault.vaultKeyData, for: vault.vaultID)
+        try biometricStore.store(vault.vaultKeyData, for: vault.vaultID)
         isBiometricUnlockEnabled = true
     }
 
     public func disableBiometrics() throws {
-        try biometrics.delete(for: vault?.vaultID ?? storedVaultID())
+        try biometricStore.delete(for: vault?.vaultID ?? storedVaultID())
         isBiometricUnlockEnabled = false
     }
 
@@ -220,11 +266,15 @@ public final class VaultSession {
     public func reloadFromDisk() throws {
         guard case .unlocked(let vault) = state else {
             switch (state, store.exists) {
-            case (.noVault, true): state = .locked
-            case (.locked, false): state = .noVault
+            case (.noVault, true):
+                lastPublishedEntries = nil
+                state = .locked
+            case (.locked, false):
+                lastPublishedEntries = nil
+                state = .noVault
             default: break
             }
-            let enabled = (try? storedVaultID()).map(biometrics.hasKey(for:)) ?? false
+            let enabled = (try? storedVaultID()).map(biometricStore.hasKey(for:)) ?? false
             if enabled != isBiometricUnlockEnabled { isBiometricUnlockEnabled = enabled }
             return
         }
@@ -254,7 +304,7 @@ public final class VaultSession {
     private func didUnlock(_ vault: UnlockedVault) {
         state = .unlocked(vault)
         revision += 1
-        isBiometricUnlockEnabled = biometrics.hasKey(for: vault.vaultID)
+        isBiometricUnlockEnabled = biometricStore.hasKey(for: vault.vaultID)
         noteActivity()
         scheduleAutoLock()
     }
@@ -262,15 +312,22 @@ public final class VaultSession {
     /// Identity-store updates run in order, so an older snapshot can never overwrite a newer one.
     private func publishAutoFill(_ vault: UnlockedVault) {
         guard publishesAutoFillIdentities else { return }
-        let credentials = vault.credentials
+        let entries = AutoFillIdentities.entries(for: vault.credentials)
+        let generation = lockGeneration
         let previous = autoFillTask
         autoFillTask = Task { [weak self] in
             await previous?.value
+            guard !Task.isCancelled, let self, self.lockGeneration == generation else { return }
+            let previousEntries = self.lastPublishedEntries
             do {
-                try await AutoFillIdentities.rebuild(from: credentials)
-                self?.autoFillError = nil
+                let published = try await AutoFillIdentities.sync(from: previousEntries, to: entries)
+                guard !Task.isCancelled, self.lockGeneration == generation else { return }
+                self.autoFillError = nil
+                if published { self.lastPublishedEntries = entries }
             } catch {
-                self?.autoFillError = error
+                guard !Task.isCancelled, self.lockGeneration == generation else { return }
+                self.autoFillError = error
+                self.lastPublishedEntries = nil
             }
         }
     }
