@@ -11,6 +11,7 @@
 
   function sameOriginAsTop() {
     try {
+      if (!location.origin || location.origin === 'null') return false;
       return window.top === window || window.top.location.origin === location.origin;
     } catch {
       return false;
@@ -81,6 +82,8 @@
       maxLength: el.maxLength,
       inputMode: el.inputMode || el.getAttribute('inputmode') || '',
       visible: isVisible(el),
+      disabled: !!el.disabled,
+      readOnly: !!el.readOnly,
     };
   }
 
