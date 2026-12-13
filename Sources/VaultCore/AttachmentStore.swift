@@ -128,35 +128,32 @@ public struct AttachmentStore: Sendable {
             if scalar == "/" || scalar == "\\" || scalar == ":" { return false }
             return true
         }
-        var cleaned = String(String.UnicodeScalarView(filteredScalars))
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let edgeSet = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "."))
+        let cleaned = String(String.UnicodeScalarView(filteredScalars))
+            .trimmingCharacters(in: edgeSet)
 
-        while cleaned.hasPrefix(".") {
-            cleaned.removeFirst()
-        }
-        cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
-        while cleaned.hasSuffix(".") {
-            cleaned.removeLast()
-        }
-        cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        if cleaned.isEmpty { return "attachment" }
+        if cleaned.isEmpty || cleaned == "." || cleaned == ".." { return "attachment" }
         if cleaned.utf8.count <= maxFilenameUTF8Bytes { return cleaned }
 
         // Preserve a short extension when truncating long filenames to <= 255 UTF-8 bytes.
+        var candidate: String?
         if let dotIndex = cleaned.lastIndex(of: "."), dotIndex > cleaned.startIndex {
             let ext = String(cleaned[dotIndex...])
             if ext.utf8.count <= 32 {
                 let stemBudget = maxFilenameUTF8Bytes - ext.utf8.count
                 let truncatedStem = truncateUTF8(String(cleaned[..<dotIndex]), maxBytes: stemBudget)
-                let combined = (truncatedStem.isEmpty ? "file" : truncatedStem) + ext
+                    .trimmingCharacters(in: edgeSet)
+                let safeStem = (truncatedStem.isEmpty || truncatedStem == "." || truncatedStem == "..")
+                    ? "file" : truncatedStem
+                let combined = safeStem + ext
                 if combined.utf8.count <= maxFilenameUTF8Bytes {
-                    return combined
+                    candidate = combined
                 }
             }
         }
-        let truncated = truncateUTF8(cleaned, maxBytes: maxFilenameUTF8Bytes)
-        return truncated.isEmpty ? "attachment" : truncated
+        let result = (candidate ?? truncateUTF8(cleaned, maxBytes: maxFilenameUTF8Bytes))
+            .trimmingCharacters(in: edgeSet)
+        return (result.isEmpty || result == "." || result == "..") ? "attachment" : result
     }
 
     private static func truncateUTF8(_ s: String, maxBytes: Int) -> String {

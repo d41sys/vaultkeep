@@ -260,6 +260,10 @@ private func filePermissions(at url: URL) throws -> mode_t {
         #expect(AttachmentStore.sanitizeFilename("C:\\Users\\alice\\..\\secret.pem") == "secret.pem")
         #expect(AttachmentStore.sanitizeFilename("my\u{0000}\u{0007}\u{202E}file:name.txt") == "myfilename.txt")
         #expect(AttachmentStore.sanitizeFilename("...hidden") == "hidden")
+        #expect(AttachmentStore.sanitizeFilename(" . .hidden") == "hidden")
+        #expect(AttachmentStore.sanitizeFilename(". .. ..") == "attachment")
+        #expect(AttachmentStore.sanitizeFilename(". . .") == "attachment")
+        #expect(AttachmentStore.sanitizeFilename(".. . ..") == "attachment")
         #expect(AttachmentStore.sanitizeFilename("..") == "attachment")
         #expect(AttachmentStore.sanitizeFilename("   ") == "attachment")
 
@@ -268,6 +272,18 @@ private func filePermissions(at url: URL) throws -> mode_t {
         let safe = AttachmentStore.sanitizeFilename(longName)
         #expect(safe.utf8.count <= AttachmentStore.maxFilenameUTF8Bytes)
         #expect(safe.hasSuffix(".pdf"))
+
+        // Post-truncation edge case: truncation landing on trailing dots/spaces must never expose edge dots.
+        let trailingDotBoundary = String(repeating: "a", count: 253) + " ." + String(repeating: "b", count: 40)
+        let safeBoundary = AttachmentStore.sanitizeFilename(trailingDotBoundary)
+        #expect(safeBoundary.utf8.count <= AttachmentStore.maxFilenameUTF8Bytes)
+        #expect(safeBoundary == String(repeating: "a", count: 253))
+        #expect(!safeBoundary.hasPrefix(".") && !safeBoundary.hasSuffix("."))
+
+        let dotsBeforeExt = String(repeating: "a", count: 250) + "....txt"
+        let safeDotsBeforeExt = AttachmentStore.sanitizeFilename(dotsBeforeExt)
+        #expect(safeDotsBeforeExt.utf8.count <= AttachmentStore.maxFilenameUTF8Bytes)
+        #expect(safeDotsBeforeExt == String(repeating: "a", count: 250) + ".txt")
     }
 
     @Test func purgesOrphansAndDeletesIdempotently() throws {
