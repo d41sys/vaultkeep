@@ -30,9 +30,10 @@ public struct PairingInvite: Codable, Equatable, Sendable {
 
     /// Parses the text of a scanned QR code.
     public init(scanned text: String) throws {
-        guard text.hasPrefix(Self.scheme), let json = Data(base64URL: String(text.dropFirst(Self.scheme.count))) else {
+        guard text.hasPrefix(Self.scheme), var json = Data(base64URL: String(text.dropFirst(Self.scheme.count))) else {
             throw SyncError.invalidInvite
         }
+        defer { SecureMemory.zeroize(&json) }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .secondsSince1970
         guard let invite = try? decoder.decode(PairingInvite.self, from: json), invite.secret.count == 32 else {
@@ -46,7 +47,9 @@ public struct PairingInvite: Codable, Equatable, Sendable {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .secondsSince1970
         encoder.outputFormatting = .sortedKeys
-        return Self.scheme + (try! encoder.encode(self)).base64URLEncodedString()
+        var json = try! encoder.encode(self)
+        defer { SecureMemory.zeroize(&json) }
+        return Self.scheme + json.base64URLEncodedString()
     }
 
     public func isExpired(at now: Date = Date()) -> Bool { now >= expires }
@@ -88,6 +91,7 @@ public enum Pairing {
     /// is then refused with `inviteExpired` and never receives the vault key.
     public static func host(_ invite: PairingInvite, identity: VaultIdentity, over channel: any SyncChannel,
                             claim: @Sendable () async -> Bool = { true }) async throws -> PairedDevice {
+        guard identity.vaultKey.count == 32 else { throw SyncError.malformedMessage }
         let secret = SymmetricKey(data: invite.secret)
         let outcome = try await Handshake.respond(over: channel, purpose: .pairing, local: invite.deviceID) { _ throws(SyncError) in
             if invite.isExpired() { throw .inviteExpired }
@@ -106,7 +110,9 @@ public enum Pairing {
             try await session.send(encode(.refuse(.inviteExpired)))
             throw SyncError.inviteExpired
         }
-        try await session.send(encode(.welcome(name: invite.deviceName, identity: identity)))
+        var welcome = try encode(.welcome(name: invite.deviceName, identity: identity))
+        defer { SecureMemory.zeroize(&welcome) }
+        try await session.send(welcome)
         switch try await receive(from: session) {
         case .done:
             return PairedDevice(id: session.peerDeviceID, name: name, pairingKey: pairingKey(outcome.exporter),
@@ -127,6 +133,10 @@ public enum Pairing {
         try await session.send(encode(.request(name: device.name, vaultID: currentVaultID)))
         switch try await receive(from: session) {
         case let .welcome(name, identity):
+            guard identity.vaultKey.count == 32 else {
+                try await session.send(encode(.refuse(.protocolViolation)))
+                throw SyncError.malformedMessage
+            }
             if let currentVaultID, currentVaultID != identity.vaultID {
                 try await session.send(encode(.refuse(.vaultMismatch)))
                 throw SyncError.vaultMismatch
@@ -148,7 +158,8 @@ public enum Pairing {
     private static func encode(_ message: Message) throws -> Data { try JSONEncoder().encode(message) }
 
     private static func receive(from session: SecureSession) async throws -> Message {
-        let data = try await session.receive()
+        var data = try await session.receive()
+        defer { SecureMemory.zeroize(&data) }
         do { return try JSONDecoder().decode(Message.self, from: data) } catch { throw SyncError.malformedMessage }
     }
 }

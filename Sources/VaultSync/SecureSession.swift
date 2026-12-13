@@ -27,29 +27,44 @@ public actor SecureSession: SyncChannel {
     private var receiveCounter: UInt64 = 0
     private var failed = false
 
-    init(channel: any SyncChannel, local: UUID, peer: UUID, sendKey: SymmetricKey, receiveKey: SymmetricKey) {
+    init(channel: any SyncChannel, local: UUID, peer: UUID, sendKey: SymmetricKey, receiveKey: SymmetricKey,
+         sendCounter: UInt64 = 0, receiveCounter: UInt64 = 0) {
         self.channel = channel; localDeviceID = local; peerDeviceID = peer
         self.sendKey = sendKey; self.receiveKey = receiveKey
+        self.sendCounter = sendCounter; self.receiveCounter = receiveCounter
     }
 
     public func send(_ payload: Data) async throws {
         guard !failed else { throw SyncError.authenticationFailed }
         guard payload.count <= Self.maxPayloadSize else { throw SyncError.frameTooLarge }
+        guard sendCounter < UInt64.max else {
+            failed = true
+            throw SyncError.authenticationFailed
+        }
         let counter = sendCounter
         sendCounter += 1
-        var frame = Data(capacity: Self.headerSize + payload.count + Self.tagSize)
-        frame.appendBigEndian(UInt32(8 + payload.count + Self.tagSize))
-        frame.appendBigEndian(counter)
-        let box = try ChaChaPoly.seal(payload, using: sendKey, nonce: Self.nonce(counter), authenticating: frame)
-        frame.append(box.ciphertext)
-        frame.append(box.tag)
-        try await channel.send(frame)
+        do {
+            var frame = Data(capacity: Self.headerSize + payload.count + Self.tagSize)
+            frame.appendBigEndian(UInt32(8 + payload.count + Self.tagSize))
+            frame.appendBigEndian(counter)
+            let box = try ChaChaPoly.seal(payload, using: sendKey, nonce: Self.nonce(counter), authenticating: frame)
+            frame.append(box.ciphertext)
+            frame.append(box.tag)
+            try await channel.send(frame)
+        } catch {
+            failed = true
+            throw error
+        }
     }
 
     public func receive() async throws -> Data {
         guard !failed else { throw SyncError.authenticationFailed }
-        let frame = try await channel.receive()
+        guard receiveCounter < UInt64.max else {
+            failed = true
+            throw SyncError.authenticationFailed
+        }
         do {
+            let frame = try await channel.receive()
             let payload = try open(frame)
             receiveCounter += 1
             return payload
@@ -243,11 +258,18 @@ enum Handshake {
         hash.update(data: initiatorEphemeral)
         hash.update(data: responderEphemeral)
         let transcript = Data(hash.finalize())
-        let okm = shared.hkdfDerivedSymmetricKey(using: SHA256.self, salt: psk.rawData,
+        var pskBytes = psk.rawData
+        defer { SecureMemory.zeroize(&pskBytes) }
+        var okm = shared.hkdfDerivedSymmetricKey(using: SHA256.self, salt: pskBytes,
                                                  sharedInfo: transcript, outputByteCount: 5 * 32).rawData
-        func key(_ i: Int) -> SymmetricKey { SymmetricKey(data: okm[okm.startIndex + i * 32 ..< okm.startIndex + (i + 1) * 32]) }
-        return Keys(initiatorToResponder: key(0), responderToInitiator: key(1), initiatorConfirm: key(2),
-                    responderConfirm: key(3), exporter: key(4), transcript: transcript)
+        defer { SecureMemory.zeroize(&okm) }
+        return okm.withUnsafeBytes { buf in
+            func key(_ i: Int) -> SymmetricKey {
+                SymmetricKey(data: UnsafeRawBufferPointer(rebasing: buf[i * 32 ..< (i + 1) * 32]))
+            }
+            return Keys(initiatorToResponder: key(0), responderToInitiator: key(1), initiatorConfirm: key(2),
+                        responderConfirm: key(3), exporter: key(4), transcript: transcript)
+        }
     }
 
     static func encode(_ value: some Encodable) throws -> Data { try JSONEncoder().encode(value) }
