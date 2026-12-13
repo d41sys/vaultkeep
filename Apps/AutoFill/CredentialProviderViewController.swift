@@ -102,7 +102,7 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
     public override func performWithoutUserInteractionIfPossible(savePasswordRequest: ASSavePasswordRequest) {
         let draft = Self.draft(savePasswordRequest)
         show(.savePassword(draft))
-        model.savePassword(draft)
+        model.savePassword(draft, userEdited: false)
     }
 
     @available(iOS 26.2, *)

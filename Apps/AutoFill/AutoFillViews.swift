@@ -94,7 +94,7 @@ struct AutoFillRootView: View {
         #endif
         #if os(iOS) && compiler(>=6.2.3)
         case .savePassword(let draft):
-            SavePasswordView(model: model, draft: draft) { model.savePassword($0) }
+            SavePasswordView(model: model, draft: draft) { model.savePassword($0, userEdited: true) }
         case .generatePasswords:
             ProgressView()
         #endif
@@ -126,9 +126,6 @@ struct UnlockView: View {
     var autoBiometrics: Bool
     var showsHeader = true
 
-    @State private var password = ""
-    @FocusState private var passwordFocused: Bool
-
     var body: some View {
         VStack(spacing: 16) {
             if showsHeader {
@@ -146,15 +143,22 @@ struct UnlockView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(model.isWorking)
-            }
-            VStack(spacing: 10) {
-                SecureField("Master password", text: $password)
-                    .textFieldStyle(.roundedBorder)
-                    .focused($passwordFocused)
-                    .onSubmit(submit)
-                    .frame(maxWidth: 320)
-                Button("Unlock with Password", action: submit)
-                    .disabled(password.isEmpty || model.isWorking)
+            } else {
+                Text(biometryGuidance)
+                    .font(.callout)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 12) {
+                    Button("Cancel", role: .cancel) {
+                        model.cancel()
+                    }
+                    .disabled(model.isWorking || model.isFinishing)
+                    Button("Retry") {
+                        Task { await model.retryBiometricUnlock() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.isWorking || model.isFinishing)
+                }
             }
             if model.isWorking {
                 ProgressView()
@@ -170,10 +174,21 @@ struct UnlockView: View {
         .task {
             if autoBiometrics && model.canUseBiometrics {
                 await model.unlockWithBiometrics()
-            } else {
-                passwordFocused = true
             }
         }
+    }
+
+    private var biometryGuidance: String {
+        let name: String = switch BiometricKeyStore.biometryKind {
+        case .faceID: "Face ID"
+        case .touchID: "Touch ID"
+        case .opticID: "Optic ID"
+        case .none: "Face ID or Touch ID"
+        }
+        if BiometricKeyStore.isBiometryAvailable {
+            return "Open VaultKeep and enable \(name) in Settings to unlock AutoFill."
+        }
+        return "Set up \(name) on this device, then open VaultKeep and enable it in Settings to unlock AutoFill."
     }
 
     private var biometryIcon: String {
@@ -182,15 +197,6 @@ struct UnlockView: View {
         case .touchID: "touchid"
         case .opticID: "opticid"
         case .none: "lock.open"
-        }
-    }
-
-    private func submit() {
-        let typed = password
-        guard !typed.isEmpty else { return }
-        Task {
-            await model.unlock(password: typed)
-            if model.session.vault != nil { password = "" }
         }
     }
 }
@@ -364,8 +370,10 @@ struct ConfigurationView: View {
                         .multilineTextAlignment(.center)
                 case .locked:
                     Divider()
-                    Text("Unlock once now so your logins show up as AutoFill suggestions right away.")
-                        .multilineTextAlignment(.center)
+                    if model.canUseBiometrics {
+                        Text("Unlock once now so your logins show up as AutoFill suggestions right away.")
+                            .multilineTextAlignment(.center)
+                    }
                     UnlockView(model: model, autoBiometrics: false, showsHeader: false)
                 case .unlocked:
                     ProgressView("Adding suggestions…")
@@ -455,7 +463,7 @@ struct TextInsertView: View {
 
 // MARK: - Save and generate
 
-/// Confirms a login the system captured from a form. Updating replaces only the password of the existing login.
+/// Confirms a login the system captured from a form, updating an existing matching login or adding a new one.
 struct SavePasswordView: View {
     let model: AutoFillModel
     let onSave: @MainActor (SavePasswordDraft) -> Void
@@ -466,7 +474,11 @@ struct SavePasswordView: View {
     init(model: AutoFillModel, draft: SavePasswordDraft, onSave: @escaping @MainActor (SavePasswordDraft) -> Void) {
         self.model = model
         self.onSave = onSave
-        _draft = State(initialValue: draft)
+        var initial = draft
+        if let existing = model.existingLogin(for: draft), !existing.title.value.isEmpty {
+            initial.title = existing.title.value
+        }
+        _draft = State(initialValue: initial)
     }
 
     var body: some View {
@@ -488,11 +500,11 @@ struct SavePasswordView: View {
                 LabeledContent("Website", value: URLMatcher.site(draft.site)?.host ?? draft.site)
             } footer: {
                 if let existing {
-                    Text("Updates the password of “\(existing.displayTitle)”.")
+                    Text("Updates “\(existing.displayTitle)”.")
                 }
             }
             Section {
-                Button(existing == nil ? "Save Login" : "Update Password") { onSave(draft) }
+                Button(existing == nil ? "Save Login" : "Update Login") { onSave(draft) }
                     .disabled(draft.password.isEmpty)
             }
         }

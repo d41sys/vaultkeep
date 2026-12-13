@@ -16,6 +16,16 @@ public enum URLMatcher {
         }
     }
 
+    private static let twoLabelPublicSuffixes: Set<String> = [
+        "co.uk", "org.uk", "ac.uk", "gov.uk",
+        "com.au", "net.au", "org.au",
+        "co.jp", "ne.jp", "or.jp",
+        "com.br", "com.cn", "co.nz", "co.in", "com.mx",
+        "co.kr", "com.tw", "com.sg", "com.hk", "co.za",
+        "co.il", "com.ar", "com.tr", "com.ua", "com.vn",
+        "co.id", "co.th",
+    ]
+
     /// Parses "https://www.Example.com/login", "example.com" or "example.com:8443".
     public static func site(_ string: String) -> Site? {
         let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -24,10 +34,33 @@ public enum URLMatcher {
         guard let comps = URLComponents(string: withScheme), var host = comps.host?.lowercased(), !host.isEmpty,
               let scheme = comps.scheme?.lowercased(), scheme == "https" || scheme == "http"
         else { return nil }
-        if host.hasSuffix(".") { host.removeLast() }
-        if host.hasPrefix("www.") { host.removeFirst(4) }
+        guard !host.contains("..") else { return nil }
+        while host.hasSuffix(".") { host.removeLast() }
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard !host.isEmpty, !labels.contains(where: \.isEmpty) else { return nil }
+        if host.hasPrefix("www.") {
+            let stripped = String(host.dropFirst(4))
+            let strippedLabels = stripped.split(separator: ".", omittingEmptySubsequences: false)
+            if strippedLabels.count >= 2, !twoLabelPublicSuffixes.contains(stripped) {
+                host = stripped
+            }
+        }
         let isSecure = scheme == "https"
         return Site(host: host, isSecure: isSecure, port: comps.port == (isSecure ? 443 : 80) ? nil : comps.port)
+    }
+
+    /// True when two normalized hosts are identical or one is a subdomain of the other.
+    public static func hostsOverlap(_ a: String, _ b: String) -> Bool {
+        a == b || a.hasSuffix("." + b) || b.hasSuffix("." + a)
+    }
+
+    /// True when appending `site` to a login that already has `existingURLs` would downgrade an HTTPS URL
+    /// for an overlapping host to plain HTTP.
+    public static func isInsecureDowngrade(adding site: Site, to existingURLs: [String]) -> Bool {
+        guard !site.isSecure else { return false }
+        return existingURLs.compactMap(Self.site).contains { saved in
+            saved.isSecure && hostsOverlap(saved.host, site.host)
+        }
     }
 
     public enum Match: Int, Comparable, Sendable {
@@ -74,11 +107,13 @@ extension UnlockedVault {
         }
     }
 
-    /// Remembers that the user picked this login for `url` (self-learning AutoFill). No-op if it already matches.
+    /// Remembers that the user picked this login for `url` (self-learning AutoFill). No-op if it already matches
+    /// or would downgrade an existing HTTPS URL for an overlapping host to plain HTTP.
     public func learn(url: String, for id: UUID) throws {
         guard let c = self[id] else { throw VaultError.unknownRecord(id) }
         guard let site = URLMatcher.site(url) else { return }
         guard !c.urls.value.contains(where: { URLMatcher.match(saved: $0, requested: url) != nil }) else { return }
+        guard !URLMatcher.isInsecureDowngrade(adding: site, to: c.urls.value) else { return }
         var draft = CredentialDraft(c)
         draft.urls.append(site.origin)
         try update(id, to: draft)
