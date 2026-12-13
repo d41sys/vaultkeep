@@ -52,10 +52,10 @@ struct OnboardingView: View {
                     }
                     .padding(.top, 4)
                 }
-                .padding(28)
-                .vkCard(padding: 0, cornerRadius: 18, elevated: true)
-                .frame(maxWidth: 420)
-                .padding(32)
+                .padding(VKSpace.xl + VKSpace.xxs)
+                .vkCard(padding: 0, cornerRadius: VKRadius.lg, elevated: true)
+                .frame(maxWidth: VKLayout.onboardingCardWidth)
+                .padding(VKSpace.xxl)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .navigationDestination(for: Route.self) { route in
@@ -76,9 +76,9 @@ struct OnboardingView: View {
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5)
-        .background(VKTheme.subtleSurface, in: Capsule())
+        .padding(.horizontal, VKSpace.sm - 2)
+        .padding(.vertical, VKSpace.xxs + 1)
+        .background(VKSurface.subtle, in: Capsule())
     }
 }
 
@@ -360,7 +360,7 @@ struct UnlockView: View {
                 }
             }
             .padding(28)
-            .vkCard(padding: 0, cornerRadius: 18, elevated: true)
+            .vkCard(padding: 0, cornerRadius: VKRadius.lg, elevated: true)
             .frame(maxWidth: 400)
             .padding(32)
         }

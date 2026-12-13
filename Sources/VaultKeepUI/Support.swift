@@ -354,10 +354,10 @@ struct StrengthMeter: View {
     var body: some View {
         let strength = PasswordStrength(password)
         HStack(spacing: 10) {
-            HStack(spacing: 4) {
+            HStack(spacing: VKSpace.xxs) {
                 ForEach(1...4, id: \.self) { index in
                     Capsule()
-                        .fill(index <= activeSegments ? strength.color : Color.primary.opacity(0.12))
+                        .fill(index <= activeSegments ? strength.color : VKSurface.subtle)
                         .frame(height: 4)
                 }
             }
@@ -523,29 +523,35 @@ struct CustomFieldsEditor: View {
 struct TOTPCodeView: View {
     let totp: TOTP
     var onCopy: ((String) -> Void)?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.vkAccent) private var accent
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let code = totp.code(at: context.date)
             let remaining = totp.remaining(at: context.date)
             let progress = max(0, min(1, Double(remaining) / Double(max(totp.period, 1))))
-            let ringColor: Color = remaining <= 5 ? .red : .accentColor
+            let ringColor: Color = remaining <= 5 ? .red : accent.swatchColor
 
-            HStack(spacing: 12) {
+            HStack(spacing: VKSpace.sm) {
                 Text(groupedCode(code))
                     .font(.system(size: 24, weight: .semibold, design: .monospaced))
                     .tracking(0.8)
+                    .contentTransition(.numericText())
+                    .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: code)
                     .textSelection(.enabled)
                 Spacer()
                 ZStack {
                     Circle()
-                        .stroke(Color.primary.opacity(0.12), lineWidth: 3)
+                        .stroke(VKSurface.subtle, lineWidth: 3)
                     Circle()
                         .trim(from: 0, to: progress)
                         .stroke(ringColor, style: StrokeStyle(lineWidth: 3, lineCap: .round))
                         .rotationEffect(.degrees(-90))
+                        .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: remaining)
                     Text("\(remaining)")
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .contentTransition(.numericText(countsDown: true))
                         .foregroundStyle(remaining <= 5 ? Color.red : Color.secondary)
                 }
                 .frame(width: 32, height: 32)

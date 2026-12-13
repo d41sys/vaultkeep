@@ -157,12 +157,12 @@ struct DraftCard: View {
                         .buttonStyle(.bordered)
                 }
             }
-            .padding(12)
+            .padding(VKSpace.sm)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .background(VKSurface.warningFill, in: RoundedRectangle(cornerRadius: VKRadius.row))
             .overlay {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(Color.orange.opacity(0.25), lineWidth: 1)
+                RoundedRectangle(cornerRadius: VKRadius.row)
+                    .strokeBorder(VKSurface.warningBorder, lineWidth: 1)
             }
         }
     }
@@ -241,6 +241,7 @@ struct PasteChatView: View {
     let model: AppModel
     @State private var conversation = PasteConversation()
     @State private var input = ""
+    @Environment(\.vkAccent) private var accent
     @FocusState private var inputFocused: Bool
 
     private static let bottomID = "bottom"
@@ -339,7 +340,7 @@ struct PasteChatView: View {
                     .font(.title2)
                     .foregroundStyle(.tint)
                     .frame(width: 40, height: 40)
-                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: VKRadius.row))
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Paste anything with login details")
                         .font(.headline)
@@ -360,9 +361,9 @@ struct PasteChatView: View {
                 """)
                 .font(.caption.monospaced())
                 .foregroundStyle(.secondary)
-                .padding(10)
+                .padding(VKSpace.sm - 2)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(VKTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.sm))
             }
         }
         .vkCard()
@@ -413,9 +414,9 @@ struct PasteChatView: View {
                 Text(text)
                     .font(.callout.monospaced())
                     .textSelection(.enabled)
-                    .padding(12)
-                    .foregroundStyle(.white)
-                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .padding(VKSpace.sm)
+                    .foregroundStyle(accent.onAccentColor)
+                    .background(accent.swatchColor, in: RoundedRectangle(cornerRadius: VKRadius.md))
             }
         case .parsed(let items, let source):
             assistantBubble {
@@ -445,12 +446,12 @@ struct PasteChatView: View {
     private func assistantBubble(@ViewBuilder _ content: () -> some View) -> some View {
         HStack {
             content()
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(VKTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(.horizontal, VKSpace.md - 2)
+                .padding(.vertical, VKSpace.sm - 2)
+                .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.md))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(VKTheme.cardBorder, lineWidth: 1)
+                    RoundedRectangle(cornerRadius: VKRadius.md)
+                        .strokeBorder(VKSurface.hairline, lineWidth: 1)
                 }
             Spacer(minLength: 48)
         }

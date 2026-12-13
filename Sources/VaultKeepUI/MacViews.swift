@@ -112,8 +112,8 @@ public struct QuickSearchView: View {
             }
             .buttonStyle(.borderless)
         }
-        .padding(14)
-        .frame(width: 368)
+        .padding(VKSpace.md - 2)
+        .frame(width: VKLayout.menuBarWidth)
     }
 
     private var results: [Credential] {
@@ -150,12 +150,12 @@ public struct QuickSearchView: View {
                 .accessibilityLabel("Clear search")
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(VKTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .padding(.horizontal, VKSpace.sm - 2)
+        .padding(.vertical, VKSpace.xs - 1)
+        .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.sm))
         .overlay {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(VKTheme.cardBorder, lineWidth: 1)
+            RoundedRectangle(cornerRadius: VKRadius.sm)
+                .strokeBorder(VKSurface.hairline, lineWidth: 1)
         }
 
         let results = results
@@ -200,7 +200,7 @@ public struct QuickSearchView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.green.opacity(0.10), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .background(VKSurface.successFill, in: RoundedRectangle(cornerRadius: VKRadius.xs))
         }
     }
 
@@ -228,48 +228,51 @@ public struct QuickSearchView: View {
                     Button {
                         copy(credential.username.value, what: "username")
                     } label: {
-                        Image(systemName: "person")
-                            .font(.system(size: 12, weight: .medium))
-                            .frame(width: 24, height: 24)
+                        Label("Copy username", systemImage: "person")
+                            .labelStyle(.iconOnly)
+                            .font(.callout)
+                            .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
                             .contentShape(Rectangle())
                     }
+                    .vkHoverFill(cornerRadius: VKRadius.xs)
                     .help("Copy username")
-                    .accessibilityLabel("Copy username")
                 }
                 if !credential.password.value.isEmpty {
                     Button {
                         copy(credential.password.value, what: "password")
                     } label: {
-                        Image(systemName: "key")
-                            .font(.system(size: 12, weight: .medium))
-                            .frame(width: 24, height: 24)
+                        Label("Copy password", systemImage: "key")
+                            .labelStyle(.iconOnly)
+                            .font(.callout)
+                            .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
                             .contentShape(Rectangle())
                     }
+                    .vkHoverFill(cornerRadius: VKRadius.xs)
                     .help("Copy password")
-                    .accessibilityLabel("Copy password")
                 }
                 if let totp = credential.totp {
                     Button {
                         copy(totp.code(), what: "one-time code")
                     } label: {
-                        Image(systemName: "clock")
-                            .font(.system(size: 12, weight: .medium))
-                            .frame(width: 24, height: 24)
+                        Label("Copy one-time code", systemImage: "clock")
+                            .labelStyle(.iconOnly)
+                            .font(.callout)
+                            .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
                             .contentShape(Rectangle())
                     }
+                    .vkHoverFill(cornerRadius: VKRadius.xs)
                     .help("Copy one-time code")
-                    .accessibilityLabel("Copy one-time code")
                 }
             }
             .foregroundStyle(.secondary)
         }
         .buttonStyle(.borderless)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(VKTheme.cardSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .padding(.horizontal, VKSpace.xs)
+        .padding(.vertical, VKSpace.xs - 2)
+        .background(VKSurface.card, in: RoundedRectangle(cornerRadius: VKRadius.row))
         .overlay {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(VKTheme.cardBorder, lineWidth: 0.75)
+            RoundedRectangle(cornerRadius: VKRadius.row)
+                .strokeBorder(VKSurface.hairline, lineWidth: 0.75)
         }
     }
 

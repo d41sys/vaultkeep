@@ -77,7 +77,7 @@ struct DevicesView: View {
                                 .font(.title2)
                                 .foregroundStyle(.tint)
                                 .frame(width: 44, height: 44)
-                                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: VKRadius.row))
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(model.sync.device.name)
                                     .font(.headline)
@@ -96,7 +96,7 @@ struct DevicesView: View {
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
-                            .background(VKTheme.subtleSurface, in: Capsule())
+                            .background(VKSurface.subtle, in: Capsule())
                         }
                         .vkCard()
                     }
@@ -475,7 +475,7 @@ struct QRCodeView: View {
                 .scaledToFit()
                 .frame(maxWidth: 220, maxHeight: 220)
                 .padding(14)
-                .background(.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .background(.white, in: RoundedRectangle(cornerRadius: VKRadius.md))
                 .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
                 .accessibilityLabel("Pairing QR code")
         } else {

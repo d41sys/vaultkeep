@@ -8,6 +8,8 @@ struct CredentialDetailView: View {
     var onDeleted: (() -> Void)?
 
     @Environment(\.openURL) private var openURL
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.vkAccent) private var accent
     @State private var revealPassword = false
     @State private var revealedFields: Set<Int> = []
     @State private var revealedHistory: Set<Stamp> = []
@@ -55,7 +57,7 @@ struct CredentialDetailView: View {
 
     private func detailScroll(_ c: Credential) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: VKSpace.lg) {
                 headerCard(c)
 
                 if !c.username.value.isEmpty || !c.password.value.isEmpty {
@@ -92,11 +94,10 @@ struct CredentialDetailView: View {
                         .foregroundStyle(.tertiary)
                     Spacer()
                 }
-                .padding(.horizontal, 4)
-                .padding(.top, 2)
+                .padding(.horizontal, VKSpace.xxs)
             }
-            .padding(24)
-            .frame(maxWidth: 680, alignment: .leading)
+            .padding(VKSpace.xl)
+            .frame(maxWidth: VKLayout.detailMaxWidth, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -104,92 +105,107 @@ struct CredentialDetailView: View {
     // MARK: - Header
 
     private func headerCard(_ c: Credential) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 14) {
+        VStack(alignment: .leading, spacing: VKSpace.md) {
+            HStack(alignment: .center, spacing: VKSpace.md) {
                 MonogramAvatar(title: c.displayTitle, seed: c.avatarSeed, size: .large)
 
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: VKSpace.xxs) {
                     Text(c.displayTitle)
                         .font(.title2.bold())
                         .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
 
                     if let firstURL = c.urls.value.first, let target = openableURL(firstURL) {
                         Button {
                             model.session.noteActivity()
                             openURL(target)
                         } label: {
-                            HStack(spacing: 4) {
+                            HStack(spacing: VKSpace.xxs) {
                                 Image(systemName: "globe")
-                                    .font(.caption2)
+                                    .font(.caption)
                                 Text(c.primaryHost ?? firstURL)
                                     .font(.callout)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
                                 Image(systemName: "arrow.up.right")
-                                    .font(.system(size: 9, weight: .semibold))
+                                    .font(.caption2.weight(.semibold))
                             }
-                            .foregroundStyle(.tint)
+                            .foregroundStyle(accent.accentTextColor)
+                            .padding(.horizontal, VKSpace.xs)
+                            .padding(.vertical, 3)
+                            .vkHoverFill(cornerRadius: VKRadius.xs)
                         }
                         .buttonStyle(.plain)
+                        .padding(.leading, -VKSpace.xs)
                         .help("Open \(firstURL)")
                     } else if !c.username.value.isEmpty {
                         Text(c.username.value)
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
+                            .truncationMode(.middle)
                     }
                 }
-
-                Spacer(minLength: 8)
-
-                HStack(spacing: 6) {
-                    Button {
-                        toggleFavorite(c)
-                    } label: {
-                        Image(systemName: c.favorite.value ? "star.fill" : "star")
-                            .foregroundStyle(c.favorite.value ? Color.yellow : Color.secondary)
-                    }
-                    .buttonStyle(.bordered)
-                    .help(c.favorite.value ? "Remove from favorites" : "Add to favorites")
-                    .accessibilityLabel(c.favorite.value ? "Remove from favorites" : "Add to favorites")
-
-                    Button {
-                        isEditing = true
-                    } label: {
-                        Label("Edit", systemImage: "pencil")
-                    }
-                    .buttonStyle(.bordered)
-                    .keyboardShortcut("e", modifiers: .command)
-
-                    Button(role: .destructive) {
-                        showDeleteConfirmation = true
-                    } label: {
-                        Image(systemName: "trash")
-                    }
-                    .buttonStyle(.bordered)
-                    .help("Delete login")
-                    .accessibilityLabel("Delete login")
-                }
-                .fixedSize()
+                .layoutPriority(1)
             }
 
-            // Quick Action Bar
-            if !c.username.value.isEmpty || !c.password.value.isEmpty {
-                Divider()
-                HStack(spacing: 8) {
-                    if !c.username.value.isEmpty {
-                        CopyActionPill(title: "Copy Username", systemImage: "person") {
-                            model.copy(c.username.value)
-                        }
-                    }
-                    if !c.password.value.isEmpty {
-                        CopyActionPill(title: "Copy Password", systemImage: "key") {
-                            model.copy(c.password.value)
-                        }
-                    }
-                    Spacer()
-                }
+            Divider()
+
+            ViewThatFits(in: .horizontal) {
+                actionBar(compact: false, c: c)
+                actionBar(compact: true, c: c)
             }
         }
         .vkCard()
+    }
+
+    private func actionBar(compact: Bool, c: Credential) -> some View {
+        HStack(spacing: VKSpace.xs) {
+            if !c.username.value.isEmpty {
+                CopyActionPill(title: compact ? "Username" : "Copy Username", systemImage: "person") {
+                    model.copy(c.username.value)
+                }
+            }
+            if !c.password.value.isEmpty {
+                CopyActionPill(title: compact ? "Password" : "Copy Password", systemImage: "key") {
+                    model.copy(c.password.value)
+                }
+            }
+
+            Spacer(minLength: VKSpace.xs)
+
+            #if os(macOS)
+            HStack(spacing: VKSpace.xs) {
+                Button {
+                    toggleFavorite(c)
+                } label: {
+                    Label(c.favorite.value ? "Remove from favorites" : "Add to favorites",
+                          systemImage: c.favorite.value ? "star.fill" : "star")
+                        .labelStyle(.iconOnly)
+                        .foregroundStyle(c.favorite.value ? Color.yellow : Color.secondary)
+                }
+                .buttonStyle(.bordered)
+                .help(c.favorite.value ? "Remove from favorites" : "Add to favorites")
+
+                Button("Edit", systemImage: "pencil") {
+                    isEditing = true
+                }
+                .buttonStyle(.bordered)
+                .keyboardShortcut("e", modifiers: .command)
+                .help("Edit login (⌘E)")
+
+                Button(role: .destructive) {
+                    showDeleteConfirmation = true
+                } label: {
+                    Label("Delete login", systemImage: "trash")
+                        .labelStyle(.iconOnly)
+                }
+                .buttonStyle(.bordered)
+                .help("Delete login")
+            }
+            .fixedSize()
+            #endif
+        }
     }
 
     // MARK: - Credentials Card
@@ -235,15 +251,17 @@ struct CredentialDetailView: View {
                                 revealPassword.toggle()
                                 model.session.noteActivity()
                             } label: {
-                                Image(systemName: revealPassword ? "eye.slash" : "eye")
-                                    .font(.system(size: 13, weight: .medium))
+                                Label(revealPassword ? "Hide password" : "Show password",
+                                      systemImage: revealPassword ? "eye.slash" : "eye")
+                                    .labelStyle(.iconOnly)
+                                    .font(.callout)
                                     .foregroundStyle(.secondary)
-                                    .frame(width: 26, height: 26)
+                                    .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.borderless)
+                            .vkHoverFill(cornerRadius: VKRadius.xs)
                             .help(revealPassword ? "Hide password" : "Show password")
-                            .accessibilityLabel(revealPassword ? "Hide password" : "Show password")
 
                             CopyFeedbackButton(label: "password") {
                                 model.copy(c.password.value)
@@ -349,14 +367,17 @@ struct CredentialDetailView: View {
                                 revealedFields.formSymmetricDifference([index])
                                 model.session.noteActivity()
                             } label: {
-                                Image(systemName: revealedFields.contains(index) ? "eye.slash" : "eye")
-                                    .font(.system(size: 13, weight: .medium))
+                                Label(revealedFields.contains(index) ? "Hide \(label)" : "Show \(label)",
+                                      systemImage: revealedFields.contains(index) ? "eye.slash" : "eye")
+                                    .labelStyle(.iconOnly)
+                                    .font(.callout)
                                     .foregroundStyle(.secondary)
-                                    .frame(width: 26, height: 26)
+                                    .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.borderless)
-                            .accessibilityLabel(revealedFields.contains(index) ? "Hide \(label)" : "Show \(label)")
+                            .vkHoverFill(cornerRadius: VKRadius.xs)
+                            .help(revealedFields.contains(index) ? "Hide \(label)" : "Show \(label)")
                         }
                         CopyFeedbackButton(label: label) { model.copy(field.value) }
                     }
@@ -407,12 +428,12 @@ struct CredentialDetailView: View {
     private func passwordHistoryCard(_ c: Credential) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                withAnimation(.easeInOut(duration: 0.18)) {
+                withAnimation(VKMotion.quick(reduceMotion: reduceMotion)) {
                     historyExpanded.toggle()
                 }
                 model.session.noteActivity()
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: VKSpace.xs) {
                     Image(systemName: "clock.arrow.circlepath")
                         .font(.callout)
                         .foregroundStyle(.secondary)
@@ -425,10 +446,11 @@ struct CredentialDetailView: View {
                         .foregroundStyle(.secondary)
                         .rotationEffect(.degrees(historyExpanded ? 90 : 0))
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
+                .padding(.horizontal, VKSpace.md)
+                .padding(.vertical, VKSpace.sm)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
+                .vkHoverFill(cornerRadius: VKRadius.md)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Previous passwords (\(c.passwordHistory.count))")
@@ -451,14 +473,17 @@ struct CredentialDetailView: View {
                                 revealedHistory.formSymmetricDifference([entry.stamp])
                                 model.session.noteActivity()
                             } label: {
-                                Image(systemName: revealedHistory.contains(entry.stamp) ? "eye.slash" : "eye")
-                                    .font(.system(size: 13, weight: .medium))
+                                Label(revealedHistory.contains(entry.stamp) ? "Hide old password" : "Show old password",
+                                      systemImage: revealedHistory.contains(entry.stamp) ? "eye.slash" : "eye")
+                                    .labelStyle(.iconOnly)
+                                    .font(.callout)
                                     .foregroundStyle(.secondary)
-                                    .frame(width: 26, height: 26)
+                                    .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.borderless)
-                            .accessibilityLabel(revealedHistory.contains(entry.stamp) ? "Hide old password" : "Show old password")
+                            .vkHoverFill(cornerRadius: VKRadius.xs)
+                            .help(revealedHistory.contains(entry.stamp) ? "Hide old password" : "Show old password")
 
                             CopyFeedbackButton(label: "old password") { model.copy(entry.password) }
                         }

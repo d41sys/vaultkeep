@@ -129,8 +129,8 @@ struct CredentialEditorView: View {
                             if !totpSecret.isEmpty {
                                 if let totp = TOTP(totpSecret) {
                                     TOTPCodeView(totp: totp)
-                                        .padding(10)
-                                        .background(VKTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 8))
+                                        .padding(VKSpace.sm - 2)
+                                        .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.sm))
                                 } else {
                                     Label("Not a valid secret key or otpauth:// link.", systemImage: "exclamationmark.triangle")
                                         .font(.caption)

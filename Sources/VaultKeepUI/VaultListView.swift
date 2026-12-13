@@ -34,6 +34,7 @@ struct MainView: View {
     @State private var editor: EditorTarget?
     @State private var pendingDelete: Credential?
     @State private var errorMessage: String?
+    @FocusState private var searchFocused: Bool
 
     private var allTags: [String] {
         Set(model.credentials.flatMap(\.tags.value))
@@ -76,7 +77,7 @@ struct MainView: View {
                 }
             }
             .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 195, ideal: 215, max: 260)
+            .navigationSplitViewColumnWidth(min: VKLayout.sidebarMin, ideal: VKLayout.sidebarIdeal, max: VKLayout.sidebarMax)
         } detail: {
             Group {
                 switch sidebarSelection ?? .allLogins {
@@ -95,22 +96,29 @@ struct MainView: View {
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button {
+                Button("New Login", systemImage: "plus") {
                     editor = .new
-                } label: {
-                    Label("Add login", systemImage: "plus")
                 }
-                .help("Add a new login (⌘N)")
-                .keyboardShortcut("n", modifiers: .command)
+                .help("Create a new login (⌘N)")
             }
             ToolbarItem(placement: .automatic) {
-                Button {
+                Button("Lock Vault", systemImage: "lock") {
                     model.session.lock()
-                } label: {
-                    Label("Lock", systemImage: "lock")
                 }
-                .help("Lock vault (⌃⌘L)")
+                .help("Lock the vault (⌃⌘L)")
             }
+        }
+        .onChange(of: model.newLoginRequestCount) {
+            editor = .new
+        }
+        .onChange(of: model.focusSearchRequestCount) {
+            if sidebarSelection == .paste || sidebarSelection == .devices {
+                sidebarSelection = .allLogins
+            }
+            searchFocused = true
+        }
+        .onChange(of: model.openPasteRequestCount) {
+            sidebarSelection = .paste
         }
         .onChange(of: sidebarSelection) { _, newValue in
             model.session.noteActivity()
@@ -183,7 +191,7 @@ struct MainView: View {
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 1)
-                    .background(VKTheme.subtleSurface, in: Capsule())
+                    .background(VKSurface.subtle, in: Capsule())
             }
         }
     }
@@ -193,43 +201,32 @@ struct MainView: View {
         return HStack(spacing: 0) {
             // Middle column: searchable credentials list
             VStack(spacing: 0) {
-                VStack(spacing: 10) {
-                    HStack {
-                        Text(filterTitle)
-                            .font(.headline)
-                        Spacer()
-                        Text("\(items.count)")
-                            .font(.caption.monospacedDigit().weight(.medium))
-                            .foregroundStyle(.secondary)
-                    }
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                        TextField("Search logins…", text: $search)
-                            .textFieldStyle(.plain)
-                            .onChange(of: search) { model.session.noteActivity() }
-                        if !search.isEmpty {
-                            Button {
-                                search = ""
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel("Clear search")
+                HStack(spacing: VKSpace.xs - 2) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    TextField("Search logins…", text: $search)
+                        .textFieldStyle(.plain)
+                        .focused($searchFocused)
+                        .onChange(of: search) { model.session.noteActivity() }
+                    if !search.isEmpty {
+                        Button("Clear search", systemImage: "xmark.circle.fill") {
+                            search = ""
                         }
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
-                    .background(VKTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(VKTheme.cardBorder, lineWidth: 1)
+                        .labelStyle(.iconOnly)
+                        .foregroundStyle(.secondary)
+                        .buttonStyle(.borderless)
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
+                .padding(.horizontal, VKSpace.sm - 2)
+                .padding(.vertical, VKSpace.xs - 2)
+                .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.sm))
+                .overlay {
+                    RoundedRectangle(cornerRadius: VKRadius.sm)
+                        .strokeBorder(VKSurface.hairline, lineWidth: 1)
+                }
+                .padding(.horizontal, VKSpace.md - 2)
+                .padding(.vertical, VKSpace.sm)
 
                 Divider()
 
@@ -256,7 +253,8 @@ struct MainView: View {
                     .onChange(of: selectedCredentialID) { model.session.noteActivity() }
                 }
             }
-            .frame(minWidth: 260, idealWidth: 290, maxWidth: 330)
+            .frame(minWidth: VKLayout.listMin, idealWidth: VKLayout.listIdeal, maxWidth: VKLayout.listMax)
+            .layoutPriority(1)
 
             Divider()
 
@@ -302,9 +300,11 @@ struct MainView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
         }
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle(filterTitle)
+        .navigationSubtitle("\(items.count) \(items.count == 1 ? "login" : "logins")")
     }
 
     @ViewBuilder
