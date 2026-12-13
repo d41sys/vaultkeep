@@ -167,6 +167,69 @@ public final class VKThemeStore {
 // MARK: - Palette
 
 enum VKPalette {
+    /// 4-state semantic status colors (Light, Dark, High-Contrast Light, High-Contrast Dark).
+    static let danger: Color = .vkDynamic(
+        light: (0.78, 0.14, 0.16, 1.0),
+        dark: (1.00, 0.42, 0.40, 1.0),
+        highContrastLight: (0.64, 0.08, 0.10, 1.0),
+        highContrastDark: (1.00, 0.56, 0.54, 1.0)
+    )
+
+    static let warning: Color = .vkDynamic(
+        light: (0.76, 0.36, 0.02, 1.0),
+        dark: (1.00, 0.64, 0.22, 1.0),
+        highContrastLight: (0.62, 0.28, 0.00, 1.0),
+        highContrastDark: (1.00, 0.74, 0.36, 1.0)
+    )
+
+    /// Deep amber/ochre in Light & High-Contrast Light so caution badges and meters stay legible.
+    static let caution: Color = .vkDynamic(
+        light: (0.64, 0.45, 0.02, 1.0),
+        dark: (0.96, 0.78, 0.24, 1.0),
+        highContrastLight: (0.50, 0.34, 0.00, 1.0),
+        highContrastDark: (1.00, 0.86, 0.38, 1.0)
+    )
+
+    static let success: Color = .vkDynamic(
+        light: (0.10, 0.54, 0.24, 1.0),
+        dark: (0.30, 0.82, 0.46, 1.0),
+        highContrastLight: (0.06, 0.44, 0.18, 1.0),
+        highContrastDark: (0.44, 0.90, 0.58, 1.0)
+    )
+
+    /// Adaptive warm gold for favorite star icons and swipe actions.
+    static let favorite: Color = .vkDynamic(
+        light: (0.78, 0.54, 0.04, 1.0),
+        dark: (0.98, 0.80, 0.22, 1.0),
+        highContrastLight: (0.62, 0.40, 0.00, 1.0),
+        highContrastDark: (1.00, 0.86, 0.36, 1.0)
+    )
+
+    /// Distinct swipe-action tints for leading credential actions on iOS.
+    static let actionPrimary: Color = .vkDynamic(
+        light: (0.16, 0.42, 0.88, 1.0),
+        dark: (0.36, 0.60, 0.98, 1.0),
+        highContrastLight: (0.10, 0.32, 0.76, 1.0),
+        highContrastDark: (0.50, 0.72, 1.00, 1.0)
+    )
+
+    static let actionSecondary: Color = .vkDynamic(
+        light: (0.36, 0.32, 0.82, 1.0),
+        dark: (0.56, 0.52, 0.96, 1.0),
+        highContrastLight: (0.26, 0.22, 0.70, 1.0),
+        highContrastDark: (0.68, 0.64, 1.00, 1.0)
+    )
+
+    /// High-contrast quiet zone for pairing QR codes so cameras scan reliably in Dark Mode.
+    static let qrBackground: Color = .white
+    static let qrShadow: Color = Color.black.opacity(0.08)
+
+    /// Multicolor ring representing the `.system` accent swatch in Settings.
+    static let systemAccentWheel = AngularGradient(
+        colors: [.blue, .purple, .pink, .orange, .green, .blue],
+        center: .center
+    )
+
     /// Curated, deterministic badge palette (top, bottom) for credential monograms.
     private static let badgePalettes: [(Color, Color)] = [
         (Color(red: 0.25, green: 0.45, blue: 0.88), Color(red: 0.18, green: 0.34, blue: 0.74)), // Cobalt

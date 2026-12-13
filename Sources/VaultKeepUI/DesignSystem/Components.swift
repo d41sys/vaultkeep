@@ -196,7 +196,7 @@ struct TagPill: View {
         Label(text, systemImage: "tag.fill")
             .font(.caption.weight(.medium))
             .foregroundStyle(.secondary)
-            .padding(.horizontal, VKSpace.sm - 2)
+            .padding(.horizontal, VKSpace.xs)
             .padding(.vertical, VKSpace.xxs)
             .background(VKSurface.subtle, in: Capsule())
             .overlay {
@@ -205,9 +205,32 @@ struct TagPill: View {
     }
 }
 
+// MARK: - Icon Button Style
+
+/// Borderless icon-only button style enforcing `VKLayout.controlHitArea` (28 pt macOS / 44 pt iOS) and hover fill.
+struct VKIconButtonStyle: ButtonStyle {
+    var cornerRadius: CGFloat = VKRadius.xs
+
+    func makeBody(configuration: Configuration) -> some View {
+        Group {
+            if configuration.role == .destructive {
+                configuration.label
+                    .foregroundStyle(VKPalette.danger)
+            } else {
+                configuration.label
+            }
+        }
+        .labelStyle(.iconOnly)
+        .frame(width: VKLayout.controlHitArea, height: VKLayout.controlHitArea)
+        .contentShape(Rectangle())
+        .vkHoverFill(cornerRadius: cornerRadius)
+        .opacity(configuration.isPressed ? 0.7 : 1)
+    }
+}
+
 // MARK: - Copy Controls with Inline Feedback
 
-/// Icon copy button with 28x28 pt Mac hit area, hover fill, and brief green checkmark feedback.
+/// Icon copy button with adaptive hit area, hover fill, and brief checkmark feedback.
 struct CopyFeedbackButton: View {
     let label: String
     let action: () -> Void
@@ -216,19 +239,14 @@ struct CopyFeedbackButton: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Button {
+        Button(copied ? "Copied \(label)" : "Copy \(label)",
+               systemImage: copied ? "checkmark" : "document.on.document") {
             performCopy()
-        } label: {
-            Label(copied ? "Copied \(label)" : "Copy \(label)",
-                  systemImage: copied ? "checkmark" : "document.on.document")
-                .labelStyle(.iconOnly)
-                .font(.callout)
-                .foregroundStyle(copied ? Color.green : Color.secondary)
-                .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
-                .contentShape(Rectangle())
         }
-        .buttonStyle(.borderless)
-        .vkHoverFill(cornerRadius: VKRadius.xs)
+        .labelStyle(.iconOnly)
+        .font(.callout)
+        .foregroundStyle(copied ? VKPalette.success : Color.secondary)
+        .buttonStyle(VKIconButtonStyle())
         .help(copied ? "Copied \(label)" : "Copy \(label)")
         .accessibilityLabel("Copy \(label)")
     }
@@ -265,7 +283,7 @@ struct CopyActionPill: View {
         } label: {
             Label(copied ? "Copied" : title, systemImage: copied ? "checkmark" : systemImage)
                 .font(.callout.weight(.medium))
-                .foregroundStyle(copied ? Color.green : Color.primary)
+                .foregroundStyle(copied ? VKPalette.success : Color.primary)
         }
         .buttonStyle(.bordered)
         .controlSize(.regular)
