@@ -25,6 +25,8 @@
     if (style.visibility !== 'visible') return 'visibility';
     if (Number(style.opacity) !== 1) return 'opacity';
     if (!isNone(style.filter)) return 'filter';
+    if (!isNone(style.backdropFilter) || !isNone(style.webkitBackdropFilter)) return 'backdrop-filter';
+    if (style.zoom !== undefined && style.zoom !== '' && style.zoom !== 'normal' && Number(style.zoom) !== 1) return 'zoom';
     if (!isNone(style.clipPath)) return 'clip-path';
     if (style.clip !== undefined && style.clip !== '' && style.clip !== 'auto') return 'clip';
     if (!isNone(style.transform) || !isNone(style.translate) || !isNone(style.scale) || !isNone(style.rotate)) return 'transform';
@@ -50,6 +52,8 @@
    * `state`: {
    *   connected, inTopLayer, topLayerChanged — host still attached, shown as a popover, and no other element
    *     entered the top layer (where it could cover us) since the control appeared;
+   *   topHitMatchesHost — optional boolean from `document.elementsFromPoint`; false if another element is painted
+   *     above the host (for example a re-promoted modal `<dialog>`);
    *   styles — computed styles from the control up to the document root, through the shadow host;
    *   rects — client rects of the control and the boxes containing it (the menu);
    *   viewport — { width, height }.
@@ -60,6 +64,7 @@
     if (!state.connected) return 'detached';
     if (!state.inTopLayer) return 'not-top-layer';
     if (state.topLayerChanged) return 'top-layer-changed';
+    if (state.topHitMatchesHost === false) return 'occluded';
     if (state.styles.length === 0) return 'no-styles';
     if (state.styles[0].pointerEvents === 'none') return 'pointer-events';
     for (const style of state.styles) {

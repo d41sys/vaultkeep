@@ -3,6 +3,287 @@
 // from the background only at fill time and are never logged or written into the page outside the target fields.
 
 (() => {
+  'use strict';
+
+  // MARK: Pure & injectable helpers (exported in CommonJS for node --test before touching browser globals)
+
+  const MIN_FIELD_SIZE = 4;
+  const MAX_OFFERED = 64;
+
+  function percentOf(token) {
+    const match = /^(\d+(?:\.\d+)?)%$/.exec(token);
+    return match ? Number(match[1]) : 0;
+  }
+
+  function isClippedHidden(style) {
+    const clipPath = style.clipPath;
+    if (clipPath && clipPath !== 'none') {
+      const inset = /^inset\(\s*([^)]+)\)$/i.exec(clipPath.trim());
+      if (inset) {
+        const parts = inset[1].split(/\bround\b/i)[0].trim().split(/\s+/).filter(Boolean);
+        if (parts.length >= 1 && parts.length <= 4) {
+          const t = parts[0];
+          const r = parts[1] ?? t;
+          const b = parts[2] ?? t;
+          const l = parts[3] ?? r;
+          if (percentOf(t) + percentOf(b) >= 100 || percentOf(l) + percentOf(r) >= 100) return true;
+        }
+      }
+      if (/^circle\(\s*0(?:[a-z%]+)?(?:\s|$|\))/i.test(clipPath.trim())) return true;
+      if (/^ellipse\(\s*(?:0(?:[a-z%]+)?\s+|\S+\s+0(?:[a-z%]+)?(?:\s|$|\)))/i.test(clipPath.trim())) return true;
+      if (/^polygon\(\s*(?:0(?:[a-z%]+)?\s+0(?:[a-z%]+)?(?:\s*,\s*)?)+\)$/i.test(clipPath.trim())) return true;
+    }
+    if (style.clip && /^rect\(\s*0(?:px)?\s*,?\s*0(?:px)?\s*,?\s*0(?:px)?\s*,?\s*0(?:px)?\s*\)$/i.test(style.clip.trim())) {
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Discovery-time visibility check (used by scan, fillNewPassword, fillOTP).
+   * Rejects display:none, visibility:hidden/collapse, opacity:0, tiny (< 4px) honeypots, zero-area clip-path/clip,
+   * and negative off-screen coordinates, without requiring current viewport intersection so below-the-fold forms
+   * are still discovered.
+   */
+  function isFieldVisible(el, env = {}) {
+    if (!el || !el.isConnected) return false;
+    if (typeof el.offsetWidth === 'number' && el.offsetWidth < MIN_FIELD_SIZE) return false;
+    if (typeof el.offsetHeight === 'number' && el.offsetHeight < MIN_FIELD_SIZE) return false;
+    const rect = el.getBoundingClientRect?.();
+    if (!rect) return false;
+    if (!(rect.width >= MIN_FIELD_SIZE && rect.height >= MIN_FIELD_SIZE)) return false;
+    if (rect.right <= 0 || rect.bottom <= 0) return false;
+
+    const getStyle = env.getComputedStyle ?? globalThis.getComputedStyle;
+    let cur = el;
+    let depth = 0;
+    while (cur && depth++ < 512) {
+      const style = getStyle(cur);
+      if (!style) return false;
+      if (style.display === 'none') return false;
+      if (style.visibility === 'hidden' || style.visibility === 'collapse') return false;
+      if (style.opacity !== undefined && style.opacity !== '' && Number(style.opacity) <= 0) return false;
+      if (isClippedHidden(style)) return false;
+      const next = cur.parentElement ?? cur.getRootNode?.()?.host ?? null;
+      if (next === cur) break;
+      cur = next;
+    }
+    return !cur;
+  }
+
+  /**
+   * Fill-time check enforced right before setValue in fillLogin: requires isFieldVisible PLUS enabled/editable
+   * state and current viewport intersection so a page cannot bait a user and hide/move the target field off-screen.
+   */
+  function isFieldFillable(el, env = {}) {
+    if (!el || el.disabled || el.readOnly) return false;
+    if (!isFieldVisible(el, env)) return false;
+    const rect = el.getBoundingClientRect?.();
+    if (!rect) return false;
+    const vw = env.innerWidth ?? globalThis.innerWidth;
+    const vh = env.innerHeight ?? globalThis.innerHeight;
+    return rect.bottom > 0 && rect.top < vh && rect.right > 0 && rect.left < vw;
+  }
+
+  function fillLoginFields(group, { username, password }, { isFillable = isFieldFillable, setFieldValue } = {}) {
+    let filledUsername = false;
+    if (group.username && username && isFillable(group.username)) {
+      setFieldValue(group.username, username);
+      filledUsername = true;
+    }
+    let targets = group.passwords.filter((_, k) => !group.newPasswords[k]);
+    if (!targets.length && group.passwords.length === 1) targets = group.passwords;
+    const filledTargets = [];
+    for (const el of targets) {
+      if (isFillable(el)) {
+        setFieldValue(el, password);
+        filledTargets.push(el);
+      }
+    }
+    return { filledUsername, filledTargets };
+  }
+
+  /**
+   * Probes `elementsFromPoint(x, y)` to confirm `host` (or a descendant) is the topmost painted element.
+   * For real `Document` instances, invokes `Document.prototype.elementsFromPoint` directly so DOM clobbering
+   * (e.g. `<form name="elementsFromPoint">`) cannot shadow the method or fail open. For non-`Document` stubs,
+   * returns `undefined` only when `elementsFromPoint` is absent, and fails closed (`false`) if clobbered or throwing.
+   */
+  function topHitMatchesHostAt(doc, host, x, y) {
+    if (!doc) return undefined;
+    const isRealDocument = typeof Document === 'function' && doc instanceof Document;
+    let probe;
+    if (isRealDocument) {
+      probe = Document.prototype?.elementsFromPoint;
+      if (typeof probe !== 'function') return false;
+    } else if (doc.elementsFromPoint === undefined) {
+      return undefined;
+    } else if (typeof doc.elementsFromPoint !== 'function') {
+      return false;
+    } else {
+      probe = doc.elementsFromPoint;
+    }
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+    let hits;
+    try {
+      hits = probe.call(doc, x, y);
+    } catch {
+      return false;
+    }
+    return Array.isArray(hits) && hits.length > 0 && (hits[0] === host || Boolean(host?.contains?.(hits[0])));
+  }
+
+  // Pure-JS FIPS 180-4 SHA-256 fallback for insecure origins (e.g. LAN http://) where crypto.subtle is absent.
+  const SHA256_K = new Uint32Array([
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ]);
+
+  function rotr32(x, n) {
+    return (x >>> n) | (x << (32 - n));
+  }
+
+  function sha256Pure(bytes) {
+    const input = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    const len = input.length;
+    const totalLen = Math.ceil((len + 9) / 64) * 64;
+    const padded = new Uint8Array(totalLen);
+    padded.set(input);
+    padded[len] = 0x80;
+    const view = new DataView(padded.buffer);
+    view.setUint32(totalLen - 8, Math.floor(len / 0x20000000), false);
+    view.setUint32(totalLen - 4, (len << 3) >>> 0, false);
+
+    let h0 = 0x6a09e667;
+    let h1 = 0xbb67ae85;
+    let h2 = 0x3c6ef372;
+    let h3 = 0xa54ff53a;
+    let h4 = 0x510e527f;
+    let h5 = 0x9b05688c;
+    let h6 = 0x1f83d9ab;
+    let h7 = 0x5be0cd19;
+
+    const w = new Uint32Array(64);
+    for (let offset = 0; offset < totalLen; offset += 64) {
+      for (let i = 0; i < 16; i++) w[i] = view.getUint32(offset + i * 4, false);
+      for (let i = 16; i < 64; i++) {
+        const s0 = rotr32(w[i - 15], 7) ^ rotr32(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+        const s1 = rotr32(w[i - 2], 17) ^ rotr32(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+      }
+      let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+      for (let i = 0; i < 64; i++) {
+        const S1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
+        const ch = (e & f) ^ (~e & g);
+        const temp1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+        const S0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);
+        const maj = (a & b) ^ (a & c) ^ (b & c);
+        const temp2 = (S0 + maj) >>> 0;
+        h = g; g = f; f = e; e = (d + temp1) >>> 0;
+        d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
+      }
+      h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
+      h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
+    }
+
+    const out = new Uint8Array(32);
+    const outView = new DataView(out.buffer);
+    outView.setUint32(0, h0, false); outView.setUint32(4, h1, false);
+    outView.setUint32(8, h2, false); outView.setUint32(12, h3, false);
+    outView.setUint32(16, h4, false); outView.setUint32(20, h5, false);
+    outView.setUint32(24, h6, false); outView.setUint32(28, h7, false);
+    return out;
+  }
+
+  function bytesToHex(bytes) {
+    let hex = '';
+    for (const b of bytes) hex += b.toString(16).padStart(2, '0');
+    return hex;
+  }
+
+  async function sha256Hex(bytes, cryptoObj = globalThis.crypto) {
+    if (cryptoObj?.subtle && typeof cryptoObj.subtle.digest === 'function') {
+      try {
+        return bytesToHex(new Uint8Array(await cryptoObj.subtle.digest('SHA-256', bytes)));
+      } catch {
+        // Fall back to pure-JS SHA-256 if WebCrypto subtle is unavailable in this context.
+      }
+    }
+    return bytesToHex(sha256Pure(bytes));
+  }
+
+  /**
+   * Deduplicates save prompts per tab without retaining plaintext passwords in memory: stores only per-tab
+   * randomly salted SHA-256 digests, caps the set at `maxEntries` with FIFO eviction, and re-checks membership
+   * synchronously after the async digest to prevent duplicate prompts on simultaneous Enter + submit events.
+   */
+  function createOfferedStore({ maxEntries = MAX_OFFERED, cryptoObj = globalThis.crypto, salt } = {}) {
+    const limit = Math.max(1, Number.isFinite(maxEntries) ? Math.floor(maxEntries) : MAX_OFFERED);
+    const storeSalt = salt ?? (() => {
+      const buf = new Uint8Array(16);
+      if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
+        cryptoObj.getRandomValues(buf);
+      } else {
+        for (let i = 0; i < buf.length; i++) buf[i] = Math.floor(Math.random() * 256);
+      }
+      return buf;
+    })();
+    const entries = new Set();
+    const encoder = new TextEncoder();
+
+    async function keyFor(username, password) {
+      const u = String(username ?? '');
+      const p = String(password ?? '');
+      const payload = encoder.encode(`${u.length}:${u}\u0000${p}`);
+      const combined = new Uint8Array(storeSalt.length + payload.length);
+      combined.set(storeSalt, 0);
+      combined.set(payload, storeSalt.length);
+      return sha256Hex(combined, cryptoObj);
+    }
+
+    async function claim(username, password) {
+      const digest = await keyFor(username, password);
+      if (entries.has(digest)) return false;
+      while (entries.size >= limit) {
+        const oldest = entries.values().next().value;
+        entries.delete(oldest);
+      }
+      entries.add(digest);
+      return true;
+    }
+
+    return {
+      entries,
+      get size() { return entries.size; },
+      keyFor,
+      has: (digest) => entries.has(digest),
+      claim,
+    };
+  }
+
+  if (typeof module === 'object' && module !== null && module.exports) {
+    module.exports = {
+      MIN_FIELD_SIZE,
+      MAX_OFFERED,
+      isClippedHidden,
+      isFieldVisible,
+      isFieldFillable,
+      fillLoginFields,
+      topHitMatchesHostAt,
+      sha256Pure,
+      bytesToHex,
+      sha256Hex,
+      createOfferedStore,
+    };
+    return;
+  }
+
   if (globalThis.__vaultkeepContent) return;
   globalThis.__vaultkeepContent = true;
 
@@ -63,12 +344,6 @@
     return ids.split(/\s+/).map((id) => root.getElementById?.(id)?.textContent ?? '').join(' ').trim();
   }
 
-  function isVisible(el) {
-    if (!el.isConnected || el.offsetWidth === 0 || el.offsetHeight === 0) return false;
-    const style = getComputedStyle(el);
-    return style.visibility !== 'hidden' && style.display !== 'none';
-  }
-
   function describe(el) {
     return {
       type: el.type,
@@ -80,7 +355,7 @@
       label: labelOf(el),
       maxLength: el.maxLength,
       inputMode: el.inputMode || el.getAttribute('inputmode') || '',
-      visible: isVisible(el),
+      visible: isFieldVisible(el),
     };
   }
 
@@ -138,21 +413,24 @@
     el.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
-  function fillLogin(group, { username, password }) {
-    if (group.username && username) setValue(group.username, username);
-    let targets = group.passwords.filter((_, k) => !group.newPasswords[k]);
-    if (!targets.length && group.passwords.length === 1) targets = group.passwords;
-    for (const el of targets) setValue(el, password);
-    if (username && !group.username) lastUsername = username;
-    (targets[0] ?? group.username)?.focus({ preventScroll: true });
+  function fillLogin(group, creds) {
+    const { filledUsername, filledTargets } = fillLoginFields(group, creds, {
+      isFillable: isFieldFillable,
+      setFieldValue: setValue,
+    });
+    if (creds.username && !group.username && filledTargets.length) lastUsername = creds.username;
+    (filledTargets[0] ?? (filledUsername ? group.username : null))?.focus({ preventScroll: true });
+    return filledUsername || filledTargets.length > 0;
   }
 
   function fillNewPassword(group, password) {
-    group.passwords.forEach((el, k) => { if (group.newPasswords[k]) setValue(el, password); });
+    group.passwords.forEach((el, k) => {
+      if (group.newPasswords[k] && isFieldVisible(el) && !el.disabled && !el.readOnly) setValue(el, password);
+    });
   }
 
   function fillOTP(group, code) {
-    const boxes = group.otp.filter(isVisible);
+    const boxes = group.otp.filter((el) => isFieldVisible(el) && !el.disabled && !el.readOnly);
     if (boxes.length > 1 && boxes.every((el) => el.maxLength === 1)) {
       [...code].forEach((ch, i) => { if (boxes[i]) setValue(boxes[i], ch); });
     } else if (boxes[0]) {
@@ -257,26 +535,38 @@
     topLayerEpochAtShow = topLayerEpoch;
   }
 
-  function uiState(control, containers) {
+  function uiState(control, containers, point) {
     const styles = [];
     for (let el = control; el; el = el.parentElement ?? el.getRootNode().host ?? null) styles.push(getComputedStyle(el));
     const inTopLayer = supportsPopover && ui.host.isConnected && ui.host.matches(':popover-open');
     const topLayerChanged = topLayerEpoch !== topLayerEpochAtShow
       || [...topLayerElements()].some((el) => !topLayerSnapshot.has(el));
-    return {
+    const rects = [control, ...containers].map((el) => el.getBoundingClientRect());
+    const probe = point ?? {
+      x: (rects[0].left + rects[0].right) / 2,
+      y: (rects[0].top + rects[0].bottom) / 2,
+    };
+    const state = {
       connected: ui.host.isConnected && control.isConnected,
       inTopLayer,
       topLayerChanged,
       styles,
-      rects: [control, ...containers].map((el) => el.getBoundingClientRect()),
+      rects,
       viewport: { width: innerWidth, height: innerHeight },
     };
+    const topHitMatchesHost = topHitMatchesHostAt(document, ui.host, probe.x, probe.y);
+    if (topHitMatchesHost !== undefined) state.topHitMatchesHost = topHitMatchesHost;
+    return state;
   }
 
   /** True if a trusted click on `control` may act; otherwise closes the UI. */
   function acceptClick(e, control, containers, shownAt) {
     const problem = e.isTrusted
-      ? Guard.clickProblem(uiState(control, containers), { x: e.clientX, y: e.clientY, time: performance.now() }, shownAt)
+      ? Guard.clickProblem(
+        uiState(control, containers, { x: e.clientX, y: e.clientY }),
+        { x: e.clientX, y: e.clientY, time: performance.now() },
+        shownAt,
+      )
       : 'untrusted';
     if (problem) hide();
     return !problem;
@@ -447,17 +737,15 @@
 
   // MARK: Submission
 
-  const offered = new Set();
+  const offered = createOfferedStore();
   const SUBMIT_TEXT = /log.?in|sign.?in|sign.?up|register|continue|next|submit|save|create|change|update|join|anmelden|connexion|entrar|iniciar/i;
 
-  function capture(group) {
+  async function capture(group) {
     if (group.username?.value) lastUsername = group.username.value;
     const password = F.submittedPassword(group.passwords.map((el, k) => ({ value: el.value, isNew: group.newPasswords[k] })));
     if (!password) return;
     const username = group.username?.value || lastUsername;
-    const key = `${username}\u0000${password}`;
-    if (offered.has(key)) return;
-    offered.add(key);
+    if (!(await offered.claim(username, password))) return;
     ask({ type: 'save', username, password });
   }
 
@@ -485,15 +773,16 @@
     scan();
     const focused = current && roles.get(current.el)?.group;
     const group = focused
-      ?? groups.find((g) => g.passwords.some(isVisible))
-      ?? groups.find((g) => g.username && isVisible(g.username));
+      ?? groups.find((g) => g.passwords.some(isFieldFillable))
+      ?? groups.find((g) => g.username && isFieldFillable(g.username));
     if (!group) {
       sendResponse({ ok: false, error: 'no-fields' });
       return false;
     }
     ask({ type: 'credentials', id: message.id }).then((r) => {
-      if (r.ok) fillLogin(group, r.result);
-      sendResponse(r.ok ? { ok: true } : { ok: false, error: r.error });
+      if (!r.ok) return sendResponse({ ok: false, error: r.error });
+      const filled = fillLogin(group, r.result);
+      sendResponse(filled ? { ok: true } : { ok: false, error: 'no-fields' });
     });
     return true;
   });
