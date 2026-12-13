@@ -18,6 +18,7 @@ import MultipeerConnectivity
 /// `_vaultkeep-sync._tcp` and `_vaultkeep-sync._udp`.
 public final class MultipeerTransport: NSObject, @unchecked Sendable {
     public static let serviceType = "vaultkeep-sync"
+    public static let stalePendingLinkTimeout: TimeInterval = 20
 
     public enum PairingMode: Equatable, Sendable {
         case off
@@ -46,6 +47,12 @@ public final class MultipeerTransport: NSObject, @unchecked Sendable {
 
     /// Connected peers, in connection order. Finishes when the transport is deallocated.
     public let connections: AsyncStream<Connection>
+    /// Transport health transitions. Finishes when the transport is deallocated.
+    public let healthUpdates: AsyncStream<TransportHealth>
+
+    public var currentHealth: TransportHealth {
+        lock.withLock { healthSnapshotLocked() }
+    }
 
     private struct InvitationContext: Codable {
         var device: UUID
@@ -62,6 +69,7 @@ public final class MultipeerTransport: NSObject, @unchecked Sendable {
         let session: MCSession
         let device: UUID
         let purpose: Purpose
+        let createdAt: Date
         /// Set once the peer is connected.
         var channel: MultipeerChannel?
     }
@@ -69,8 +77,10 @@ public final class MultipeerTransport: NSObject, @unchecked Sendable {
     private let device: DeviceInfo
     private let localPeer: MCPeerID
     private let continuation: AsyncStream<Connection>.Continuation
-    // All mutable state below is guarded by `lock`. MultipeerConnectivity calls are made outside it,
-    // because MC may call delegate methods (which take the lock) from within them.
+    private let healthContinuation: AsyncStream<TransportHealth>.Continuation
+    // All mutable state below is guarded by `lock` (non-recursive NSLock). MultipeerConnectivity calls and
+    // stream yields are made strictly outside it, because MC may invoke delegate methods (which take `lock`)
+    // synchronously from within them.
     private let lock = NSLock()
     private var running: Running?
     private var pairedDeviceIDs: Set<UUID>
@@ -78,6 +88,8 @@ public final class MultipeerTransport: NSObject, @unchecked Sendable {
     /// Peers seen by the browser, with the device id from their discovery info.
     private var discovered: [MCPeerID: UUID] = [:]
     private var links: [MCPeerID: Link] = [:]
+    private var advertisingError: String?
+    private var browsingError: String?
 
     public init(device: DeviceInfo, pairedDeviceIDs: Set<UUID>) {
         self.device = device
@@ -85,42 +97,51 @@ public final class MultipeerTransport: NSObject, @unchecked Sendable {
         // The display name is broadcast in the clear; the device id avoids leaking the user's device name.
         localPeer = MCPeerID(displayName: device.id.uuidString)
         (connections, continuation) = AsyncStream.makeStream()
+        (healthUpdates, healthContinuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
         super.init()
     }
 
     deinit {
         continuation.finish()
+        healthContinuation.finish()
     }
 
     public func start() {
-        let started: Running? = lock.withLock {
-            guard running == nil else { return nil }
+        let (started, health): (Running?, TransportHealth?) = lock.withLock {
+            guard running == nil else { return (nil, nil) }
+            advertisingError = nil
+            browsingError = nil
             let advertiser = MCNearbyServiceAdvertiser(peer: localPeer, discoveryInfo: ["device": device.id.uuidString],
                                                        serviceType: Self.serviceType)
             let browser = MCNearbyServiceBrowser(peer: localPeer, serviceType: Self.serviceType)
             advertiser.delegate = self
             browser.delegate = self
-            running = Running(advertiser: advertiser, browser: browser)
-            return running
+            let active = Running(advertiser: advertiser, browser: browser)
+            running = active
+            return (active, healthSnapshotLocked())
         }
+        if let health { healthContinuation.yield(health) }
         started?.advertiser.startAdvertisingPeer()
         started?.browser.startBrowsingForPeers()
     }
 
     /// Stops discovery and disconnects every peer; their channels close.
     public func stop() {
-        let (stopped, open): (Running?, [Link]) = lock.withLock {
-            defer {
-                running = nil
-                discovered = [:]
-                links = [:]
-            }
-            return (running, Array(links.values))
+        let (stopped, open, health): (Running?, [Link], TransportHealth?) = lock.withLock {
+            guard let running else { return (nil, [], nil) }
+            self.running = nil
+            discovered = [:]
+            let open = Array(links.values)
+            links = [:]
+            advertisingError = nil
+            browsingError = nil
+            return (running, open, healthSnapshotLocked())
         }
         guard let stopped else { return }
         stopped.advertiser.stopAdvertisingPeer()
         stopped.browser.stopBrowsingForPeers()
         for link in open { Self.close(link) }
+        if let health { healthContinuation.yield(health) }
     }
 
     /// Call after pairing or unpairing so the transport connects to (and accepts) exactly the paired devices.
@@ -137,23 +158,45 @@ public final class MultipeerTransport: NSObject, @unchecked Sendable {
     /// Drops one connection; its channel closes on both devices. A later invitation can connect the peer again.
     public func disconnect(_ connection: Connection) {
         guard let channel = connection.channel as? MultipeerChannel else { return }
-        let dropped: Link? = lock.withLock {
-            guard let peer = links.first(where: { $0.value.channel === channel })?.key else { return nil }
-            return links.removeValue(forKey: peer)
+        let (dropped, health): (Link?, TransportHealth?) = lock.withLock {
+            guard let peer = links.first(where: { $0.value.channel === channel })?.key else { return (nil, nil) }
+            let removed = links.removeValue(forKey: peer)
+            return (removed, healthSnapshotLocked())
         }
         if let dropped { Self.close(dropped) }
+        if let health { healthContinuation.yield(health) }
+    }
+
+    /// Drops pending invitations/handshakes that never reached `.connected` within `olderThan` seconds so a stuck
+    /// `MCSession` cannot block future reconnects. Returns the number of reaped pending links.
+    @discardableResult
+    public func reapStalePendingLinks(olderThan: TimeInterval = stalePendingLinkTimeout, now: Date = Date()) -> Int {
+        let (stale, health): ([Link], TransportHealth?) = lock.withLock {
+            let stalePeers = links.compactMap { peer, link -> MCPeerID? in
+                guard link.channel == nil, now.timeIntervalSince(link.createdAt) >= olderThan else { return nil }
+                return peer
+            }
+            guard !stalePeers.isEmpty else { return ([], nil) }
+            let removed = stalePeers.compactMap { links.removeValue(forKey: $0) }
+            return (removed, healthSnapshotLocked())
+        }
+        for link in stale { Self.close(link) }
+        if let health { healthContinuation.yield(health) }
+        return stale.count
     }
 
     /// Invites every discovered peer the connection policy allows and that has no connection yet. Runs by itself
     /// when a peer is discovered and when the policy changes; call it to retry after a connection ended.
     public func connectDiscoveredPeers() {
-        let (browser, invitations): (MCNearbyServiceBrowser?, [(MCPeerID, MCSession, Data)]) = lock.withLock {
-            guard let running else { return (nil, []) }
+        reapStalePendingLinks()
+        let (browser, invitations, health): (MCNearbyServiceBrowser?, [(MCPeerID, MCSession, Data)], TransportHealth?) = lock.withLock {
+            guard let running else { return (nil, [], nil) }
             let invitations = discovered.compactMap { peer, id in
                 reserveInvitation(peer, device: id).map { (peer, $0.0, $0.1) }
             }
-            return (running.browser, invitations)
+            return (running.browser, invitations, invitations.isEmpty ? nil : healthSnapshotLocked())
         }
+        if let health { healthContinuation.yield(health) }
         guard let browser else { return }
         for (peer, session, context) in invitations {
             browser.invitePeer(peer, to: session, withContext: context, timeout: 30)
@@ -167,6 +210,26 @@ public final class MultipeerTransport: NSObject, @unchecked Sendable {
 
     // MARK: Connection policy (call with `lock` held)
 
+    private func healthSnapshotLocked() -> TransportHealth {
+        var connected = 0
+        var pending = 0
+        for link in links.values {
+            if link.channel != nil {
+                connected += 1
+            } else {
+                pending += 1
+            }
+        }
+        return TransportHealth(
+            isRunning: running != nil,
+            advertisingError: advertisingError,
+            browsingError: browsingError,
+            discoveredPeerCount: discovered.count,
+            connectedPeerCount: connected,
+            pendingLinkCount: pending
+        )
+    }
+
     private func outgoingPurpose(for id: UUID) -> Purpose? {
         if pairingMode == .joining(inviterID: id) { return .joinPairing }
         if pairedDeviceIDs.contains(id), device.id.uuidString < id.uuidString { return .sync(initiates: true) }
@@ -179,10 +242,10 @@ public final class MultipeerTransport: NSObject, @unchecked Sendable {
         return .sync(initiates: device.id.uuidString < context.device.uuidString)
     }
 
-    private func makeLink(to peer: MCPeerID, device id: UUID, purpose: Purpose) -> MCSession {
+    private func makeLink(to peer: MCPeerID, device id: UUID, purpose: Purpose, createdAt: Date = Date()) -> MCSession {
         let session = MCSession(peer: localPeer, securityIdentity: nil, encryptionPreference: .required)
         session.delegate = self
-        links[peer] = Link(session: session, device: id, purpose: purpose)
+        links[peer] = Link(session: session, device: id, purpose: purpose, createdAt: createdAt)
         return session
     }
 
@@ -199,31 +262,62 @@ extension MultipeerTransport: MCNearbyServiceBrowserDelegate {
     public func browser(_ browser: MCNearbyServiceBrowser, foundPeer peerID: MCPeerID,
                         withDiscoveryInfo info: [String: String]?) {
         guard let id = info?["device"].flatMap(UUID.init(uuidString:)) else { return }
-        let invitation: (MCSession, Data)? = lock.withLock {
-            guard let running, running.browser === browser else { return nil }
+        reapStalePendingLinks()
+        let (invitation, health): ((MCSession, Data)?, TransportHealth?) = lock.withLock {
+            guard let running, running.browser === browser else { return (nil, nil) }
             discovered[peerID] = id
-            return reserveInvitation(peerID, device: id)
+            let invite = reserveInvitation(peerID, device: id)
+            return (invite, healthSnapshotLocked())
         }
+        if let health { healthContinuation.yield(health) }
         if let (session, context) = invitation {
             browser.invitePeer(peerID, to: session, withContext: context, timeout: 30)
         }
     }
 
     public func browser(_ browser: MCNearbyServiceBrowser, lostPeer peerID: MCPeerID) {
-        lock.withLock { _ = discovered.removeValue(forKey: peerID) }
+        let health: TransportHealth? = lock.withLock {
+            guard running?.browser === browser else { return nil }
+            guard discovered.removeValue(forKey: peerID) != nil else { return nil }
+            return healthSnapshotLocked()
+        }
+        if let health { healthContinuation.yield(health) }
+    }
+
+    public func browser(_ browser: MCNearbyServiceBrowser, didNotStartBrowsingForPeers error: any Error) {
+        let sanitized = SyncEventLog.sanitizeError(error)
+        let health: TransportHealth? = lock.withLock {
+            guard running?.browser === browser else { return nil }
+            browsingError = sanitized
+            return healthSnapshotLocked()
+        }
+        if let health { healthContinuation.yield(health) }
     }
 }
 
 extension MultipeerTransport: MCNearbyServiceAdvertiserDelegate {
     public func advertiser(_ advertiser: MCNearbyServiceAdvertiser, didReceiveInvitationFromPeer peerID: MCPeerID,
                            withContext context: Data?, invitationHandler: @escaping (Bool, MCSession?) -> Void) {
+        reapStalePendingLinks()
         let decoded = context.flatMap { try? JSONDecoder().decode(InvitationContext.self, from: $0) }
-        let session: MCSession? = lock.withLock {
+        let (session, health): (MCSession?, TransportHealth?) = lock.withLock {
             guard let running, running.advertiser === advertiser, let decoded, links[peerID] == nil,
-                  let purpose = incomingPurpose(for: decoded) else { return nil }
-            return makeLink(to: peerID, device: decoded.device, purpose: purpose)
+                  let purpose = incomingPurpose(for: decoded) else { return (nil, nil) }
+            let session = makeLink(to: peerID, device: decoded.device, purpose: purpose)
+            return (session, healthSnapshotLocked())
         }
+        if let health { healthContinuation.yield(health) }
         invitationHandler(session != nil, session)
+    }
+
+    public func advertiser(_ advertiser: MCNearbyServiceAdvertiser, didNotStartAdvertisingPeer error: any Error) {
+        let sanitized = SyncEventLog.sanitizeError(error)
+        let health: TransportHealth? = lock.withLock {
+            guard running?.advertiser === advertiser else { return nil }
+            advertisingError = sanitized
+            return healthSnapshotLocked()
+        }
+        if let health { healthContinuation.yield(health) }
     }
 }
 
@@ -231,21 +325,25 @@ extension MultipeerTransport: MCSessionDelegate {
     public func session(_ session: MCSession, peer peerID: MCPeerID, didChange state: MCSessionState) {
         switch state {
         case .connected:
-            let connection: Connection? = lock.withLock {
-                guard let link = links[peerID], link.session === session, link.channel == nil else { return nil }
+            let (connection, health): (Connection?, TransportHealth?) = lock.withLock {
+                guard let link = links[peerID], link.session === session, link.channel == nil else { return (nil, nil) }
                 let channel = MultipeerChannel(session: session, peer: peerID)
                 links[peerID]?.channel = channel
-                return Connection(peerDeviceID: link.device, purpose: link.purpose, channel: channel)
+                let conn = Connection(peerDeviceID: link.device, purpose: link.purpose, channel: channel)
+                return (conn, healthSnapshotLocked())
             }
+            if let health { healthContinuation.yield(health) }
             if let connection { continuation.yield(connection) }
         case .notConnected:
             // Also reached when an invitation is declined or times out. A session of a link that was already
             // dropped or replaced is ignored.
-            let ended: Link? = lock.withLock {
-                guard links[peerID]?.session === session else { return nil }
-                return links.removeValue(forKey: peerID)
+            let (ended, health): (Link?, TransportHealth?) = lock.withLock {
+                guard links[peerID]?.session === session else { return (nil, nil) }
+                let removed = links.removeValue(forKey: peerID)
+                return (removed, healthSnapshotLocked())
             }
             ended?.channel?.mailbox.close()
+            if let health { healthContinuation.yield(health) }
         case .connecting:
             break
         @unknown default:

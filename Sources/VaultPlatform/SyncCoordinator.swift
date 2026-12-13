@@ -30,10 +30,32 @@ public final class SyncCoordinator {
         case failed(String)
     }
 
-    public struct PeerStatus: Equatable {
+    public struct PeerStatus: Equatable, Sendable {
         public var lastSync: Date?
         public var isConnected: Bool
         public var lastError: String?
+        public var lastRecordsSent: Int
+        public var lastRecordsReceived: Int
+        public var consecutiveFailures: Int
+        public var nextRetryAt: Date?
+
+        public init(
+            lastSync: Date? = nil,
+            isConnected: Bool = false,
+            lastError: String? = nil,
+            lastRecordsSent: Int = 0,
+            lastRecordsReceived: Int = 0,
+            consecutiveFailures: Int = 0,
+            nextRetryAt: Date? = nil
+        ) {
+            self.lastSync = lastSync
+            self.isConnected = isConnected
+            self.lastError = lastError
+            self.lastRecordsSent = lastRecordsSent
+            self.lastRecordsReceived = lastRecordsReceived
+            self.consecutiveFailures = consecutiveFailures
+            self.nextRetryAt = nextRetryAt
+        }
     }
 
     public private(set) var pairedDevices: [PairedDevice] = []
@@ -41,6 +63,10 @@ public final class SyncCoordinator {
     public private(set) var pairingStatus = PairingStatus.idle
     /// Set when the Keychain could not be read or written.
     public private(set) var storageError: String?
+    public private(set) var transportHealth = TransportHealth()
+    public private(set) var recentEvents: [SyncEvent] = []
+    public private(set) var recentConflicts: [SyncConflictSnapshot] = []
+    public private(set) var isManualSyncing = false
 
     /// The live connection to one peer.
     private struct Link {
@@ -63,6 +89,12 @@ public final class SyncCoordinator {
     @ObservationIgnored private var state: SyncState
     @ObservationIgnored private let transport: MultipeerTransport
     @ObservationIgnored private var listener: Task<Void, Never>?
+    @ObservationIgnored private var healthListener: Task<Void, Never>?
+    @ObservationIgnored private var isRunning = false
+    @ObservationIgnored private var backoff = SyncReconnectBackoff()
+    @ObservationIgnored private var retryTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var eventLog = SyncEventLog()
+    @ObservationIgnored private var manualSyncResetTask: Task<Void, Never>?
     @ObservationIgnored private var activeInvite: PairingInvite?
     @ObservationIgnored private var joinInvite: PairingInvite?
     @ObservationIgnored private var links: [UUID: Link] = [:]
@@ -78,27 +110,54 @@ public final class SyncCoordinator {
         state = loaded
         storageError = loadError
         transport = MultipeerTransport(device: device, pairedDeviceIDs: Set(loaded.pairedDevices.keys))
+        transportHealth = transport.currentHealth
         pairedDevices = Self.sorted(loaded)
     }
 
     // MARK: Lifecycle
 
     public func start() {
+        let wasRunning = isRunning
+        isRunning = true
         transport.start()
         transport.connectDiscoveredPeers()
-        guard listener == nil else { return }
-        let connections = transport.connections
-        listener = Task { [weak self] in
-            for await connection in connections {
-                guard let self else { return }
-                self.accept(connection)
+        transportHealth = transport.currentHealth
+        if !wasRunning {
+            recordEvent(.transportStarted, detail: "Sync transport started")
+        }
+        if listener == nil {
+            let connections = transport.connections
+            listener = Task { [weak self] in
+                for await connection in connections {
+                    guard let self else { return }
+                    self.accept(connection)
+                }
+            }
+        }
+        if healthListener == nil {
+            let healthUpdates = transport.healthUpdates
+            healthListener = Task { [weak self] in
+                for await health in healthUpdates {
+                    guard let self else { return }
+                    self.applyTransportHealth(health)
+                }
             }
         }
     }
 
     public func stop() {
+        let wasRunning = isRunning
+        isRunning = false
+        manualSyncResetTask?.cancel()
+        manualSyncResetTask = nil
+        isManualSyncing = false
+        cancelAllRetryTasks()
         for link in links.values { link.task.cancel() }
         transport.stop()
+        transportHealth = transport.currentHealth
+        if wasRunning {
+            recordEvent(.transportStopped, detail: "Sync transport stopped")
+        }
     }
 
     /// Call after any local change, and after unlocking, so connected peers sync now instead of at the next
@@ -108,10 +167,64 @@ public final class SyncCoordinator {
         transport.connectDiscoveredPeers()
     }
 
-    /// Call when the vault locks: ends the syncs that still hold it and withdraws a pairing invite.
+    /// Triggers an immediate sync pass across connected and nearby peers, clearing any pending backoff timers.
+    public func syncNow() {
+        cancelAllRetryTasks()
+        backoff.resetAll()
+        for id in peers.keys {
+            peers[id]?.consecutiveFailures = 0
+            peers[id]?.nextRetryAt = nil
+        }
+        recordEvent(.manualSyncRequested, detail: "Manual sync requested")
+
+        if !isRunning {
+            start()
+        } else {
+            transport.connectDiscoveredPeers()
+        }
+
+        let hasLiveSyncTarget = session.vault != nil && !links.isEmpty
+        isManualSyncing = true
+        for link in links.values { link.wake?.yield() }
+
+        manualSyncResetTask?.cancel()
+        let timeout: Duration = hasLiveSyncTarget ? .seconds(5) : .milliseconds(600)
+        manualSyncResetTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: timeout)
+            } catch {
+                return
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.isManualSyncing = false
+            self.manualSyncResetTask = nil
+        }
+    }
+
+    /// Clears redacted sync events and conflict diff snapshots.
+    public func clearDiagnostics() {
+        eventLog.clear()
+        recentEvents = []
+        recentConflicts = []
+    }
+
+    /// Symmetric short verification code (`XXXX-XXXX-XXXX`) matching the code shown on the paired peer.
+    public func fingerprint(for pairedDevice: PairedDevice) -> String {
+        PairingFingerprint.shortCode(
+            pairingKey: pairedDevice.pairingKey,
+            localDeviceID: device.id,
+            peerDeviceID: pairedDevice.id
+        )
+    }
+
+    /// Call when the vault locks: ends the syncs that still hold it, withdraws a pairing invite, and wipes diagnostics.
     public func vaultDidLock() {
+        manualSyncResetTask?.cancel()
+        manualSyncResetTask = nil
+        isManualSyncing = false
         for (peer, link) in links where link.isSyncing { drop(peer) }
         if case .hosting = pairingStatus { cancelPairing() }
+        clearDiagnostics()
     }
 
     // MARK: Pairing
@@ -144,8 +257,12 @@ public final class SyncCoordinator {
     }
 
     public func unpair(_ id: UUID) {
+        retryTasks[id]?.cancel()
+        retryTasks[id] = nil
+        backoff.reset(for: id)
         state.remove(id)
         peers[id] = nil
+        recentConflicts.removeAll { $0.peerID == id }
         persist()
         drop(id)
     }
@@ -154,6 +271,8 @@ public final class SyncCoordinator {
 
     private func accept(_ connection: MultipeerTransport.Connection) {
         let peer = connection.peerDeviceID
+        retryTasks[peer]?.cancel()
+        retryTasks[peer] = nil
         links[peer]?.task.cancel()
         let token = UUID()
         let task = Task { [weak self] in
@@ -179,19 +298,50 @@ public final class SyncCoordinator {
         guard links[peer]?.token == token else { return }
         links[peer] = nil
 
-        let closedQuietly = failure == nil || failure is CancellationError || failure as? SyncError == .channelClosed
-        if state.pairedDevices[peer] != nil {
-            if closedQuietly {
-                peers[peer]?.isConnected = false
-            } else if let failure {
-                peers[peer] = PeerStatus(lastSync: peers[peer]?.lastSync, isConnected: false,
-                                         lastError: Self.describe(failure))
+        // Intentional disconnects (stop, unpair, vaultDidLock, task cancellation) must not pollute backoff or logs.
+        if failure is CancellationError || !isRunning {
+            if state.pairedDevices[peer] != nil {
+                var status = peers[peer] ?? PeerStatus()
+                status.isConnected = false
+                peers[peer] = status
             }
+            return
         }
-        // The peer may still be nearby: it locked, restarted, or dropped the connection on its side.
+
+        guard state.pairedDevices[peer] != nil else { return }
+
+        var status = peers[peer] ?? PeerStatus()
+        status.isConnected = false
+
+        let closedQuietly = failure == nil || failure as? SyncError == .channelClosed
         if closedQuietly {
-            try? await Task.sleep(for: reconnectDelay)
-            transport.connectDiscoveredPeers()
+            recordEvent(.peerDisconnected, peerID: peer, detail: "Peer disconnected")
+            let delay = backoff.recordFailure(for: peer)
+            status.consecutiveFailures = backoff.failureCount(for: peer)
+            status.nextRetryAt = backoff.nextRetryDate(for: peer)
+            peers[peer] = status
+            recordEvent(.retryScheduled, peerID: peer, detail: "Reconnect scheduled in \(Int(delay.rounded()))s")
+            scheduleRetry(for: peer, delay: delay)
+            return
+        }
+
+        if let failure {
+            let safeError = SyncEventLog.sanitizeError(failure)
+            recordEvent(.syncFailed, peerID: peer, detail: safeError)
+            status.lastError = Self.describe(failure)
+            if SyncReconnectBackoff.isRetryable(failure) {
+                let delay = backoff.recordFailure(for: peer)
+                status.consecutiveFailures = backoff.failureCount(for: peer)
+                status.nextRetryAt = backoff.nextRetryDate(for: peer)
+                peers[peer] = status
+                recordEvent(.retryScheduled, peerID: peer, detail: "Retry scheduled in \(Int(delay.rounded()))s")
+                scheduleRetry(for: peer, delay: delay)
+            } else {
+                backoff.reset(for: peer)
+                status.consecutiveFailures = 0
+                status.nextRetryAt = nil
+                peers[peer] = status
+            }
         }
     }
 
@@ -265,7 +415,12 @@ public final class SyncCoordinator {
             timer?.cancel()
             wake.finish()
         }
-        peers[paired.id] = PeerStatus(lastSync: peers[paired.id]?.lastSync, isConnected: true, lastError: nil)
+        var connectedStatus = peers[paired.id] ?? PeerStatus()
+        connectedStatus.isConnected = true
+        connectedStatus.lastError = nil
+        connectedStatus.nextRetryAt = nil
+        peers[paired.id] = connectedStatus
+        recordEvent(.peerConnected, peerID: paired.id, detail: "Encrypted session established")
 
         wake.yield()
         // Ends when this task is cancelled: replaced by a newer connection, unpaired, dropped on lock, or stopped.
@@ -284,7 +439,17 @@ public final class SyncCoordinator {
 
     private func syncOnce(_ vault: UnlockedVault, over secure: SecureSession, with peer: UUID, token: UUID) async throws {
         links[peer]?.isSyncing = true
-        defer { if links[peer]?.token == token { links[peer]?.isSyncing = false } }
+        defer {
+            if links[peer]?.token == token { links[peer]?.isSyncing = false }
+            if isManualSyncing, !links.values.contains(where: { $0.isSyncing }) {
+                isManualSyncing = false
+                manualSyncResetTask?.cancel()
+                manualSyncResetTask = nil
+            }
+        }
+        let beforeHistoryCounts = Dictionary(
+            uniqueKeysWithValues: vault.credentials.map { ($0.id, $0.passwordHistory.count) }
+        )
         let summary = try await SyncEngine.sync(vault, over: secure, state: state)
         // The peer may have answered long after this call started. If the vault locked, or was unlocked again as
         // a new object, what was merged is gone with the old one. Keeping the old watermark makes the peer send
@@ -295,9 +460,88 @@ public final class SyncCoordinator {
         let before = state
         state.record(summary)
         if state != before { persist() }
-        if state.pairedDevices[peer] != nil {
-            peers[peer] = PeerStatus(lastSync: Date(), isConnected: true, lastError: nil)
+
+        let afterHistoryCounts = Dictionary(
+            uniqueKeysWithValues: vault.credentials.map { ($0.id, $0.passwordHistory.count) }
+        )
+        let detectedConflicts = SyncDiffInspector.detectPasswordConflicts(
+            peerID: peer,
+            changedIDs: summary.changedIDs,
+            beforeHistoryCounts: beforeHistoryCounts,
+            afterHistoryCounts: afterHistoryCounts
+        )
+        if !detectedConflicts.isEmpty {
+            recentConflicts = Array((detectedConflicts + recentConflicts).prefix(SyncEventLog.defaultCapacity))
+            for conflict in detectedConflicts {
+                let count = conflict.addedHistoryEntries
+                recordEvent(
+                    .conflictArchived,
+                    peerID: peer,
+                    detail: "Archived \(count) competing password revision\(count == 1 ? "" : "s")"
+                )
+            }
         }
+
+        backoff.reset(for: peer)
+        retryTasks[peer]?.cancel()
+        retryTasks[peer] = nil
+
+        if state.pairedDevices[peer] != nil {
+            peers[peer] = PeerStatus(
+                lastSync: Date(),
+                isConnected: true,
+                lastError: nil,
+                lastRecordsSent: summary.recordsSent,
+                lastRecordsReceived: summary.recordsReceived,
+                consecutiveFailures: 0,
+                nextRetryAt: nil
+            )
+        }
+        recordEvent(
+            .syncSucceeded,
+            peerID: peer,
+            detail: "Sent \(summary.recordsSent), received \(summary.recordsReceived)"
+        )
+    }
+
+    private func scheduleRetry(for peer: UUID, delay: TimeInterval) {
+        guard isRunning, state.pairedDevices[peer] != nil else { return }
+        retryTasks[peer]?.cancel()
+        retryTasks[peer] = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(delay))
+            } catch {
+                return
+            }
+            guard let self, self.isRunning, !Task.isCancelled else { return }
+            self.retryTasks[peer] = nil
+            if var status = self.peers[peer] {
+                status.nextRetryAt = nil
+                self.peers[peer] = status
+            }
+            self.transport.connectDiscoveredPeers()
+        }
+    }
+
+    private func cancelAllRetryTasks() {
+        for task in retryTasks.values { task.cancel() }
+        retryTasks.removeAll()
+    }
+
+    private func applyTransportHealth(_ health: TransportHealth) {
+        let previous = transportHealth
+        transportHealth = health
+        if let err = health.advertisingError, err != previous.advertisingError {
+            recordEvent(.transportError, detail: "Advertising failed: \(err)")
+        }
+        if let err = health.browsingError, err != previous.browsingError {
+            recordEvent(.transportError, detail: "Discovery failed: \(err)")
+        }
+    }
+
+    private func recordEvent(_ kind: SyncEvent.Kind, peerID: UUID? = nil, detail: String) {
+        eventLog.record(kind: kind, peerID: peerID, detail: detail)
+        recentEvents = eventLog.events
     }
 
     private func didPair(_ device: PairedDevice) {
@@ -344,10 +588,16 @@ public final class SyncCoordinator {
             "The devices could not verify each other. Scan the code again."
         case SyncError.vaultMismatch, SyncError.rejectedByPeer(.vaultMismatch):
             "This device already holds a different vault."
+        case SyncError.unknownDevice, SyncError.rejectedByPeer(.unknownDevice):
+            "The other device no longer recognizes this pairing. Pair again."
+        case SyncError.unexpectedDevice, SyncError.rejectedByPeer(.unexpectedDevice):
+            "The peer identity did not match this paired device."
+        case SyncError.unsupportedVersion:
+            "The other device uses an incompatible VaultKeep sync version. Update both apps."
         case SyncError.channelClosed, is CancellationError:
             "The other device closed the connection. Check that it is unlocked and still showing the code."
         case VaultSession.SessionError.locked: "Unlock the vault first."
-        default: error.localizedDescription
+        default: SyncEventLog.sanitizeError(error)
         }
     }
 }

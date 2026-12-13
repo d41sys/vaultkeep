@@ -9,7 +9,7 @@ struct DevicesView: View {
     let model: AppModel
 
     private enum Sheet: String, Identifiable {
-        case host, join
+        case host, join, diagnostics
         var id: String { rawValue }
     }
 
@@ -21,8 +21,7 @@ struct DevicesView: View {
         macBody
             .navigationTitle("Devices & Sync")
             .sheet(item: $sheet) { sheet in
-                PairingSheet(model: model, mode: sheet == .host ? .host : .join)
-                    .privacyCover()
+                sheetContent(for: sheet)
             }
             .confirmationDialog("Unpair “\(pendingUnpair?.name ?? "")”?",
                                 isPresented: Binding(get: { pendingUnpair != nil },
@@ -40,11 +39,34 @@ struct DevicesView: View {
         #endif
     }
 
+    @ViewBuilder
+    private func sheetContent(for sheet: Sheet) -> some View {
+        switch sheet {
+        case .host:
+            PairingSheet(model: model, mode: .host)
+                .privacyCover()
+        case .join:
+            PairingSheet(model: model, mode: .join)
+                .privacyCover()
+        case .diagnostics:
+            SyncDiagnosticsSheet(model: model)
+                .privacyCover()
+        }
+    }
+
+    private var transportSubtitle: String {
+        switch model.sync.transportHealth.status {
+        case .active: "Ready for peer-to-peer sync"
+        case .degraded: "Local network access needs attention"
+        case .stopped: "Sync transport paused"
+        }
+    }
+
     #if os(macOS)
     private var macBody: some View {
         VStack(spacing: 0) {
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .center, spacing: VKSpace.md) {
+                VStack(alignment: .leading, spacing: VKSpace.xxs) {
                     Text("Devices & Sync")
                         .font(.title2.bold())
                     Text("End-to-end encrypted sync directly over Wi-Fi and Bluetooth. Nothing passes through a server.")
@@ -52,64 +74,92 @@ struct DevicesView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
+                HStack(spacing: VKSpace.xs) {
+                    Button {
+                        model.sync.syncNow()
+                        model.session.noteActivity()
+                    } label: {
+                        HStack(spacing: VKSpace.xxs) {
+                            if model.sync.isManualSyncing {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                            }
+                            Text(model.sync.isManualSyncing ? "Syncing…" : "Sync Now")
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(model.sync.isManualSyncing)
+
+                    Button {
+                        sheet = .diagnostics
+                    } label: {
+                        Label("Diagnostics…", systemImage: "waveform.path.ecg")
+                    }
+                    .buttonStyle(.bordered)
+                }
             }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 16)
+            .padding(.horizontal, VKSpace.xl)
+            .padding(.vertical, VKSpace.md)
 
             Divider()
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: VKSpace.lg) {
                     if let storageError = model.sync.storageError {
                         Label("Pairing data could not be read or saved: \(storageError)",
                               systemImage: "exclamationmark.triangle.fill")
                             .font(.callout)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(VKAccent.matching("rose").accentTextColor)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .vkCard()
                     }
 
                     // This Device Card
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: VKSpace.xs) {
                         VKSectionHeader(title: "This Device", systemImage: "laptopcomputer")
-                        HStack(spacing: 14) {
-                            Image(systemName: "laptopcomputer")
-                                .font(.title2)
-                                .foregroundStyle(.tint)
-                                .frame(width: 44, height: 44)
-                                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: VKRadius.row))
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(model.sync.device.name)
-                                    .font(.headline)
-                                Text("Ready for peer-to-peer sync")
+                        VStack(alignment: .leading, spacing: VKSpace.sm) {
+                            HStack(spacing: VKSpace.md) {
+                                Image(systemName: "laptopcomputer")
+                                    .font(.title2)
+                                    .foregroundStyle(.tint)
+                                    .frame(width: VKSpace.xl + VKSpace.lg, height: VKSpace.xl + VKSpace.lg)
+                                    .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.row))
+                                VStack(alignment: .leading, spacing: VKSpace.xxs) {
+                                    Text(model.sync.device.name)
+                                        .font(.headline)
+                                    Text(transportSubtitle)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                TransportHealthBadge(health: model.sync.transportHealth)
+                            }
+                            if let guidance = model.sync.transportHealth.localNetworkGuidance {
+                                Label(guidance, systemImage: "exclamationmark.triangle.fill")
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(VKAccent.matching("amber").accentTextColor)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(VKSpace.sm)
+                                    .background(VKSurface.warningFill, in: RoundedRectangle(cornerRadius: VKRadius.sm))
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: VKRadius.sm)
+                                            .strokeBorder(VKSurface.warningBorder, lineWidth: 1)
+                                    }
                             }
-                            Spacer()
-                            HStack(spacing: 6) {
-                                Circle()
-                                    .fill(Color.green)
-                                    .frame(width: 7, height: 7)
-                                Text("Active")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(VKSurface.subtle, in: Capsule())
                         }
                         .vkCard()
                     }
 
                     // Paired Devices Card
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: VKSpace.xs) {
                         VKSectionHeader(title: "Paired Devices", systemImage: "laptopcomputer.and.iphone")
 
-                        VStack(alignment: .leading, spacing: 14) {
+                        VStack(alignment: .leading, spacing: VKSpace.md) {
                             if model.sync.pairedDevices.isEmpty {
-                                VStack(spacing: 10) {
+                                VStack(spacing: VKSpace.xs) {
                                     Image(systemName: "arrow.triangle.2.circlepath.circle")
-                                        .font(.system(size: 32, weight: .light))
+                                        .font(.largeTitle)
                                         .foregroundStyle(.tertiary)
                                     Text("No paired devices yet")
                                         .font(.headline)
@@ -117,23 +167,27 @@ struct DevicesView: View {
                                         .font(.callout)
                                         .foregroundStyle(.secondary)
                                         .multilineTextAlignment(.center)
-                                        .frame(maxWidth: 420)
+                                        .frame(maxWidth: VKLayout.onboardingCardWidth)
                                 }
                                 .frame(maxWidth: .infinity)
-                                .padding(.vertical, 12)
+                                .padding(.vertical, VKSpace.sm)
                             } else {
                                 VStack(spacing: 0) {
                                     ForEach(Array(model.sync.pairedDevices.enumerated()), id: \.element.id) { index, device in
                                         if index > 0 { Divider() }
-                                        HStack(spacing: 12) {
-                                            DeviceRow(device: device, status: model.sync.peers[device.id])
+                                        HStack(spacing: VKSpace.sm) {
+                                            DeviceRow(
+                                                device: device,
+                                                status: model.sync.peers[device.id],
+                                                fingerprint: model.sync.fingerprint(for: device)
+                                            )
                                             Button("Unpair", role: .destructive) {
                                                 pendingUnpair = device
                                             }
                                             .buttonStyle(.bordered)
                                             .controlSize(.small)
                                         }
-                                        .padding(.vertical, 8)
+                                        .padding(.vertical, VKSpace.xs)
                                         .contextMenu {
                                             Button("Unpair", systemImage: "minus.circle", role: .destructive) {
                                                 pendingUnpair = device
@@ -145,7 +199,7 @@ struct DevicesView: View {
 
                             Divider()
 
-                            HStack(spacing: 10) {
+                            HStack(spacing: VKSpace.xs) {
                                 Button {
                                     sheet = .host
                                 } label: {
@@ -166,8 +220,8 @@ struct DevicesView: View {
                         .vkCard()
                     }
                 }
-                .padding(24)
-                .frame(maxWidth: 680, alignment: .leading)
+                .padding(VKSpace.xl)
+                .frame(maxWidth: VKLayout.detailMaxWidth, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
         }
@@ -190,7 +244,11 @@ struct DevicesView: View {
                             .foregroundStyle(.secondary)
                     }
                     ForEach(model.sync.pairedDevices, id: \.id) { device in
-                        DeviceRow(device: device, status: model.sync.peers[device.id])
+                        DeviceRow(
+                            device: device,
+                            status: model.sync.peers[device.id],
+                            fingerprint: model.sync.fingerprint(for: device)
+                        )
                             .contextMenu {
                                 Button("Unpair", systemImage: "minus.circle", role: .destructive) {
                                     pendingUnpair = device
@@ -214,18 +272,38 @@ struct DevicesView: View {
                     } label: {
                         Label("Join another device", systemImage: "qrcode.viewfinder")
                     }
+                    Button {
+                        model.sync.syncNow()
+                        model.session.noteActivity()
+                    } label: {
+                        Label(model.sync.isManualSyncing ? "Syncing…" : "Sync Now",
+                              systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    .disabled(model.sync.isManualSyncing)
+                    Button {
+                        sheet = .diagnostics
+                    } label: {
+                        Label("Diagnostics…", systemImage: "waveform.path.ecg")
+                    }
                 } footer: {
                     Text("Devices sync whenever VaultKeep is open on both. Nothing passes through a server.")
                 }
                 Section("This device") {
                     LabeledContent("Name", value: model.sync.device.name)
+                    LabeledContent("Transport") {
+                        TransportHealthBadge(health: model.sync.transportHealth)
+                    }
+                    if let guidance = model.sync.transportHealth.localNetworkGuidance {
+                        Label(guidance, systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(VKAccent.matching("amber").accentTextColor)
+                    }
                 }
             }
             .formStyle(.grouped)
             .navigationTitle("Devices")
             .sheet(item: $sheet) { sheet in
-                PairingSheet(model: model, mode: sheet == .host ? .host : .join)
-                    .privacyCover()
+                sheetContent(for: sheet)
             }
             .confirmationDialog("Unpair “\(pendingUnpair?.name ?? "")”?",
                                 isPresented: Binding(get: { pendingUnpair != nil },
@@ -245,32 +323,47 @@ struct DevicesView: View {
 struct DeviceRow: View {
     let device: PairedDevice
     let status: SyncCoordinator.PeerStatus?
+    var fingerprint: String = ""
+
+    private var isConnected: Bool { status?.isConnected == true }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
+        VStack(alignment: .leading, spacing: VKSpace.xxs) {
+            HStack(spacing: VKSpace.xs) {
                 Circle()
-                    .fill(status?.isConnected == true ? Color.green : Color.secondary)
-                    .frame(width: 8, height: 8)
+                    .fill(isConnected ? VKAccent.matching("emerald").accentTextColor : Color.secondary)
+                    .frame(width: VKSpace.xs, height: VKSpace.xs)
                 Text(device.name).font(.headline)
                 Spacer()
-                Text(status?.isConnected == true ? "Connected" : "Not nearby")
+                Text(isConnected ? "Connected" : "Not nearby")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             Group {
                 if let lastSync = status?.lastSync {
-                    Text("Last synced \(lastSync.formatted(.relative(presentation: .named)))")
+                    if let status, status.lastRecordsSent > 0 || status.lastRecordsReceived > 0 {
+                        Text("Last synced \(lastSync.formatted(.relative(presentation: .named))) · Sent \(status.lastRecordsSent), received \(status.lastRecordsReceived)")
+                    } else {
+                        Text("Last synced \(lastSync.formatted(.relative(presentation: .named)))")
+                    }
                 } else {
                     Text("Paired \(device.pairedAt.formatted(date: .abbreviated, time: .omitted)), not synced since this app started")
                 }
             }
             .font(.caption)
             .foregroundStyle(.secondary)
+            if !fingerprint.isEmpty {
+                Label("Verification \(fingerprint)", systemImage: "checkmark.shield")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            if let nextRetryAt = status?.nextRetryAt, !isConnected {
+                RetryCountdownLabel(nextRetryAt: nextRetryAt, failures: status?.consecutiveFailures ?? 1)
+            }
             if let error = status?.lastError {
                 Text(error)
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(VKAccent.matching("rose").accentTextColor)
             }
         }
         .accessibilityElement(children: .combine)
