@@ -8,7 +8,8 @@ let usage = """
     usage: vaultkeep-browser-host [--socket <path>]              relay (started by the browser)
            vaultkeep-browser-host install --extension-id <id>... register with installed browsers
            vaultkeep-browser-host uninstall                      remove the registration
-    The socket path defaults to $\(BrowserConfiguration.socketPathEnvironmentKey), then \(BrowserConfiguration.defaultSocketPath()).
+    The socket is $\(BrowserConfiguration.socketPathEnvironmentKey) if set; otherwise the first of these that accepts:
+    \(BrowserConfiguration.hostSocketPaths(environment: [:]).joined(separator: "\n"))
     """
 
 func fail(_ message: String) -> Never {
@@ -46,8 +47,6 @@ case "-h", "--help", "help":
     print(usage)
 default:
     signal(SIGPIPE, SIG_IGN)
-    let path = values(of: "--socket", in: args).last
-        ?? ProcessInfo.processInfo.environment[BrowserConfiguration.socketPathEnvironmentKey]
-        ?? BrowserConfiguration.defaultSocketPath()
-    exit(NativeMessagingRelay.run(client: BrowserSocketClient(path: path)))
+    let paths = values(of: "--socket", in: args).last.map { [$0] } ?? BrowserConfiguration.hostSocketPaths()
+    exit(NativeMessagingRelay.run(client: BrowserSocketClient(paths: paths)))
 }

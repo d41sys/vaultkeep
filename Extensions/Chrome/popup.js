@@ -1,4 +1,4 @@
-// Toolbar popup: connection status, the active tab's matching logins, search, copy, fill and one-time codes.
+// Toolbar popup: connection status, per-site pause toggle, active tab's matching logins, search, copy, fill and OTP.
 
 const MESSAGES = {
   'app-not-running': 'Open VaultKeep on this Mac to use your passwords.',
@@ -8,10 +8,13 @@ const MESSAGES = {
   'unknown-client': 'This browser is no longer connected to VaultKeep.',
   'unsupported-page': 'VaultKeep works on http and https pages only.',
   'no-fields': 'No login fields found on this page.',
+  'invalid-host': 'Site rules are not available for this page.',
+  'too-many-rules': 'Site rule limit reached. Remove an unused rule in Site Rules.',
 };
 
 const $ = (id) => document.getElementById(id);
 let tabId;
+let currentHost = null;
 let logins = [];
 let toastTimer = 0;
 
@@ -39,6 +42,7 @@ async function copy(text, what) {
 
 function button(label, onClick) {
   const b = document.createElement('button');
+  b.type = 'button';
   b.textContent = label;
   b.addEventListener('click', () => onClick(b).catch((e) => say(e.message)));
   return b;
@@ -54,6 +58,48 @@ async function showCode(login, b) {
   await copy(code, 'Code');
   // Clicking again fetches and copies the current code.
   setTimeout(() => { b.textContent = 'Code'; }, remaining * 1000);
+}
+
+function renderSiteControl(host, rule) {
+  currentHost = host;
+  if (host) $('site').textContent = host;
+  const section = $('site-controls');
+  if (!host || !rule) {
+    section.hidden = true;
+    return;
+  }
+  const paused = rule.paused === true;
+  section.hidden = false;
+  section.classList.toggle('is-paused', paused);
+  $('pause-status').textContent = paused ? 'Inline autofill paused' : 'Inline autofill active';
+  const toggle = $('toggle-pause');
+  toggle.textContent = paused ? 'Resume on this site' : 'Pause on this site';
+  toggle.setAttribute('aria-pressed', paused ? 'true' : 'false');
+
+  const hint = $('pause-hint');
+  if (paused && rule.inherited && rule.matchedHost) {
+    hint.textContent = `Inherited from ${rule.matchedHost}`;
+    hint.hidden = false;
+  } else if (paused) {
+    hint.textContent = 'Manual Fill from this popup still works';
+    hint.hidden = false;
+  } else if (rule.disableSavePrompt) {
+    hint.textContent = 'Save prompts disabled on this site';
+    hint.hidden = false;
+  } else {
+    hint.textContent = '';
+    hint.hidden = true;
+  }
+}
+
+async function loadSiteRule() {
+  if (typeof tabId !== 'number') return;
+  try {
+    const { host, rule } = await ask({ type: 'site-rule-for-tab', tabId });
+    renderSiteControl(host, rule);
+  } catch {
+    renderSiteControl(null, null);
+  }
 }
 
 function render() {
@@ -97,6 +143,8 @@ async function load() {
   $('message').hidden = true;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   tabId = tab?.id;
+  // Local site rules load independently so Pause and Site Rules work even when VaultKeep is locked.
+  await loadSiteRule();
   try {
     const status = await ask({ type: 'status' });
     if (!status.associated) {
@@ -117,6 +165,25 @@ async function load() {
     say(e.message);
   }
 }
+
+$('toggle-pause').addEventListener('click', async () => {
+  if (typeof tabId !== 'number' && !currentHost) return;
+  const toggle = $('toggle-pause');
+  toggle.disabled = true;
+  try {
+    const { host, rule } = await ask({ type: 'site-rule-toggle-pause', tabId, host: currentHost });
+    renderSiteControl(host, rule);
+    toast(rule.paused ? 'Inline autofill paused' : 'Inline autofill resumed');
+  } catch (e) {
+    say(e.message);
+  } finally {
+    toggle.disabled = false;
+  }
+});
+
+$('open-rules').addEventListener('click', () => {
+  chrome.runtime.openOptionsPage();
+});
 
 $('connect').addEventListener('click', async () => {
   $('connect').disabled = true;

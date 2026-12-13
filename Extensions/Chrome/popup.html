@@ -11,13 +11,23 @@
     <strong>VaultKeep</strong>
     <span id="site"></span>
   </header>
+  <section id="site-controls" class="site-controls" hidden aria-label="Site autofill control">
+    <div class="site-control-text">
+      <span id="pause-status" class="pause-status">Inline autofill active</span>
+      <span id="pause-hint" class="pause-hint" hidden></span>
+    </div>
+    <button id="toggle-pause" type="button" aria-pressed="false">Pause on this site</button>
+  </section>
   <p id="message" hidden></p>
-  <button id="connect" class="primary" hidden>Connect to VaultKeep</button>
+  <button id="connect" class="primary" type="button" hidden>Connect to VaultKeep</button>
   <input id="search" type="search" placeholder="Search logins for this site" autocomplete="off" hidden>
   <ul id="logins"></ul>
   <footer>
-    <button id="generate">Generate password</button>
-    <span id="toast" role="status"></span>
+    <div class="footer-actions">
+      <button id="generate" type="button">Generate password</button>
+      <button id="open-rules" type="button">Site Rules…</button>
+    </div>
+    <span id="toast" role="status" aria-live="polite"></span>
   </footer>
 </body>
 </html>

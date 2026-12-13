@@ -4,6 +4,11 @@
 import {
   HOST_NAME, VaultKeepError, base64ToBytes, bytesToBase64, randomToken, signRequest, verifyResponse,
 } from './lib/protocol.js';
+import {
+  BUILTIN_RULES, STORAGE_KEY as SITE_RULES_KEY, SiteRuleError,
+  deleteRuleFromMap, exportRulesJSON, hostFromURL, importRulesJSON,
+  normalizeHost, resolveRuleForHost, sanitizeRuleMap, serializeRuleMap, setRuleInMap,
+} from './lib/site-rules.js';
 
 // The HMAC key and the "connected" flag live in chrome.storage.session: held in memory, never written to disk,
 // readable only by this worker and extension pages, and gone when the browser quits or the extension reloads.
@@ -131,8 +136,64 @@ async function fillTab(tabId, id) {
   return {};
 }
 
+async function loadUserSiteRules() {
+  const stored = await chrome.storage.local.get(SITE_RULES_KEY);
+  return sanitizeRuleMap(stored[SITE_RULES_KEY]);
+}
+
+async function persistUserSiteRules(rules) {
+  const serialized = serializeRuleMap(rules);
+  if (Object.keys(serialized).length === 0) {
+    await chrome.storage.local.remove(SITE_RULES_KEY);
+  } else {
+    await chrome.storage.local.set({ [SITE_RULES_KEY]: serialized });
+  }
+  return serialized;
+}
+
+async function notifyTabsOfSiteRules(userRules, explicitTabId) {
+  if (typeof chrome.tabs?.sendMessage !== 'function') return;
+  const notified = new Set();
+
+  if (typeof explicitTabId === 'number' && typeof chrome.tabs?.get === 'function') {
+    try {
+      const tab = await chrome.tabs.get(explicitTabId);
+      const host = hostFromURL(tab?.url);
+      if (host) {
+        notified.add(explicitTabId);
+        const rule = resolveRuleForHost(host, userRules, BUILTIN_RULES);
+        chrome.tabs.sendMessage(explicitTabId, { type: 'site-rule-updated', rule }).catch(() => {});
+      }
+    } catch {
+      // Tab may have closed or be a non-web page.
+    }
+  }
+
+  if (typeof chrome.tabs?.query !== 'function') return;
+  let tabs;
+  try {
+    tabs = await chrome.tabs.query({});
+  } catch {
+    return;
+  }
+  for (const tab of tabs) {
+    if (typeof tab?.id !== 'number' || notified.has(tab.id)) continue;
+    const host = hostFromURL(tab.url);
+    if (!host) continue;
+    notified.add(tab.id);
+    const rule = resolveRuleForHost(host, userRules, BUILTIN_RULES);
+    chrome.tabs.sendMessage(tab.id, { type: 'site-rule-updated', rule }).catch(() => {});
+  }
+}
+
+function isExtensionPage(sender) {
+  if (sender.id !== chrome.runtime.id) return false;
+  if (!sender.tab) return true;
+  return typeof sender.url === 'string' && sender.url.startsWith(`chrome-extension://${chrome.runtime.id}/`);
+}
+
 const handlers = {
-  // From the popup.
+  // From extension pages (popup & options).
   'status': () => status(),
   'associate': () => associate(),
   'popup-list': async (m) => {
@@ -147,7 +208,61 @@ const handlers = {
   'popup-fill': (m) => fillTab(m.tabId, m.id),
   'generate': async (m) => call('generate-password', m.length ? { length: m.length } : {}),
 
-  // From content scripts; the URL is the sender's frame.
+  // Local per-site rule management (extension pages only; never requires VaultKeep connection).
+  'site-rule-for-tab': async (m) => {
+    const host = typeof m.tabId === 'number' ? hostFromURL(await tabURL(m.tabId)) : normalizeHost(m.host);
+    if (!host) throw new VaultKeepError('unsupported-page');
+    const userRules = await loadUserSiteRules();
+    return { host, rule: resolveRuleForHost(host, userRules, BUILTIN_RULES) };
+  },
+  'site-rules-list': async () => {
+    const userRules = await loadUserSiteRules();
+    return { rules: serializeRuleMap(userRules) };
+  },
+  'site-rules-save': async (m) => {
+    const userRules = await loadUserSiteRules();
+    const { host, rule, rules } = setRuleInMap(userRules, m.host, m.rule, BUILTIN_RULES);
+    const serialized = await persistUserSiteRules(rules);
+    await notifyTabsOfSiteRules(rules, m.tabId);
+    return { host, rule, resolved: resolveRuleForHost(host, rules, BUILTIN_RULES), rules: serialized };
+  },
+  'site-rules-delete': async (m) => {
+    const userRules = await loadUserSiteRules();
+    const { host, deleted, rules } = deleteRuleFromMap(userRules, m.host);
+    const serialized = await persistUserSiteRules(rules);
+    await notifyTabsOfSiteRules(rules, m.tabId);
+    return { host, deleted, rules: serialized };
+  },
+  'site-rules-import': async (m) => {
+    const rules = importRulesJSON(m.json);
+    const serialized = await persistUserSiteRules(rules);
+    await notifyTabsOfSiteRules(rules);
+    return { count: Object.keys(serialized).length, rules: serialized };
+  },
+  'site-rules-export': async () => {
+    const userRules = await loadUserSiteRules();
+    return { json: exportRulesJSON(userRules) };
+  },
+  'site-rule-toggle-pause': async (m) => {
+    const host = typeof m.tabId === 'number' ? hostFromURL(await tabURL(m.tabId)) : normalizeHost(m.host);
+    if (!host) throw new SiteRuleError('invalid-host');
+    const userRules = await loadUserSiteRules();
+    const current = resolveRuleForHost(host, userRules, BUILTIN_RULES);
+    const existing = Object.hasOwn(userRules, host) ? userRules[host] : {};
+    const nextPaused = !current.paused;
+    const { rules } = setRuleInMap(userRules, host, { ...existing, paused: nextPaused }, BUILTIN_RULES);
+    const serialized = await persistUserSiteRules(rules);
+    await notifyTabsOfSiteRules(rules, m.tabId);
+    return { host, rule: resolveRuleForHost(host, rules, BUILTIN_RULES), rules: serialized };
+  },
+
+  // From content scripts; the URL is always the sender's frame.
+  'get-site-rule': async (_m, sender) => {
+    const host = hostFromURL(frameURL(sender));
+    if (!host) throw new VaultKeepError('unsupported-page');
+    const userRules = await loadUserSiteRules();
+    return { rule: resolveRuleForHost(host, userRules, BUILTIN_RULES) };
+  },
   'list': async (_m, sender) => ({ logins: (await logins(frameURL(sender))).map(summary) }),
   'credentials': async (m, sender) => {
     const l = await login(frameURL(sender), m.id);
@@ -162,17 +277,25 @@ const handlers = {
   },
 };
 
-const popupOnly = new Set(['status', 'associate', 'popup-list', 'popup-secret', 'popup-totp', 'popup-fill']);
+const extensionOnly = new Set([
+  'status', 'associate', 'popup-list', 'popup-secret', 'popup-totp', 'popup-fill',
+  'site-rule-for-tab', 'site-rules-list', 'site-rules-save', 'site-rules-delete',
+  'site-rules-import', 'site-rules-export', 'site-rule-toggle-pause',
+]);
+const contentOnly = new Set(['get-site-rule', 'list', 'credentials', 'totp', 'save']);
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const handler = handlers[message?.type];
   if (sender.id !== chrome.runtime.id || !handler) return false;
-  // Extension pages have no tab; content scripts must not reach popup-only actions.
-  if (popupOnly.has(message.type) && sender.tab) return false;
-  if (!popupOnly.has(message.type) && message.type !== 'generate' && !sender.tab) return false;
+  const fromExtension = isExtensionPage(sender);
+  if (extensionOnly.has(message.type) && !fromExtension) return false;
+  if (contentOnly.has(message.type) && (fromExtension || !sender.tab)) return false;
   handler(message, sender).then(
     (result) => sendResponse({ ok: true, result }),
-    (error) => sendResponse({ ok: false, error: error instanceof VaultKeepError ? error.code : 'internal-error' }),
+    (error) => sendResponse({
+      ok: false,
+      error: (error instanceof VaultKeepError || error instanceof SiteRuleError) ? error.code : 'internal-error',
+    }),
   );
   return true;
 });

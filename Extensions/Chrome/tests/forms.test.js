@@ -79,3 +79,85 @@ test('submitted password picks the new one on change and sign-up forms', () => {
   assert.equal(forms.submittedPassword([{ value: 'old', isNew: false }, { value: 'new', isNew: true }, { value: 'new', isNew: true }]), 'new');
   assert.equal(forms.submittedPassword([{ value: 'a', isNew: false }, { value: 'b', isNew: false }]), 'b');
 });
+
+test('classify honors site-rule index overrides and ignoreIndices while keeping hidden fields excluded', () => {
+  const fields = [
+    field({ name: 'search', placeholder: 'Search' }),
+    field({ name: 'acct_custom' }),
+    field({ name: 'secret_text', type: 'text' }),
+    field({ name: 'pin', type: 'text' }),
+    field({ name: 'hidden_user', visible: false }),
+  ];
+
+  // Without overrides, unlabelled text fields are not classified.
+  assert.deepEqual(forms.classify(fields), {
+    username: -1, passwords: [], otp: [], newPasswords: [], isNewPassword: false,
+  });
+
+  // Overrides pin custom fields, ignore index 0, and never fill hidden index 4.
+  const overridden = forms.classify(fields, {
+    ignoreIndices: [0],
+    usernameIndices: [1, 4],
+    passwordIndices: [2],
+    otpIndices: [3],
+  });
+  assert.deepEqual(overridden, {
+    username: 1, passwords: [2], otp: [3], newPasswords: [false], isNewPassword: false,
+  });
+
+  // Ignoring a normally detected password field suppresses it cleanly.
+  const normalLogin = [
+    field({ type: 'email', name: 'email' }),
+    field({ type: 'password', name: 'password' }),
+  ];
+  const ignoredPass = forms.classify(normalLogin, { ignoreIndices: [1] });
+  assert.deepEqual(ignoredPass, {
+    username: 0, passwords: [], otp: [], newPasswords: [], isNewPassword: false,
+  });
+});
+
+test('matchRuleSelectors intersects results strictly with candidate inputs and catches malformed CSS selectors', () => {
+  const userEl = { id: 'custom-user' };
+  const passEl = { id: 'custom-pass' };
+  const otpEl = { id: 'custom-otp' };
+  const ignoredEl = { id: 'coupon' };
+  const nonInputDiv = { id: 'outside-div' };
+  const inputs = [ignoredEl, userEl, passEl, otpEl];
+
+  const fakeRoot = {
+    querySelectorAll(selector) {
+      if (selector === 'input[broken') throw new SyntaxError('invalid selector');
+      if (selector === '#custom-user') return [userEl, nonInputDiv];
+      if (selector === '#custom-pass') return [passEl];
+      if (selector === '#custom-otp') return [otpEl, nonInputDiv];
+      if (selector === '#coupon') return [ignoredEl];
+      return [];
+    },
+  };
+
+  const matched = forms.matchRuleSelectors(fakeRoot, inputs, {
+    usernameSelector: '#custom-user',
+    passwordSelector: '#custom-pass',
+    otpSelector: '#custom-otp',
+    ignoreSelectors: ['#coupon', 'input[broken'],
+  });
+  assert.deepEqual(matched, {
+    ignoreIndices: [0],
+    usernameIndices: [1],
+    passwordIndices: [2],
+    otpIndices: [3],
+  });
+
+  // Malformed selector on one field does not crash or prevent other selectors from matching.
+  const partial = forms.matchRuleSelectors(fakeRoot, inputs, {
+    usernameSelector: 'input[broken',
+    passwordSelector: '#custom-pass',
+    totpSelector: '#custom-otp',
+  });
+  assert.deepEqual(partial, {
+    ignoreIndices: [],
+    usernameIndices: [],
+    passwordIndices: [2],
+    otpIndices: [3],
+  });
+});

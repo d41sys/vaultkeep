@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VaultKeep Site Rules</title>
+  <link rel="stylesheet" href="options.css">
+  <script type="module" src="options.js"></script>
+</head>
+<body>
+  <main class="page">
+    <header class="page-header">
+      <div>
+        <h1>Site Rules</h1>
+        <p class="subtitle">Pause inline autofill, disable save prompts, or set custom CSS field selectors for specific hosts. Rules are stored locally in this browser.</p>
+      </div>
+      <span id="rule-count" class="count-badge" aria-live="polite">0 rules</span>
+    </header>
+
+    <div id="banner" class="banner" role="status" aria-live="polite" hidden></div>
+
+    <section class="card" aria-labelledby="editor-heading">
+      <h2 id="editor-heading">Add or edit a site rule</h2>
+      <form id="rule-form" novalidate>
+        <div class="field">
+          <label for="host-input">Hostname</label>
+          <input id="host-input" name="host" type="text" placeholder="example.com" autocomplete="off" spellcheck="false" required>
+          <span class="hint">Exact hostname without scheme or path (applies to subdomains unless overridden).</span>
+        </div>
+
+        <fieldset class="checkbox-group">
+          <legend>Behavior</legend>
+          <label class="checkbox-row">
+            <input id="paused-input" type="checkbox">
+            <span>Pause inline autofill and save prompts on this site (manual popup Fill still works)</span>
+          </label>
+          <label class="checkbox-row">
+            <input id="disable-save-input" type="checkbox">
+            <span>Disable automatic save prompts on this site</span>
+          </label>
+        </fieldset>
+
+        <fieldset class="selector-group">
+          <legend>Optional CSS selector overrides</legend>
+          <div class="grid">
+            <div class="field">
+              <label for="username-selector">Username selector</label>
+              <input id="username-selector" type="text" placeholder='input[name="account_id"]' autocomplete="off" spellcheck="false" maxlength="160">
+            </div>
+            <div class="field">
+              <label for="password-selector">Password selector</label>
+              <input id="password-selector" type="text" placeholder='input[data-field="secret"]' autocomplete="off" spellcheck="false" maxlength="160">
+            </div>
+            <div class="field">
+              <label for="otp-selector">One-time code selector</label>
+              <input id="otp-selector" type="text" placeholder='input[name="mfa_code"]' autocomplete="off" spellcheck="false" maxlength="160">
+            </div>
+          </div>
+          <div class="field">
+            <label for="ignore-selectors">Ignore selectors (one per line, up to 8)</label>
+            <textarea id="ignore-selectors" rows="3" placeholder='input[name="coupon"]' spellcheck="false"></textarea>
+          </div>
+        </fieldset>
+
+        <div class="form-actions">
+          <button id="save-btn" class="primary" type="submit">Save rule</button>
+          <button id="cancel-btn" type="button" hidden>Cancel</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="card" aria-labelledby="list-heading">
+      <div class="section-bar">
+        <h2 id="list-heading">Saved rules</h2>
+        <input id="filter-input" type="search" placeholder="Filter by host…" autocomplete="off" aria-label="Filter saved rules by host">
+      </div>
+      <ul id="rules-list" class="rules-list"></ul>
+      <p id="empty-state" class="empty-state" hidden>No site rules configured yet.</p>
+    </section>
+
+    <section class="card" aria-labelledby="transfer-heading">
+      <h2 id="transfer-heading">Offline backup</h2>
+      <p class="hint">Export or import your local site rules as JSON (up to 256 KiB). Rules never leave your device.</p>
+      <div class="transfer-actions">
+        <button id="export-btn" type="button">Export JSON</button>
+        <button id="import-btn" type="button">Import JSON…</button>
+        <input id="import-file" type="file" accept="application/json,.json" hidden>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
