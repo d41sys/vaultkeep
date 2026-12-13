@@ -1,6 +1,11 @@
+import AppIntents
 import AppKit
 import SwiftUI
 import VaultKeepUI
+
+struct VaultKeepMacIntentsPackage: AppIntentsPackage {
+    static var includedPackages: [any AppIntentsPackage.Type] { [VaultKeepIntentsPackage.self] }
+}
 
 @main
 struct VaultKeepMacApp: App {
@@ -10,6 +15,7 @@ struct VaultKeepMacApp: App {
         let model = AppModel()
         // Starts sync and the browser socket right away: the menu bar item and Chrome work without a window.
         model.activate()
+        AppIntentBridge.shared.register(model: model)
         _model = State(initialValue: model)
     }
 
@@ -74,6 +80,7 @@ struct VaultKeepMacApp: App {
             // The label is always alive, so it also opens browser prompts while no window is open.
             Image(systemName: model.session.vault == nil ? "lock.shield" : "lock.open")
                 .presentsBrowserRequests(model)
+                .modifier(IntentWindowOpenerRegistration())
         }
         .menuBarExtraStyle(.window)
     }
@@ -91,5 +98,18 @@ private struct MainWindow: View {
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { model.activate() }
             }
+    }
+}
+
+private struct IntentWindowOpenerRegistration: ViewModifier {
+    @Environment(\.openWindow) private var openWindow
+
+    func body(content: Content) -> some View {
+        content.onAppear {
+            let openWindow = self.openWindow
+            AppIntentBridge.shared.register {
+                showMainWindow(openWindow)
+            }
+        }
     }
 }
