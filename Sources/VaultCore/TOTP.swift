@@ -21,13 +21,13 @@ public struct TOTP: Equatable, Sendable {
         if s.lowercased().hasPrefix("otpauth://") || s.lowercased().hasPrefix("steam://") {
             guard let comps = URLComponents(string: s) else { return nil }
             if comps.scheme?.lowercased() == "steam" {
-                guard let key = Base32.decode(comps.host ?? "") else { return nil }
+                guard let key = Base32.decode(comps.host ?? ""), !key.isEmpty else { return nil }
                 self.init(secret: key, digits: 5, isSteam: true)
                 return
             }
             guard comps.host?.lowercased() == "totp" else { return nil }
             let q = Dictionary((comps.queryItems ?? []).map { ($0.name.lowercased(), $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
-            guard let key = q["secret"].flatMap(Base32.decode) else { return nil }
+            guard let key = q["secret"].flatMap(Base32.decode), !key.isEmpty else { return nil }
             let algorithm = Algorithm(rawValue: (q["algorithm"] ?? "SHA1").uppercased()) ?? .sha1
             let digits = Int(q["digits"] ?? "") ?? 6
             let period = Int(q["period"] ?? "") ?? 30
@@ -40,8 +40,15 @@ public struct TOTP: Equatable, Sendable {
         }
     }
 
+    private static func clampedSeconds(for date: Date) -> Double {
+        let raw = date.timeIntervalSince1970
+        return raw.isFinite ? min(max(0.0, raw), Double(Int64.max / 2)) : (raw == .infinity ? Double(Int64.max / 2) : 0.0)
+    }
+
     public func code(at date: Date = Date()) -> String {
-        let counter = UInt64(max(0, date.timeIntervalSince1970) / Double(period))
+        let safePeriod = max(1, period)
+        let clampedSec = Self.clampedSeconds(for: date)
+        let counter = UInt64(clampedSec / Double(safePeriod))
         var big = counter.bigEndian
         let message = Data(bytes: &big, count: 8)
         let key = SymmetricKey(data: secret)
@@ -62,15 +69,18 @@ public struct TOTP: Equatable, Sendable {
             }
             return out
         }
+        let safeDigits = min(max(digits, 1), 10)
         var modulus: UInt64 = 1
-        for _ in 0..<digits { modulus *= 10 }
+        for _ in 0..<safeDigits { modulus *= 10 }
         let code = String(UInt64(value) % modulus)
-        return String(repeating: "0", count: digits - code.count) + code
+        return String(repeating: "0", count: max(0, safeDigits - code.count)) + code
     }
 
     /// Seconds until the current code expires.
     public func remaining(at date: Date = Date()) -> Int {
-        period - Int(date.timeIntervalSince1970) % period
+        let safePeriod = max(1, period)
+        let clampedSec = Self.clampedSeconds(for: date)
+        return safePeriod - Int(Int64(floor(clampedSec)) % Int64(safePeriod))
     }
 }
 
