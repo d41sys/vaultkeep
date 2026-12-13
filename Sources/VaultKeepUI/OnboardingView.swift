@@ -8,7 +8,7 @@ import VaultPlatform
 struct OnboardingView: View {
     let model: AppModel
 
-    private enum Route: Hashable { case create, join }
+    private enum Route: Hashable { case create, join, restore }
 
     var body: some View {
         NavigationStack {
@@ -49,6 +49,13 @@ struct OnboardingView: View {
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.large)
+
+                        NavigationLink(value: Route.restore) {
+                            Text("Restore from backup…")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
                     }
                     .padding(.top, 4)
                 }
@@ -62,6 +69,7 @@ struct OnboardingView: View {
                 switch route {
                 case .create: CreateVaultView(model: model)
                 case .join: JoinVaultView(model: model)
+                case .restore: RestoreBackupView(model: model)
                 }
             }
         }

@@ -165,6 +165,10 @@ struct DevicesView: View {
                         }
                         .vkCard()
                     }
+
+                    RecoveryKitSection(model: model)
+
+                    BackupRelaySection(model: model)
                 }
                 .padding(24)
                 .frame(maxWidth: 680, alignment: .leading)
@@ -220,6 +224,7 @@ struct DevicesView: View {
                 Section("This device") {
                     LabeledContent("Name", value: model.sync.device.name)
                 }
+                RecoveryKitSection(model: model, embeddedInForm: true)
             }
             .formStyle(.grouped)
             .navigationTitle("Devices")
