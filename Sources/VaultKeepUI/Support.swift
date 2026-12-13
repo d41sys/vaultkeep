@@ -32,9 +32,11 @@ enum ErrorText {
         switch error {
         case let error as DraftError:
             switch error {
-            case .empty: return "Enter at least a title, a username or a password."
+            case .empty: return "Enter at least a title, a username, a password, or attach a file."
             case .invalidTOTP: return "The one-time code secret is not a valid base32 key or otpauth:// link."
             }
+        case let error as AttachmentError:
+            return error.errorDescription ?? error.localizedDescription
         case let error as VaultError:
             switch error {
             case .wrongPasswordOrCorrupted: return "Wrong master password, or the vault file is damaged."
@@ -183,23 +185,26 @@ extension Credential {
     var displayTitle: String {
         if !title.value.isEmpty { return title.value }
         if let host = urls.value.lazy.compactMap({ URLMatcher.site($0)?.host }).first { return host }
-        return username.value.isEmpty ? "Untitled" : username.value
+        if !username.value.isEmpty { return username.value }
+        if let first = attachments.value.first { return AttachmentStore.sanitizeFilename(first.filename) }
+        return "Untitled"
     }
 
     var totp: TOTP? { totpSecret.value.isEmpty ? nil : TOTP(totpSecret.value) }
 
-    /// Case-insensitive match on title, username, websites and tags.
+    /// Case-insensitive match on title, username, websites, tags and attachment filenames.
     func matches(_ query: String) -> Bool {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return true }
         func has(_ s: String) -> Bool { s.localizedCaseInsensitiveContains(q) }
         return has(title.value) || has(username.value) || urls.value.contains(where: has) || tags.value.contains(where: has)
+            || attachments.value.contains { has($0.filename) }
     }
 }
 
 extension CredentialDraft {
-    /// Trimmed, empty websites and tags dropped, title defaulted from the website; throws if nothing to save or
-    /// the TOTP secret does not parse.
+    /// Trimmed, empty websites and tags dropped, title defaulted from the website or first attachment;
+    /// throws if nothing to save, too many attachments, or the TOTP secret does not parse.
     func cleaned() throws -> CredentialDraft {
         var d = self
         let trim = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -210,13 +215,26 @@ extension CredentialDraft {
         var seen = Set<String>()
         d.tags = d.tags.map(trim).filter { !$0.isEmpty && seen.insert($0).inserted }
         d.customFields = d.customFields.filter { !trim($0.name).isEmpty || !$0.value.isEmpty }
+        var seenAttachmentIDs = Set<UUID>()
+        d.attachments = d.attachments.compactMap { ref in
+            guard seenAttachmentIDs.insert(ref.id).inserted else { return nil }
+            var sanitized = ref
+            sanitized.filename = AttachmentStore.sanitizeFilename(ref.filename)
+            return sanitized
+        }
+        if d.attachments.count > AttachmentStore.maxAttachmentsPerCredential {
+            throw AttachmentError.tooManyAttachments(maxCount: AttachmentStore.maxAttachmentsPerCredential)
+        }
         if !d.totpSecret.isEmpty, TOTP(d.totpSecret) == nil { throw DraftError.invalidTOTP }
         if d.title.isEmpty, let host = d.urls.lazy.compactMap({ URLMatcher.site($0)?.host }).first { d.title = host }
-        guard !d.title.isEmpty || !d.username.isEmpty || !d.password.isEmpty else { throw DraftError.empty }
+        if d.title.isEmpty, let first = d.attachments.first { d.title = first.filename }
+        guard !d.title.isEmpty || !d.username.isEmpty || !d.password.isEmpty || !d.attachments.isEmpty else {
+            throw DraftError.empty
+        }
         return d
     }
 
-    /// `existing` with this draft's non-empty values written over it; websites, tags, fields and notes are added.
+    /// `existing` with this draft's non-empty values written over it; websites, tags, fields, attachments and notes are added.
     func applied(to existing: Credential) -> CredentialDraft {
         var d = CredentialDraft(existing)
         if d.title.isEmpty { d.title = title }
@@ -226,6 +244,11 @@ extension CredentialDraft {
         d.urls += urls.filter { !d.urls.contains($0) }
         d.tags += tags.filter { !d.tags.contains($0) }
         d.customFields += customFields.filter { !d.customFields.contains($0) }
+        var seenAttachmentIDs = Set(d.attachments.map(\.id))
+        for ref in attachments where seenAttachmentIDs.insert(ref.id).inserted {
+            guard d.attachments.count < AttachmentStore.maxAttachmentsPerCredential else { break }
+            d.attachments.append(ref)
+        }
         if !notes.isEmpty, !d.notes.contains(notes) { d.notes = d.notes.isEmpty ? notes : d.notes + "\n\n" + notes }
         return d
     }
@@ -239,7 +262,7 @@ extension CredentialDraft {
             if edited[keyPath: field] != original[keyPath: field] { result[keyPath: field] = self[keyPath: field] }
         }
         take(\.title); take(\.urls); take(\.username); take(\.password); take(\.notes)
-        take(\.totpSecret); take(\.customFields); take(\.tags); take(\.favorite)
+        take(\.totpSecret); take(\.customFields); take(\.tags); take(\.favorite); take(\.attachments)
         return result
     }
 }
@@ -278,6 +301,24 @@ enum Biometry {
         case .touchID: "touchid"
         case .opticID: "opticid"
         case .none: "lock.shield"
+        }
+    }
+
+    /// Set when the device has biometrics but this build cannot use them (no keychain entitlement, i.e. an
+    /// unsigned development build). Shown instead of the toggle, so the option never fails after the fact.
+    static var unavailableInThisBuild: String? {
+        guard !BiometricKeyStore.hasKeychainEntitlement, BiometricKeyStore.isBiometryHardwareReady else { return nil }
+        return "\(name) unlock needs the signed VaultKeep app. This development build is not signed with a keychain entitlement, so it unlocks with the master password only."
+    }
+}
+
+/// The note `Biometry.unavailableInThisBuild` describes, or nothing.
+struct BiometryUnavailableNote: View {
+    var body: some View {
+        if let note = Biometry.unavailableInThisBuild {
+            Label(note, systemImage: "info.circle")
+                .font(.callout)
+                .foregroundStyle(.secondary)
         }
     }
 }
@@ -323,16 +364,33 @@ struct PasswordStrength {
 struct StrengthMeter: View {
     let password: String
 
+    private var activeSegments: Int {
+        let bits = PasswordStrength(password).bits
+        switch bits {
+        case ..<40: return 1
+        case ..<60: return 2
+        case ..<80: return 3
+        default: return 4
+        }
+    }
+
     var body: some View {
         let strength = PasswordStrength(password)
-        HStack {
-            ProgressView(value: min(strength.bits, 100), total: 100)
-                .tint(strength.color)
+        HStack(spacing: 10) {
+            HStack(spacing: VKSpace.xxs) {
+                ForEach(1...4, id: \.self) { index in
+                    Capsule()
+                        .fill(index <= activeSegments ? strength.color : VKSurface.subtle)
+                        .frame(height: 4)
+                }
+            }
             Text("\(strength.label) · \(Int(strength.bits)) bits")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .font(.caption.monospacedDigit().weight(.medium))
+                .foregroundStyle(strength.color)
+                .fixedSize()
         }
         .accessibilityElement(children: .combine)
+        .accessibilityLabel("Password strength: \(strength.label), \(Int(strength.bits)) bits")
     }
 }
 
@@ -381,12 +439,7 @@ struct CopyButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: "doc.on.doc")
-        }
-        .buttonStyle(.borderless)
-        .help("Copy \(label)")
-        .accessibilityLabel("Copy \(label)")
+        CopyFeedbackButton(label: label, action: action)
     }
 }
 
@@ -493,28 +546,41 @@ struct CustomFieldsEditor: View {
 struct TOTPCodeView: View {
     let totp: TOTP
     var onCopy: ((String) -> Void)?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.vkAccent) private var accent
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let code = totp.code(at: context.date)
             let remaining = totp.remaining(at: context.date)
-            HStack {
+            let progress = max(0, min(1, Double(remaining) / Double(max(totp.period, 1))))
+            let ringColor: Color = remaining <= 5 ? .red : accent.swatchColor
+
+            HStack(spacing: VKSpace.sm) {
                 Text(groupedCode(code))
-                    .font(.title2.monospacedDigit().weight(.semibold))
+                    .font(.system(size: 24, weight: .semibold, design: .monospaced))
+                    .tracking(0.8)
+                    .contentTransition(.numericText())
+                    .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: code)
                     .textSelection(.enabled)
                 Spacer()
-                Gauge(value: Double(remaining), in: 0...Double(totp.period)) {
-                    EmptyView()
-                } currentValueLabel: {
-                    Text("\(remaining)").font(.caption.monospacedDigit())
+                ZStack {
+                    Circle()
+                        .stroke(VKSurface.subtle, lineWidth: 3)
+                    Circle()
+                        .trim(from: 0, to: progress)
+                        .stroke(ringColor, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: remaining)
+                    Text("\(remaining)")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .contentTransition(.numericText(countsDown: true))
+                        .foregroundStyle(remaining <= 5 ? Color.red : Color.secondary)
                 }
-                .gaugeStyle(.accessoryCircularCapacity)
-                .tint(remaining <= 5 ? .red : .accentColor)
-                .scaleEffect(0.6)
-                .frame(width: 40, height: 40)
+                .frame(width: 32, height: 32)
                 .accessibilityLabel("\(remaining) seconds left")
                 if let onCopy {
-                    CopyButton(label: "code") { onCopy(code) }
+                    CopyFeedbackButton(label: "code") { onCopy(code) }
                 }
             }
         }

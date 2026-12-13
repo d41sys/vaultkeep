@@ -5,17 +5,23 @@ import VaultPlatform
 struct CredentialDetailView: View {
     let model: AppModel
     let id: UUID
+    var onDeleted: (() -> Void)?
 
     @Environment(\.openURL) private var openURL
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.vkAccent) private var accent
     @State private var revealPassword = false
     @State private var revealedFields: Set<Int> = []
     @State private var revealedHistory: Set<Stamp> = []
+    @State private var historyExpanded = false
     @State private var isEditing = false
+    @State private var showDeleteConfirmation = false
     @State private var errorMessage: String?
 
     var body: some View {
         if let credential = model.credential(id) {
-            content(credential)
+            detailScroll(credential)
+                #if os(iOS)
                 .navigationTitle(credential.displayTitle)
                 .toolbar {
                     ToolbarItem {
@@ -31,9 +37,17 @@ struct CredentialDetailView: View {
                             .keyboardShortcut("e", modifiers: .command)
                     }
                 }
+                #endif
                 .sheet(isPresented: $isEditing) {
                     CredentialEditorView(model: model, existing: credential) { _ in }
                         .privacyCover()
+                }
+                .confirmationDialog("Delete “\(credential.displayTitle)”?",
+                                    isPresented: $showDeleteConfirmation,
+                                    titleVisibility: .visible) {
+                    Button("Delete", role: .destructive) { delete(credential) }
+                } message: {
+                    Text("The login is also removed from your paired devices.")
                 }
                 .errorAlert($errorMessage)
         } else {
@@ -41,141 +55,508 @@ struct CredentialDetailView: View {
         }
     }
 
-    private func content(_ c: Credential) -> some View {
-        Form {
-            Section {
-                if !c.username.value.isEmpty {
-                    LabeledContent("Username") {
-                        HStack {
-                            Text(c.username.value).textSelection(.enabled)
-                            CopyButton(label: "username") { model.copy(c.username.value) }
+    private func detailScroll(_ c: Credential) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: VKSpace.lg) {
+                headerCard(c)
+
+                if !c.username.value.isEmpty || !c.password.value.isEmpty {
+                    credentialsCard(c)
+                }
+
+                if !c.totpSecret.value.isEmpty {
+                    totpCard(c)
+                }
+
+                if !c.urls.value.isEmpty {
+                    websitesCard(c)
+                }
+
+                if !c.customFields.value.isEmpty {
+                    customFieldsCard(c)
+                }
+
+                if !c.tags.value.isEmpty {
+                    tagsCard(c)
+                }
+
+                if !c.notes.value.isEmpty {
+                    notesCard(c)
+                }
+
+                if !c.attachments.value.isEmpty {
+                    AttachmentsDetailCard(model: model, credential: c)
+                }
+
+                if !c.passwordHistory.isEmpty {
+                    passwordHistoryCard(c)
+                }
+
+                HStack {
+                    Text("Last updated \(c.lastModified.date.formatted(date: .abbreviated, time: .shortened))")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                    Spacer()
+                }
+                .padding(.horizontal, VKSpace.xxs)
+            }
+            .padding(VKSpace.xl)
+            .frame(maxWidth: VKLayout.detailMaxWidth, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    // MARK: - Header
+
+    private func headerCard(_ c: Credential) -> some View {
+        VStack(alignment: .leading, spacing: VKSpace.md) {
+            HStack(alignment: .center, spacing: VKSpace.md) {
+                MonogramAvatar(title: c.displayTitle, seed: c.avatarSeed, size: .large)
+
+                VStack(alignment: .leading, spacing: VKSpace.xxs) {
+                    Text(c.displayTitle)
+                        .font(.title2.bold())
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if let firstURL = c.urls.value.first, let target = openableURL(firstURL) {
+                        Button {
+                            model.session.noteActivity()
+                            openURL(target)
+                        } label: {
+                            HStack(spacing: VKSpace.xxs) {
+                                Image(systemName: "globe")
+                                    .font(.caption)
+                                Text(c.primaryHost ?? firstURL)
+                                    .font(.callout)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Image(systemName: "arrow.up.right")
+                                    .font(.caption2.weight(.semibold))
+                            }
+                            .foregroundStyle(accent.accentTextColor)
+                            .padding(.horizontal, VKSpace.xs)
+                            .padding(.vertical, 3)
+                            .vkHoverFill(cornerRadius: VKRadius.xs)
                         }
+                        .buttonStyle(.plain)
+                        .padding(.leading, -VKSpace.xs)
+                        .help("Open \(firstURL)")
+                    } else if !c.username.value.isEmpty {
+                        Text(c.username.value)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                     }
                 }
+                .layoutPriority(1)
+            }
+
+            Divider()
+
+            ViewThatFits(in: .horizontal) {
+                actionBar(compact: false, c: c)
+                actionBar(compact: true, c: c)
+            }
+        }
+        .vkCard()
+    }
+
+    private func actionBar(compact: Bool, c: Credential) -> some View {
+        HStack(spacing: VKSpace.xs) {
+            if !c.username.value.isEmpty {
+                CopyActionPill(title: compact ? "Username" : "Copy Username", systemImage: "person") {
+                    model.copy(c.username.value)
+                }
+            }
+            if !c.password.value.isEmpty {
+                CopyActionPill(title: compact ? "Password" : "Copy Password", systemImage: "key") {
+                    model.copy(c.password.value)
+                }
+            }
+
+            Spacer(minLength: VKSpace.xs)
+
+            #if os(macOS)
+            HStack(spacing: VKSpace.xs) {
+                Button {
+                    toggleFavorite(c)
+                } label: {
+                    Label(c.favorite.value ? "Remove from favorites" : "Add to favorites",
+                          systemImage: c.favorite.value ? "star.fill" : "star")
+                        .labelStyle(.iconOnly)
+                        .foregroundStyle(c.favorite.value ? Color.yellow : Color.secondary)
+                }
+                .buttonStyle(.bordered)
+                .help(c.favorite.value ? "Remove from favorites" : "Add to favorites")
+
+                Button("Edit", systemImage: "pencil") {
+                    isEditing = true
+                }
+                .buttonStyle(.bordered)
+                .keyboardShortcut("e", modifiers: .command)
+                .help("Edit login (⌘E)")
+
+                Button(role: .destructive) {
+                    showDeleteConfirmation = true
+                } label: {
+                    Label("Delete login", systemImage: "trash")
+                        .labelStyle(.iconOnly)
+                }
+                .buttonStyle(.bordered)
+                .help("Delete login")
+            }
+            .fixedSize()
+            #endif
+        }
+    }
+
+    // MARK: - Credentials Card
+
+    private func credentialsCard(_ c: Credential) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VKSectionHeader(title: "Credentials", systemImage: "key.fill")
+
+            VStack(alignment: .leading, spacing: 0) {
+                if !c.username.value.isEmpty {
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Username")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                            Text(c.username.value)
+                                .font(.body)
+                                .textSelection(.enabled)
+                        }
+                        Spacer(minLength: 8)
+                        CopyFeedbackButton(label: "username") {
+                            model.copy(c.username.value)
+                        }
+                    }
+                    .padding(.vertical, 10)
+                }
+
+                if !c.username.value.isEmpty && !c.password.value.isEmpty {
+                    Divider()
+                }
+
                 if !c.password.value.isEmpty {
-                    LabeledContent("Password") {
-                        HStack {
-                            SecretText(value: c.password.value, revealed: revealPassword)
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .center, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Password")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                SecretText(value: c.password.value, revealed: revealPassword)
+                            }
+                            Spacer(minLength: 8)
                             Button {
                                 revealPassword.toggle()
                                 model.session.noteActivity()
                             } label: {
-                                Image(systemName: revealPassword ? "eye.slash" : "eye")
+                                Label(revealPassword ? "Hide password" : "Show password",
+                                      systemImage: revealPassword ? "eye.slash" : "eye")
+                                    .labelStyle(.iconOnly)
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.borderless)
-                            .accessibilityLabel(revealPassword ? "Hide password" : "Show password")
-                            CopyButton(label: "password") { model.copy(c.password.value) }
+                            .vkHoverFill(cornerRadius: VKRadius.xs)
+                            .help(revealPassword ? "Hide password" : "Show password")
+
+                            CopyFeedbackButton(label: "password") {
+                                model.copy(c.password.value)
+                            }
+                        }
+
+                        if revealPassword {
+                            StrengthMeter(password: c.password.value)
                         }
                     }
+                    .padding(.vertical, 10)
                 }
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 4)
+            .vkCard(padding: 0)
+        }
+    }
 
-            if !c.totpSecret.value.isEmpty {
-                Section("One-time code") {
-                    if let totp = c.totp {
-                        TOTPCodeView(totp: totp) { model.copy($0) }
-                    } else {
-                        Label("The saved secret is not a valid one-time code key. Edit the login to fix it.",
-                              systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.orange)
+    // MARK: - TOTP Card
+
+    private func totpCard(_ c: Credential) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VKSectionHeader(title: "One-Time Code", systemImage: "clock")
+
+            Group {
+                if let totp = c.totp {
+                    TOTPCodeView(totp: totp) { model.copy($0) }
+                } else {
+                    Label("The saved secret is not a valid one-time code key. Edit the login to fix it.",
+                          systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                }
+            }
+            .vkCard()
+        }
+    }
+
+    // MARK: - Websites Card
+
+    private func websitesCard(_ c: Credential) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VKSectionHeader(title: "Websites", systemImage: "globe")
+
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(c.urls.value.enumerated()), id: \.offset) { index, url in
+                    if index > 0 { Divider() }
+                    HStack(spacing: 10) {
+                        Image(systemName: "link")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        if let target = openableURL(url) {
+                            Button(url) {
+                                model.session.noteActivity()
+                                openURL(target)
+                            }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.tint)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        } else {
+                            Text(url)
+                                .textSelection(.enabled)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        Spacer(minLength: 8)
+                        CopyFeedbackButton(label: "website") { model.copy(url) }
                     }
+                    .padding(.vertical, 9)
                 }
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 4)
+            .vkCard(padding: 0)
+        }
+    }
 
-            if !c.urls.value.isEmpty {
-                Section("Websites") {
-                    ForEach(Array(c.urls.value.enumerated()), id: \.offset) { _, url in
-                        HStack {
-                            if let target = openableURL(url) {
-                                Button(url) {
-                                    model.session.noteActivity()
-                                    openURL(target)
-                                }
-                                .buttonStyle(.borderless)
+    // MARK: - Custom Fields Card
+
+    private func customFieldsCard(_ c: Credential) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VKSectionHeader(title: "Custom Fields", systemImage: "list.bullet.rectangle")
+
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(c.customFields.value.enumerated()), id: \.offset) { index, field in
+                    if index > 0 { Divider() }
+                    let label = field.name.isEmpty ? "Field" : field.name
+                    HStack(alignment: .center, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(label)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                            if field.isSecret {
+                                SecretText(value: field.value, revealed: revealedFields.contains(index))
                             } else {
-                                Text(url).textSelection(.enabled)
-                            }
-                            Spacer()
-                            CopyButton(label: "website") { model.copy(url) }
-                        }
-                    }
-                }
-            }
-
-            if !c.customFields.value.isEmpty {
-                Section("Fields") {
-                    ForEach(Array(c.customFields.value.enumerated()), id: \.offset) { index, field in
-                        LabeledContent(field.name.isEmpty ? "Field" : field.name) {
-                            HStack {
-                                if field.isSecret {
-                                    SecretText(value: field.value, revealed: revealedFields.contains(index))
-                                    Button {
-                                        revealedFields.formSymmetricDifference([index])
-                                        model.session.noteActivity()
-                                    } label: {
-                                        Image(systemName: revealedFields.contains(index) ? "eye.slash" : "eye")
-                                    }
-                                    .buttonStyle(.borderless)
-                                } else {
-                                    Text(field.value).textSelection(.enabled)
-                                }
-                                CopyButton(label: field.name) { model.copy(field.value) }
+                                Text(field.value).textSelection(.enabled)
                             }
                         }
-                    }
-                }
-            }
-
-            if !c.tags.value.isEmpty {
-                Section("Tags") {
-                    Text(c.tags.value.joined(separator: ", "))
-                }
-            }
-
-            if !c.notes.value.isEmpty {
-                Section("Notes") {
-                    Text(c.notes.value)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-
-            if !c.passwordHistory.isEmpty {
-                Section {
-                    DisclosureGroup("Previous passwords (\(c.passwordHistory.count))") {
-                        ForEach(c.passwordHistory, id: \.stamp) { entry in
-                            HStack {
-                                VStack(alignment: .leading) {
-                                    SecretText(value: entry.password, revealed: revealedHistory.contains(entry.stamp))
-                                    Text("Set \(entry.stamp.date.formatted(date: .abbreviated, time: .shortened))")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Button {
-                                    revealedHistory.formSymmetricDifference([entry.stamp])
-                                    model.session.noteActivity()
-                                } label: {
-                                    Image(systemName: revealedHistory.contains(entry.stamp) ? "eye.slash" : "eye")
-                                }
-                                .buttonStyle(.borderless)
-                                CopyButton(label: "old password") { model.copy(entry.password) }
+                        Spacer(minLength: 8)
+                        if field.isSecret {
+                            Button {
+                                revealedFields.formSymmetricDifference([index])
+                                model.session.noteActivity()
+                            } label: {
+                                Label(revealedFields.contains(index) ? "Hide \(label)" : "Show \(label)",
+                                      systemImage: revealedFields.contains(index) ? "eye.slash" : "eye")
+                                    .labelStyle(.iconOnly)
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
+                                    .contentShape(Rectangle())
                             }
+                            .buttonStyle(.borderless)
+                            .vkHoverFill(cornerRadius: VKRadius.xs)
+                            .help(revealedFields.contains(index) ? "Hide \(label)" : "Show \(label)")
                         }
+                        CopyFeedbackButton(label: label) { model.copy(field.value) }
                     }
+                    .padding(.vertical, 10)
                 }
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 4)
+            .vkCard(padding: 0)
+        }
+    }
 
-            Section {
-                LabeledContent("Last changed", value: c.lastModified.date.formatted(date: .abbreviated, time: .shortened))
+    // MARK: - Tags Card
+
+    private func tagsCard(_ c: Credential) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VKSectionHeader(title: "Tags", systemImage: "tag")
+
+            TagFlowLayout(spacing: 8) {
+                ForEach(c.tags.value, id: \.self) { tag in
+                    TagPill(text: tag)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .vkCard()
+        }
+    }
+
+    // MARK: - Notes Card
+
+    private func notesCard(_ c: Credential) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VKSectionHeader(title: "Notes", systemImage: "note.text")
+
+            HStack(alignment: .top, spacing: 10) {
+                Text(c.notes.value)
+                    .font(.body)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                CopyFeedbackButton(label: "notes") { model.copy(c.notes.value) }
+            }
+            .vkCard()
+        }
+    }
+
+    // MARK: - Password History Card
+
+    private func passwordHistoryCard(_ c: Credential) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(VKMotion.quick(reduceMotion: reduceMotion)) {
+                    historyExpanded.toggle()
+                }
+                model.session.noteActivity()
+            } label: {
+                HStack(spacing: VKSpace.xs) {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    Text("Previous passwords (\(c.passwordHistory.count))")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(historyExpanded ? 90 : 0))
+                }
+                .padding(.horizontal, VKSpace.md)
+                .padding(.vertical, VKSpace.sm)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .vkHoverFill(cornerRadius: VKRadius.md)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Previous passwords (\(c.passwordHistory.count))")
+
+            if historyExpanded {
+                Divider()
+                    .padding(.horizontal, 14)
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(c.passwordHistory.enumerated()), id: \.element.stamp) { index, entry in
+                        if index > 0 { Divider() }
+                        HStack(alignment: .center, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                SecretText(value: entry.password, revealed: revealedHistory.contains(entry.stamp))
+                                Text("Set \(entry.stamp.date.formatted(date: .abbreviated, time: .shortened))")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 8)
+                            Button {
+                                revealedHistory.formSymmetricDifference([entry.stamp])
+                                model.session.noteActivity()
+                            } label: {
+                                Label(revealedHistory.contains(entry.stamp) ? "Hide old password" : "Show old password",
+                                      systemImage: revealedHistory.contains(entry.stamp) ? "eye.slash" : "eye")
+                                    .labelStyle(.iconOnly)
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.borderless)
+                            .vkHoverFill(cornerRadius: VKRadius.xs)
+                            .help(revealedHistory.contains(entry.stamp) ? "Hide old password" : "Show old password")
+
+                            CopyFeedbackButton(label: "old password") { model.copy(entry.password) }
+                        }
+                        .padding(.vertical, 10)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 4)
             }
         }
-        .formStyle(.grouped)
+        .vkCard(padding: 0)
     }
+
+    // MARK: - Actions
 
     private func toggleFavorite(_ credential: Credential) {
         var draft = CredentialDraft(credential)
         draft.favorite.toggle()
         reportingErrors(to: $errorMessage) { try model.session.update(credential.id, to: draft) }
+    }
+
+    private func delete(_ credential: Credential) {
+        reportingErrors(to: $errorMessage) {
+            try model.session.delete(credential.id)
+            AttachmentHelpers.purgeOrphans(for: model.session)
+            onDeleted?()
+        }
+    }
+}
+
+// MARK: - Flow Layout for Tag Chips
+
+private struct TagFlowLayout: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x + size.width > maxWidth, x > 0 {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        return CGSize(width: min(maxWidth, max(x - spacing, 0)), height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x + size.width > bounds.maxX, x > bounds.minX {
+                x = bounds.minX
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
     }
 }
