@@ -49,6 +49,7 @@ public final class AppModel {
     public let theme: VKThemeStore
     #if os(macOS)
     public let browser: BrowserCoordinator
+    public let sshAgent: SSHAgentCoordinator
     /// Command triggers observed by the active macOS main window (so ⌘N, ⌘F, ⇧⌘P work reliably from the menu bar).
     public var newLoginRequestCount = 0
     public var focusSearchRequestCount = 0
@@ -95,6 +96,7 @@ public final class AppModel {
         #if os(macOS)
         browser = BrowserCoordinator(session: session, keychainAccessGroup: configuration.keychainAccessGroup,
                                      onChange: { [weak sync] in sync?.vaultDidChange() })
+        sshAgent = SSHAgentCoordinator(session: session, appGroupID: configuration.appGroup)
         #endif
         if let seconds = UserDefaults.standard.object(forKey: Self.autoLockKey) as? Int {
             autoLockInterval = seconds > 0 ? .seconds(seconds) : nil
@@ -110,6 +112,7 @@ public final class AppModel {
         sync.start()
         #if os(macOS)
         browser.start(socketPath: BrowserConfiguration.defaultSocketPath(appGroupID: configuration.appGroup))
+        sshAgent.startIfEnabled()
         #endif
     }
 
@@ -154,6 +157,7 @@ public final class AppModel {
                     self.sync.vaultDidLock()
                     #if os(macOS)
                     self.browser.answerSave(.decline)
+                    self.sshAgent.vaultDidLock()
                     #endif
                 }
                 self.observedRevision = self.session.revision

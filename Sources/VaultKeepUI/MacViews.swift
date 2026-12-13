@@ -9,6 +9,7 @@ import VaultPlatform
 public enum MacWindowID {
     public static let main = "main"
     public static let browserRequest = "browser-request"
+    public static let sshApproval = "ssh-approval"
 }
 
 /// Brings the main window forward, opening one if none is on screen.
@@ -29,6 +30,26 @@ extension View {
     /// Opens the browser request window whenever the Chrome extension asks for something.
     public func presentsBrowserRequests(_ model: AppModel) -> some View {
         modifier(BrowserRequestPresenter(model: model))
+    }
+
+    /// Opens the SSH signing approval window whenever a local SSH client asks to sign.
+    public func presentsSSHApprovals(_ model: AppModel) -> some View {
+        modifier(SSHApprovalPresenter(model: model))
+    }
+}
+
+struct SSHApprovalPresenter: ViewModifier {
+    let model: AppModel
+    @Environment(\.openWindow) private var openWindow
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: model.sshAgent.pendingApproval?.id, initial: true) { _, id in
+                if id != nil {
+                    openWindow(id: MacWindowID.sshApproval)
+                    NSApp.activate()
+                }
+            }
     }
 }
 

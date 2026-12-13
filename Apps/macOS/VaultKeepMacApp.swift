@@ -61,6 +61,13 @@ struct VaultKeepMacApp: App {
         .windowResizability(.contentSize)
         .defaultLaunchBehavior(.suppressed)
 
+        Window("SSH Signing Request", id: MacWindowID.sshApproval) {
+            SSHApprovalWindowView(model: model)
+                .vkThemed(model.theme)
+        }
+        .windowResizability(.contentSize)
+        .defaultLaunchBehavior(.suppressed)
+
         Settings {
             SettingsView(model: model)
                 .vkThemed(model.theme)
@@ -71,9 +78,10 @@ struct VaultKeepMacApp: App {
             QuickSearchView(model: model)
                 .vkThemed(model.theme)
         } label: {
-            // The label is always alive, so it also opens browser prompts while no window is open.
+            // The label is always alive, so it also opens browser and SSH approval prompts while no window is open.
             Image(systemName: model.session.vault == nil ? "lock.shield" : "lock.open")
                 .presentsBrowserRequests(model)
+                .presentsSSHApprovals(model)
         }
         .menuBarExtraStyle(.window)
     }
@@ -87,6 +95,7 @@ private struct MainWindow: View {
         RootView(model: model)
             .handlesCredentialExchange(model)
             .presentsBrowserRequests(model)
+            .presentsSSHApprovals(model)
             .frame(minWidth: 860, minHeight: 560)
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { model.activate() }

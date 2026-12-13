@@ -13,6 +13,7 @@ struct MainView: View {
         case favorites
         case paste
         case devices
+        case sshKeys
         case tag(String)
     }
 
@@ -45,6 +46,10 @@ struct MainView: View {
         model.credentials.filter(\.favorite.value).count
     }
 
+    private var sshKeysCount: Int {
+        model.credentials.filter(SSHKeyCodec.isSSHKeyCredential).count
+    }
+
     private func tagCount(_ tag: String) -> Int {
         model.credentials.filter { $0.tags.value.contains(tag) }.count
     }
@@ -65,6 +70,9 @@ struct MainView: View {
                     sidebarRow("Devices & Sync", systemImage: "laptopcomputer.and.iphone",
                                count: model.sync.pairedDevices.isEmpty ? nil : model.sync.pairedDevices.count)
                         .tag(SidebarItem.devices)
+                    sidebarRow("SSH Keys & Agent", systemImage: "terminal.fill",
+                               count: sshKeysCount == 0 ? nil : sshKeysCount)
+                        .tag(SidebarItem.sshKeys)
                 }
 
                 if !allTags.isEmpty {
@@ -91,6 +99,8 @@ struct MainView: View {
                     PasteChatView(model: model)
                 case .devices:
                     DevicesView(model: model)
+                case .sshKeys:
+                    SSHAgentView(model: model)
                 }
             }
         }
@@ -112,7 +122,7 @@ struct MainView: View {
             editor = .new
         }
         .onChange(of: model.focusSearchRequestCount) {
-            if sidebarSelection == .paste || sidebarSelection == .devices {
+            if sidebarSelection == .paste || sidebarSelection == .devices || sidebarSelection == .sshKeys {
                 sidebarSelection = .allLogins
             }
             searchFocused = true
@@ -137,7 +147,7 @@ struct MainView: View {
                 case .new:
                     CredentialEditorView(model: model, existing: nil) { id in
                         selectedCredentialID = id
-                        if sidebarSelection == .paste || sidebarSelection == .devices {
+                        if sidebarSelection == .paste || sidebarSelection == .devices || sidebarSelection == .sshKeys {
                             sidebarSelection = .allLogins
                         }
                     }
