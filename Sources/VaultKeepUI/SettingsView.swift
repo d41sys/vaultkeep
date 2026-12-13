@@ -9,6 +9,14 @@ public struct SettingsView: View {
     let model: AppModel
     @State private var errorMessage: String?
     #if os(macOS)
+    private enum SettingsTab: String, Hashable {
+        case general
+        case appearance
+        case browser
+        case shortcuts
+    }
+
+    @AppStorage("VaultKeepSettingsTab") private var selectedTab = SettingsTab.general.rawValue
     @State private var extensionIDs = ""
     @State private var installedManifests: [URL] = []
     @State private var pendingRevoke: BrowserClient?
@@ -26,16 +34,60 @@ public struct SettingsView: View {
     }
 
     public var body: some View {
+        #if os(macOS)
+        TabView(selection: $selectedTab) {
+            Tab("General", systemImage: "gearshape", value: SettingsTab.general.rawValue) {
+                Form {
+                    security
+                    autoFill
+                }
+                .formStyle(.grouped)
+                .scrollDisabled(true)
+                .frame(width: VKLayout.settingsWidth)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Tab("Appearance", systemImage: "paintpalette", value: SettingsTab.appearance.rawValue) {
+                Form {
+                    appearance
+                }
+                .formStyle(.grouped)
+                .scrollDisabled(true)
+                .frame(width: VKLayout.settingsWidth)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Tab("Browser", systemImage: "puzzlepiece.extension", value: SettingsTab.browser.rawValue) {
+                Form {
+                    browser
+                }
+                .formStyle(.grouped)
+                .scrollDisabled(true)
+                .frame(width: VKLayout.settingsWidth)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Tab("Shortcuts", systemImage: "keyboard", value: SettingsTab.shortcuts.rawValue) {
+                Form {
+                    shortcuts
+                }
+                .formStyle(.grouped)
+                .scrollDisabled(true)
+                .frame(width: VKLayout.settingsWidth)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .errorAlert($errorMessage)
+        #else
         Form {
             security
+            appearance
             autoFill
-            #if os(macOS)
-            browser
-            #endif
         }
         .formStyle(.grouped)
         .navigationTitle("Settings")
         .errorAlert($errorMessage)
+        #endif
     }
 
     private var isUnlocked: Bool { model.session.vault != nil }
@@ -51,23 +103,120 @@ public struct SettingsView: View {
                             if enabled { try model.session.enableBiometrics() } else { try model.session.disableBiometrics() }
                         }
                     }))
+                    .controlSize(.mini)
                     .disabled(!isUnlocked)
+            } else {
+                BiometryUnavailableNote()
             }
-            Picker("Lock automatically", selection: Binding(
+            Picker("Lock vault automatically", selection: Binding(
                 get: { model.autoLockInterval.map { Int($0.components.seconds) } ?? 0 },
                 set: { model.autoLockInterval = $0 > 0 ? .seconds($0) : nil })) {
                 ForEach(Self.autoLockChoices, id: \.seconds) { choice in
                     Text(choice.label).tag(choice.seconds)
                 }
             }
-            Button("Lock now") { model.session.lock() }
-                .disabled(!isUnlocked)
+            #if os(macOS)
+            Toggle("Block screen capture", isOn: Binding(
+                get: { model.blocksScreenCapture },
+                set: { model.blocksScreenCapture = $0 }))
+                .controlSize(.mini)
+            #endif
+            Picker("Erase local vault after failed passwords", selection: Binding(
+                get: { model.wipeThreshold },
+                set: { threshold in
+                    reportingErrors(to: $errorMessage) {
+                        try model.setWipeThreshold(threshold)
+                    }
+                })) {
+                ForEach(WipeThreshold.allCases) { choice in
+                    Text(wipeThresholdLabel(choice)).tag(choice)
+                }
+            }
+            .disabled(!isUnlocked || !UnlockGuardStore.isSupported)
+            if !UnlockGuardStore.isSupported {
+                Label("Automatic local vault erase needs a signed build with Keychain access so failed-attempt counts cannot be bypassed.",
+                      systemImage: "info.circle")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            LabeledContent("Vault state") {
+                Button("Lock Vault") { model.session.lock() }
+                    .disabled(!isUnlocked)
+            }
         } header: {
-            Text("Security")
+            Label("Security", systemImage: "lock.shield")
         } footer: {
-            Text(isUnlocked
-                 ? "VaultKeep always locks when the device locks, sleeps or (on iPhone and iPad) leaves the screen."
-                 : "Unlock VaultKeep to change \(Biometry.name) unlock.")
+            Text(securityFooterText)
+        }
+    }
+
+    private var securityFooterText: String {
+        if !isUnlocked && (biometryAvailable || model.session.isBiometricUnlockEnabled || UnlockGuardStore.isSupported) {
+            return "Unlock VaultKeep to change \(Biometry.name) unlock or local vault erase settings."
+        }
+        return "VaultKeep always locks when the device locks, sleeps or (on iPhone and iPad) leaves the screen. Erasing the local vault only removes data on this device and never deletes synced copies."
+    }
+
+    private func wipeThresholdLabel(_ choice: WipeThreshold) -> String {
+        switch choice {
+        case .off: "Off"
+        case .five: "5 failed attempts"
+        case .ten: "10 failed attempts"
+        case .twenty: "20 failed attempts"
+        }
+    }
+
+    @ViewBuilder
+    private var appearance: some View {
+        Section {
+            LabeledContent("Accent color") {
+                HStack(spacing: VKSpace.xs) {
+                    ForEach(VKAccent.all) { accent in
+                        let isSelected = model.theme.accentID == accent.id
+                        Button {
+                            model.theme.accentID = accent.id
+                        } label: {
+                            ZStack {
+                                if accent.id == VKAccent.system.id {
+                                    Circle()
+                                        .fill(
+                                            AngularGradient(
+                                                colors: [.blue, .purple, .pink, .orange, .green, .blue],
+                                                center: .center
+                                            )
+                                        )
+                                } else {
+                                    Circle()
+                                        .fill(accent.swatchColor)
+                                }
+                                if isSelected {
+                                    Circle()
+                                        .strokeBorder(Color.primary, lineWidth: 2)
+                                        .padding(-3)
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .foregroundStyle(accent.onAccentColor)
+                                }
+                            }
+                            .frame(width: 20, height: 20)
+                            .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(accent.name)
+                        .accessibilityLabel("\(accent.name) accent color")
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    }
+                }
+            }
+            LabeledContent("Selected") {
+                Text(model.theme.accent.name)
+                    .foregroundStyle(.secondary)
+            }
+        } header: {
+            Label("Accent Color", systemImage: "paintpalette")
+        } footer: {
+            Text("System follows the accent color chosen in System Settings. Light and Dark appearance automatically follow macOS.")
         }
     }
 
@@ -85,7 +234,7 @@ public struct SettingsView: View {
                     .foregroundStyle(.orange)
             }
         } header: {
-            Text("AutoFill")
+            Label("AutoFill", systemImage: "rectangle.and.pencil.and.ellipsis")
         }
     }
 
@@ -114,7 +263,7 @@ public struct SettingsView: View {
                 }
             }
         } header: {
-            Text("Chrome")
+            Label("Connected Browsers", systemImage: "puzzlepiece.extension")
         }
         .confirmationDialog("Disconnect “\(pendingRevoke?.name ?? "")”?",
                             isPresented: Binding(get: { pendingRevoke != nil }, set: { if !$0 { pendingRevoke = nil } }),
@@ -131,7 +280,7 @@ public struct SettingsView: View {
             Button("Install Chrome integration", action: installNativeHost)
                 .disabled(parsedExtensionIDs.isEmpty)
             if !installedManifests.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: VKSpace.xxs) {
                     Label("Installed for:", systemImage: "checkmark.circle.fill")
                         .foregroundStyle(.green)
                     ForEach(installedManifests, id: \.self) { url in
@@ -142,9 +291,37 @@ public struct SettingsView: View {
                 }
             }
         } header: {
-            Text("Browser integration")
+            Label("Browser Integration", systemImage: "arrow.down.app")
         } footer: {
             Text("Find the VaultKeep extension's ID on chrome://extensions (turn on Developer mode). Separate several IDs with spaces or commas. Restart the browser afterwards.")
+        }
+    }
+
+    @ViewBuilder
+    private var shortcuts: some View {
+        Section {
+            shortcutRow("New Login", keys: "⌘N")
+            shortcutRow("Find Logins", keys: "⌘F")
+            shortcutRow("Edit Selected Login", keys: "⌘E")
+            shortcutRow("Paste & Parse", keys: "⇧⌘P")
+            shortcutRow("Lock Vault", keys: "⌃⌘L")
+            shortcutRow("Show or Hide Sidebar", keys: "⌃⌘S")
+            shortcutRow("Settings", keys: "⌘,")
+        } header: {
+            Label("Keyboard Shortcuts", systemImage: "keyboard")
+        } footer: {
+            Text("Every action is also available from the Vault, File, and View menus in the menu bar.")
+        }
+    }
+
+    private func shortcutRow(_ action: String, keys: String) -> some View {
+        LabeledContent(action) {
+            Text(keys)
+                .font(.callout.monospaced().weight(.medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, VKSpace.xs)
+                .padding(.vertical, 2)
+                .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.xs))
         }
     }
 
