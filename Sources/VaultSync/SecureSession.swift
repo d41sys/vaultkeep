@@ -9,7 +9,7 @@ import VaultCore
 /// counters 0, 1, 2, ... exactly; a replayed, dropped, reordered or modified frame fails the session for good.
 /// Each direction has its own key, so counters never collide across directions.
 ///
-/// `send` calls must not overlap each other, nor `receive` calls each other; one send and one receive may overlap.
+/// Overlapping `send` calls are serialized in FIFO order; one `receive` call at a time may overlap with `send`.
 public actor SecureSession: SyncChannel {
     /// Largest frame accepted on the wire, header and tag included.
     public static let maxFrameSize = 1 << 20
@@ -23,32 +23,72 @@ public actor SecureSession: SyncChannel {
     private let channel: any SyncChannel
     private let sendKey: SymmetricKey
     private let receiveKey: SymmetricKey
-    private var sendCounter: UInt64 = 0
-    private var receiveCounter: UInt64 = 0
+    private var sendCounter: UInt64
+    private var receiveCounter: UInt64
     private var failed = false
+    private var isSending = false
+    private var sendWaiters: [CheckedContinuation<Void, Never>] = []
 
-    init(channel: any SyncChannel, local: UUID, peer: UUID, sendKey: SymmetricKey, receiveKey: SymmetricKey) {
+    init(channel: any SyncChannel, local: UUID, peer: UUID, sendKey: SymmetricKey, receiveKey: SymmetricKey,
+         sendCounter: UInt64 = 0, receiveCounter: UInt64 = 0) {
         self.channel = channel; localDeviceID = local; peerDeviceID = peer
         self.sendKey = sendKey; self.receiveKey = receiveKey
+        self.sendCounter = sendCounter; self.receiveCounter = receiveCounter
     }
 
     public func send(_ payload: Data) async throws {
+        if isSending {
+            await withCheckedContinuation { continuation in
+                sendWaiters.append(continuation)
+            }
+        }
+        isSending = true
+        defer {
+            if !sendWaiters.isEmpty {
+                let next = sendWaiters.removeFirst()
+                next.resume()
+            } else {
+                isSending = false
+            }
+        }
+
+        try Task.checkCancellation()
         guard !failed else { throw SyncError.authenticationFailed }
         guard payload.count <= Self.maxPayloadSize else { throw SyncError.frameTooLarge }
+        guard sendCounter < UInt64.max else {
+            failed = true
+            throw SyncError.authenticationFailed
+        }
         let counter = sendCounter
-        sendCounter += 1
         var frame = Data(capacity: Self.headerSize + payload.count + Self.tagSize)
         frame.appendBigEndian(UInt32(8 + payload.count + Self.tagSize))
         frame.appendBigEndian(counter)
-        let box = try ChaChaPoly.seal(payload, using: sendKey, nonce: Self.nonce(counter), authenticating: frame)
+        let box: ChaChaPoly.SealedBox
+        do {
+            box = try ChaChaPoly.seal(payload, using: sendKey, nonce: Self.nonce(counter), authenticating: frame)
+        } catch {
+            failed = true
+            throw error
+        }
         frame.append(box.ciphertext)
         frame.append(box.tag)
-        try await channel.send(frame)
+        sendCounter += 1
+        do {
+            try await channel.send(frame)
+        } catch {
+            failed = true
+            throw error
+        }
     }
 
     public func receive() async throws -> Data {
         guard !failed else { throw SyncError.authenticationFailed }
+        guard receiveCounter < UInt64.max else {
+            failed = true
+            throw SyncError.authenticationFailed
+        }
         let frame = try await channel.receive()
+        guard !failed else { throw SyncError.authenticationFailed }
         do {
             let payload = try open(frame)
             receiveCounter += 1
@@ -243,8 +283,23 @@ enum Handshake {
         hash.update(data: initiatorEphemeral)
         hash.update(data: responderEphemeral)
         let transcript = Data(hash.finalize())
-        let okm = shared.hkdfDerivedSymmetricKey(using: SHA256.self, salt: psk.rawData,
+        var pskData = psk.rawData
+        defer {
+            pskData.withUnsafeMutableBytes { buf in
+                if let base = buf.baseAddress, buf.count > 0 {
+                    _ = memset_s(base, buf.count, 0, buf.count)
+                }
+            }
+        }
+        var okm = shared.hkdfDerivedSymmetricKey(using: SHA256.self, salt: pskData,
                                                  sharedInfo: transcript, outputByteCount: 5 * 32).rawData
+        defer {
+            okm.withUnsafeMutableBytes { buf in
+                if let base = buf.baseAddress, buf.count > 0 {
+                    _ = memset_s(base, buf.count, 0, buf.count)
+                }
+            }
+        }
         func key(_ i: Int) -> SymmetricKey { SymmetricKey(data: okm[okm.startIndex + i * 32 ..< okm.startIndex + (i + 1) * 32]) }
         return Keys(initiatorToResponder: key(0), responderToInitiator: key(1), initiatorConfirm: key(2),
                     responderConfirm: key(3), exporter: key(4), transcript: transcript)

@@ -88,6 +88,7 @@ public enum Pairing {
     /// is then refused with `inviteExpired` and never receives the vault key.
     public static func host(_ invite: PairingInvite, identity: VaultIdentity, over channel: any SyncChannel,
                             claim: @Sendable () async -> Bool = { true }) async throws -> PairedDevice {
+        guard identity.isValid else { throw SyncError.malformedMessage }
         let secret = SymmetricKey(data: invite.secret)
         let outcome = try await Handshake.respond(over: channel, purpose: .pairing, local: invite.deviceID) { _ throws(SyncError) in
             if invite.isExpired() { throw .inviteExpired }
@@ -127,6 +128,10 @@ public enum Pairing {
         try await session.send(encode(.request(name: device.name, vaultID: currentVaultID)))
         switch try await receive(from: session) {
         case let .welcome(name, identity):
+            guard identity.isValid else {
+                try? await session.send(encode(.refuse(.protocolViolation)))
+                throw SyncError.malformedMessage
+            }
             if let currentVaultID, currentVaultID != identity.vaultID {
                 try await session.send(encode(.refuse(.vaultMismatch)))
                 throw SyncError.vaultMismatch

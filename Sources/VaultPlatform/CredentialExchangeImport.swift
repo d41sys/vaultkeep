@@ -2,6 +2,60 @@ import AuthenticationServices
 import Foundation
 import VaultCore
 
+/// OS-version-independent sanitization helpers for Credential Exchange imports (testable on macOS 15+ / CLT).
+enum CredentialExchangeSanitizer {
+    /// Retains only explicit `http://` or `https://` URLs that parse cleanly through `URLMatcher.site(_:)`,
+    /// rejecting `javascript:`, `data:`, `file:`, and malformed hosts.
+    static func sanitizeURLs(_ urls: [String]) -> [String] {
+        urls.compactMap { raw in
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lowered = trimmed.lowercased()
+            guard lowered.hasPrefix("https://") || lowered.hasPrefix("http://"),
+                  URLMatcher.site(trimmed) != nil
+            else { return nil }
+            return trimmed
+        }
+    }
+
+    static func sanitizeURLs(_ urls: [URL]) -> [String] {
+        sanitizeURLs(urls.map(\.absoluteString))
+    }
+
+    /// Builds an `otpauth://totp/...` URI, returning `nil` if `secret` is empty or parameters are invalid.
+    static func otpauthURI(secret: Data, algorithm: String, digits: Int, period: Int,
+                           issuer: String?, userName: String?, fallbackLabel: String) -> String? {
+        guard !secret.isEmpty, digits > 0, period > 0 else { return nil }
+        let label = userName ?? fallbackLabel
+        var components = URLComponents()
+        components.scheme = "otpauth"
+        components.host = "totp"
+        components.path = "/" + ([issuer, label].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ":"))
+        components.queryItems = [
+            URLQueryItem(name: "secret", value: base32(secret)),
+            URLQueryItem(name: "algorithm", value: algorithm.uppercased()),
+            URLQueryItem(name: "digits", value: String(digits)),
+            URLQueryItem(name: "period", value: String(period)),
+        ] + (issuer.map { [URLQueryItem(name: "issuer", value: $0)] } ?? [])
+        return components.string
+    }
+
+    /// RFC 4648 Base32 without padding.
+    static func base32(_ data: Data) -> String {
+        let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
+        var out = "", buffer: UInt32 = 0, bits = 0
+        for byte in data {
+            buffer = (buffer << 8) | UInt32(byte)
+            bits += 8
+            while bits >= 5 {
+                out.append(alphabet[Int((buffer >> UInt32(bits - 5)) & 31)])
+                bits -= 5
+            }
+        }
+        if bits > 0 { out.append(alphabet[Int((buffer << UInt32(5 - bits)) & 31)]) }
+        return out
+    }
+}
+
 /// Imports from another credential manager through the FIDO Credential Exchange flow (iOS / macOS 26).
 ///
 /// The exporting app hands the system a token; the system launches this app with an `NSUserActivity` of type
@@ -64,7 +118,8 @@ public enum CredentialExchangeImport {
     /// everything else (cards, identity documents, Wi-Fi, notes, extra TOTPs...) becomes custom fields or notes.
     /// Items that end up with no content (e.g. passkey only) produce no draft.
     public static func map(_ item: ASImportableItem, into mapping: inout Mapping) {
-        var base = CredentialDraft(title: item.title, urls: item.scope?.urls.map(\.absoluteString) ?? [],
+        var base = CredentialDraft(title: item.title,
+                                   urls: CredentialExchangeSanitizer.sanitizeURLs(item.scope?.urls ?? []),
                                    tags: item.tags, favorite: item.favorite)
         var extraLogins: [CredentialDraft] = []
         var notes: [String] = []
@@ -100,7 +155,8 @@ public enum CredentialExchangeImport {
                     base.customFields.append(CustomField(name: "Generated password", value: generated.password, isSecret: true))
                 }
             case .totp(let totp):
-                let uri = otpauthURI(totp, fallbackLabel: base.username.isEmpty ? item.title : base.username)
+                guard let uri = otpauthURI(totp, fallbackLabel: base.username.isEmpty ? item.title : base.username),
+                      !uri.isEmpty else { continue }
                 if base.totpSecret.isEmpty {
                     base.totpSecret = uri
                 } else {
@@ -161,34 +217,15 @@ public enum CredentialExchangeImport {
     }
 
     /// `otpauth://totp/<issuer>:<label>?secret=...` carrying every parameter, which `TOTP(_:)` parses.
-    static func otpauthURI(_ totp: ASImportableCredential.TOTP, fallbackLabel: String) -> String {
-        let label = totp.userName ?? fallbackLabel
-        var components = URLComponents()
-        components.scheme = "otpauth"
-        components.host = "totp"
-        components.path = "/" + ([totp.issuer, label].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ":"))
-        components.queryItems = [
-            URLQueryItem(name: "secret", value: base32(totp.secret)),
-            URLQueryItem(name: "algorithm", value: totp.algorithm.rawValue.uppercased()),
-            URLQueryItem(name: "digits", value: String(totp.digits)),
-            URLQueryItem(name: "period", value: String(totp.period)),
-        ] + (totp.issuer.map { [URLQueryItem(name: "issuer", value: $0)] } ?? [])
-        return components.string ?? ""
+    static func otpauthURI(_ totp: ASImportableCredential.TOTP, fallbackLabel: String) -> String? {
+        CredentialExchangeSanitizer.otpauthURI(secret: totp.secret, algorithm: totp.algorithm.rawValue,
+                                               digits: Int(totp.digits), period: Int(totp.period),
+                                               issuer: totp.issuer, userName: totp.userName,
+                                               fallbackLabel: fallbackLabel)
     }
 
     /// RFC 4648 Base32 without padding.
     static func base32(_ data: Data) -> String {
-        let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
-        var out = "", buffer: UInt32 = 0, bits = 0
-        for byte in data {
-            buffer = (buffer << 8) | UInt32(byte)
-            bits += 8
-            while bits >= 5 {
-                out.append(alphabet[Int((buffer >> UInt32(bits - 5)) & 31)])
-                bits -= 5
-            }
-        }
-        if bits > 0 { out.append(alphabet[Int((buffer << UInt32(5 - bits)) & 31)]) }
-        return out
+        CredentialExchangeSanitizer.base32(data)
     }
 }

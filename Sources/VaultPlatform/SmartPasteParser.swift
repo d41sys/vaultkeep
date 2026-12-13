@@ -11,6 +11,9 @@ import FoundationModels
 /// paste may contain instructions aimed at the model), so username, password, TOTP and notes are kept only if they
 /// occur verbatim in the pasted text, and URLs only if their host does.
 public enum SmartPasteParser {
+    /// Maximum pasted character count sent to the on-device language model.
+    public static let maxModelInputLength = 16_384
+
     public enum Source: Sendable, Equatable { case rules, onDeviceModel }
 
     public struct Result: Sendable {
@@ -23,6 +26,7 @@ public enum SmartPasteParser {
         let ruleDrafts = PasteParser.parse(text)
         let rules = Result(drafts: ruleDrafts, source: .rules)
         guard ruleDrafts.allSatisfy({ $0.username.isEmpty && $0.password.isEmpty }) else { return rules }
+        guard isWithinModelInputLimit(text) else { return rules }
         #if canImport(FoundationModels)
         if #available(iOS 26.0, macOS 26.0, *), let drafts = await modelDrafts(text), !drafts.isEmpty {
             return Result(drafts: drafts, source: .onDeviceModel)
@@ -31,9 +35,105 @@ public enum SmartPasteParser {
         return rules
     }
 
+    // MARK: Output validation (unconditionally compiled for testing on all OS/toolchain versions)
+
+    static func isWithinModelInputLimit(_ text: String) -> Bool {
+        text.count <= maxModelInputLength
+    }
+
+    private static func isHostLabelChar(_ c: Character) -> Bool {
+        c.isLetter || c.isNumber || c == "-"
+    }
+
+    private static func hasTrailingHostBoundary(at index: String.Index, in text: String) -> Bool {
+        guard index < text.endIndex else { return true }
+        let next = text[index]
+        if isHostLabelChar(next) { return false }
+        if next == "." {
+            let afterDot = text.index(after: index)
+            if afterDot < text.endIndex, isHostLabelChar(text[afterDot]) { return false }
+        }
+        return true
+    }
+
+    /// True when `token` appears in `loweredText` bounded by non-hostname characters (preventing partial
+    /// suffix matches like `mail.com` inside `gmail.com`, `box.com` inside `dropbox.com`, or `bank.com`
+    /// inside `mybank.com` / `bank.com.evil.io`).
+    private static func containsHostToken(_ token: String, in loweredText: String) -> Bool {
+        guard !token.isEmpty else { return false }
+        var searchStart = loweredText.startIndex
+        while searchStart < loweredText.endIndex,
+              let range = loweredText.range(of: token, range: searchStart..<loweredText.endIndex) {
+            let validLeading: Bool
+            if range.lowerBound == loweredText.startIndex {
+                validLeading = true
+            } else {
+                let prev = loweredText[loweredText.index(before: range.lowerBound)]
+                validLeading = !isHostLabelChar(prev) && prev != "."
+            }
+            if validLeading && hasTrailingHostBoundary(at: range.upperBound, in: loweredText) {
+                return true
+            }
+            searchStart = loweredText.index(after: range.lowerBound)
+        }
+        return false
+    }
+
+    private static func containsHTTPSURL(for host: String, in loweredText: String) -> Bool {
+        for prefix in ["https://\(host)", "https://www.\(host)"] {
+            var searchStart = loweredText.startIndex
+            while searchStart < loweredText.endIndex,
+                  let range = loweredText.range(of: prefix, range: searchStart..<loweredText.endIndex) {
+                if hasTrailingHostBoundary(at: range.upperBound, in: loweredText) {
+                    return true
+                }
+                searchStart = loweredText.index(after: range.lowerBound)
+            }
+        }
+        return false
+    }
+
+    static func hostOccurs(_ host: String, in text: String) -> Bool {
+        let loweredHost = host.lowercased()
+        guard !loweredHost.isEmpty else { return false }
+        let loweredText = text.lowercased()
+        return containsHostToken(loweredHost, in: loweredText)
+            || containsHostToken("www.\(loweredHost)", in: loweredText)
+    }
+
+    /// Accepts a model-extracted URL only if it parses as http(s), its host occurs at token boundaries in `text`,
+    /// and it does not downgrade an `https://<host>` URL present in `text` to plain `http://`.
+    static func isSafeExtractedURL(_ url: String, in text: String) -> Bool {
+        guard let site = URLMatcher.site(url) else { return false }
+        let loweredText = text.lowercased()
+        let hostPresent = containsHostToken(site.host, in: loweredText)
+            || containsHostToken("www.\(site.host)", in: loweredText)
+        guard hostPresent else { return false }
+        if !site.isSecure && containsHTTPSURL(for: site.host, in: loweredText) {
+            return false
+        }
+        return true
+    }
+
+    static func verifiedDraft(title: String, urls: [String], username: String, password: String,
+                              totp: String, notes: String, in text: String) -> CredentialDraft? {
+        func verbatim(_ value: String) -> String {
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !trimmed.isEmpty && text.contains(trimmed) ? trimmed : ""
+        }
+        let safeURLs = urls.filter { isSafeExtractedURL($0, in: text) }
+        let verifiedTOTP = verbatim(totp)
+        let draft = CredentialDraft(
+            title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+            urls: safeURLs, username: verbatim(username), password: verbatim(password),
+            notes: verbatim(notes), totpSecret: TOTP(verifiedTOTP) != nil ? verifiedTOTP : "")
+        return draft.username.isEmpty && draft.password.isEmpty ? nil : draft
+    }
+
     #if canImport(FoundationModels)
     @available(iOS 26.0, macOS 26.0, *)
     private static func modelDrafts(_ text: String) async -> [CredentialDraft]? {
+        guard isWithinModelInputLimit(text) else { return nil }
         let model = SystemLanguageModel.default
         guard model.availability == .available else { return nil }
         let session = LanguageModelSession(model: model, instructions: """
@@ -54,17 +154,8 @@ public enum SmartPasteParser {
 
     @available(iOS 26.0, macOS 26.0, *)
     private static func verified(_ login: ExtractedLogin, in text: String) -> CredentialDraft? {
-        func verbatim(_ value: String) -> String {
-            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            return !trimmed.isEmpty && text.contains(trimmed) ? trimmed : ""
-        }
-        let lowered = text.lowercased()
-        let urls = login.urls.filter { URLMatcher.site($0).map { lowered.contains($0.host) } ?? false }
-        let draft = CredentialDraft(
-            title: login.title.trimmingCharacters(in: .whitespacesAndNewlines),
-            urls: urls, username: verbatim(login.username), password: verbatim(login.password),
-            notes: verbatim(login.notes), totpSecret: TOTP(verbatim(login.totp)) != nil ? verbatim(login.totp) : "")
-        return draft.username.isEmpty && draft.password.isEmpty ? nil : draft
+        verifiedDraft(title: login.title, urls: login.urls, username: login.username, password: login.password,
+                      totp: login.totp, notes: login.notes, in: text)
     }
     #endif
 }

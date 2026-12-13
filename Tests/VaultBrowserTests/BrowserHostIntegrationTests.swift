@@ -46,6 +46,43 @@ private let packageRoot = URL(filePath: #filePath).deletingLastPathComponent().d
         }
     }
 
+    @Test func hardenParentDirectoryTightensOwnedDirAndSkipsStickyAndSymlink() throws {
+        let root = "/tmp/vkh-\(UUID().uuidString.prefix(8))"
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let owned = "\(root)/owned"
+        let sticky = "\(root)/sticky"
+        let symlink = "\(root)/link"
+        try FileManager.default.createDirectory(atPath: owned, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: sticky, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: symlink, withDestinationPath: owned)
+        #expect(chmod(owned, 0o755) == 0)
+        #expect(chmod(sticky, 0o1755) == 0)
+
+        // Symlink is ignored (does not chmod target).
+        BrowserSocketServer.hardenParentDirectory(symlink)
+        var st = stat()
+        #expect(lstat(owned, &st) == 0)
+        #expect((st.st_mode & 0o777) == 0o755)
+
+        // Sticky dir is ignored (never touches /tmp or sticky dirs).
+        BrowserSocketServer.hardenParentDirectory(sticky)
+        #expect(lstat(sticky, &st) == 0)
+        #expect((st.st_mode & 0o1777) == 0o1755)
+
+        // /tmp itself is untouched.
+        var tmpBefore = stat()
+        #expect(lstat("/tmp", &tmpBefore) == 0)
+        BrowserSocketServer.hardenParentDirectory("/tmp")
+        var tmpAfter = stat()
+        #expect(lstat("/tmp", &tmpAfter) == 0)
+        #expect(tmpBefore.st_mode == tmpAfter.st_mode)
+
+        // User-owned non-sticky directory is tightened to 0700.
+        BrowserSocketServer.hardenParentDirectory(owned)
+        #expect(lstat(owned, &st) == 0)
+        #expect((st.st_mode & 0o777) == 0o700)
+    }
+
     @Test func developmentExtensionIDMatchesTheManifestKey() throws {
         let manifest = try JSONSerialization.jsonObject(
             with: Data(contentsOf: packageRoot.appending(path: "Extensions/Chrome/manifest.json"))) as! [String: Any]
@@ -115,11 +152,13 @@ private final class ChromeConnection: @unchecked Sendable {
         let provider = TestProvider(vault)
         var prompts: [BrowserAssociationRequest] = []
         var persisted: [BrowserClient] = []
+        var approvalContinuation: CheckedContinuation<Bool, Never>?
         let service = BrowserService(provider: provider,
                                      approveAssociation: { request in
                                          prompts.append(request)
-                                         try? await Task.sleep(for: .milliseconds(200))
-                                         return true
+                                         return await withCheckedContinuation { continuation in
+                                             approvalContinuation = continuation
+                                         }
                                      },
                                      confirmSave: { _ in .decline }, clientsDidChange: { persisted = $0 })
         let path = TransportTests.tempSocketPath()
@@ -144,10 +183,16 @@ private final class ChromeConnection: @unchecked Sendable {
             try await call(.getLogins, BrowserPayload.Logins(url: "https://github.com/login"), as: BrowserResult.Logins.self)
         }
 
-        let associated = try await call(.associate, BrowserPayload.Associate(key: key.base64EncodedString(), name: "Chrome extension"),
+        async let associatedTask = call(.associate, BrowserPayload.Associate(key: key.base64EncodedString(), name: "Chrome extension"),
                                         as: BrowserResult.Associate.self)
-        #expect(associated.clientID == clientID)
+        while approvalContinuation == nil {
+            try await Task.sleep(for: .milliseconds(1))
+        }
         #expect(prompts == [BrowserAssociationRequest(clientID: clientID, name: "Chrome extension")])
+        approvalContinuation?.resume(returning: true)
+        approvalContinuation = nil
+        let associated = try await associatedTask
+        #expect(associated.clientID == clientID)
         #expect(persisted.map(\.id) == [clientID])
 
         // Vault operations: get-logins, get-totp, generate-password, save-login.

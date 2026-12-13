@@ -19,6 +19,13 @@ public struct VaultIdentity: Codable, Sendable {
     public var vaultID: UUID
     public var vaultKey: Data
     public var passwordKey: Versioned<PasswordWrappedKey>
+
+    /// Whether `vaultKey` is a 256-bit key and `passwordKey` carries a valid HMAC under it for `vaultID`.
+    public var isValid: Bool {
+        guard vaultKey.count == 32 else { return false }
+        return passwordKey.value.isAuthentic(vaultKey: SymmetricKey(data: vaultKey),
+                                             vaultID: vaultID, stamp: passwordKey.stamp)
+    }
 }
 
 /// A decrypted vault held in memory. Mutations stamp each changed field with this device's clock.
@@ -50,7 +57,8 @@ public final class UnlockedVault {
     }
 
     /// An empty replica of a paired device's vault, with this device's own clock node. Records arrive by sync.
-    public static func join(_ identity: VaultIdentity) -> UnlockedVault {
+    public static func join(_ identity: VaultIdentity) throws -> UnlockedVault {
+        guard identity.isValid else { throw VaultError.wrongPasswordOrCorrupted }
         var clock = HybridClock()
         clock.observe(identity.passwordKey.stamp)
         return UnlockedVault(vaultID: identity.vaultID, key: SymmetricKey(data: identity.vaultKey),

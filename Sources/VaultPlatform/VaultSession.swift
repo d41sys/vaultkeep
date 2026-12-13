@@ -54,9 +54,12 @@ public final class VaultSession {
     @ObservationIgnored public var locksOnBackground = true
 
     @ObservationIgnored private var lastActivity = ContinuousClock.now
+    @ObservationIgnored private var lockGeneration: UInt64 = 0
     @ObservationIgnored private var autoLockTask: Task<Void, Never>?
     @ObservationIgnored private var autoFillTask: Task<Void, Never>?
     @ObservationIgnored private var observers: NotificationObservers?
+
+    var currentLockGeneration: UInt64 { lockGeneration }
 
     public init(store: VaultStore, biometrics: BiometricKeyStore = BiometricKeyStore(),
                 clipboard: ClipboardService = ClipboardService(), autoLockInterval: Duration? = .seconds(300),
@@ -98,16 +101,20 @@ public final class VaultSession {
 
     /// Key derivation runs off the main actor.
     public func unlock(password: String) async throws {
+        let gen = lockGeneration
         let data = try loadVaultData()
-        didUnlock(try await Self.open(data, password: password))
+        let vault = try await Self.open(data, password: password)
+        guard lockGeneration == gen, case .locked = state else { throw SessionError.locked }
+        didUnlock(vault)
     }
 
     /// Shows the biometric prompt with `reason`. On `BiometricError.keyInvalidated` the stored key is gone or
     /// the enrollment changed: `isBiometricUnlockEnabled` turns false and the user must unlock with the password.
     public func unlockWithBiometrics(reason: String) async throws {
+        let gen = lockGeneration
         let data = try loadVaultData()
         let id = try UnlockedVault.vaultID(in: data)
-        let key: Data
+        var key: Data
         do {
             key = try await biometrics.load(for: id, reason: reason)
         } catch {
@@ -117,10 +124,15 @@ public final class VaultSession {
             }
             throw error
         }
-        didUnlock(try await Self.open(data, vaultKey: key))
+        defer { Self.zeroize(&key) }
+        guard lockGeneration == gen, case .locked = state else { throw SessionError.locked }
+        let vault = try await Self.open(data, vaultKey: key)
+        guard lockGeneration == gen, case .locked = state else { throw SessionError.locked }
+        didUnlock(vault)
     }
 
     public func lock() {
+        lockGeneration &+= 1
         autoLockTask?.cancel()
         autoLockTask = nil
         clipboard.clearIfUnchanged()
@@ -130,7 +142,9 @@ public final class VaultSession {
     /// Stores the vault key behind the current biometric enrollment.
     public func enableBiometrics() throws {
         let vault = try unlockedVault()
-        try biometrics.store(vault.vaultKeyData, for: vault.vaultID)
+        var keyData = vault.vaultKeyData
+        defer { Self.zeroize(&keyData) }
+        try biometrics.store(keyData, for: vault.vaultID)
         isBiometricUnlockEnabled = true
     }
 
@@ -285,6 +299,14 @@ public final class VaultSession {
 
     private nonisolated static func open(_ data: Data, vaultKey: Data) async throws -> sending UnlockedVault {
         try UnlockedVault.open(data, vaultKey: vaultKey)
+    }
+
+    private nonisolated static func zeroize(_ data: inout Data) {
+        data.withUnsafeMutableBytes { buf in
+            if let base = buf.baseAddress, buf.count > 0 {
+                _ = memset_s(base, buf.count, 0, buf.count)
+            }
+        }
     }
 
     // MARK: Location

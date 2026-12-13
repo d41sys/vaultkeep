@@ -58,6 +58,8 @@ public struct SyncSummary: Equatable, Sendable {
 public enum SyncEngine {
     /// Default size of one record batch; a single record larger than this still goes alone in its own frame.
     public static let defaultBatchSize = 256 * 1024
+    /// Maximum incoming records accepted in a single sync exchange, preventing unbounded memory growth.
+    public static let maxRecordsPerSync = 50_000
 
     enum Control: Codable {
         case hello(device: UUID, vault: UUID, pulled: UInt64)
@@ -76,6 +78,7 @@ public enum SyncEngine {
 
     public static func sync(_ vault: UnlockedVault, over session: SecureSession, state: SyncState,
                             batchSize: Int = defaultBatchSize,
+                            maxRecords: Int = maxRecordsPerSync,
                             isolation: isolated (any Actor)? = #isolation) async throws -> SyncSummary {
         let peer = session.peerDeviceID
         try await session.send(encode(.hello(device: session.localDeviceID, vault: vault.vaultID,
@@ -100,6 +103,9 @@ public enum SyncEngine {
         receiving: while true {
             switch try await receive(from: session) {
             case let .records(batch):
+                guard received.count <= maxRecords, batch.count <= maxRecords - received.count else {
+                    throw try await abort(session, .protocolViolation, SyncError.frameTooLarge)
+                }
                 received += batch
             case let .control(.end(count, passwordKey, _)):
                 guard count == received.count else {
@@ -137,7 +143,7 @@ public enum SyncEngine {
 
     /// Tells the peer why we stop, then returns `error` for the caller to throw.
     private static func abort(_ session: SecureSession, _ reason: RejectReason, _ error: SyncError) async throws -> SyncError {
-        try await session.send(encode(.abort(reason)))
+        try? await session.send(encode(.abort(reason)))
         return error
     }
 

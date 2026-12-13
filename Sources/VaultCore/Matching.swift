@@ -20,14 +20,63 @@ public enum URLMatcher {
     public static func site(_ string: String) -> Site? {
         let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        let withScheme = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
+        let hasExplicitScheme = trimmed.contains("://")
+        if !hasExplicitScheme, !trimmed.hasPrefix("[") {
+            let authorityEnd = trimmed.firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" }) ?? trimmed.endIndex
+            let authority = trimmed[..<authorityEnd]
+            if authority.contains("@") { return nil }
+            if let colon = authority.firstIndex(of: ":") {
+                let prefix = authority[..<colon].lowercased()
+                guard !nonWebSchemes.contains(prefix) else { return nil }
+                let portPart = authority[authority.index(after: colon)...]
+                guard !portPart.isEmpty, portPart.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+            }
+        }
+        let withScheme = hasExplicitScheme ? trimmed : "https://\(trimmed)"
         guard let comps = URLComponents(string: withScheme), var host = comps.host?.lowercased(), !host.isEmpty,
               let scheme = comps.scheme?.lowercased(), scheme == "https" || scheme == "http"
         else { return nil }
-        if host.hasSuffix(".") { host.removeLast() }
-        if host.hasPrefix("www.") { host.removeFirst(4) }
+        if !hasExplicitScheme, comps.user != nil || comps.password != nil { return nil }
+        while host.hasSuffix(".") { host.removeLast() }
+        guard !host.isEmpty else { return nil }
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard !labels.contains(where: \.isEmpty) else { return nil }
+        if host.hasPrefix("www.") {
+            let remainder = String(host.dropFirst(4))
+            if remainder.contains("."), !isTwoLabelPublicSuffix(remainder) {
+                host = remainder
+            }
+        }
         let isSecure = scheme == "https"
         return Site(host: host, isSecure: isSecure, port: comps.port == (isSecure ? 443 : 80) ? nil : comps.port)
+    }
+
+    private static let nonWebSchemes: Set<String> = [
+        "about", "blob", "chrome", "data", "file", "ftp", "javascript",
+        "mailto", "otpauth", "sms", "tel", "urn", "vbscript",
+    ]
+
+    private static let ccTLDSecondLabels: Set<Substring> = [
+        "ac", "ad", "arts", "asn", "asso", "biz", "co", "com", "ed", "edu", "firm", "gc", "geek",
+        "gen", "go", "gob", "gouv", "gov", "gr", "id", "ind", "info", "k12", "lg", "ltd", "me",
+        "mil", "ne", "net", "nic", "nom", "or", "org", "plc", "presse", "priv", "rec", "res",
+        "sch", "school", "store", "tm", "web",
+    ]
+
+    private static let twoLabelPublicSuffixes: Set<String> = [
+        "amazonaws.com", "appspot.com", "azurewebsites.net", "blogspot.com", "br.com",
+        "cloudfront.net", "cn.com", "de.com", "eu.org", "firebaseapp.com", "gb.net",
+        "github.io", "gitlab.io", "herokuapp.com", "hu.net", "in.net", "jp.net", "jpn.com",
+        "netlify.app", "no.com", "pages.dev", "ru.com", "sa.com", "se.com", "se.net",
+        "uk.com", "uk.net", "us.com", "vercel.app", "web.app", "wordpress.com", "workers.dev",
+        "za.com",
+    ]
+
+    private static func isTwoLabelPublicSuffix(_ host: String) -> Bool {
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return false }
+        if parts[1].count == 2, ccTLDSecondLabels.contains(parts[0]) { return true }
+        return twoLabelPublicSuffixes.contains(host)
     }
 
     public enum Match: Int, Comparable, Sendable {
@@ -74,11 +123,14 @@ extension UnlockedVault {
         }
     }
 
-    /// Remembers that the user picked this login for `url` (self-learning AutoFill). No-op if it already matches.
+    /// Remembers that the user picked this login for `url` (self-learning AutoFill). No-op if it already matches
+    /// or would downgrade an https login to plain http.
     public func learn(url: String, for id: UUID) throws {
         guard let c = self[id] else { throw VaultError.unknownRecord(id) }
         guard let site = URLMatcher.site(url) else { return }
         guard !c.urls.value.contains(where: { URLMatcher.match(saved: $0, requested: url) != nil }) else { return }
+        let downgrades = !site.isSecure && c.urls.value.contains { URLMatcher.site($0)?.isSecure == true }
+        guard !downgrades else { return }
         var draft = CredentialDraft(c)
         draft.urls.append(site.origin)
         try update(id, to: draft)
