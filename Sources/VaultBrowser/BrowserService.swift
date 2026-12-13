@@ -51,6 +51,8 @@ public enum BrowserSaveDecision: Equatable, Sendable {
 @MainActor
 public final class BrowserService {
     public static let maxClockSkew: TimeInterval = 60
+    public static let maxNoncesPerClient = 512
+    public static let maxUnapprovedClients = 64
 
     public private(set) var clients: [BrowserClient]
 
@@ -63,7 +65,7 @@ public final class BrowserService {
     private let clientsDidChange: @MainActor ([BrowserClient]) -> Void
     private let now: () -> Date
     /// clientID -> nonce -> request timestamp, kept until the timestamp is too old to pass the freshness check.
-    private var seenNonces: [String: [String: Int64]] = [:]
+    private(set) var seenNonces: [String: [String: Int64]] = [:]
     private var associationPending = false
 
     /// - Parameters:
@@ -105,10 +107,11 @@ public final class BrowserService {
         let key: Data
         var association: BrowserPayload.Associate?
         if request.action == .associate {
-            guard let p = try? decode(BrowserPayload.Associate.self, request.payload),
+            guard var p = try? decode(BrowserPayload.Associate.self, request.payload),
                   let k = Data(base64Encoded: p.key), k.count == 32,
-                  !p.name.isEmpty, p.name.count <= 100
+                  let name = Self.sanitizedAssociationName(p.name)
             else { return .failure(.badRequest) }
+            p.name = name
             key = k
             association = p
         } else {
@@ -122,11 +125,27 @@ public final class BrowserService {
         guard request.timestamp >= nowMillis - skew, request.timestamp <= nowMillis + skew else {
             return .failure(.staleRequest)
         }
+        if request.action == .associate,
+           !clients.contains(where: { $0.id == request.clientID && $0.key == key }),
+           associationPending {
+            return .failure(.denied)
+        }
         for (client, nonces) in seenNonces {
             let live = nonces.filter { $0.value >= nowMillis - skew }
             seenNonces[client] = live.isEmpty ? nil : live
         }
         guard seenNonces[request.clientID]?[request.nonce] == nil else { return .failure(.replayedNonce) }
+        let isApproved = clients.contains(where: { $0.id == request.clientID })
+        if !isApproved && seenNonces[request.clientID] == nil {
+            let approvedIDs = Set(clients.map(\.id))
+            let unapprovedCount = seenNonces.keys.reduce(into: 0) { count, id in
+                if !approvedIDs.contains(id) { count += 1 }
+            }
+            guard unapprovedCount < Self.maxUnapprovedClients else { return .failure(.denied) }
+        }
+        guard (seenNonces[request.clientID]?.count ?? 0) < Self.maxNoncesPerClient else {
+            return .failure(.denied)
+        }
         seenNonces[request.clientID, default: [:]][request.nonce] = request.timestamp
 
         do throws(BrowserErrorCode) {
@@ -232,11 +251,102 @@ public final class BrowserService {
         do { return try JSONDecoder().decode(T.self, from: Data(payload.utf8)) } catch { throw .badRequest }
     }
 
+    static func sanitizedAssociationName(_ name: String) -> String? {
+        let forbidden = CharacterSet.controlCharacters.union(.newlines)
+        guard name.unicodeScalars.allSatisfy({ !forbidden.contains($0) }) else { return nil }
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty, trimmed.count <= 100 else { return nil }
+        return trimmed
+    }
+
     /// `scheme://host[:port]` for an absolute http(s) URL, else nil.
     static func webOrigin(_ url: String) -> String? {
-        guard let c = URLComponents(string: url), let scheme = c.scheme?.lowercased(), scheme == "https" || scheme == "http",
-              let host = c.host?.lowercased(), !host.isEmpty
+        guard let c = URLComponents(string: url),
+              let scheme = c.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              c.user == nil, c.password == nil,
+              c.percentEncodedUser == nil, c.percentEncodedPassword == nil,
+              let encodedHost = c.percentEncodedHost,
+              hasOnlyValidPercentEscapes(in: encodedHost),
+              let rawHost = c.host
         else { return nil }
-        return c.port.map { "\(scheme)://\(host):\($0)" } ?? "\(scheme)://\(host)"
+        if let port = c.port {
+            guard (1...65535).contains(port) else { return nil }
+        }
+        var host = rawHost.lowercased()
+        let forbidden = CharacterSet.whitespacesAndNewlines
+            .union(.controlCharacters)
+            .union(CharacterSet(charactersIn: "@/\\?#%"))
+        guard host.unicodeScalars.allSatisfy({ !forbidden.contains($0) }) else { return nil }
+
+        let formattedHost: String
+        if host.hasPrefix("[") || host.hasSuffix("]") || host.contains(":") {
+            let inner: Substring
+            if host.hasPrefix("[") || host.hasSuffix("]") {
+                guard host.hasPrefix("["), host.hasSuffix("]") else { return nil }
+                inner = host.dropFirst().dropLast()
+            } else {
+                inner = Substring(host)
+            }
+            guard isValidIPv6Inner(inner) else { return nil }
+            formattedHost = "[\(inner)]"
+        } else {
+            if host.hasSuffix(".") {
+                host.removeLast()
+            }
+            guard !host.isEmpty,
+                  !host.hasPrefix("."),
+                  !host.hasSuffix("."),
+                  !host.contains(".."),
+                  !host.contains("["),
+                  !host.contains("]")
+            else { return nil }
+            formattedHost = host
+        }
+        return c.port.map { "\(scheme)://\(formattedHost):\($0)" } ?? "\(scheme)://\(formattedHost)"
+    }
+
+    private static func hasOnlyValidPercentEscapes(in encodedHost: String) -> Bool {
+        let bytes = Array(encodedHost.utf8)
+        var i = 0
+        while i < bytes.count {
+            if bytes[i] == 0x25 { // '%'
+                guard i + 2 < bytes.count,
+                      let hi = hexNibble(bytes[i + 1]),
+                      let lo = hexNibble(bytes[i + 2])
+                else { return false }
+                let value = (hi << 4) | lo
+                // Reject ASCII percent-escapes (%00-%7F); allow UTF-8 percent-escapes (%80-%FF) for IDNs.
+                guard value >= 0x80 else { return false }
+                i += 3
+            } else {
+                i += 1
+            }
+        }
+        return true
+    }
+
+    private static func hexNibble(_ byte: UInt8) -> UInt8? {
+        switch byte {
+        case 0x30...0x39: byte - 0x30
+        case 0x41...0x46: byte - 0x41 + 10
+        case 0x61...0x66: byte - 0x61 + 10
+        default: nil
+        }
+    }
+
+    private static func isValidIPv6Inner(_ inner: Substring) -> Bool {
+        guard !inner.isEmpty,
+              inner.contains(":"),
+              !inner.hasPrefix("."),
+              !inner.hasSuffix("."),
+              !inner.contains(".."),
+              inner.utf8.count == inner.count
+        else { return false }
+        return inner.utf8.allSatisfy { b in
+            (b >= 0x30 && b <= 0x39)
+                || (b >= 0x61 && b <= 0x66)
+                || b == 0x3A // ':'
+                || b == 0x2E // '.'
+        }
     }
 }
