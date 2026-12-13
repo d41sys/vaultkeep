@@ -29,6 +29,9 @@ public final class UnlockedVault {
     private var clock: HybridClock
     private var records: [UUID: Credential]
     private var recordSequence: [UUID: UInt64]
+    /// Non-persisted Travel Mode filter. Filters `credentials` and `subscript(id:)` without
+    /// modifying `records`, `serialized()`, `changes(since:)`, `merge(_:)`, or `absorb(_:)`.
+    public var travelFilter: TravelModeConfig?
 
     private init(vaultID: UUID, key: SymmetricKey, passwordKey: Versioned<PasswordWrappedKey>,
                  clock: HybridClock, records: [UUID: Credential], recordSequence: [UUID: UInt64], sequence: UInt64) {
@@ -156,13 +159,26 @@ public final class UnlockedVault {
 
     // MARK: Credentials
 
-    /// Live (not deleted) credentials, sorted by title.
+    /// Live (not deleted) credentials visible under any active `travelFilter`, sorted by title.
     public var credentials: [Credential] {
-        records.values.filter { !$0.deleted.value }
-            .sorted { $0.title.value.localizedStandardCompare($1.title.value) == .orderedAscending }
+        let filter = travelFilter
+        return records.values.filter { credential in
+            guard !credential.deleted.value else { return false }
+            if let filter, filter.isEnabled {
+                return filter.isVisible(credential)
+            }
+            return true
+        }
+        .sorted { $0.title.value.localizedStandardCompare($1.title.value) == .orderedAscending }
     }
 
-    public subscript(id: UUID) -> Credential? { records[id].flatMap { $0.deleted.value ? nil : $0 } }
+    public subscript(id: UUID) -> Credential? {
+        guard let credential = records[id], !credential.deleted.value else { return nil }
+        if let filter = travelFilter, filter.isEnabled, !filter.isVisible(credential) {
+            return nil
+        }
+        return credential
+    }
 
     @discardableResult
     public func add(_ draft: CredentialDraft) -> Credential {
