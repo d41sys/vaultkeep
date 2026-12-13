@@ -40,6 +40,13 @@ async function isAssociated() {
 // Earlier builds kept the key on disk.
 chrome.runtime.onInstalled.addListener(() => { chrome.storage.local.remove(['key', 'associated']); });
 
+function classifyNativeError(error) {
+  const message = (typeof error?.message === 'string' ? error.message : String(error ?? '')).toLowerCase();
+  if (message.includes('not found') || message.includes('forbidden')) return 'host-not-installed';
+  if (message.includes('exited')) return 'host-exited';
+  return 'native-error';
+}
+
 /**
  * Sends one signed request to the app and returns its verified result. Throws VaultKeepError: `unknown-client`,
  * without contacting the app, when the app has not approved this session's key yet.
@@ -51,8 +58,8 @@ async function call(action, payload) {
   let response;
   try {
     response = await chrome.runtime.sendNativeMessage(HOST_NAME, request);
-  } catch {
-    throw new VaultKeepError('host-not-installed');
+  } catch (error) {
+    throw new VaultKeepError(classifyNativeError(error));
   }
   try {
     return await verifyResponse(key, request.nonce, response);
@@ -116,19 +123,51 @@ async function login(url, id) {
   return found;
 }
 
-/** Asks the tab's top frame to fill `id`; the content script fetches the secret for its own origin. */
-async function fillTab(tabId, id) {
-  const message = { type: 'fill-request', id };
+async function sendFillToFrame(tabId, frameId, message) {
   try {
-    await chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
+    return await chrome.tabs.sendMessage(tabId, message, { frameId });
   } catch {
     // Page loaded before the extension was installed or reloaded: inject and retry once.
     await chrome.scripting.executeScript({
-      target: { tabId, frameIds: [0] }, files: ['lib/forms.js', 'lib/ui-guard.js', 'content.js'],
+      target: { tabId, frameIds: [frameId] }, files: ['lib/forms.js', 'lib/ui-guard.js', 'content.js'],
     });
-    await chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
+    return await chrome.tabs.sendMessage(tabId, message, { frameId });
   }
-  return {};
+}
+
+/** Asks the tab's top frame (or a same-origin child frame) to fill `id`; the content script fetches the secret for its own origin. */
+async function fillTab(tabId, id) {
+  const topOrigin = new URL(await tabURL(tabId)).origin;
+  const message = { type: 'fill-request', id };
+  let lastError;
+
+  const topResponse = await sendFillToFrame(tabId, 0, message);
+  if (topResponse?.ok) return {};
+  if (topResponse?.error) lastError = topResponse.error;
+
+  let frames = [];
+  try {
+    frames = await chrome.scripting.executeScript({
+      target: { tabId, allFrames: true }, func: () => location.origin,
+    }) ?? [];
+  } catch {
+    frames = [];
+  }
+
+  const sameOriginFrames = frames.filter(
+    (frame) => typeof frame?.frameId === 'number' && frame.frameId !== 0 && frame.result === topOrigin,
+  );
+  for (const { frameId } of sameOriginFrames) {
+    try {
+      const response = await sendFillToFrame(tabId, frameId, message);
+      if (response?.ok) return {};
+      if (response?.error && (response.error !== 'no-fields' || !lastError)) lastError = response.error;
+    } catch {
+      // Subframe may have navigated or closed while attempting to fill; try remaining same-origin frames.
+    }
+  }
+
+  throw new VaultKeepError(lastError ?? 'no-fields');
 }
 
 const handlers = {

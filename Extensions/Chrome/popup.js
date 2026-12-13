@@ -3,6 +3,8 @@
 const MESSAGES = {
   'app-not-running': 'Open VaultKeep on this Mac to use your passwords.',
   'host-not-installed': 'The VaultKeep browser helper is not installed. See the extension README.',
+  'host-exited': 'The VaultKeep browser helper exited unexpectedly. Reinstall browser integration in VaultKeep Settings.',
+  'native-error': 'Could not reach the VaultKeep browser helper. Try again or reinstall it in VaultKeep Settings.',
   'locked': 'VaultKeep is locked. Unlock it in the app.',
   'denied': 'Connection was declined in VaultKeep.',
   'unknown-client': 'This browser is no longer connected to VaultKeep.',
@@ -14,6 +16,7 @@ const $ = (id) => document.getElementById(id);
 let tabId;
 let logins = [];
 let toastTimer = 0;
+const codeTimers = new WeakMap();
 
 async function ask(message) {
   const response = await chrome.runtime.sendMessage(message);
@@ -46,6 +49,7 @@ function button(label, onClick) {
 
 async function showCode(login, b) {
   const { code, remaining } = await ask({ type: 'popup-totp', tabId, id: login.id });
+  clearTimeout(codeTimers.get(b));
   b.textContent = '';
   const span = document.createElement('span');
   span.className = 'code';
@@ -53,7 +57,11 @@ async function showCode(login, b) {
   b.append(span, ` ${remaining}s`);
   await copy(code, 'Code');
   // Clicking again fetches and copies the current code.
-  setTimeout(() => { b.textContent = 'Code'; }, remaining * 1000);
+  clearTimeout(codeTimers.get(b));
+  codeTimers.set(b, setTimeout(() => {
+    codeTimers.delete(b);
+    b.textContent = 'Code';
+  }, remaining * 1000));
 }
 
 function render() {
