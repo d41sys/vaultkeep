@@ -1,5 +1,18 @@
 import Foundation
 
+/// A validated TOTP URI extracted from a QR payload or pasted line.
+public struct ScannedTOTP: Equatable, Sendable {
+    public let uri: String
+    public let issuer: String?
+    public let account: String?
+
+    public init(uri: String, issuer: String? = nil, account: String? = nil) {
+        self.uri = uri
+        self.issuer = issuer
+        self.account = account
+    }
+}
+
 /// Rule-based extraction of credentials from pasted text. Runs fully on device.
 /// The app shows every result for confirmation before saving; nothing here is saved automatically.
 public enum PasteParser {
@@ -32,6 +45,70 @@ public enum PasteParser {
         return logins
     }
 
+    /// Returns the first valid `otpauth://` or `steam://` TOTP payload (rejecting empty secrets).
+    public static func extractTOTP(from payloads: [String]) -> ScannedTOTP? {
+        for payload in payloads {
+            if let scanned = parseTOTPPayload(payload) {
+                return scanned
+            }
+        }
+        return nil
+    }
+
+    /// Combines QR code payloads and OCR text lines scanned from an image into editable credential drafts.
+    public static func parseScannedContent(qrPayloads: [String], ocrLines: [String]) -> [CredentialDraft] {
+        var seenURIs = Set<String>()
+        let totps = qrPayloads.compactMap(parseTOTPPayload).filter { seenURIs.insert($0.uri).inserted }
+
+        let normalizedOCR = preprocessOCRLines(ocrLines)
+        var drafts = hasStructuredCredentialSignal(normalizedOCR) ? parse(normalizedOCR.joined(separator: "\n")) : []
+
+        guard !totps.isEmpty else { return drafts }
+
+        if drafts.isEmpty {
+            return totps.map { scanned in
+                CredentialDraft(
+                    title: scanned.issuer ?? "",
+                    username: scanned.account ?? "",
+                    totpSecret: scanned.uri
+                )
+            }
+        }
+
+        for scanned in totps {
+            let scannedSecret = TOTP(scanned.uri)?.secret
+
+            // If OCR already captured the same TOTP secret, upgrade to the full URI without duplicating.
+            if let scannedSecret,
+               let existingIndex = drafts.firstIndex(where: { draft in
+                   guard !draft.totpSecret.isEmpty, let existing = TOTP(draft.totpSecret), !existing.secret.isEmpty else {
+                       return false
+                   }
+                   return existing.secret == scannedSecret
+               }) {
+                let lower = drafts[existingIndex].totpSecret.lowercased()
+                if !lower.hasPrefix("otpauth://") && !lower.hasPrefix("steam://") {
+                    drafts[existingIndex].totpSecret = scanned.uri
+                }
+                fillMetadata(from: scanned, into: &drafts[existingIndex])
+                continue
+            }
+
+            if let matchIndex = matchingDraftIndex(for: scanned, in: drafts) {
+                drafts[matchIndex].totpSecret = scanned.uri
+                fillMetadata(from: scanned, into: &drafts[matchIndex])
+            } else {
+                drafts.append(CredentialDraft(
+                    title: scanned.issuer ?? "",
+                    username: scanned.account ?? "",
+                    totpSecret: scanned.uri
+                ))
+            }
+        }
+
+        return drafts
+    }
+
     // MARK: Block parsing
 
     private enum Field { case username, password, url, title, totp, notes }
@@ -50,9 +127,9 @@ public enum PasteParser {
         var leftovers: [String] = []
 
         for line in lines {
-            if let otp = otpauth(line) {
+            if let otp = parseTOTPPayload(line) {
                 // Keep the whole URI: it carries algorithm, digits and period that TOTP needs.
-                if d.totpSecret.isEmpty { d.totpSecret = line }
+                if d.totpSecret.isEmpty { d.totpSecret = otp.uri }
                 if d.title.isEmpty, let issuer = otp.issuer { d.title = issuer }
                 if d.username.isEmpty, let account = otp.account { d.username = account }
                 continue
@@ -163,14 +240,128 @@ public enum PasteParser {
         return nil
     }
 
-    private static func otpauth(_ line: String) -> (issuer: String?, account: String?)? {
-        guard line.lowercased().hasPrefix("otpauth://"), TOTP(line) != nil, let comps = URLComponents(string: line)
-        else { return nil }
-        let label = String(comps.path.dropFirst())
-        let parts = label.split(separator: ":", maxSplits: 1).map(String.init)
-        let issuer = comps.queryItems?.first(where: { $0.name.lowercased() == "issuer" })?.value
-            ?? (parts.count == 2 ? parts[0] : nil)
-        return (issuer, parts.last.flatMap { $0.isEmpty ? nil : $0 })
+    private static func parseTOTPPayload(_ raw: String) -> ScannedTOTP? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        guard lower.hasPrefix("otpauth://") || lower.hasPrefix("steam://") else { return nil }
+        guard let totp = TOTP(trimmed), !totp.secret.isEmpty, let comps = URLComponents(string: trimmed) else {
+            return nil
+        }
+
+        if comps.scheme?.lowercased() == "steam" {
+            return ScannedTOTP(uri: trimmed, issuer: "Steam", account: nil)
+        }
+
+        let rawLabel = comps.path.hasPrefix("/") ? String(comps.path.dropFirst()) : comps.path
+        let parts = rawLabel.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+        let queryIssuer = comps.queryItems?
+            .first(where: { $0.name.lowercased() == "issuer" })?
+            .value?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let labelIssuer = parts.count == 2 ? parts[0] : nil
+        let issuer = [queryIssuer, labelIssuer].compactMap { $0 }.first(where: { !$0.isEmpty })
+
+        let account: String?
+        if parts.count == 2 {
+            account = parts[1].isEmpty ? nil : parts[1]
+        } else {
+            let candidate = parts.first ?? ""
+            if candidate.isEmpty {
+                account = nil
+            } else if let issuer, candidate.caseInsensitiveCompare(issuer) == .orderedSame {
+                account = nil
+            } else {
+                account = candidate
+            }
+        }
+
+        return ScannedTOTP(uri: trimmed, issuer: issuer, account: account)
+    }
+
+    private static func fillMetadata(from scanned: ScannedTOTP, into draft: inout CredentialDraft) {
+        if draft.title.isEmpty, let issuer = scanned.issuer, !issuer.isEmpty {
+            draft.title = issuer
+        }
+        if draft.username.isEmpty, let account = scanned.account, !account.isEmpty {
+            draft.username = account
+        }
+    }
+
+    private static func matchingDraftIndex(for scanned: ScannedTOTP, in drafts: [CredentialDraft]) -> Int? {
+        let candidates = drafts.indices.filter { drafts[$0].totpSecret.isEmpty }
+        guard !candidates.isEmpty else { return nil }
+        if let account = scanned.account, !account.isEmpty,
+           let idx = candidates.first(where: { drafts[$0].username.caseInsensitiveCompare(account) == .orderedSame }) {
+            return idx
+        }
+        if let issuer = scanned.issuer, !issuer.isEmpty,
+           let idx = candidates.first(where: {
+               drafts[$0].title.localizedCaseInsensitiveContains(issuer)
+                   || drafts[$0].urls.contains(where: { $0.localizedCaseInsensitiveContains(issuer) })
+           }) {
+            return idx
+        }
+        return drafts.count == 1 ? candidates.first : nil
+    }
+
+    private static let allLabelNames: Set<String> = Set(labels.flatMap(\.1))
+
+    private static func standaloneFieldLabel(_ line: String) -> String? {
+        let cleaned = line
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-*•#:="))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        guard !cleaned.isEmpty, cleaned.count <= 20, allLabelNames.contains(cleaned) else { return nil }
+        return cleaned
+    }
+
+    private static let uiChromeWords: Set<String> = [
+        "cancel", "next", "done", "close", "back", "continue", "submit", "ok", "skip", "help", "copy", "verify",
+    ]
+
+    private static func isClockTimestamp(_ line: String) -> Bool {
+        line.wholeMatch(of: #/\d{1,2}:\d{2}(?:\s*[AaPp][Mm])?/#) != nil
+    }
+
+    private static func hasStructuredCredentialSignal(_ lines: [String]) -> Bool {
+        lines.contains { line in
+            labeled(line) != nil
+                || combo(line) != nil
+                || parseTOTPPayload(line) != nil
+                || isEmail(line)
+                || normalizedURL(line) != nil
+        }
+    }
+
+    /// Cleans common OCR artifacts (clock timestamps, standalone UI action buttons) and joins standalone field labels
+    /// with their immediately following value line.
+    private static func preprocessOCRLines(_ rawLines: [String]) -> [String] {
+        let trimmed = rawLines
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && !isClockTimestamp($0) }
+
+        var out: [String] = []
+        var i = 0
+        while i < trimmed.count {
+            let current = trimmed[i]
+            if let label = standaloneFieldLabel(current),
+               i + 1 < trimmed.count,
+               standaloneFieldLabel(trimmed[i + 1]) == nil,
+               labeled(trimmed[i + 1]) == nil,
+               parseTOTPPayload(trimmed[i + 1]) == nil {
+                out.append("\(label): \(trimmed[i + 1])")
+                i += 2
+            } else if !uiChromeWords.contains(current.lowercased()) {
+                out.append(current)
+                i += 1
+            } else {
+                i += 1
+            }
+        }
+        return out
     }
 
     private static let commonTLDs: Set<String> = [
