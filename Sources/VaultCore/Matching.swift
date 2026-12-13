@@ -12,7 +12,8 @@ public enum URLMatcher {
 
         /// "https://example.com", or "https://example.com:8443" for a non-default port.
         public var origin: String {
-            "\(isSecure ? "https" : "http")://\(host)\(port.map { ":\($0)" } ?? "")"
+            let formattedHost = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
+            return "\(isSecure ? "https" : "http")://\(formattedHost)\(port.map { ":\($0)" } ?? "")"
         }
     }
 
@@ -21,13 +22,54 @@ public enum URLMatcher {
         let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let withScheme = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
-        guard let comps = URLComponents(string: withScheme), var host = comps.host?.lowercased(), !host.isEmpty,
-              let scheme = comps.scheme?.lowercased(), scheme == "https" || scheme == "http"
+        guard let comps = URLComponents(string: withScheme),
+              comps.user == nil, comps.password == nil,
+              let scheme = comps.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              var host = comps.host?.lowercased(), !host.isEmpty
         else { return nil }
+        if let port = comps.port, !(1...65535).contains(port) { return nil }
         if host.hasSuffix(".") { host.removeLast() }
-        if host.hasPrefix("www.") { host.removeFirst(4) }
+        guard !host.isEmpty,
+              !host.hasPrefix("."),
+              !host.hasSuffix("."),
+              !host.contains(".."),
+              let decodedHost = host.removingPercentEncoding,
+              !decodedHost.unicodeScalars.contains(where: {
+                  CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0)
+              })
+        else { return nil }
+        if host.hasPrefix("www."), host.dropFirst(4).contains(".") {
+            host.removeFirst(4)
+        }
         let isSecure = scheme == "https"
         return Site(host: host, isSecure: isSecure, port: comps.port == (isSecure ? 443 : 80) ? nil : comps.port)
+    }
+
+    /// True when `child` is a proper subdomain of `parent` for hosts that can legitimately have subdomains.
+    /// Rejects single-label hosts (`localhost`, bare TLDs), IPv6 addresses, and hosts whose last label is
+    /// all ASCII digits (IPv4 addresses, shorthand numeric IPs like `10.1` or `0x7f.1`, and numeric TLDs).
+    public static func isSubdomain(_ child: String, of parent: String) -> Bool {
+        let childHost = child.lowercased()
+        let parentHost = parent.lowercased()
+        guard isSubdomainEligible(childHost), isSubdomainEligible(parentHost) else { return false }
+        return childHost.hasSuffix("." + parentHost)
+    }
+
+    private static func isSubdomainEligible(_ host: String) -> Bool {
+        guard !host.isEmpty,
+              host.contains("."),
+              !host.hasPrefix("."),
+              !host.hasSuffix("."),
+              !host.contains(".."),
+              !host.contains(":")
+        else { return false }
+        guard let lastLabel = host.split(separator: ".", omittingEmptySubsequences: false).last,
+              !lastLabel.isEmpty
+        else { return false }
+        if lastLabel.unicodeScalars.allSatisfy({ $0.value >= 0x30 && $0.value <= 0x39 }) {
+            return false
+        }
+        return true
     }
 
     public enum Match: Int, Comparable, Sendable {
@@ -40,7 +82,7 @@ public enum URLMatcher {
         if s.isSecure && !r.isSecure { return nil }
         guard s.port == r.port else { return nil }
         if r.host == s.host { return .exact }
-        if r.host.hasSuffix("." + s.host) { return .subdomain }
+        if isSubdomain(r.host, of: s.host) { return .subdomain }
         return nil
     }
 }
@@ -70,7 +112,9 @@ extension UnlockedVault {
             if draftHosts.isEmpty && hosts.isEmpty {
                 return !draft.title.isEmpty && c.title.value.caseInsensitiveCompare(draft.title) == .orderedSame
             }
-            return hosts.contains { h in draftHosts.contains { $0 == h || $0.hasSuffix("." + h) || h.hasSuffix("." + $0) } }
+            return hosts.contains { h in
+                draftHosts.contains { $0 == h || URLMatcher.isSubdomain($0, of: h) || URLMatcher.isSubdomain(h, of: $0) }
+            }
         }
     }
 

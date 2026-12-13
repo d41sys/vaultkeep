@@ -61,6 +61,9 @@ public struct PassphraseOptions: Equatable, Sendable {
 /// Random passwords and passphrases. Every random choice is `Int.random(in:using:)`, which is free of modulo
 /// bias, driven by `SystemRandomNumberGenerator` unless a generator is passed in.
 public enum PasswordGenerator {
+    public static let maxPasswordLength = 512
+    public static let maxPassphraseWords = 64
+
     public enum Failure: Error, Equatable {
         case invalidLength
         case emptyCharacterSet
@@ -79,7 +82,7 @@ public enum PasswordGenerator {
     /// required set does it pin one character of each required set to a random position instead.
     public static func password<R: RandomNumberGenerator>(_ options: PasswordOptions,
                                                           using rng: inout R) throws(Failure) -> String {
-        guard options.length > 0 else { throw .invalidLength }
+        guard (1...Self.maxPasswordLength).contains(options.length) else { throw .invalidLength }
         let required = options.required.map { Array(Set($0)) }
         guard !required.contains(where: \.isEmpty) else { throw .emptyCharacterSet }
         let pool = Array(Set(options.allowed).union(required.joined())).sorted()
@@ -139,7 +142,7 @@ public enum PasswordGenerator {
     /// About 10.3 bits of entropy per word (1296 words); the default six words give about 62 bits.
     public static func passphrase<R: RandomNumberGenerator>(_ options: PassphraseOptions,
                                                             using rng: inout R) throws(Failure) -> String {
-        guard options.wordCount > 0 else { throw .invalidLength }
+        guard (1...Self.maxPassphraseWords).contains(options.wordCount) else { throw .invalidLength }
         var words = (0..<options.wordCount).map { _ in wordList[Int.random(in: 0..<wordList.count, using: &rng)] }
         if options.capitalize { words = words.map { $0.prefix(1).uppercased() + $0.dropFirst() } }
         if options.includeDigit {
@@ -162,6 +165,9 @@ public enum PasswordGenerator {
 /// takes the largest, `maxlength` and `max-consecutive` the smallest. `unicode` and `ascii-printable` both map to
 /// printable ASCII, since generated passwords are ASCII only.
 public struct PasswordRules: Equatable, Sendable {
+    public static let maxInputLength = 4096
+    public static let maxRequiredSets = 32
+
     /// One entry per `required:` property: the union of the classes it lists.
     public var required: [[Character]] = []
     public var allowed: [Character] = []
@@ -176,19 +182,26 @@ public struct PasswordRules: Equatable, Sendable {
     }
 
     public init(parsing text: String) {
-        var scanner = RulesScanner(Array(text))
+        var scanner = RulesScanner(Array(text.prefix(Self.maxInputLength)))
         var allowed = Set<Character>()
         while let (name, values) = scanner.nextProperty() {
             switch name {
             case "required":
+                guard required.count < Self.maxRequiredSets else { break }
                 let set = values.compactMap(\.characters).reduce(into: Set<Character>()) { $0.formUnion($1) }
                 if !set.isEmpty { required.append(set.sorted()) }
             case "allowed":
                 for v in values { allowed.formUnion(v.characters ?? []) }
             case "minlength":
-                if let n = values.first?.integer, n > 0 { minLength = Swift.max(minLength ?? n, n) }
+                if let n = values.first?.integer, n > 0 {
+                    let clamped = Swift.min(n, PasswordGenerator.maxPasswordLength)
+                    minLength = Swift.max(minLength ?? clamped, clamped)
+                }
             case "maxlength":
-                if let n = values.first?.integer, n > 0 { maxLength = Swift.min(maxLength ?? n, n) }
+                if let n = values.first?.integer, n > 0 {
+                    let clamped = Swift.min(n, PasswordGenerator.maxPasswordLength)
+                    maxLength = Swift.min(maxLength ?? clamped, clamped)
+                }
             case "max-consecutive":
                 if let n = values.first?.integer, n > 0 { maxConsecutive = Swift.min(maxConsecutive ?? n, n) }
             default:
@@ -199,11 +212,13 @@ public struct PasswordRules: Equatable, Sendable {
     }
 
     /// Generator options: `preferredLength` clamped into `minlength...maxlength` (the maximum wins if the two
-    /// conflict). With neither `required` nor `allowed`, the pool is printable ASCII, per Apple's rules.
+    /// conflict) and bounded to `1...PasswordGenerator.maxPasswordLength`. With neither `required` nor `allowed`,
+    /// the pool is printable ASCII, per Apple's rules.
     public func options(preferredLength: Int = 20, excludeAmbiguous: Bool = false) -> PasswordOptions {
         var length = preferredLength
         if let minLength { length = Swift.max(length, minLength) }
         if let maxLength { length = Swift.min(length, maxLength) }
+        length = Swift.min(Swift.max(length, 1), PasswordGenerator.maxPasswordLength)
         let filter = { (set: [Character]) in excludeAmbiguous ? PasswordCharacters.unambiguous(set) : set }
         let allowed = required.isEmpty && allowed.isEmpty ? PasswordCharacters.asciiPrintable : allowed
         return PasswordOptions(length: length, required: required.map(filter), allowed: filter(allowed),

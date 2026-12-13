@@ -3,9 +3,17 @@ import Foundation
 /// Rule-based extraction of credentials from pasted text. Runs fully on device.
 /// The app shows every result for confirmation before saving; nothing here is saved automatically.
 public enum PasteParser {
+    public static let maxLines = 2000
+    public static let maxInlineSplitLineBytes = 4096
+
     public static func parse(_ text: String) -> [CredentialDraft] {
-        let lines = text.components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
+        var rawLines: [String] = []
+        rawLines.reserveCapacity(min(256, maxLines))
+        text.enumerateLines { line, stop in
+            rawLines.append(line.trimmingCharacters(in: .whitespaces))
+            if rawLines.count >= maxLines { stop = true }
+        }
+        let lines = Array(rawLines.flatMap(splitInlineLabels).prefix(maxLines))
 
         // Several "user:pass" style lines with nothing else: one credential per line.
         let nonEmpty = lines.filter { !$0.isEmpty }
@@ -61,8 +69,9 @@ public enum PasteParser {
                 case .username: if d.username.isEmpty { d.username = value }
                 case .password: if d.password.isEmpty { d.password = value }
                 case .url:
-                    let url = normalizedURL(value) ?? value
-                    if !d.urls.contains(url) { d.urls.append(url) }
+                    let cleaned = stripUserinfo(from: value)
+                    let url = normalizedURL(cleaned) ?? cleaned
+                    if !url.isEmpty, !d.urls.contains(url) { d.urls.append(url) }
                 case .title: if d.title.isEmpty { d.title = value }
                 case .totp: if d.totpSecret.isEmpty { d.totpSecret = value.replacingOccurrences(of: " ", with: "") }
                 case .notes: leftovers.append(value)
@@ -95,7 +104,10 @@ public enum PasteParser {
         if d.title.isEmpty, let first = free.first, first.count <= 40 { d.title = free.removeFirst() }
         d.notes = free.joined(separator: "\n")
         if d.title.isEmpty, let host = d.urls.first.flatMap({ URL(string: $0)?.host() }) {
-            d.title = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+            let lowerHost = host.lowercased()
+            d.title = lowerHost.hasPrefix("www.") && lowerHost.dropFirst(4).contains(".")
+                ? String(host.dropFirst(4))
+                : host
         }
         return d
     }
@@ -115,13 +127,57 @@ public enum PasteParser {
 
     // MARK: Line recognizers
 
+    private static let inlineLabel: NSRegularExpression = {
+        let names = labels.flatMap(\.1).sorted { $0.count > $1.count }.map(NSRegularExpression.escapedPattern(for:))
+        // A label word not glued to a preceding letter or digit, then ":" or "=".
+        return try! NSRegularExpression(pattern: "(?i)(?<![\\p{L}\\p{N}])(?:\(names.joined(separator: "|")))\\s*[:=]")
+    }()
+
+    /// "GitHub user: me@x.com pass: s3cret url: github.com": two or more labeled fields on one line become one
+    /// line each, and the text before the first label (usually the service name) a line of its own.
+    private static func splitInlineLabels(_ line: String) -> [String] {
+        guard line.utf8.count <= maxInlineSplitLineBytes else { return [line] }
+        let ns = line as NSString
+        let matches = inlineLabel.matches(in: line, range: NSRange(location: 0, length: ns.length))
+        guard matches.count >= 2 else { return [line] }
+        var parts = [ns.substring(to: matches[0].range.location)]
+        for (i, match) in matches.enumerated() {
+            let end = i + 1 < matches.count ? matches[i + 1].range.location : ns.length
+            parts.append(ns.substring(with: NSRange(location: match.range.location, length: end - match.range.location)))
+        }
+        return parts.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
+    private static let leadingBulletCharacters = CharacterSet.whitespaces.union(CharacterSet(charactersIn: "-*•#"))
+
     /// "Password: x", "pass = x", "PW - x", "user\tx". The value keeps inner spaces and colons.
     private static func labeled(_ line: String) -> (Field, String)? {
-        guard let sep = line.firstIndex(where: { $0 == ":" || $0 == "=" || $0 == "\t" }) else { return nil }
-        let label = line[..<sep].trimmingCharacters(in: .whitespaces)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "-*•#")).trimmingCharacters(in: .whitespaces)
+        var start = line.startIndex
+        while start < line.endIndex,
+              line[start].unicodeScalars.allSatisfy({ leadingBulletCharacters.contains($0) }) {
+            start = line.index(after: start)
+        }
+        let stripped = line[start...]
+        guard !stripped.isEmpty else { return nil }
+
+        let singleSep = stripped.firstIndex(where: { $0 == ":" || $0 == "=" || $0 == "\t" })
+            .map { $0..<stripped.index(after: $0) }
+        let dashSep = stripped.range(of: " - ")
+
+        let sepRange: Range<Substring.Index>
+        switch (singleSep, dashSep) {
+        case let (a?, b?): sepRange = a.lowerBound <= b.lowerBound ? a : b
+        case let (a?, nil): sepRange = a
+        case let (nil, b?): sepRange = b
+        case (nil, nil): return nil
+        }
+
+        let label = stripped[..<sepRange.lowerBound]
+            .trimmingCharacters(in: .whitespaces)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-*•#"))
+            .trimmingCharacters(in: .whitespaces)
             .lowercased()
-        let value = line[line.index(after: sep)...].trimmingCharacters(in: .whitespaces)
+        let value = stripped[sepRange.upperBound...].trimmingCharacters(in: .whitespaces)
         guard !value.isEmpty, label.count <= 20 else { return nil }
         for (field, names) in labels where names.contains(label) { return (field, value) }
         return nil
@@ -143,7 +199,10 @@ public enum PasteParser {
     }
 
     private static func otpauth(_ line: String) -> (issuer: String?, account: String?)? {
-        guard line.lowercased().hasPrefix("otpauth://"), TOTP(line) != nil, let comps = URLComponents(string: line)
+        let lower = line.lowercased()
+        guard lower.hasPrefix("otpauth://") || lower.hasPrefix("steam://"),
+              let totp = TOTP(line), !totp.secret.isEmpty,
+              let comps = URLComponents(string: line)
         else { return nil }
         let label = String(comps.path.dropFirst())
         let parts = label.split(separator: ":", maxSplits: 1).map(String.init)
@@ -153,20 +212,57 @@ public enum PasteParser {
     }
 
     private static let commonTLDs: Set<String> = [
-        "com", "net", "org", "edu", "gov", "info", "biz", "io", "dev", "app", "ai", "xyz", "online", "site", "store", "tech", "cloud",
+        "com", "net", "org", "edu", "gov", "mil", "int",
+        "info", "biz", "pro", "aero", "coop", "museum", "mobi", "jobs", "travel", "asia",
+        "io", "dev", "app", "ai", "xyz", "online", "site", "store", "tech", "cloud",
+        "blog", "shop", "bank", "wiki", "email", "digital", "network", "systems",
+        "software", "solutions", "services", "security", "finance", "studio", "agency",
+        "media", "social", "forum", "host", "space", "global", "onion", "lan", "local",
     ]
 
+    /// Strips any embedded `user[:password]@` from explicit or schemeless URLs so credentials never leak into `urls`.
+    private static func stripUserinfo(from s: String) -> String {
+        let explicitScheme = hasScheme(s)
+        let candidate = explicitScheme ? s : "https://\(s)"
+        guard var comps = URLComponents(string: candidate),
+              comps.user != nil || comps.password != nil
+        else { return s }
+        comps.user = nil
+        comps.password = nil
+        if !explicitScheme { comps.scheme = nil }
+        guard let cleaned = comps.string else { return s }
+        if !explicitScheme, cleaned.hasPrefix("//") {
+            return String(cleaned.dropFirst(2))
+        }
+        return cleaned
+    }
+
+    private static func hasScheme(_ s: String) -> Bool {
+        guard let range = s.range(of: "://") else { return false }
+        let scheme = s[..<range.lowerBound]
+        return !scheme.isEmpty && scheme.allSatisfy {
+            $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "+" || $0 == "-" || $0 == ".")
+        }
+    }
+
     /// Accepts explicit http(s) URLs, "www." hosts, and bare domains ending in a country code or common TLD,
-    /// so a username like "john.smith" is not mistaken for a website.
+    /// so a username like "john.smith" is not mistaken for a website. Strips embedded userinfo if present.
     static func normalizedURL(_ s: String) -> String? {
-        if s.contains(" ") || isEmail(s) { return nil }
+        if s.contains(" ") { return nil }
         let lower = s.lowercased()
         let explicit = lower.hasPrefix("http://") || lower.hasPrefix("https://")
+        if !explicit && isEmail(s) { return nil }
         let candidate = explicit ? s : "https://\(s)"
-        guard let host = URL(string: candidate)?.host()?.lowercased(), host.contains("."),
+        guard var comps = URLComponents(string: candidate),
+              let host = comps.host?.lowercased(), host.contains("."),
               let tld = host.split(separator: ".").last, tld.allSatisfy(\.isLetter)
         else { return nil }
         guard explicit || host.hasPrefix("www.") || tld.count == 2 || commonTLDs.contains(String(tld)) else { return nil }
+        if comps.user != nil || comps.password != nil {
+            comps.user = nil
+            comps.password = nil
+            return comps.string
+        }
         return candidate
     }
 
@@ -176,7 +272,8 @@ public enum PasteParser {
     }
 
     private static func isEmail(_ s: String) -> Bool {
-        s.wholeMatch(of: #/[^@\s]+@[^@\s]+\.[A-Za-z]{2,}/#) != nil
+        guard s.utf8.count <= 320, !s.contains("://") else { return false }
+        return s.wholeMatch(of: #/[^@\s]+@[^@\s]+\.[A-Za-z]{2,}/#) != nil
     }
 
     private static func looksLikeToken(_ s: String) -> Bool { !s.isEmpty && !s.contains(" ") && s.count <= 128 }
