@@ -8,6 +8,7 @@ import VaultBrowser
 public struct SettingsView: View {
     let model: AppModel
     @State private var errorMessage: String?
+    @State private var showingKeyFileSheet = false
     #if os(macOS)
     private enum SettingsTab: String, Hashable {
         case general
@@ -77,6 +78,9 @@ public struct SettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .sheet(isPresented: $showingKeyFileSheet) {
+            KeyFileSettingsSheet(model: model)
+        }
         .errorAlert($errorMessage)
         #else
         Form {
@@ -86,6 +90,9 @@ public struct SettingsView: View {
         }
         .formStyle(.grouped)
         .navigationTitle("Settings")
+        .sheet(isPresented: $showingKeyFileSheet) {
+            KeyFileSettingsSheet(model: model)
+        }
         .errorAlert($errorMessage)
         #endif
     }
@@ -115,6 +122,16 @@ public struct SettingsView: View {
                     Text(choice.label).tag(choice.seconds)
                 }
             }
+            LabeledContent("Key File") {
+                HStack(spacing: VKSpace.xs) {
+                    Text(model.session.requiresKeyFile ? "Enabled" : "Off")
+                        .foregroundStyle(.secondary)
+                    Button(model.session.requiresKeyFile ? "Manage…" : "Set Up…") {
+                        showingKeyFileSheet = true
+                    }
+                    .disabled(!isUnlocked)
+                }
+            }
             LabeledContent("Vault state") {
                 Button("Lock Vault") { model.session.lock() }
                     .disabled(!isUnlocked)
@@ -122,9 +139,9 @@ public struct SettingsView: View {
         } header: {
             Label("Security", systemImage: "lock.shield")
         } footer: {
-            Text(isUnlocked || !(biometryAvailable || model.session.isBiometricUnlockEnabled)
+            Text(isUnlocked
                  ? "VaultKeep always locks when the device locks, sleeps or (on iPhone and iPad) leaves the screen."
-                 : "Unlock VaultKeep to change \(Biometry.name) unlock.")
+                 : "Unlock VaultKeep to change security and key file settings.")
         }
     }
 

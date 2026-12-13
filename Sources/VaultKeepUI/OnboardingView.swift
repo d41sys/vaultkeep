@@ -2,6 +2,7 @@
 import AppKit
 #endif
 import SwiftUI
+import UniformTypeIdentifiers
 import VaultCore
 import VaultPlatform
 
@@ -87,6 +88,13 @@ struct CreateVaultView: View {
     @State private var password = ""
     @State private var confirmation = ""
     @State private var enableBiometrics = BiometricKeyStore.isBiometryAvailable
+    @State private var useKeyFile = false
+    @State private var selectedKeyFile: KeyFileSecret?
+    @State private var selectedKeyFileName: String?
+    @State private var isImportingKeyFile = false
+    @State private var isExportingKeyFile = false
+    @State private var pendingExportDocument: KeyFileDocument?
+    @State private var pendingGeneratedSecret: KeyFileSecret?
     @State private var isCreating = false
     @State private var errorMessage: String?
 
@@ -94,15 +102,42 @@ struct CreateVaultView: View {
     private let biometryAvailable = BiometricKeyStore.isBiometryAvailable
 
     private var isValid: Bool {
-        password.count >= Self.minimumLength && password == confirmation
+        password.count >= Self.minimumLength
+            && password == confirmation
+            && (!useKeyFile || selectedKeyFile != nil)
     }
 
     var body: some View {
-        #if os(macOS)
-        macBody
-        #else
-        iosBody
-        #endif
+        Group {
+            #if os(macOS)
+            macBody
+            #else
+            iosBody
+            #endif
+        }
+        .fileImporter(
+            isPresented: $isImportingKeyFile,
+            allowedContentTypes: [.data, .item],
+            allowsMultipleSelection: false
+        ) { result in
+            handleKeyFileImport(result)
+        }
+        .fileExporter(
+            isPresented: $isExportingKeyFile,
+            document: pendingExportDocument,
+            contentType: .data,
+            defaultFilename: "VaultKeep.\(KeyFileSecret.fileExtension)"
+        ) { result in
+            handleKeyFileExport(result)
+        }
+        .onChange(of: useKeyFile) { _, enabled in
+            if !enabled {
+                clearKeyFileState()
+            }
+        }
+        .onDisappear {
+            clearSecrets()
+        }
     }
 
     #if os(macOS)
@@ -174,6 +209,49 @@ struct CreateVaultView: View {
                         .vkCard()
                 }
 
+                VStack(alignment: .leading, spacing: VKSpace.sm) {
+                    Toggle("Require a local key file (optional)", isOn: $useKeyFile)
+                        .disabled(isCreating)
+                    Text("Adds a 256-bit local file as a second unlock factor alongside your master password.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if useKeyFile {
+                        if let selectedKeyFile, let selectedKeyFileName {
+                            KeyFileSelectionRow(
+                                fileName: selectedKeyFileName,
+                                fingerprint: selectedKeyFile.shortFingerprint
+                            ) {
+                                clearKeyFileState()
+                            }
+                        } else {
+                            HStack(spacing: VKSpace.xs) {
+                                Button {
+                                    beginGenerateKeyFile()
+                                } label: {
+                                    Label("Generate & Save Key File…", systemImage: "plus.circle")
+                                }
+                                .buttonStyle(.bordered)
+                                .disabled(isCreating)
+
+                                Button {
+                                    isImportingKeyFile = true
+                                } label: {
+                                    Label("Choose Existing File…", systemImage: "doc")
+                                }
+                                .buttonStyle(.bordered)
+                                .disabled(isCreating)
+                            }
+                        }
+
+                        KeyFileWarningBanner(
+                            text: "Save a separate backup of your key file. Without both your master password and key file, the vault cannot be opened."
+                        )
+                    }
+                }
+                .vkCard()
+
                 Button(action: create) {
                     HStack(spacing: 8) {
                         if isCreating {
@@ -233,6 +311,41 @@ struct CreateVaultView: View {
                 Section { BiometryUnavailableNote() }
             }
             Section {
+                Toggle("Require a local key file", isOn: $useKeyFile)
+                    .disabled(isCreating)
+                if useKeyFile {
+                    if let selectedKeyFile, let selectedKeyFileName {
+                        KeyFileSelectionRow(
+                            fileName: selectedKeyFileName,
+                            fingerprint: selectedKeyFile.shortFingerprint
+                        ) {
+                            clearKeyFileState()
+                        }
+                    } else {
+                        Button {
+                            beginGenerateKeyFile()
+                        } label: {
+                            Label("Generate & Save Key File…", systemImage: "plus.circle")
+                        }
+                        .disabled(isCreating)
+
+                        Button {
+                            isImportingKeyFile = true
+                        } label: {
+                            Label("Choose Existing File…", systemImage: "doc")
+                        }
+                        .disabled(isCreating)
+                    }
+                    KeyFileWarningBanner(
+                        text: "Save a separate backup of your key file. Without both your master password and key file, the vault cannot be opened."
+                    )
+                }
+            } header: {
+                Text("Key file (optional)")
+            } footer: {
+                Text("Adds a 256-bit local file as a second unlock factor alongside your master password.")
+            }
+            Section {
                 Button(action: create) {
                     HStack {
                         Spacer()
@@ -253,17 +366,73 @@ struct CreateVaultView: View {
         .errorAlert($errorMessage)
     }
 
+    private func beginGenerateKeyFile() {
+        let generated = KeyFileSecret.generateStructuredKeyFile()
+        pendingGeneratedSecret = generated.secret
+        pendingExportDocument = KeyFileDocument(data: generated.fileData)
+        isExportingKeyFile = true
+    }
+
+    private func handleKeyFileImport(_ result: Result<[URL], any Error>) {
+        switch result {
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            do {
+                let loaded = try KeyFilePickerHelper.loadSelectedKeyFile(from: url)
+                selectedKeyFile = loaded.secret
+                selectedKeyFileName = loaded.displayName
+            } catch {
+                errorMessage = ErrorText.message(for: error)
+            }
+        case .failure(let error):
+            errorMessage = ErrorText.message(for: error)
+        }
+    }
+
+    private func handleKeyFileExport(_ result: Result<URL, any Error>) {
+        let generatedSecret = pendingGeneratedSecret
+        pendingExportDocument = nil
+        pendingGeneratedSecret = nil
+        switch result {
+        case .success(let url):
+            KeyFilePickerHelper.hardenExportedKeyFile(at: url)
+            guard let generatedSecret else { return }
+            selectedKeyFile = generatedSecret
+            selectedKeyFileName = url.lastPathComponent
+        case .failure(let error):
+            if (error as? CocoaError)?.code != .userCancelled {
+                errorMessage = ErrorText.message(for: error)
+            }
+        }
+    }
+
+    private func clearKeyFileState() {
+        selectedKeyFile = nil
+        selectedKeyFileName = nil
+        pendingExportDocument = nil
+        pendingGeneratedSecret = nil
+    }
+
+    private func clearSecrets() {
+        password = ""
+        confirmation = ""
+        clearKeyFileState()
+    }
+
     private func create() {
         guard isValid, !isCreating else { return }
         isCreating = true
         let password = password, biometrics = enableBiometrics && biometryAvailable
+        let keyFile = useKeyFile ? selectedKeyFile : nil
         Task {
             defer { isCreating = false }
             do {
-                try await model.session.createVault(password: password, enableBiometrics: biometrics)
+                try await model.session.createVault(password: password, keyFile: keyFile, enableBiometrics: biometrics)
+                clearSecrets()
             } catch {
                 let message = ErrorText.message(for: error)
                 if model.session.vault != nil {
+                    clearSecrets()
                     // The vault exists and is open; this screen is gone, so report at the root.
                     model.errorMessage = "Your vault was created, but \(Biometry.name) could not be turned on: \(message) You can try again in Settings."
                 } else {
@@ -299,6 +468,9 @@ struct UnlockView: View {
     let model: AppModel
     @Environment(\.scenePhase) private var scenePhase
     @State private var password = ""
+    @State private var selectedKeyFile: KeyFileSecret?
+    @State private var selectedKeyFileName: String?
+    @State private var isImportingKeyFile = false
     @State private var isUnlocking = false
     /// One automatic biometric prompt per return to the foreground; the prompt itself deactivates the scene on
     /// iOS, so prompting on every `.active` would loop after a cancel.
@@ -321,7 +493,9 @@ struct UnlockView: View {
                 VStack(spacing: 6) {
                     Text("VaultKeep is locked")
                         .font(.title2.bold())
-                    Text("Enter your master password to unlock your vault.")
+                    Text(model.session.requiresKeyFile
+                         ? "Enter your master password and select your key file to unlock your vault."
+                         : "Enter your master password to unlock your vault.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -335,6 +509,28 @@ struct UnlockView: View {
                         .onSubmit(unlockWithPassword)
                         .disabled(isUnlocking)
 
+                    if model.session.requiresKeyFile {
+                        if let selectedKeyFile, let selectedKeyFileName {
+                            KeyFileSelectionRow(
+                                fileName: selectedKeyFileName,
+                                fingerprint: selectedKeyFile.shortFingerprint
+                            ) {
+                                self.selectedKeyFile = nil
+                                self.selectedKeyFileName = nil
+                            }
+                        } else {
+                            Button {
+                                isImportingKeyFile = true
+                            } label: {
+                                Label("Choose Key File…", systemImage: "key.horizontal")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.large)
+                            .disabled(isUnlocking)
+                        }
+                    }
+
                     Button(action: unlockWithPassword) {
                         HStack(spacing: 8) {
                             if isUnlocking { ProgressView().controlSize(.small) }
@@ -344,7 +540,7 @@ struct UnlockView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
-                    .disabled(password.isEmpty || isUnlocking)
+                    .disabled(password.isEmpty || isUnlocking || (model.session.requiresKeyFile && selectedKeyFile == nil))
 
                     if model.session.isBiometricUnlockEnabled {
                         Button {
@@ -388,7 +584,41 @@ struct UnlockView: View {
             }
         }
         #endif
+        .fileImporter(
+            isPresented: $isImportingKeyFile,
+            allowedContentTypes: [.data, .item],
+            allowsMultipleSelection: false
+        ) { result in
+            handleKeyFileImport(result)
+        }
+        .onChange(of: model.session.requiresKeyFile) { _, required in
+            if !required {
+                selectedKeyFile = nil
+                selectedKeyFileName = nil
+            }
+        }
+        .onDisappear {
+            password = ""
+            selectedKeyFile = nil
+            selectedKeyFileName = nil
+        }
         .errorAlert($errorMessage)
+    }
+
+    private func handleKeyFileImport(_ result: Result<[URL], any Error>) {
+        switch result {
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            do {
+                let loaded = try KeyFilePickerHelper.loadSelectedKeyFile(from: url)
+                selectedKeyFile = loaded.secret
+                selectedKeyFileName = loaded.displayName
+            } catch {
+                errorMessage = ErrorText.message(for: error)
+            }
+        case .failure(let error):
+            errorMessage = ErrorText.message(for: error)
+        }
     }
 
     private func autoPrompt() {
@@ -403,13 +633,17 @@ struct UnlockView: View {
 
     private func unlockWithPassword() {
         guard !password.isEmpty, !isUnlocking else { return }
+        if model.session.requiresKeyFile, selectedKeyFile == nil { return }
         isUnlocking = true
         let entered = password
+        let enteredKeyFile = model.session.requiresKeyFile ? selectedKeyFile : nil
         Task {
             defer { isUnlocking = false }
             do {
-                try await model.session.unlock(password: entered)
+                try await model.session.unlock(password: entered, keyFile: enteredKeyFile)
                 password = ""
+                selectedKeyFile = nil
+                selectedKeyFileName = nil
             } catch {
                 errorMessage = ErrorText.message(for: error)
             }
