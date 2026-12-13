@@ -10,8 +10,9 @@ import AppKit
 /// still holds what this service put there (the user's own later copies are never wiped).
 ///
 /// iOS: the item is `localOnly` (no Universal Clipboard) with an `expirationDate`, so the system clears it even if
-/// the app is suspended. macOS: the item carries the nspasteboard.org `ConcealedType` and `TransientType` markers,
-/// which clipboard managers honour by hiding it and not recording it.
+/// the app is suspended. macOS: prepared with `.currentHostOnly` (no Universal Clipboard Handoff) and carries the
+/// nspasteboard.org `ConcealedType` and `TransientType` markers, which clipboard managers honour by hiding it and
+/// not recording it.
 @MainActor
 public final class ClipboardService {
     public var clearAfter: Duration
@@ -34,11 +35,12 @@ public final class ClipboardService {
         let pasteboard = NSPasteboard.general
         let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
         let transient = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
-        pasteboard.clearContents()
-        pasteboard.declareTypes([.string, concealed, transient], owner: nil)
-        pasteboard.setString(string, forType: .string)
-        pasteboard.setData(Data(), forType: concealed)
-        pasteboard.setData(Data(), forType: transient)
+        _ = pasteboard.prepareForNewContents(with: .currentHostOnly)
+        let item = NSPasteboardItem()
+        item.setString(string, forType: .string)
+        item.setData(Data(), forType: concealed)
+        item.setData(Data(), forType: transient)
+        _ = pasteboard.writeObjects([item])
         ownedChangeCount = pasteboard.changeCount
         #endif
 

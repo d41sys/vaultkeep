@@ -2,6 +2,25 @@ import CArgon2
 import CryptoKit
 import Foundation
 
+/// Helpers for clearing sensitive byte buffers in place using C11 `memset_s`.
+public enum SecureMemory {
+    public static func zeroize(_ data: inout Data) {
+        guard !data.isEmpty else { return }
+        data.withUnsafeMutableBytes { buf in
+            guard let base = buf.baseAddress, buf.count > 0 else { return }
+            _ = memset_s(base, buf.count, 0, buf.count)
+        }
+    }
+
+    public static func zeroize(_ bytes: inout [UInt8]) {
+        guard !bytes.isEmpty else { return }
+        bytes.withUnsafeMutableBytes { buf in
+            guard let base = buf.baseAddress, buf.count > 0 else { return }
+            _ = memset_s(base, buf.count, 0, buf.count)
+        }
+    }
+}
+
 public enum VaultError: Error, Equatable {
     case kdfFailed(code: Int32)
     /// The file asks for more memory, passes or threads than any VaultKeep version writes; it is damaged or forged.
@@ -25,21 +44,33 @@ public struct KDFParams: Codable, Equatable, Sendable {
         KDFParams(memoryKiB: 32 * 1024, iterations: 4, parallelism: 4, salt: randomBytes(16))
     }
 
-    /// Upper limits for parameters read from a file. The KDF runs before anything in the file can be verified,
-    /// so a forged header must not be able to make unlocking exhaust memory or run for hours.
+    /// Bounds for parameters read from a file. The KDF runs before anything in the file can be verified,
+    /// so a forged header must not be able to make unlocking exhaust memory, run for hours, or weaken KDF costs.
     static let maxMemoryKiB: UInt32 = 1024 * 1024
     static let maxIterations: UInt32 = 64
     static let maxParallelism: UInt32 = 16
+    static let minIterations: UInt32 = 1
+    static let minParallelism: UInt32 = 1
+    static let minSaltBytes = 8
     static let maxSaltBytes = 64
 
+    public func validate() throws {
+        guard parallelism >= Self.minParallelism, parallelism <= Self.maxParallelism,
+              iterations >= Self.minIterations, iterations <= Self.maxIterations,
+              memoryKiB >= 8 * parallelism, memoryKiB <= Self.maxMemoryKiB,
+              salt.count >= Self.minSaltBytes, salt.count <= Self.maxSaltBytes else {
+            throw VaultError.unsupportedKDF
+        }
+    }
+
     public func deriveKey(password: String) throws -> SymmetricKey {
-        guard memoryKiB <= Self.maxMemoryKiB, iterations <= Self.maxIterations, parallelism <= Self.maxParallelism,
-              salt.count <= Self.maxSaltBytes else { throw VaultError.unsupportedKDF }
+        try validate()
         var out = [UInt8](repeating: 0, count: 32)
+        defer { SecureMemory.zeroize(&out) }
         // NFC first: Mac and iPhone keyboards may emit composed or decomposed forms of the same
         // accented text (e.g. Vietnamese), which would otherwise derive different keys.
         var pwd = Array(password.precomposedStringWithCanonicalMapping.utf8)
-        defer { pwd.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+        defer { SecureMemory.zeroize(&pwd) }
         let code = salt.withUnsafeBytes { saltBuf in
             argon2id_hash_raw(iterations, memoryKiB, parallelism,
                               pwd, pwd.count,
@@ -47,7 +78,6 @@ public struct KDFParams: Codable, Equatable, Sendable {
                               &out, out.count)
         }
         guard code == ARGON2_OK.rawValue else { throw VaultError.kdfFailed(code: code) }
-        defer { out.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
         return SymmetricKey(data: out)
     }
 }
@@ -73,7 +103,9 @@ public struct PasswordWrappedKey: Codable, Equatable, Sendable {
 
     static func wrap(_ vaultKey: SymmetricKey, password: String, kdf: KDFParams, vaultID: UUID, stamp: Stamp) throws -> Self {
         let kek = try kdf.deriveKey(password: password)
-        let sealed = try AES.GCM.seal(vaultKey.rawData, using: kek, authenticating: aad).combined!
+        var rawVaultKey = vaultKey.rawData
+        defer { SecureMemory.zeroize(&rawVaultKey) }
+        let sealed = try AES.GCM.seal(rawVaultKey, using: kek, authenticating: aad).combined!
         let message = try JSONEncoder.canonical.encode(Authenticated(vaultID: vaultID, kdf: kdf, sealed: sealed, stamp: stamp))
         let tag = HMAC<SHA256>.authenticationCode(for: message, using: authenticationKey(vaultKey))
         return PasswordWrappedKey(kdf: kdf, sealed: sealed, tag: Data(tag))
@@ -95,7 +127,10 @@ public struct PasswordWrappedKey: Codable, Equatable, Sendable {
         let kek = try kdf.deriveKey(password: password)
         do {
             let box = try AES.GCM.SealedBox(combined: sealed)
-            return SymmetricKey(data: try AES.GCM.open(box, using: kek, authenticating: Self.aad))
+            var plainKey = try AES.GCM.open(box, using: kek, authenticating: Self.aad)
+            defer { SecureMemory.zeroize(&plainKey) }
+            guard plainKey.count == 32 else { throw VaultError.wrongPasswordOrCorrupted }
+            return SymmetricKey(data: plainKey)
         } catch {
             throw VaultError.wrongPasswordOrCorrupted
         }
@@ -115,15 +150,17 @@ public struct SealedRecord: Codable, Equatable, Sendable {
     }
 
     static func seal(_ credential: Credential, sequence: UInt64, vaultID: UUID, key: SymmetricKey) throws -> SealedRecord {
-        let plain = try JSONEncoder.canonical.encode(credential)
+        var plain = try JSONEncoder.canonical.encode(credential)
+        defer { SecureMemory.zeroize(&plain) }
         let box = try AES.GCM.seal(plain, using: key, authenticating: aad(vaultID: vaultID, recordID: credential.id))
         return SealedRecord(id: credential.id, sequence: sequence, box: box.combined!)
     }
 
     func open(vaultID: UUID, key: SymmetricKey) throws -> Credential {
         do {
-            let plain = try AES.GCM.open(AES.GCM.SealedBox(combined: box), using: key,
+            var plain = try AES.GCM.open(AES.GCM.SealedBox(combined: box), using: key,
                                          authenticating: Self.aad(vaultID: vaultID, recordID: id))
+            defer { SecureMemory.zeroize(&plain) }
             let credential = try JSONDecoder().decode(Credential.self, from: plain)
             guard credential.id == id else { throw VaultError.wrongPasswordOrCorrupted }
             return credential

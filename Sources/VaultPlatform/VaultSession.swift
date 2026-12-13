@@ -107,7 +107,7 @@ public final class VaultSession {
     public func unlockWithBiometrics(reason: String) async throws {
         let data = try loadVaultData()
         let id = try UnlockedVault.vaultID(in: data)
-        let key: Data
+        var key: Data
         do {
             key = try await biometrics.load(for: id, reason: reason)
         } catch {
@@ -117,6 +117,7 @@ public final class VaultSession {
             }
             throw error
         }
+        defer { SecureMemory.zeroize(&key) }
         didUnlock(try await Self.open(data, vaultKey: key))
     }
 
@@ -130,7 +131,9 @@ public final class VaultSession {
     /// Stores the vault key behind the current biometric enrollment.
     public func enableBiometrics() throws {
         let vault = try unlockedVault()
-        try biometrics.store(vault.vaultKeyData, for: vault.vaultID)
+        var key = vault.vaultKeyData
+        defer { SecureMemory.zeroize(&key) }
+        try biometrics.store(key, for: vault.vaultID)
         isBiometricUnlockEnabled = true
     }
 
