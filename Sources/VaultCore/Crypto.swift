@@ -25,16 +25,23 @@ public struct KDFParams: Codable, Equatable, Sendable {
         KDFParams(memoryKiB: 32 * 1024, iterations: 4, parallelism: 4, salt: randomBytes(16))
     }
 
-    /// Upper limits for parameters read from a file. The KDF runs before anything in the file can be verified,
-    /// so a forged header must not be able to make unlocking exhaust memory or run for hours.
+    /// Parameter bounds for headers read from a file. The KDF runs before anything in the file can be verified,
+    /// so a forged header must not be able to trigger invalid Argon2 parameters, exhaust memory, or run for hours.
+    static let minMemoryKiB: UInt32 = 8
+    static let minIterations: UInt32 = 1
+    static let minParallelism: UInt32 = 1
+    static let minSaltBytes = 8
     static let maxMemoryKiB: UInt32 = 1024 * 1024
     static let maxIterations: UInt32 = 64
     static let maxParallelism: UInt32 = 16
     static let maxSaltBytes = 64
 
     public func deriveKey(password: String) throws -> SymmetricKey {
-        guard memoryKiB <= Self.maxMemoryKiB, iterations <= Self.maxIterations, parallelism <= Self.maxParallelism,
-              salt.count <= Self.maxSaltBytes else { throw VaultError.unsupportedKDF }
+        guard parallelism >= Self.minParallelism, parallelism <= Self.maxParallelism,
+              iterations >= Self.minIterations, iterations <= Self.maxIterations,
+              memoryKiB >= max(Self.minMemoryKiB, 8 * parallelism), memoryKiB <= Self.maxMemoryKiB,
+              salt.count >= Self.minSaltBytes, salt.count <= Self.maxSaltBytes
+        else { throw VaultError.unsupportedKDF }
         var out = [UInt8](repeating: 0, count: 32)
         // NFC first: Mac and iPhone keyboards may emit composed or decomposed forms of the same
         // accented text (e.g. Vietnamese), which would otherwise derive different keys.

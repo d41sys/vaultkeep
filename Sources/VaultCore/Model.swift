@@ -31,10 +31,16 @@ public struct HybridClock: Codable, Sendable {
         last = previous.last.map { Stamp(millis: $0.millis, counter: $0.counter, node: node) }
     }
 
-    public mutating func now(wallMillis: UInt64 = UInt64(Date().timeIntervalSince1970 * 1000)) -> Stamp {
+    public mutating func now(wallMillis: UInt64 = UInt64(max(0, Date().timeIntervalSince1970) * 1000)) -> Stamp {
         let stamp: Stamp
         if let last, last.millis >= wallMillis {
-            stamp = Stamp(millis: last.millis, counter: last.counter + 1, node: node)
+            if last.counter < UInt32.max {
+                stamp = Stamp(millis: last.millis, counter: last.counter + 1, node: node)
+            } else if last.millis < UInt64.max {
+                stamp = Stamp(millis: last.millis + 1, counter: 0, node: node)
+            } else {
+                stamp = Stamp(millis: UInt64.max, counter: UInt32.max, node: node)
+            }
         } else {
             stamp = Stamp(millis: wallMillis, counter: 0, node: node)
         }
@@ -174,7 +180,9 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
 
     /// Deduplicated, newest first, capped. Taking the newest N of a union keeps merging associative.
     private static func normalizedHistory(_ entries: [PasswordHistoryEntry]) -> [PasswordHistoryEntry] {
-        Array(Set(entries).sorted { $0.stamp > $1.stamp }.prefix(historyLimit))
+        Array(Set(entries).sorted {
+            $0.stamp != $1.stamp ? $0.stamp > $1.stamp : $0.password < $1.password
+        }.prefix(historyLimit))
     }
 }
 
