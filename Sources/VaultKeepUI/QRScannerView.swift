@@ -1,28 +1,56 @@
 #if os(iOS)
 import SwiftUI
+import VaultCore
+import VaultSync
 import Vision
 import VisionKit
-import VaultSync
 
-/// Camera sheet that returns the first VaultKeep pairing code it sees.
+/// Camera sheet that returns the first matching QR code it sees (device pairing or 2FA TOTP setup).
 struct QRScannerSheet: View {
+    enum Mode: Sendable {
+        case pairing
+        case totp
+    }
+
+    let mode: Mode
     let onScan: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var errorMessage: String?
+
+    init(mode: Mode = .pairing, onScan: @escaping (String) -> Void) {
+        self.mode = mode
+        self.onScan = onScan
+    }
+
+    private var titleText: String {
+        switch mode {
+        case .pairing: "Scan pairing code"
+        case .totp: "Scan 2FA QR code"
+        }
+    }
+
+    private var unavailableDescription: String {
+        switch mode {
+        case .pairing:
+            "Allow camera access for VaultKeep in Settings, or paste the pairing code instead."
+        case .totp:
+            "Allow camera access for VaultKeep in Settings, or scan a QR code image instead."
+        }
+    }
 
     var body: some View {
         NavigationStack {
             Group {
                 if DataScannerViewController.isSupported && DataScannerViewController.isAvailable {
-                    QRScannerView(onScan: onScan) { errorMessage = $0 }
+                    QRScannerView(mode: mode, onScan: onScan) { errorMessage = $0 }
                         .ignoresSafeArea(edges: .bottom)
                 } else {
                     ContentUnavailableView(
                         "Camera unavailable", systemImage: "camera",
-                        description: Text("Allow camera access for VaultKeep in Settings, or paste the pairing code instead."))
+                        description: Text(unavailableDescription))
                 }
             }
-            .navigationTitle("Scan pairing code")
+            .navigationTitle(titleText)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -35,6 +63,7 @@ struct QRScannerSheet: View {
 }
 
 struct QRScannerView: UIViewControllerRepresentable {
+    let mode: QRScannerSheet.Mode
     let onScan: (String) -> Void
     let onError: (String) -> Void
 
@@ -59,15 +88,17 @@ struct QRScannerView: UIViewControllerRepresentable {
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onScan: onScan)
+        Coordinator(mode: mode, onScan: onScan)
     }
 
     @MainActor
     final class Coordinator: NSObject, DataScannerViewControllerDelegate {
+        let mode: QRScannerSheet.Mode
         let onScan: (String) -> Void
         var delivered = false
 
-        init(onScan: @escaping (String) -> Void) {
+        init(mode: QRScannerSheet.Mode, onScan: @escaping (String) -> Void) {
+            self.mode = mode
             self.onScan = onScan
         }
 
@@ -75,12 +106,27 @@ struct QRScannerView: UIViewControllerRepresentable {
                          allItems: [RecognizedItem]) {
             guard !delivered else { return }
             for item in addedItems {
-                guard case .barcode(let barcode) = item, let text = barcode.payloadStringValue,
-                      text.hasPrefix(PairingInvite.scheme) else { continue }
+                guard case .barcode(let barcode) = item, let text = barcode.payloadStringValue else { continue }
+                guard let matched = acceptedPayload(from: text) else { continue }
                 delivered = true
                 dataScanner.stopScanning()
-                onScan(text)
+                onScan(matched)
                 return
+            }
+        }
+
+        private func acceptedPayload(from text: String) -> String? {
+            switch mode {
+            case .pairing:
+                return text.hasPrefix(PairingInvite.scheme) ? text : nil
+            case .totp:
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let lower = trimmed.lowercased()
+                guard lower.hasPrefix("otpauth://") || lower.hasPrefix("steam://"),
+                      let totp = TOTP(trimmed), !totp.secret.isEmpty else {
+                    return nil
+                }
+                return trimmed
             }
         }
     }
