@@ -538,35 +538,6 @@ struct VaultListView: View {
             }
             .privacyCover()
         }
-        .sheet(isPresented: $showCommandPalette) {
-            CommandPaletteView(model: model, onSelectCredential: { id in
-                if sidebarSelection == .paste || sidebarSelection == .devices {
-                    sidebarSelection = .allLogins
-                } else if case .favorites = sidebarSelection, model.credential(id)?.favorite.value != true {
-                    sidebarSelection = .allLogins
-                } else if case .tag(let tag) = sidebarSelection, model.credential(id)?.tags.value.contains(tag) != true {
-                    sidebarSelection = .allLogins
-                }
-                search = ""
-                selectedCredentialID = id
-            }, onAction: { action in
-                switch action {
-                case .newLogin:
-                    editor = .new
-                case .pasteAndParse:
-                    sidebarSelection = .paste
-                case .devicesAndSync:
-                    sidebarSelection = .devices
-                case .allLogins:
-                    sidebarSelection = .allLogins
-                case .favorites:
-                    sidebarSelection = .favorites
-                case .lockVault:
-                    model.session.lock()
-                }
-            })
-            .privacyCover()
-        }
         .confirmationDialog("Delete “\(pendingDelete?.displayTitle ?? "")”?",
                             isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
                             titleVisibility: .visible, presenting: pendingDelete) { credential in
