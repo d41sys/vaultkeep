@@ -1,9 +1,22 @@
+import CryptoKit
 import Foundation
 
 /// The JSON file that tells a Chromium-based browser where `vaultkeep-browser-host` lives and which extensions
 /// may launch it.
 public struct NativeHostManifest: Codable, Equatable, Sendable {
     public static let hostName = "dev.vaultkeep.browser"
+
+    /// ID of the unpacked extension in `Extensions/Chrome`, fixed by the public key in its manifest's `key`
+    /// field, so it is the same whatever folder the extension is loaded from. A test keeps the two in step.
+    public static let developmentExtensionID = "jnpmkdcgfenmdidiklfjlnjbaleolopf"
+
+    /// Chrome's extension ID for a manifest `key` (base64 DER SubjectPublicKeyInfo): the first 16 bytes of its
+    /// SHA-256, one letter `a`...`p` per hex digit.
+    public static func extensionID(manifestKey: String) -> String? {
+        guard let der = Data(base64Encoded: manifestKey) else { return nil }
+        let letters = Array("abcdefghijklmnop")
+        return String(SHA256.hash(data: der).prefix(16).flatMap { [letters[Int($0 >> 4)], letters[Int($0 & 0xF)]] })
+    }
 
     public var name: String
     public var description: String
@@ -72,10 +85,20 @@ public struct NativeHostManifest: Codable, Equatable, Sendable {
         let fm = FileManager.default
         var written: [URL] = []
         for browser in Browser.allCases {
-            let profile = applicationSupport.appending(path: browser.profileDirectory, directoryHint: .isDirectory)
-            guard browser == .chrome || fm.fileExists(atPath: profile.path(percentEncoded: false)) else { continue }
             let url = Self.manifestURL(for: browser, applicationSupport: applicationSupport)
-            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let dir = url.deletingLastPathComponent()
+            if browser == .chrome {
+                try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            } else {
+                let profile = applicationSupport.appending(path: browser.profileDirectory, directoryHint: .isDirectory)
+                var isDir: ObjCBool = false
+                guard fm.fileExists(atPath: profile.path(percentEncoded: false), isDirectory: &isDir),
+                      isDir.boolValue
+                else { continue }
+                if !fm.fileExists(atPath: dir.path(percentEncoded: false)) {
+                    try fm.createDirectory(at: dir, withIntermediateDirectories: false)
+                }
+            }
             try data.write(to: url, options: .atomic)
             written.append(url)
         }

@@ -1,5 +1,8 @@
 import CryptoKit
 import Foundation
+#if os(macOS)
+import Security
+#endif
 
 /// Shared names and paths for the extension, the native host and the app.
 public enum BrowserConfiguration {
@@ -10,8 +13,47 @@ public enum BrowserConfiguration {
     public static let socketPathEnvironmentKey = "VAULTKEEP_BROWSER_SOCKET"
 
     /// `~/Library/Group Containers/<appGroupID>/browser.sock`, under the user's real home even inside the sandbox.
-    public static func defaultSocketPath(appGroupID: String = appGroupID) -> String {
+    /// Only a process signed with the app group may create this directory: macOS refuses `mkdir` there (EPERM)
+    /// for an unsigned or ad-hoc signed build.
+    public static func groupSocketPath(appGroupID: String = appGroupID) -> String {
         userHomeDirectory.appending(path: "Library/Group Containers/\(appGroupID)/\(socketFileName)").path(percentEncoded: false)
+    }
+
+    /// `~/Library/Application Support/VaultKeep/browser.sock`: where an unsigned development build listens. It is
+    /// the folder such a build keeps its vault in (`VaultSession.vaultDirectory`).
+    public static var developmentSocketPath: String {
+        userHomeDirectory.appending(path: "Library/Application Support/VaultKeep/\(socketFileName)").path(percentEncoded: false)
+    }
+
+    /// The path the app listens on: `$VAULTKEEP_BROWSER_SOCKET` if set, else the app group container when this
+    /// process is signed with `appGroupID`, else `developmentSocketPath`.
+    public static func defaultSocketPath(appGroupID: String = appGroupID,
+                                         environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
+        if let path = environment[socketPathEnvironmentKey], !path.isEmpty { return path }
+        return isEntitled(toAppGroup: appGroupID) ? groupSocketPath(appGroupID: appGroupID) : developmentSocketPath
+    }
+
+    /// Paths the native host tries, in order. The host has no app group of its own (the signed build embeds it
+    /// unentitled) and cannot tell which kind of app is running, so it tries the development socket, then the
+    /// group one; `BrowserSocketClient` uses the first that accepts a connection. A stale development socket
+    /// left by a crash refuses connections and is skipped.
+    public static func hostSocketPaths(appGroupID: String = appGroupID,
+                                       environment: [String: String] = ProcessInfo.processInfo.environment) -> [String] {
+        if let path = environment[socketPathEnvironmentKey], !path.isEmpty { return [path] }
+        return [developmentSocketPath, groupSocketPath(appGroupID: appGroupID)]
+    }
+
+    /// Whether this process's code signature grants `group`. macOS hands out group container URLs regardless,
+    /// so the entitlement is read from the signature.
+    public static func isEntitled(toAppGroup group: String) -> Bool {
+        #if os(macOS)
+        guard let task = SecTaskCreateFromSelf(nil),
+              let groups = SecTaskCopyValueForEntitlement(task, "com.apple.security.application-groups" as CFString, nil)
+        else { return false }
+        return (groups as? [String])?.contains(group) ?? false
+        #else
+        return true
+        #endif
     }
 
     /// The account's home directory. Inside an App Sandbox `NSHomeDirectory()` is the container instead.
@@ -26,8 +68,11 @@ public enum BrowserConfiguration {
 public enum BrowserAction: String, Codable, Sendable, CaseIterable {
     case associate
     case status
+    case listLogins = "list-logins"
+    case getLogin = "get-login"
     case getLogins = "get-logins"
     case getTOTP = "get-totp"
+    case copySecret = "copy-secret"
     case saveLogin = "save-login"
     case generatePassword = "generate-password"
 }
@@ -155,10 +200,17 @@ public enum BrowserPayload {
         public init(key: String, name: String) { self.key = key; self.name = name }
     }
 
-    /// `get-logins`. Full http(s) URL of the frame being filled.
+    /// `list-logins` / `get-logins`. Full http(s) URL of the frame being filled.
     public struct Logins: Codable, Equatable, Sendable {
         public var url: String
         public init(url: String) { self.url = url }
+    }
+
+    /// `get-login`. Fetches a single credential matching `url`.
+    public struct GetLogin: Codable, Equatable, Sendable {
+        public var id: UUID
+        public var url: String
+        public init(id: UUID, url: String) { self.id = id; self.url = url }
     }
 
     /// `get-totp`.
@@ -166,6 +218,22 @@ public enum BrowserPayload {
         public var id: UUID
         public var url: String
         public init(id: UUID, url: String) { self.id = id; self.url = url }
+    }
+
+    /// `copy-secret`. Copies one field to the native pasteboard without returning the secret over IPC.
+    public struct CopySecret: Codable, Equatable, Sendable {
+        public enum Field: String, Codable, Sendable {
+            case username
+            case password
+            case totp
+        }
+
+        public var id: UUID
+        public var url: String
+        public var field: Field
+        public init(id: UUID, url: String, field: Field) {
+            self.id = id; self.url = url; self.field = field
+        }
     }
 
     /// `save-login`.
@@ -181,7 +249,11 @@ public enum BrowserPayload {
     /// `generate-password`. Length defaults to 20 and is clamped to `BrowserService.passwordLengthRange`.
     public struct GeneratePassword: Codable, Equatable, Sendable {
         public var length: Int?
-        public init(length: Int? = nil) { self.length = length }
+        public var copy: Bool?
+        public init(length: Int? = nil, copy: Bool? = nil) {
+            self.length = length
+            self.copy = copy
+        }
     }
 }
 
@@ -194,6 +266,21 @@ public enum BrowserResult {
     public struct Status: Codable, Equatable, Sendable {
         public enum State: String, Codable, Sendable { case locked, unlocked }
         public var state: State
+    }
+
+    public struct LoginSummary: Codable, Equatable, Sendable {
+        public var id: UUID
+        public var title: String
+        public var username: String
+        public var hasTOTP: Bool
+        public init(id: UUID, title: String, username: String, hasTOTP: Bool) {
+            self.id = id; self.title = title; self.username = username; self.hasTOTP = hasTOTP
+        }
+    }
+
+    public struct LoginSummaries: Codable, Equatable, Sendable {
+        public var logins: [LoginSummary]
+        public init(logins: [LoginSummary]) { self.logins = logins }
     }
 
     public struct Login: Codable, Equatable, Sendable {
@@ -212,6 +299,14 @@ public enum BrowserResult {
         public var code: String
         /// Seconds until the code expires.
         public var remaining: Int
+    }
+
+    public struct Copied: Codable, Equatable, Sendable {
+        public var copied: Bool
+        public var clearAfterSeconds: Int?
+        public init(copied: Bool, clearAfterSeconds: Int? = nil) {
+            self.copied = copied; self.clearAfterSeconds = clearAfterSeconds
+        }
     }
 
     public struct SaveLogin: Codable, Equatable, Sendable {

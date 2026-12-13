@@ -1,6 +1,7 @@
 #if os(macOS)
 import Foundation
 import Observation
+import Security
 import VaultBrowser
 import VaultCore
 
@@ -52,7 +53,12 @@ public final class BrowserCoordinator: BrowserVaultProvider {
                 guard let self, self.pendingSave == nil else { return .decline }
                 return await withCheckedContinuation { self.pendingSave = .init(request: request, reply: $0) }
             },
-            clientsDidChange: { [weak self] clients in self?.persist(clients) })
+            clientsDidChange: { [weak self] clients in self?.persist(clients) },
+            copyToClipboard: { [weak self] secret in
+                guard let self else { return nil }
+                self.session.clipboard.copy(secret)
+                return Int(self.session.clipboard.clearAfter.components.seconds)
+            })
     }
 
     // MARK: BrowserVaultProvider
@@ -108,7 +114,14 @@ public final class BrowserCoordinator: BrowserVaultProvider {
 
     private func persist(_ clients: [BrowserClient]) {
         self.clients = clients
-        do { try clientStore.save(clients) } catch { serverError = "\(error)" }
+        do {
+            try clientStore.save(clients)
+        } catch KeychainValue<[BrowserClient]>.Failure.keychain(errSecMissingEntitlement) {
+            // Unsigned development build: the data-protection Keychain needs a signed app with a keychain access
+            // group. Approvals then last until the app quits; the extension pairs again on its next request.
+        } catch {
+            serverError = "\(error)"
+        }
     }
 }
 #endif
