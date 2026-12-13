@@ -16,6 +16,12 @@ public struct RootView: View {
         content
             .privacyCover()
             .errorAlert(Binding(get: { model.errorMessage }, set: { model.errorMessage = $0 }))
+            .sheet(isPresented: Binding(
+                get: { model.pendingCredentialExchangeExport && model.session.vault != nil },
+                set: { if !$0 { model.pendingCredentialExchangeExport = false } })) {
+                CredentialExchangeExportView(model: model)
+                    .privacyCover()
+            }
     }
 
     @ViewBuilder

@@ -65,6 +65,8 @@ public final class AppModel {
     }
     /// A Credential Exchange import the system handed over; reviewed once the vault is unlocked.
     public var pendingImport: NSUserActivity?
+    /// Stateful trigger for presenting Credential Exchange export in `RootView` (survives closed-window launch).
+    public var pendingCredentialExchangeExport = false
     /// A failure to show at the root, for errors whose screen went away (e.g. vault created but biometrics failed).
     public var errorMessage: String?
 
@@ -120,6 +122,11 @@ public final class AppModel {
         #endif
     }
 
+    public func requestCredentialExchangeExport() {
+        guard session.vault != nil else { return }
+        pendingCredentialExchangeExport = true
+    }
+
     #if os(macOS)
     public func requestNewLogin() {
         guard session.vault != nil else { return }
@@ -149,6 +156,9 @@ public final class AppModel {
                 let unlocked = self.session.vault != nil
                 if self.session.revision != self.observedRevision || (unlocked && !self.wasUnlocked) {
                     self.sync.vaultDidChange()
+                }
+                if !unlocked {
+                    self.pendingCredentialExchangeExport = false
                 }
                 if !unlocked && self.wasUnlocked {
                     self.sync.vaultDidLock()

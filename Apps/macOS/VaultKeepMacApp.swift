@@ -5,6 +5,7 @@ import VaultKeepUI
 @main
 struct VaultKeepMacApp: App {
     @State private var model: AppModel
+    @Environment(\.openWindow) private var openWindow
 
     init() {
         let model = AppModel()
@@ -42,6 +43,14 @@ struct VaultKeepMacApp: App {
                     model.requestOpenPaste()
                 }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
+                .disabled(model.session.vault == nil)
+
+                Divider()
+
+                Button("Export Credential Exchange…") {
+                    showMainWindow(openWindow)
+                    model.requestCredentialExchangeExport()
+                }
                 .disabled(model.session.vault == nil)
 
                 Divider()

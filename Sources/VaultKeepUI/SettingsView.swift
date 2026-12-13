@@ -8,6 +8,7 @@ import VaultBrowser
 public struct SettingsView: View {
     let model: AppModel
     @State private var errorMessage: String?
+    @State private var showingCredentialExchangeExport = false
     #if os(macOS)
     private enum SettingsTab: String, Hashable {
         case general
@@ -40,6 +41,7 @@ public struct SettingsView: View {
                 Form {
                     security
                     autoFill
+                    credentialExchange
                 }
                 .formStyle(.grouped)
                 .scrollDisabled(true)
@@ -78,15 +80,30 @@ public struct SettingsView: View {
             }
         }
         .errorAlert($errorMessage)
+        .sheet(isPresented: $showingCredentialExchangeExport) {
+            CredentialExchangeExportView(model: model)
+                .privacyCover()
+        }
+        .onChange(of: isUnlocked) { _, unlocked in
+            if !unlocked { showingCredentialExchangeExport = false }
+        }
         #else
         Form {
             security
             appearance
             autoFill
+            credentialExchange
         }
         .formStyle(.grouped)
         .navigationTitle("Settings")
         .errorAlert($errorMessage)
+        .sheet(isPresented: $showingCredentialExchangeExport) {
+            CredentialExchangeExportView(model: model)
+                .privacyCover()
+        }
+        .onChange(of: isUnlocked) { _, unlocked in
+            if !unlocked { showingCredentialExchangeExport = false }
+        }
         #endif
     }
 
@@ -197,6 +214,24 @@ public struct SettingsView: View {
             }
         } header: {
             Label("AutoFill", systemImage: "rectangle.and.pencil.and.ellipsis")
+        }
+    }
+
+    @ViewBuilder
+    private var credentialExchange: some View {
+        Section {
+            LabeledContent("Transfer vault") {
+                Button("Export Credential Exchange…") {
+                    showingCredentialExchangeExport = true
+                }
+                .disabled(!isUnlocked)
+            }
+        } header: {
+            Label("Credential Exchange", systemImage: "arrow.left.arrow.right.circle")
+        } footer: {
+            Text(isUnlocked
+                 ? "Export live logins directly to another password manager through the system Credential Exchange flow without writing unencrypted files."
+                 : "Unlock VaultKeep to export credentials via Credential Exchange.")
         }
     }
 
