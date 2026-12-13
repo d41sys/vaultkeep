@@ -104,6 +104,7 @@ public final class SyncCoordinator {
     /// Call after any local change, and after unlocking, so connected peers sync now instead of at the next
     /// interval. Also retries peers whose last connection failed.
     public func vaultDidChange() {
+        guard !session.isDecoySession else { return }
         for link in links.values { link.wake?.yield() }
         transport.connectDiscoveredPeers()
     }
@@ -118,7 +119,7 @@ public final class SyncCoordinator {
 
     /// Shows a fresh invite on this device (it must have an unlocked vault). Valid for 5 minutes, one device.
     public func beginHosting() throws {
-        guard session.vault != nil else { throw VaultSession.SessionError.locked }
+        guard !session.isDecoySession, session.vault != nil else { throw VaultSession.SessionError.locked }
         let invite = PairingInvite(inviter: device)
         activeInvite = invite
         pairingStatus = .hosting(invite)
@@ -128,6 +129,7 @@ public final class SyncCoordinator {
     /// Connects to the device that shows `scannedText`. On a device without a vault, pairing installs the
     /// inviter's vault (`VaultSession.adoptJoinedVault`); it then opens with the inviter's master password.
     public func join(scannedText: String) throws {
+        guard !session.isDecoySession else { throw VaultSession.SessionError.locked }
         let invite = try PairingInvite(scanned: scannedText)
         guard !invite.isExpired() else { throw SyncError.inviteExpired }
         joinInvite = invite
@@ -216,7 +218,7 @@ public final class SyncCoordinator {
     /// the invite, before the vault is sent to it; any other device with the same code is refused.
     private func hostPairing(over channel: any SyncChannel) async throws -> PairedDevice {
         guard let invite = activeInvite else { throw SyncError.inviteExpired }
-        guard let vault = session.vault else { throw VaultSession.SessionError.locked }
+        guard !session.isDecoySession, let vault = session.vault else { throw VaultSession.SessionError.locked }
         var claimed = false
         do {
             let paired = try await Pairing.host(invite, identity: vault.identity, over: channel) { @MainActor [weak self] in
@@ -235,6 +237,7 @@ public final class SyncCoordinator {
     }
 
     private func joinPairing(over channel: any SyncChannel) async throws -> PairedDevice {
+        guard !session.isDecoySession else { throw VaultSession.SessionError.locked }
         guard let invite = joinInvite else { throw SyncError.invalidInvite }
         joinInvite = nil
         do {
@@ -271,7 +274,7 @@ public final class SyncCoordinator {
         // Ends when this task is cancelled: replaced by a newer connection, unpaired, dropped on lock, or stopped.
         for await _ in wakeups {
             timer?.cancel()
-            if let vault = session.vault, state.pairedDevices[paired.id] != nil {
+            if !session.isDecoySession, let vault = session.vault, state.pairedDevices[paired.id] != nil {
                 try await syncOnce(vault, over: secure, with: paired.id, token: token)
             }
             let interval = resyncInterval
@@ -289,7 +292,7 @@ public final class SyncCoordinator {
         // The peer may have answered long after this call started. If the vault locked, or was unlocked again as
         // a new object, what was merged is gone with the old one. Keeping the old watermark makes the peer send
         // it again.
-        guard session.vault === vault else { return }
+        guard !session.isDecoySession, session.vault === vault else { return }
         // Written to disk before the watermark moves, so a failed save cannot lose what the peer sent.
         if !summary.changedIDs.isEmpty || summary.passwordChanged { try session.save() }
         let before = state
@@ -315,9 +318,10 @@ public final class SyncCoordinator {
     }
 
     private func currentVaultID() throws -> UUID? {
+        if session.isDecoySession { throw VaultSession.SessionError.locked }
         switch session.state {
-        case .noVault: nil
-        case .unlocked(let vault): vault.vaultID
+        case .noVault: return nil
+        case .unlocked(let vault): return vault.vaultID
         case .locked: throw VaultSession.SessionError.locked
         }
     }
