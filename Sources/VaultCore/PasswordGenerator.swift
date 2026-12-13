@@ -68,6 +68,8 @@ public enum PasswordGenerator {
         case unsatisfiable
     }
 
+    public static let maxLength = PasswordRules.maxGeneratedLength
+
     public static func password(_ options: PasswordOptions) throws(Failure) -> String {
         var rng = SystemRandomNumberGenerator()
         return try password(options, using: &rng)
@@ -79,7 +81,7 @@ public enum PasswordGenerator {
     /// required set does it pin one character of each required set to a random position instead.
     public static func password<R: RandomNumberGenerator>(_ options: PasswordOptions,
                                                           using rng: inout R) throws(Failure) -> String {
-        guard options.length > 0 else { throw .invalidLength }
+        guard (1...Self.maxLength).contains(options.length) else { throw .invalidLength }
         let required = options.required.map { Array(Set($0)) }
         guard !required.contains(where: \.isEmpty) else { throw .emptyCharacterSet }
         let pool = Array(Set(options.allowed).union(required.joined())).sorted()
@@ -139,7 +141,7 @@ public enum PasswordGenerator {
     /// About 10.3 bits of entropy per word (1296 words); the default six words give about 62 bits.
     public static func passphrase<R: RandomNumberGenerator>(_ options: PassphraseOptions,
                                                             using rng: inout R) throws(Failure) -> String {
-        guard options.wordCount > 0 else { throw .invalidLength }
+        guard (1...Self.maxLength).contains(options.wordCount) else { throw .invalidLength }
         var words = (0..<options.wordCount).map { _ in wordList[Int.random(in: 0..<wordList.count, using: &rng)] }
         if options.capitalize { words = words.map { $0.prefix(1).uppercased() + $0.dropFirst() } }
         if options.includeDigit {
@@ -162,6 +164,11 @@ public enum PasswordGenerator {
 /// takes the largest, `maxlength` and `max-consecutive` the smallest. `unicode` and `ascii-printable` both map to
 /// printable ASCII, since generated passwords are ASCII only.
 public struct PasswordRules: Equatable, Sendable {
+    /// Maximum UTF-8 byte length accepted for an untrusted password-rules string.
+    public static let maxRulesLength = 4096
+    /// Maximum generated password length permitted by parsed or resolved rules.
+    public static let maxGeneratedLength = 128
+
     /// One entry per `required:` property: the union of the classes it lists.
     public var required: [[Character]] = []
     public var allowed: [Character] = []
@@ -176,21 +183,34 @@ public struct PasswordRules: Equatable, Sendable {
     }
 
     public init(parsing text: String) {
+        guard text.utf8.count <= Self.maxRulesLength else { return }
         var scanner = RulesScanner(Array(text))
         var allowed = Set<Character>()
         while let (name, values) = scanner.nextProperty() {
             switch name {
             case "required":
                 let set = values.compactMap(\.characters).reduce(into: Set<Character>()) { $0.formUnion($1) }
-                if !set.isEmpty { required.append(set.sorted()) }
+                // Bound memory to maxGeneratedLength + 1 while still allowing unsatisfiability detection (> maxGeneratedLength).
+                if !set.isEmpty, required.count <= Self.maxGeneratedLength {
+                    required.append(set.sorted())
+                }
             case "allowed":
                 for v in values { allowed.formUnion(v.characters ?? []) }
             case "minlength":
-                if let n = values.first?.integer, n > 0 { minLength = Swift.max(minLength ?? n, n) }
+                if let n = values.first?.positiveInteger {
+                    let clamped = Swift.min(n, Self.maxGeneratedLength)
+                    minLength = Swift.max(minLength ?? clamped, clamped)
+                }
             case "maxlength":
-                if let n = values.first?.integer, n > 0 { maxLength = Swift.min(maxLength ?? n, n) }
+                if let n = values.first?.positiveInteger {
+                    let clamped = Swift.min(n, Self.maxGeneratedLength)
+                    maxLength = Swift.min(maxLength ?? clamped, clamped)
+                }
             case "max-consecutive":
-                if let n = values.first?.integer, n > 0 { maxConsecutive = Swift.min(maxConsecutive ?? n, n) }
+                if let n = values.first?.positiveInteger {
+                    let clamped = Swift.min(n, Self.maxGeneratedLength)
+                    maxConsecutive = Swift.min(maxConsecutive ?? clamped, clamped)
+                }
             default:
                 break
             }
@@ -199,15 +219,78 @@ public struct PasswordRules: Equatable, Sendable {
     }
 
     /// Generator options: `preferredLength` clamped into `minlength...maxlength` (the maximum wins if the two
-    /// conflict). With neither `required` nor `allowed`, the pool is printable ASCII, per Apple's rules.
+    /// conflict) and bounded to `1...maxGeneratedLength`. With neither `required` nor `allowed`, the pool is
+    /// printable ASCII, per Apple's rules.
     public func options(preferredLength: Int = 20, excludeAmbiguous: Bool = false) -> PasswordOptions {
         var length = preferredLength
         if let minLength { length = Swift.max(length, minLength) }
         if let maxLength { length = Swift.min(length, maxLength) }
+        length = Swift.min(Swift.max(length, 1), Self.maxGeneratedLength)
         let filter = { (set: [Character]) in excludeAmbiguous ? PasswordCharacters.unambiguous(set) : set }
         let allowed = required.isEmpty && allowed.isEmpty ? PasswordCharacters.asciiPrintable : allowed
+        let clampedConsecutive = maxConsecutive.map { Swift.min($0, Self.maxGeneratedLength) }
         return PasswordOptions(length: length, required: required.map(filter), allowed: filter(allowed),
-                               maxConsecutive: maxConsecutive)
+                               maxConsecutive: clampedConsecutive)
+    }
+
+    /// Returns whether `options` can satisfy length, required-class, pool, and `maxConsecutive` constraints.
+    public static func isSatisfiable(_ options: PasswordOptions) -> Bool {
+        guard (1...maxGeneratedLength).contains(options.length) else { return false }
+        guard options.required.count <= options.length,
+              options.required.count <= maxGeneratedLength
+        else { return false }
+        let requiredSets = options.required.map(Set.init)
+        guard !requiredSets.contains(where: \.isEmpty) else { return false }
+        let pool = Set(options.allowed).union(requiredSets.joined())
+        guard !pool.isEmpty else { return false }
+        if let max = options.maxConsecutive {
+            guard max >= 1 else { return false }
+            if pool.count == 1 && max < options.length { return false }
+        }
+        return true
+    }
+
+    /// Resolves satisfiable generator options from `primary` rules, falling back to `fallback` (e.g. quirks) when
+    /// `primary` is nil, whitespace-only, oversized (`> maxRulesLength`), or unsatisfiable. Returns `nil` when no
+    /// satisfiable rule string is available.
+    public static func resolvedOptions(
+        primary: String?,
+        fallback: String? = nil,
+        preferredLength: Int = 20,
+        excludeAmbiguous: Bool = false
+    ) -> PasswordOptions? {
+        resolveFirstSatisfiable(primary: primary, fallback: fallback,
+                                preferredLength: preferredLength, excludeAmbiguous: excludeAmbiguous)?.options
+    }
+
+    /// Returns the first non-empty rule string (`primary`, then `fallback`) that is within `maxRulesLength` and
+    /// produces satisfiable options, or `nil` if none qualifies.
+    public static func effectiveRuleText(
+        primary: String?,
+        fallback: String? = nil,
+        preferredLength: Int = 20,
+        excludeAmbiguous: Bool = false
+    ) -> String? {
+        resolveFirstSatisfiable(primary: primary, fallback: fallback,
+                                preferredLength: preferredLength, excludeAmbiguous: excludeAmbiguous)?.text
+    }
+
+    private static func resolveFirstSatisfiable(
+        primary: String?,
+        fallback: String?,
+        preferredLength: Int,
+        excludeAmbiguous: Bool
+    ) -> (text: String, options: PasswordOptions)? {
+        for candidate in [primary, fallback] {
+            guard let raw = candidate,
+                  !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  raw.utf8.count <= maxRulesLength
+            else { continue }
+            let options = PasswordRules(parsing: raw).options(preferredLength: preferredLength,
+                                                              excludeAmbiguous: excludeAmbiguous)
+            if isSatisfiable(options) { return (raw, options) }
+        }
+        return nil
     }
 }
 
@@ -231,7 +314,12 @@ private struct RulesScanner {
             }
         }
 
-        var integer: Int? { if case .identifier(let s) = self { Int(s) } else { nil } }
+        var positiveInteger: Int? {
+            guard case .identifier(let s) = self, !s.isEmpty else { return nil }
+            if let n = Int(s) { return n > 0 ? n : nil }
+            if s.allSatisfy({ $0.isASCII && $0.isNumber }) { return Int.max }
+            return nil
+        }
     }
 
     let chars: [Character]
@@ -264,21 +352,26 @@ private struct RulesScanner {
     }
 
     /// Characters up to the closing `]`. A `]` directly followed by another `]` is a literal (`[abc]]`).
-    /// Only printable ASCII other than space is kept.
+    /// Only printable ASCII other than space is kept. If EOF is reached without a closing `]`, backtracks to `[`
+    /// and skips only to the next `,` or `;` so trailing properties are not swallowed.
     private mutating func customClass() -> Set<Character> {
+        let start = i
         var set = Set<Character>()
         while i < chars.count {
             let c = chars[i]
             i += 1
             if c == "]" {
-                guard i < chars.count, chars[i] == "]" else { break }
-                i += 1
-                set.insert("]")
-                break
+                if i < chars.count, chars[i] == "]" {
+                    i += 1
+                    set.insert("]")
+                }
+                return set
             }
             if let ascii = c.asciiValue, (0x21...0x7E).contains(ascii) { set.insert(c) }
         }
-        return set
+        i = start
+        skip { $0 != "," && $0 != ";" }
+        return []
     }
 
     private mutating func skip(while predicate: (Character) -> Bool) {
