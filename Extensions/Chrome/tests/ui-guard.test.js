@@ -4,7 +4,8 @@ import guard from '../lib/ui-guard.js';
 
 // Computed style of an ordinary visible element, as Chrome reports it.
 const visible = {
-  display: 'block', visibility: 'visible', opacity: '1', filter: 'none', clipPath: 'none', clip: 'auto',
+  display: 'block', visibility: 'visible', opacity: '1', filter: 'none', backdropFilter: 'none',
+  webkitBackdropFilter: 'none', zoom: '1', clipPath: 'none', clip: 'auto',
   transform: 'none', translate: 'none', scale: 'none', rotate: 'none', maskImage: 'none', webkitMaskImage: 'none',
   mixBlendMode: 'normal', contentVisibility: 'visible', pointerEvents: 'auto',
 };
@@ -36,6 +37,11 @@ test('refuses any style on the control or an ancestor that can hide or disguise 
     visibility: { visibility: 'hidden' },
     display: { display: 'none' },
     filter: { filter: 'opacity(0)' },
+    'backdrop-filter': { backdropFilter: 'blur(4px)' },
+    'backdrop-filter ': { webkitBackdropFilter: 'blur(4px)' },
+    zoom: { zoom: '0.5' },
+    'zoom ': { zoom: '2' },
+    'zoom  ': { zoom: '50%' },
     'clip-path': { clipPath: 'inset(50%)' },
     clip: { clip: 'rect(0px, 0px, 0px, 0px)' },
     transform: { transform: 'matrix(0.01, 0, 0, 0.01, 0, 0)' },
@@ -71,4 +77,17 @@ test('refuses clicks outside the control or too soon after it appeared', () => {
   assert.equal(guard.clickProblem(state(), click, shownAt + 1), 'too-soon');
   // A double-click on a decoy: the second click lands ~100 ms after the menu appeared.
   assert.equal(guard.clickProblem(state(), { ...click, time: 1100 }, 1000), 'too-soon');
+});
+
+test('allows neutral zoom values and refuses occluded controls in both click and visibility checks', () => {
+  for (const zoom of ['1', 'normal', '', undefined]) {
+    const styles = [{ ...visible, zoom }, visible, visible, visible];
+    assert.equal(guard.visibilityProblem(state({ styles })), null);
+    assert.equal(guard.clickProblem(state({ styles }), click, shownAt), null);
+  }
+  assert.equal(guard.visibilityProblem(state({ topHitMatchesHost: true })), null);
+  assert.equal(guard.clickProblem(state({ topHitMatchesHost: true }), click, shownAt), null);
+  // A re-promoted modal <dialog> painted above our host must fail both acceptClick and post-IPC stillVisible.
+  assert.equal(guard.clickProblem(state({ topHitMatchesHost: false }), click, shownAt), 'occluded');
+  assert.equal(guard.visibilityProblem(state({ topHitMatchesHost: false })), 'occluded');
 });
