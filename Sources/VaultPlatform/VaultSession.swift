@@ -37,6 +37,8 @@ public final class VaultSession {
     public private(set) var state: State
     /// Whether a biometric-protected copy of the vault key exists for this vault.
     public private(set) var isBiometricUnlockEnabled = false
+    /// Whether unlocking this vault with the master password also requires a local key file.
+    public private(set) var requiresKeyFile = false
     /// The last failure publishing AutoFill identities, cleared by the next success.
     public private(set) var autoFillError: (any Error)?
     /// Increments whenever vault contents may have changed (unlock, local edit, merge from disk or sync).
@@ -68,6 +70,7 @@ public final class VaultSession {
         self.publishesAutoFillIdentities = publishesAutoFillIdentities
         state = store.exists ? .locked : .noVault
         if let id = try? storedVaultID() { isBiometricUnlockEnabled = biometrics.hasKey(for: id) }
+        refreshRequiresKeyFile()
         if observesSystemEvents { observers = NotificationObservers(session: self) }
     }
 
@@ -79,9 +82,10 @@ public final class VaultSession {
 
     /// Creates, saves and unlocks a new vault. If `enableBiometrics` is set and storing the key fails, the vault
     /// still exists and stays unlocked; the error is rethrown.
-    public func createVault(password: String, enableBiometrics: Bool, kdf: KDFParams = .standard()) async throws {
+    public func createVault(password: String, keyFile: KeyFileSecret? = nil, enableBiometrics: Bool,
+                            kdf: KDFParams = .standard()) async throws {
         guard !store.exists else { throw SessionError.vaultExists }
-        let vault = try await Self.create(password: password, kdf: kdf)
+        let vault = try await Self.create(password: password, keyFile: keyFile, kdf: kdf)
         try store.save(vault)
         didUnlock(vault)
         publishAutoFill(vault)
@@ -97,9 +101,39 @@ public final class VaultSession {
     }
 
     /// Key derivation runs off the main actor.
-    public func unlock(password: String) async throws {
+    public func unlock(password: String, keyFile: KeyFileSecret? = nil) async throws {
         let data = try loadVaultData()
-        didUnlock(try await Self.open(data, password: password))
+        didUnlock(try await Self.open(data, password: password, keyFile: keyFile))
+    }
+
+    /// Verifies the current unlock factor(s) and re-wraps the vault key with optional new password and/or key file.
+    /// Argon2 runs off the main actor; the updated wrapping is only merged if the same vault is still unlocked.
+    public func updateKeyFile(
+        currentPassword: String,
+        currentKeyFile: KeyFileSecret? = nil,
+        newPassword: String? = nil,
+        newKeyFile: KeyFileSecret?,
+        kdf: KDFParams = .standard()
+    ) async throws {
+        let vault = try unlockedVault()
+        var snapshot = vault.keyFileUpdateSnapshot()
+        let expectedVaultID = snapshot.vaultID
+        defer { snapshot.zeroize() }
+        let targetPassword = newPassword ?? currentPassword
+        let prepared = try await Self.preparePasswordKeyUpdate(
+            snapshot: snapshot,
+            currentPassword: currentPassword,
+            currentKeyFile: currentKeyFile,
+            newPassword: targetPassword,
+            newKeyFile: newKeyFile,
+            kdf: kdf
+        )
+        guard let liveVault = self.vault, liveVault.vaultID == expectedVaultID else {
+            throw SessionError.locked
+        }
+        noteActivity()
+        liveVault.mergePasswordKey(prepared)
+        try save()
     }
 
     /// Shows the biometric prompt with `reason`. On `BiometricError.keyInvalidated` the stored key is gone or
@@ -210,13 +244,14 @@ public final class VaultSession {
     public func save() throws {
         let vault = try unlockedVault()
         try store.save(vault)
+        requiresKeyFile = vault.requiresKeyFile
         revision += 1
         publishAutoFill(vault)
     }
 
     /// Catches up with what another process did to the vault file. Unlocked: merges the changes the AutoFill
     /// extension (or the app) saved. Otherwise: notices a vault that was created or removed, and biometric unlock
-    /// that was switched on or off, since this session started.
+    /// or key-file state that changed, since this session started.
     public func reloadFromDisk() throws {
         guard case .unlocked(let vault) = state else {
             switch (state, store.exists) {
@@ -226,9 +261,13 @@ public final class VaultSession {
             }
             let enabled = (try? storedVaultID()).map(biometrics.hasKey(for:)) ?? false
             if enabled != isBiometricUnlockEnabled { isBiometricUnlockEnabled = enabled }
+            refreshRequiresKeyFile()
             return
         }
-        guard store.exists, !(try vault.absorb(store.load())).isEmpty else { return }
+        guard store.exists else { return }
+        let changed = try vault.absorb(store.load())
+        let keyFileChanged = refreshRequiresKeyFile()
+        guard !changed.isEmpty || keyFileChanged else { return }
         revision += 1
     }
 
@@ -251,8 +290,24 @@ public final class VaultSession {
         try UnlockedVault.vaultID(in: loadVaultData())
     }
 
+    @discardableResult
+    private func refreshRequiresKeyFile() -> Bool {
+        let updated: Bool
+        if case .unlocked(let vault) = state {
+            updated = vault.requiresKeyFile
+        } else if store.exists, let data = try? store.load() {
+            updated = (try? UnlockedVault.requiresKeyFile(in: data)) ?? false
+        } else {
+            updated = false
+        }
+        guard updated != requiresKeyFile else { return false }
+        requiresKeyFile = updated
+        return true
+    }
+
     private func didUnlock(_ vault: UnlockedVault) {
         state = .unlocked(vault)
+        requiresKeyFile = vault.requiresKeyFile
         revision += 1
         isBiometricUnlockEnabled = biometrics.hasKey(for: vault.vaultID)
         noteActivity()
@@ -275,16 +330,40 @@ public final class VaultSession {
         }
     }
 
-    private nonisolated static func create(password: String, kdf: KDFParams) async throws -> sending UnlockedVault {
-        try UnlockedVault.create(password: password, kdf: kdf)
+    private nonisolated static func create(password: String, keyFile: KeyFileSecret?,
+                                           kdf: KDFParams) async throws -> sending UnlockedVault {
+        try UnlockedVault.create(password: password, keyFile: keyFile, kdf: kdf)
     }
 
-    private nonisolated static func open(_ data: Data, password: String) async throws -> sending UnlockedVault {
-        try UnlockedVault.open(data, password: password)
+    private nonisolated static func open(_ data: Data, password: String,
+                                         keyFile: KeyFileSecret?) async throws -> sending UnlockedVault {
+        try UnlockedVault.open(data, password: password, keyFile: keyFile)
     }
 
     private nonisolated static func open(_ data: Data, vaultKey: Data) async throws -> sending UnlockedVault {
         try UnlockedVault.open(data, vaultKey: vaultKey)
+    }
+
+    private nonisolated static func preparePasswordKeyUpdate(
+        snapshot: KeyFileUpdateSnapshot,
+        currentPassword: String,
+        currentKeyFile: KeyFileSecret?,
+        newPassword: String,
+        newKeyFile: KeyFileSecret?,
+        kdf: KDFParams
+    ) async throws -> Versioned<PasswordWrappedKey> {
+        try await Task.detached(priority: .userInitiated) {
+            var localSnapshot = snapshot
+            defer { localSnapshot.zeroize() }
+            return try UnlockedVault.preparePasswordKeyUpdate(
+                snapshot: localSnapshot,
+                currentPassword: currentPassword,
+                currentKeyFile: currentKeyFile,
+                newPassword: newPassword,
+                newKeyFile: newKeyFile,
+                kdf: kdf
+            )
+        }.value
     }
 
     // MARK: Location

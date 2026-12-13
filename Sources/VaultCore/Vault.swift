@@ -21,6 +21,20 @@ public struct VaultIdentity: Codable, Sendable {
     public var passwordKey: Versioned<PasswordWrappedKey>
 }
 
+/// Sendable snapshot of the state needed to verify the current unlock factor(s) and wrap the vault key with
+/// updated factor(s) off the main actor.
+public struct KeyFileUpdateSnapshot: Sendable {
+    public let vaultID: UUID
+    public let currentPasswordKey: Versioned<PasswordWrappedKey>
+    internal var vaultKeyData: Data
+    public let nextStamp: Stamp
+
+    /// Zeroizes this snapshot's copy of the raw vault key bytes.
+    public mutating func zeroize() {
+        VaultCore.zeroize(&vaultKeyData)
+    }
+}
+
 /// A decrypted vault held in memory. Mutations stamp each changed field with this device's clock.
 public final class UnlockedVault {
     public let vaultID: UUID
@@ -38,12 +52,12 @@ public final class UnlockedVault {
 
     // MARK: Lifecycle
 
-    public static func create(password: String, kdf: KDFParams = .standard()) throws -> UnlockedVault {
+    public static func create(password: String, keyFile: KeyFileSecret? = nil, kdf: KDFParams = .standard()) throws -> UnlockedVault {
         let key = SymmetricKey(size: .bits256)
         let vaultID = UUID()
         var clock = HybridClock()
         let stamp = clock.now()
-        let wrapped = Versioned(value: try PasswordWrappedKey.wrap(key, password: password, kdf: kdf,
+        let wrapped = Versioned(value: try PasswordWrappedKey.wrap(key, password: password, keyFile: keyFile, kdf: kdf,
                                                                    vaultID: vaultID, stamp: stamp), stamp: stamp)
         return UnlockedVault(vaultID: vaultID, key: key, passwordKey: wrapped, clock: clock,
                              records: [:], recordSequence: [:], sequence: 0)
@@ -62,9 +76,9 @@ public final class UnlockedVault {
         VaultIdentity(vaultID: vaultID, vaultKey: key.rawData, passwordKey: passwordKey)
     }
 
-    public static func open(_ data: Data, password: String) throws -> UnlockedVault {
+    public static func open(_ data: Data, password: String, keyFile: KeyFileSecret? = nil) throws -> UnlockedVault {
         let file = try decodeFile(data)
-        return try open(file, key: file.passwordKey.value.unwrap(password: password))
+        return try open(file, key: file.passwordKey.value.unwrap(password: password, keyFile: keyFile))
     }
 
     /// Unlock with the raw vault key, e.g. one released from the Keychain by Face ID / Touch ID.
@@ -75,6 +89,19 @@ public final class UnlockedVault {
     /// The vault id is stored in clear in the file header, so it is known while locked.
     public static func vaultID(in data: Data) throws -> UUID {
         try decodeFile(data).vaultID
+    }
+
+    /// Whether unlocking with the master password also requires a local key file. Read from the header while locked.
+    public static func requiresKeyFile(in data: Data) throws -> Bool {
+        let file = try decodeFile(data)
+        if file.passwordKey.value.keyFileRequired == false {
+            throw VaultError.wrongPasswordOrCorrupted
+        }
+        return file.passwordKey.value.requiresKeyFile
+    }
+
+    public var requiresKeyFile: Bool {
+        passwordKey.value.requiresKeyFile
     }
 
     /// Merges another copy of this vault (the file as another process, e.g. the AutoFill extension, last wrote
@@ -137,10 +164,57 @@ public final class UnlockedVault {
     public var vaultKeyData: Data { key.rawData }
 
     /// Re-wraps the vault key; the new wrapping syncs to paired devices like any other edit.
-    public func changePassword(to newPassword: String, kdf: KDFParams = .standard()) throws {
+    public func changePassword(to newPassword: String, keyFile: KeyFileSecret? = nil, kdf: KDFParams = .standard()) throws {
         let stamp = clock.now()
-        passwordKey = Versioned(value: try .wrap(key, password: newPassword, kdf: kdf, vaultID: vaultID, stamp: stamp),
+        passwordKey = Versioned(value: try .wrap(key, password: newPassword, keyFile: keyFile, kdf: kdf,
+                                                 vaultID: vaultID, stamp: stamp),
                                 stamp: stamp)
+    }
+
+    /// Captures a `Sendable` snapshot and reserves a fresh stamp so password / key-file updates can run Argon2
+    /// off the main actor without crossing concurrency domains with `UnlockedVault`.
+    public func keyFileUpdateSnapshot() -> KeyFileUpdateSnapshot {
+        KeyFileUpdateSnapshot(
+            vaultID: vaultID,
+            currentPasswordKey: passwordKey,
+            vaultKeyData: key.rawData,
+            nextStamp: clock.now()
+        )
+    }
+
+    /// Verifies `currentPassword` (and `currentKeyFile` when required) against `snapshot.currentPasswordKey`,
+    /// checks constant-time equality with `snapshot.vaultKeyData`, and returns an authenticated new wrapping at
+    /// `snapshot.nextStamp`.
+    public static func preparePasswordKeyUpdate(
+        snapshot: KeyFileUpdateSnapshot,
+        currentPassword: String,
+        currentKeyFile: KeyFileSecret? = nil,
+        newPassword: String,
+        newKeyFile: KeyFileSecret? = nil,
+        kdf: KDFParams = .standard()
+    ) throws -> Versioned<PasswordWrappedKey> {
+        let unwrapped = try snapshot.currentPasswordKey.value.unwrap(password: currentPassword, keyFile: currentKeyFile)
+        var unwrappedData = unwrapped.rawData
+        defer { zeroize(&unwrappedData) }
+        guard constantTimeEquals(unwrappedData, snapshot.vaultKeyData) else {
+            throw VaultError.wrongPasswordOrCorrupted
+        }
+        guard snapshot.currentPasswordKey.value.isAuthentic(
+            vaultKey: unwrapped,
+            vaultID: snapshot.vaultID,
+            stamp: snapshot.currentPasswordKey.stamp
+        ) else {
+            throw VaultError.wrongPasswordOrCorrupted
+        }
+        let wrapped = try PasswordWrappedKey.wrap(
+            unwrapped,
+            password: newPassword,
+            keyFile: newKeyFile,
+            kdf: kdf,
+            vaultID: snapshot.vaultID,
+            stamp: snapshot.nextStamp
+        )
+        return Versioned(value: wrapped, stamp: snapshot.nextStamp)
     }
 
     /// Adopts a newer master-password wrapping from a peer or another copy of the file. Returns true if it
