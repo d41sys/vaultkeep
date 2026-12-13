@@ -20,7 +20,7 @@
 #include <windows.h>
 #include <winbase.h> /* For SecureZeroMemory */
 #endif
-#if defined __STDC_LIB_EXT1__
+#if defined(__STDC_LIB_EXT1__) || defined(__APPLE__)
 #define __STDC_WANT_LIB_EXT1__ 1
 #endif
 #define VC_GE_2005(version) (version >= 1400)
@@ -135,6 +135,8 @@ void NOT_OPTIMIZED secure_wipe_memory(void *v, size_t n) {
 #if defined(_MSC_VER) && VC_GE_2005(_MSC_VER) || defined(__MINGW32__)
     SecureZeroMemory(v, n);
 #elif defined memset_s
+    memset_s(v, n, 0, n);
+#elif defined(__APPLE__)
     memset_s(v, n, 0, n);
 #elif defined(HAVE_EXPLICIT_BZERO)
     explicit_bzero(v, n);
