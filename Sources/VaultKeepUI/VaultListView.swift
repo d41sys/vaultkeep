@@ -28,13 +28,25 @@ struct MainView: View {
         }
     }
 
+    private struct BurnedReveal: Equatable {
+        let title: String
+        let secret: String
+    }
+
     @State private var sidebarSelection: SidebarItem? = .allLogins
     @State private var selectedCredentialID: UUID?
+    @State private var burnedReveal: BurnedReveal?
+    @State private var autoPurgedCount: Int?
+    @State private var showPurgeExpiredConfirmation = false
     @State private var search = ""
     @State private var editor: EditorTarget?
     @State private var pendingDelete: Credential?
     @State private var errorMessage: String?
     @FocusState private var searchFocused: Bool
+
+    private var expiredManualIDs: [UUID] {
+        SelfDestructEvaluator.evaluate(model.credentials).expiredManualIDs
+    }
 
     private var allTags: [String] {
         Set(model.credentials.flatMap(\.tags.value))
@@ -122,6 +134,7 @@ struct MainView: View {
         }
         .onChange(of: sidebarSelection) { _, newValue in
             model.session.noteActivity()
+            burnedReveal = nil
             if case .tag(let tag) = newValue, !allTags.contains(tag) {
                 sidebarSelection = .allLogins
             }
@@ -129,6 +142,26 @@ struct MainView: View {
         .onChange(of: allTags) { _, tags in
             if case .tag(let tag) = sidebarSelection, !tags.contains(tag) {
                 sidebarSelection = .allLogins
+            }
+        }
+        .onChange(of: model.session.vault == nil) { _, isLocked in
+            if isLocked {
+                burnedReveal = nil
+                autoPurgedCount = nil
+            }
+        }
+        .onDisappear {
+            burnedReveal = nil
+        }
+        .task(id: model.session.revision) {
+            runAutoPurge()
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .seconds(60))
+                } catch {
+                    return
+                }
+                runAutoPurge()
             }
         }
         .sheet(item: $editor) { target in
@@ -155,6 +188,13 @@ struct MainView: View {
             Button("Delete", role: .destructive) { delete(credential) }
         } message: { _ in
             Text("The login is also removed from your paired devices.")
+        }
+        .confirmationDialog("Purge \(expiredManualIDs.count) expired \(expiredManualIDs.count == 1 ? "login" : "logins")?",
+                            isPresented: $showPurgeExpiredConfirmation,
+                            titleVisibility: .visible) {
+            Button("Purge Expired", role: .destructive) { purgeManualExpired() }
+        } message: {
+            Text("Expired logins will be permanently deleted and wiped across all paired devices.")
         }
         .errorAlert($errorMessage)
     }
@@ -230,6 +270,22 @@ struct MainView: View {
 
                 Divider()
 
+                if let count = autoPurgedCount {
+                    AutoPurgeToastBanner(count: count) {
+                        autoPurgedCount = nil
+                    }
+                    .padding(.horizontal, VKSpace.sm)
+                    .padding(.top, VKSpace.xs)
+                }
+
+                if !expiredManualIDs.isEmpty {
+                    ExpiredItemsBanner(count: expiredManualIDs.count) {
+                        showPurgeExpiredConfirmation = true
+                    }
+                    .padding(.horizontal, VKSpace.sm)
+                    .padding(.top, VKSpace.xs)
+                }
+
                 if items.isEmpty {
                     listEmptyState(filter: filter)
                 } else {
@@ -250,7 +306,10 @@ struct MainView: View {
                         }
                     }
                     .listStyle(.inset)
-                    .onChange(of: selectedCredentialID) { model.session.noteActivity() }
+                    .onChange(of: selectedCredentialID) {
+                        model.session.noteActivity()
+                        burnedReveal = nil
+                    }
                 }
             }
             .frame(minWidth: VKLayout.listMin, idealWidth: VKLayout.listIdeal, maxWidth: VKLayout.listMax)
@@ -260,10 +319,30 @@ struct MainView: View {
 
             // Right column: credential detail
             Group {
-                if let selectedCredentialID, model.credential(selectedCredentialID) != nil {
-                    CredentialDetailView(model: model, id: selectedCredentialID) {
-                        self.selectedCredentialID = nil
+                if let burned = burnedReveal {
+                    ScrollView {
+                        BurnedSecretBanner(
+                            title: burned.title,
+                            secret: burned.secret,
+                            onCopy: { model.copy(burned.secret) },
+                            onDismiss: {
+                                burnedReveal = nil
+                                selectedCredentialID = nil
+                            }
+                        )
+                        .padding(VKSpace.xl)
+                        .frame(maxWidth: VKLayout.detailMaxWidth, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                } else if let selectedCredentialID, model.credential(selectedCredentialID) != nil {
+                    CredentialDetailView(
+                        model: model,
+                        id: selectedCredentialID,
+                        onDeleted: { self.selectedCredentialID = nil },
+                        onBurned: { title, secret in
+                            self.burnedReveal = BurnedReveal(title: title, secret: secret)
+                        }
+                    )
                     .id(selectedCredentialID)
                 } else {
                     VStack(spacing: 14) {
@@ -354,18 +433,25 @@ struct MainView: View {
     }
 
     private func macCredentialRow(_ credential: Credential) -> some View {
-        CredentialRow(credential: credential)
+        let isBurn = SelfDestructPolicy.read(from: credential)?.remainingReveals != nil
+        return CredentialRow(credential: credential)
             .tag(credential.id)
             .padding(.vertical, 3)
             .contextMenu {
                 if !credential.username.value.isEmpty {
                     Button("Copy username", systemImage: "person") { model.copy(credential.username.value) }
                 }
-                if !credential.password.value.isEmpty {
-                    Button("Copy password", systemImage: "key") { model.copy(credential.password.value) }
-                }
-                if let totp = credential.totp {
-                    Button("Copy one-time code", systemImage: "clock") { model.copy(totp.code()) }
+                if isBurn {
+                    Button("Open to Reveal & Burn…", systemImage: "flame") {
+                        selectedCredentialID = credential.id
+                    }
+                } else {
+                    if !credential.password.value.isEmpty {
+                        Button("Copy password", systemImage: "key") { model.copy(credential.password.value) }
+                    }
+                    if let totp = credential.totp {
+                        Button("Copy one-time code", systemImage: "clock") { model.copy(totp.code()) }
+                    }
                 }
                 Divider()
                 Button(credential.favorite.value ? "Remove from favorites" : "Add to favorites",
@@ -387,10 +473,40 @@ struct MainView: View {
             if selectedCredentialID == credential.id { selectedCredentialID = nil }
         }
     }
+
+    private func runAutoPurge() {
+        guard let vault = model.session.vault else { return }
+        do {
+            let purged = try SelfDestructEvaluator.purgeExpired(in: vault, includeManual: false)
+            guard !purged.isEmpty else { return }
+            try model.session.save()
+            if let selected = selectedCredentialID, purged.contains(selected) {
+                selectedCredentialID = nil
+            }
+            autoPurgedCount = (autoPurgedCount ?? 0) + purged.count
+        } catch {
+            errorMessage = ErrorText.message(for: error)
+        }
+    }
+
+    private func purgeManualExpired() {
+        guard let vault = model.session.vault else { return }
+        reportingErrors(to: $errorMessage) {
+            let purged = try SelfDestructEvaluator.purgeExpired(in: vault, includeManual: true)
+            guard !purged.isEmpty else { return }
+            model.session.noteActivity()
+            try model.session.save()
+            if let selected = selectedCredentialID, purged.contains(selected) {
+                selectedCredentialID = nil
+            }
+        }
+    }
     #else
     private enum Screen: Hashable { case passwords, paste, devices, settings }
 
     @State private var screen = Screen.passwords
+    @State private var autoPurgedCount: Int?
+    @State private var errorMessage: String?
 
     var body: some View {
         TabView(selection: $screen) {
@@ -407,7 +523,43 @@ struct MainView: View {
                 NavigationStack { SettingsView(model: model) }
             }
         }
+        .safeAreaInset(edge: .top) {
+            if let count = autoPurgedCount {
+                AutoPurgeToastBanner(count: count) {
+                    autoPurgedCount = nil
+                }
+                .padding(.horizontal, VKSpace.md)
+                .padding(.top, VKSpace.xs)
+            }
+        }
         .onChange(of: screen) { model.session.noteActivity() }
+        .onChange(of: model.session.vault == nil) { _, isLocked in
+            if isLocked { autoPurgedCount = nil }
+        }
+        .task(id: model.session.revision) {
+            runAutoPurge()
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .seconds(60))
+                } catch {
+                    return
+                }
+                runAutoPurge()
+            }
+        }
+        .errorAlert($errorMessage)
+    }
+
+    private func runAutoPurge() {
+        guard let vault = model.session.vault else { return }
+        do {
+            let purged = try SelfDestructEvaluator.purgeExpired(in: vault, includeManual: false)
+            guard !purged.isEmpty else { return }
+            try model.session.save()
+            autoPurgedCount = (autoPurgedCount ?? 0) + purged.count
+        } catch {
+            errorMessage = ErrorText.message(for: error)
+        }
     }
     #endif
 }
@@ -430,12 +582,23 @@ struct VaultListView: View {
         }
     }
 
+    private struct BurnedReveal: Equatable {
+        let title: String
+        let secret: String
+    }
+
     @State private var search = ""
     @State private var tagFilter: String?
     @State private var selection: UUID?
+    @State private var burnedReveal: BurnedReveal?
+    @State private var showPurgeExpiredConfirmation = false
     @State private var editor: EditorTarget?
     @State private var pendingDelete: Credential?
     @State private var errorMessage: String?
+
+    private var expiredManualIDs: [UUID] {
+        SelfDestructEvaluator.evaluate(model.credentials).expiredManualIDs
+    }
 
     private var allTags: [String] {
         Set(model.credentials.flatMap(\.tags.value)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
@@ -454,10 +617,30 @@ struct VaultListView: View {
                 .navigationTitle("Passwords")
                 .toolbar { toolbar }
         } detail: {
-            if let selection, model.credential(selection) != nil {
-                CredentialDetailView(model: model, id: selection) {
-                    self.selection = nil
+            if let burned = burnedReveal {
+                ScrollView {
+                    BurnedSecretBanner(
+                        title: burned.title,
+                        secret: burned.secret,
+                        onCopy: { model.copy(burned.secret) },
+                        onDismiss: {
+                            burnedReveal = nil
+                            selection = nil
+                        }
+                    )
+                    .padding(VKSpace.lg)
+                    .frame(maxWidth: VKLayout.detailMaxWidth, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+            } else if let selection, model.credential(selection) != nil {
+                CredentialDetailView(
+                    model: model,
+                    id: selection,
+                    onDeleted: { self.selection = nil },
+                    onBurned: { title, secret in
+                        self.burnedReveal = BurnedReveal(title: title, secret: secret)
+                    }
+                )
                 .id(selection)
             } else {
                 ContentUnavailableView("No login selected", systemImage: "key",
@@ -465,7 +648,21 @@ struct VaultListView: View {
             }
         }
         .onChange(of: search) { model.session.noteActivity() }
-        .onChange(of: selection) { model.session.noteActivity() }
+        .onChange(of: selection) {
+            model.session.noteActivity()
+            burnedReveal = nil
+        }
+        .onChange(of: model.session.revision) {
+            if burnedReveal == nil, let selection, model.credential(selection) == nil {
+                self.selection = nil
+            }
+        }
+        .onChange(of: model.session.vault == nil) { _, isLocked in
+            if isLocked { burnedReveal = nil }
+        }
+        .onDisappear {
+            burnedReveal = nil
+        }
         .onChange(of: allTags) { _, tags in
             if let tagFilter, !tags.contains(tagFilter) { self.tagFilter = nil }
         }
@@ -487,6 +684,13 @@ struct VaultListView: View {
         } message: { _ in
             Text("The login is also removed from your paired devices.")
         }
+        .confirmationDialog("Purge \(expiredManualIDs.count) expired \(expiredManualIDs.count == 1 ? "login" : "logins")?",
+                            isPresented: $showPurgeExpiredConfirmation,
+                            titleVisibility: .visible) {
+            Button("Purge Expired", role: .destructive) { purgeManualExpired() }
+        } message: {
+            Text("Expired logins will be permanently deleted and wiped across all paired devices.")
+        }
         .errorAlert($errorMessage)
     }
 
@@ -507,6 +711,15 @@ struct VaultListView: View {
                 }
             }
         }
+        .safeAreaInset(edge: .top) {
+            if !expiredManualIDs.isEmpty {
+                ExpiredItemsBanner(count: expiredManualIDs.count) {
+                    showPurgeExpiredConfirmation = true
+                }
+                .padding(.horizontal, VKSpace.md)
+                .padding(.top, VKSpace.xs)
+            }
+        }
         .overlay {
             if model.credentials.isEmpty {
                 ContentUnavailableView {
@@ -523,7 +736,8 @@ struct VaultListView: View {
     }
 
     private func row(_ credential: Credential) -> some View {
-        NavigationLink(value: credential.id) {
+        let isBurn = SelfDestructPolicy.read(from: credential)?.remainingReveals != nil
+        return NavigationLink(value: credential.id) {
             CredentialRow(credential: credential)
         }
         .swipeActions(edge: .trailing) {
@@ -542,7 +756,13 @@ struct VaultListView: View {
             .tint(.yellow)
         }
         .swipeActions(edge: .leading) {
-            if !credential.password.value.isEmpty {
+            if isBurn {
+                Button {
+                    selection = credential.id
+                } label: {
+                    Label("Open to Reveal & Burn…", systemImage: "flame")
+                }
+            } else if !credential.password.value.isEmpty {
                 Button {
                     model.copy(credential.password.value)
                 } label: {
@@ -563,11 +783,17 @@ struct VaultListView: View {
             if !credential.username.value.isEmpty {
                 Button("Copy username", systemImage: "person") { model.copy(credential.username.value) }
             }
-            if !credential.password.value.isEmpty {
-                Button("Copy password", systemImage: "key") { model.copy(credential.password.value) }
-            }
-            if let totp = credential.totp {
-                Button("Copy one-time code", systemImage: "clock") { model.copy(totp.code()) }
+            if isBurn {
+                Button("Open to Reveal & Burn…", systemImage: "flame") {
+                    selection = credential.id
+                }
+            } else {
+                if !credential.password.value.isEmpty {
+                    Button("Copy password", systemImage: "key") { model.copy(credential.password.value) }
+                }
+                if let totp = credential.totp {
+                    Button("Copy one-time code", systemImage: "clock") { model.copy(totp.code()) }
+                }
             }
             Divider()
             Button(credential.favorite.value ? "Remove from favorites" : "Add to favorites",
@@ -624,6 +850,19 @@ struct VaultListView: View {
             if selection == credential.id { selection = nil }
         }
     }
+
+    private func purgeManualExpired() {
+        guard let vault = model.session.vault else { return }
+        reportingErrors(to: $errorMessage) {
+            let purged = try SelfDestructEvaluator.purgeExpired(in: vault, includeManual: true)
+            guard !purged.isEmpty else { return }
+            model.session.noteActivity()
+            try model.session.save()
+            if let selection, purged.contains(selection) {
+                self.selection = nil
+            }
+        }
+    }
 }
 #endif
 
@@ -653,6 +892,9 @@ struct CredentialRow: View {
             }
             Spacer(minLength: 4)
             HStack(spacing: 6) {
+                if let policy = SelfDestructPolicy.read(from: credential) {
+                    SelfDestructBadge(policy: policy)
+                }
                 if credential.totp != nil {
                     Image(systemName: "clock")
                         .font(.caption2.weight(.medium))

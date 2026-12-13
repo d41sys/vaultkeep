@@ -32,6 +32,16 @@ struct CredentialEditorView: View {
         return existingID == nil ? "New login" : "Edit login"
     }
 
+    private var visibleCustomFieldsBinding: Binding<[CustomField]> {
+        Binding(
+            get: { SelfDestructPolicy.visibleCustomFields(in: draft.customFields) },
+            set: { newVisible in
+                let existingPolicy = SelfDestructPolicy.read(from: draft.customFields)
+                draft.customFields = SelfDestructPolicy.apply(existingPolicy, to: newVisible)
+            }
+        )
+    }
+
     var body: some View {
         #if os(macOS)
         macBody
@@ -158,7 +168,7 @@ struct CredentialEditorView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         VKSectionHeader(title: "Custom Fields", systemImage: "list.bullet.rectangle")
                         VStack(alignment: .leading, spacing: 10) {
-                            CustomFieldsEditor(fields: $draft.customFields)
+                            CustomFieldsEditor(fields: visibleCustomFieldsBinding)
                                 .textFieldStyle(.roundedBorder)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -172,6 +182,13 @@ struct CredentialEditorView: View {
                             .textFieldStyle(.plain)
                             .lineLimit(3...10)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            .vkCard()
+                    }
+
+                    // Self-Destruct
+                    VStack(alignment: .leading, spacing: VKSpace.sm) {
+                        VKSectionHeader(title: "Self-Destruct", systemImage: "flame")
+                        SelfDestructEditorCard(customFields: $draft.customFields)
                             .vkCard()
                     }
                 }
@@ -261,12 +278,16 @@ struct CredentialEditorView: View {
                 }
 
                 Section("Custom fields") {
-                    CustomFieldsEditor(fields: $draft.customFields)
+                    CustomFieldsEditor(fields: visibleCustomFieldsBinding)
                 }
 
                 Section("Notes") {
                     TextField("Notes", text: $draft.notes, axis: .vertical)
                         .lineLimit(3...12)
+                }
+
+                Section("Self-Destruct") {
+                    SelfDestructEditorCard(customFields: $draft.customFields)
                 }
 
                 Section {
