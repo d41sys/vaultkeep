@@ -33,7 +33,8 @@ public enum SocketLocation {
         userHomeDirectory.appending(path: "Library/Group Containers/\(appGroupID)/\(fileName)").path(percentEncoded: false)
     }
 
-    /// `~/Library/Application Support/VaultKeep/<fileName>`: where an unsigned development build listens. It is
+    /// `~/Library/Application Support/VaultKeep/<fileName>`: where a build without the app group listens: an unsigned
+    /// development build, or the ad-hoc signed release. It is
     /// the folder such a build keeps its vault in (`VaultSession.vaultDirectory`).
     public static func developmentPath(_ fileName: String) -> String {
         userHomeDirectory.appending(path: "Library/Application Support/VaultKeep/\(fileName)").path(percentEncoded: false)
