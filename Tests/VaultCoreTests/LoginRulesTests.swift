@@ -38,6 +38,30 @@ import Testing
         #expect(TOTP(uri(parameter)) == nil)
     }
 
+    @Test(arguments: [
+        "otpauth://totp/X:me?secret=&issuer=X", "otpauth://totp/X:me?secret====", "otpauth://totp/X:me?secret=A",
+        "steam://", "steam://A",
+    ])
+    func refusesALinkWithoutASecret(link: String) {
+        #expect(TOTP(link) == nil)
+    }
+
+    /// A refused link never pushes out a secret that works, and neither of the two is lost.
+    @Test(arguments: [
+        "{refused}\n{usable}", "{usable}\n{refused}", "{refused}\n2fa: JBSWY3DPEHPK3PXP\n{usable}",
+        "user: alice\npass: pw\n{refused}\n\n2fa: JBSWY3DPEHPK3PXP", "user: alice\npass: pw\n2fa: JBSWY3DPEHPK3PXP\n\n{refused}",
+    ])
+    func pasteKeepsBothARefusedLinkAndAUsableOne(template: String) throws {
+        let refused = "otpauth://hotp/?secret=\(Self.seed)&counter=1"
+        let usable = "otpauth://totp/?secret=JBSWY3DPEHPK3PXP"
+        let text = template.replacingOccurrences(of: "{refused}", with: refused)
+            .replacingOccurrences(of: "{usable}", with: usable)
+        let draft = try #require(PasteParser.parse(text.hasPrefix("user") ? text : "user: alice\n" + text).first)
+        let secret = try #require(TOTP(draft.totpSecret))
+        #expect(secret == TOTP(usable))
+        #expect(draft.notes == refused)
+    }
+
     /// The secret stays where the user can see that it is refused, instead of turning into a password or a note.
     @Test func pasteKeepsARefusedLinkAsTheOneTimeCodeSecret() throws {
         let link = uri("&algorithm=MD5")
@@ -78,7 +102,7 @@ import Testing
 
 @Suite struct TextSearchTests {
     private func login() throws -> Credential {
-        var vault = try UnlockedVault.create(password: "pw", kdf: fastKDF())
+        let vault = try UnlockedVault.create(password: "pw", kdf: fastKDF())
         return vault.add(CredentialDraft(title: "GitHub", urls: ["https://github.com"], username: "Alice",
                                          password: "hunter2", notes: "recovery", tags: ["Work"]))
     }

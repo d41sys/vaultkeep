@@ -129,7 +129,7 @@ struct CredentialEditorView: View {
                                         .padding(VKSpace.sm - 2)
                                         .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.sm))
                                 } else {
-                                    Label("Not a valid secret key or otpauth:// link.", systemImage: "exclamationmark.triangle")
+                                    Label("VaultKeep cannot make codes from this secret or link.", systemImage: "exclamationmark.triangle")
                                         .font(.caption)
                                         .foregroundStyle(.orange)
                                 }
@@ -243,7 +243,7 @@ struct CredentialEditorView: View {
                         if let totp = TOTP(totpSecret) {
                             TOTPCodeView(totp: totp) { model.copy($0) }
                         } else {
-                            Label("Not a valid secret key or otpauth:// link.", systemImage: "exclamationmark.triangle")
+                            Label("VaultKeep cannot make codes from this secret or link.", systemImage: "exclamationmark.triangle")
                                 .foregroundStyle(.orange)
                         }
                     }

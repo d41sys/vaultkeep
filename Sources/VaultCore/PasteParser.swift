@@ -48,11 +48,12 @@ public enum PasteParser {
     private static func parseBlock(_ lines: [String]) -> CredentialDraft {
         var d = CredentialDraft()
         var leftovers: [String] = []
+        var spareSecrets: [String] = []
 
         for line in lines {
             if let otp = otpauth(line) {
                 // Keep the whole URI: it carries algorithm, digits and period that TOTP needs.
-                if d.totpSecret.isEmpty { d.totpSecret = line }
+                addSecret(line, to: &d, spare: &spareSecrets)
                 if d.title.isEmpty, let issuer = otp.issuer { d.title = issuer }
                 if d.username.isEmpty, let account = otp.account { d.username = account }
                 continue
@@ -65,7 +66,7 @@ public enum PasteParser {
                     let url = normalizedURL(value) ?? value
                     if !d.urls.contains(url) { d.urls.append(url) }
                 case .title: if d.title.isEmpty { d.title = value }
-                case .totp: if d.totpSecret.isEmpty { d.totpSecret = value.replacingOccurrences(of: " ", with: "") }
+                case .totp: addSecret(value.replacingOccurrences(of: " ", with: ""), to: &d, spare: &spareSecrets)
                 case .notes: leftovers.append(value)
                 }
                 continue
@@ -94,7 +95,7 @@ public enum PasteParser {
             else if !d.password.isEmpty, let last = free.last, looksLikeToken(last) { d.username = free.removeLast() }
         }
         if d.title.isEmpty, let first = free.first, first.count <= 40 { d.title = free.removeFirst() }
-        d.notes = free.joined(separator: "\n")
+        d.notes = (free + spareSecrets).joined(separator: "\n")
         if d.title.isEmpty, let host = d.urls.first.flatMap({ URL(string: $0)?.host() }) {
             d.title = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
         }
@@ -108,9 +109,23 @@ public enum PasteParser {
             if m.title.isEmpty { m.title = b.title }
             if m.username.isEmpty { m.username = b.username }
             if m.password.isEmpty { m.password = b.password }
-            if m.totpSecret.isEmpty { m.totpSecret = b.totpSecret }
-            m.notes = [m.notes, b.notes].filter { !$0.isEmpty }.joined(separator: "\n")
+            var spare: [String] = []
+            addSecret(b.totpSecret, to: &m, spare: &spare)
+            m.notes = ([m.notes, b.notes] + spare).filter { !$0.isEmpty }.joined(separator: "\n")
             return m
+        }
+    }
+
+    /// The first secret wins, except that one TOTP refuses never pushes out or swallows one it can use: the usable
+    /// one takes the field and the other goes to `spare`, for the notes.
+    private static func addSecret(_ secret: String, to draft: inout CredentialDraft, spare: inout [String]) {
+        let current = draft.totpSecret
+        guard !secret.isEmpty, secret != current else { return }
+        guard !current.isEmpty else { draft.totpSecret = secret; return }
+        switch (TOTP(current) != nil, TOTP(secret) != nil) {
+        case (true, true): break
+        case (false, true): draft.totpSecret = secret; spare.append(current)
+        default: spare.append(secret)
         }
     }
 
@@ -165,7 +180,7 @@ public enum PasteParser {
 
     private static func otpauth(_ line: String) -> (issuer: String?, account: String?)? {
         // Also a link TOTP refuses: it belongs in the one-time-code field, where the user is told it cannot be used.
-        guard line.lowercased().hasPrefix("otpauth://"), let comps = URLComponents(string: line) else { return nil }
+        guard TOTP.isOTPAuthLink(line), let comps = URLComponents(string: line) else { return nil }
         let label = String(comps.path.dropFirst())
         let parts = label.split(separator: ":", maxSplits: 1).map(String.init)
         let issuer = comps.queryItems?.first(where: { $0.name.lowercased() == "issuer" })?.value

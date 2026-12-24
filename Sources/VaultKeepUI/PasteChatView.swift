@@ -97,7 +97,7 @@ struct DraftCard: View {
                 .textFieldStyle(.roundedBorder)
             SecretTextField(title: "One-time code secret", text: $item.draft.totpSecret) { model.copy($0) }
             if !item.draft.totpSecret.isEmpty, TOTP(item.draft.totpSecret) == nil {
-                Label("Not a valid one-time code secret.", systemImage: "exclamationmark.triangle")
+                Label("VaultKeep cannot make codes from this secret or link.", systemImage: "exclamationmark.triangle")
                     .font(.caption)
                     .foregroundStyle(.orange)
             }
