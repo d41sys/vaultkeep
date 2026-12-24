@@ -96,6 +96,34 @@ func interrupt(_ unlock: @MainActor () async throws -> Void,
     return result
 }
 
+// MARK: Saves from the browser
+
+@MainActor
+@Suite struct BrowserSaveTests {
+    let folder = TemporaryVaultFolder()
+
+    /// The user is in Chrome then, so the app has to come forward with its warning: for each login, not for each try.
+    @Test func everyLoginThatCouldNotBeSavedIsCounted() async throws {
+        try folder.saveExampleVault()
+        let session = folder.session()
+        try await session.unlock(password: TemporaryVaultFolder.password)
+        let browser = BrowserCoordinator(session: session, keychainAccessGroup: nil, onChange: {})
+        try folder.setWritable(false)
+
+        for count in 1...2 {
+            session.vault?.add(CredentialDraft(title: "From Chrome \(count)"))
+            #expect(throws: (any Error).self) { try browser.vaultDidChange() }
+            #expect(throws: (any Error).self) { try browser.vaultDidChange() }
+            #expect(browser.failedSaveCount == count)
+        }
+
+        try folder.setWritable(true)
+        try browser.vaultDidChange()
+        #expect(browser.failedSaveCount == 2)
+        #expect(session.failedSave == nil)
+    }
+}
+
 // MARK: A lock during an unlock
 
 @MainActor

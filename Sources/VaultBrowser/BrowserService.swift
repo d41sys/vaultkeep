@@ -6,7 +6,8 @@ import VaultCore
 public protocol BrowserVaultProvider: AnyObject {
     /// The open vault, or nil while locked.
     var vault: UnlockedVault? { get }
-    /// Called after the service added or edited a credential; the app persists and syncs.
+    /// Called after the service added or edited a credential, and again when the browser repeats a login while the
+    /// vault has unsaved changes; the app persists and syncs.
     func vaultDidChange() throws
 }
 

@@ -326,8 +326,11 @@ public final class VaultSession {
             if enabled != isBiometricUnlockEnabled { isBiometricUnlockEnabled = enabled }
             return
         }
-        guard store.exists, !(try vault.absorb(store.load())).isEmpty else { return }
-        revision += 1
+        guard store.exists else { return }
+        let changed = try vault.absorb(store.load())
+        // What another process wrote can replace the change that failed to save.
+        if !vault.hasUnsavedChanges { failedSave = nil }
+        if !changed.isEmpty { revision += 1 }
     }
 
     // MARK: Helpers
