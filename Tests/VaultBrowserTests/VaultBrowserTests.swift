@@ -13,7 +13,14 @@ final class TestProvider: BrowserVaultProvider {
     var saves = 0
     var failsToSave = false
     var generated: [(password: String, site: String)] = []
+    var copied: [String] = []
+    var failsToCopy = false
     init(_ vault: UnlockedVault?) { self.vault = vault }
+    func copy(_ secret: String) -> Bool {
+        if failsToCopy { return false }
+        copied.append(secret)
+        return true
+    }
     func keepGeneratedPassword(_ password: String, site: String) throws {
         if failsToSave { throw CocoaError(.fileWriteOutOfSpace) }
         generated.append((password, site))
@@ -295,11 +302,11 @@ func login(_ title: String, _ urls: [String], user: String = "alice", password: 
     @Test func generatePasswordClampsLength() async throws {
         let h = try Harness()
         #expect(try await h.send(.generatePassword, BrowserPayload.GeneratePassword(), as: BrowserResult.GeneratedPassword.self)
-            .password.count == 20)
+            .password?.count == 20)
         #expect(try await h.send(.generatePassword, BrowserPayload.GeneratePassword(length: 2), as: BrowserResult.GeneratedPassword.self)
-            .password.count == 8)
+            .password?.count == 8)
         #expect(try await h.send(.generatePassword, BrowserPayload.GeneratePassword(length: 40), as: BrowserResult.GeneratedPassword.self)
-            .password.count == 40)
+            .password?.count == 40)
     }
 
     @Test func aGeneratedPasswordIsStoredForItsSiteBeforeItIsReturned() async throws {
@@ -331,6 +338,81 @@ func login(_ title: String, _ urls: [String], user: String = "alice", password: 
 
         #expect(await h.service.handle(r).error == .locked)
         #expect(h.provider.generated.isEmpty)
+    }
+}
+
+// MARK: Copying for the popup
+
+@MainActor @Suite struct CopyTests {
+    let h: Harness
+    let id: UUID
+
+    init() throws {
+        h = try Harness([login("GitHub", ["https://github.com"], password: "hunter2", totp: "JBSWY3DPEHPK3PXP")])
+        id = h.provider.vault!.credentials[0].id
+    }
+
+    private func copy(_ field: BrowserPayload.Copy.Field, of id: UUID, on url: String) async throws -> BrowserResult.Copied {
+        try await h.send(.copy, BrowserPayload.Copy(id: id, url: url, field: field), as: BrowserResult.Copied.self)
+    }
+
+    @Test func theAppCopiesTheAskedForFieldAndDoesNotSendIt() async throws {
+        #expect(try await copy(.password, of: id, on: "https://github.com/login") == BrowserResult.Copied())
+        #expect(try await copy(.username, of: id, on: "https://github.com/login") == BrowserResult.Copied())
+
+        #expect(h.provider.copied == ["hunter2", "alice"])
+    }
+
+    /// The popup shows the code, so this one field comes back.
+    @Test func aCopiedOneTimeCodeIsReturnedToBeShown() async throws {
+        let totp = TOTP("JBSWY3DPEHPK3PXP")!
+
+        let result = try await copy(.totp, of: id, on: "https://github.com/session")
+
+        #expect(result == BrowserResult.Copied(code: totp.code(at: h.now), remaining: totp.remaining(at: h.now)))
+        #expect(h.provider.copied == [totp.code(at: h.now)])
+    }
+
+    @Test(arguments: [BrowserPayload.Copy.Field.username, .password, .totp])
+    func nothingIsCopiedForAPageTheLoginWouldNotBeFilledOn(field: BrowserPayload.Copy.Field) async throws {
+        for url in ["https://github.com.evil.io", "https://gitlab.com", "http://github.com"] {
+            await #expect(throws: BrowserErrorCode.notFound, "\(url)") { try await copy(field, of: id, on: url) }
+        }
+        await #expect(throws: BrowserErrorCode.notFound) { try await copy(field, of: UUID(), on: "https://github.com") }
+        await #expect(throws: BrowserErrorCode.badRequest) { try await copy(field, of: id, on: "github.com") }
+        h.provider.vault = nil
+        await #expect(throws: BrowserErrorCode.locked) { try await copy(field, of: id, on: "https://github.com") }
+
+        #expect(h.provider.copied.isEmpty)
+    }
+
+    @Test func aFailedCopyIsReported() async throws {
+        h.provider.failsToCopy = true
+
+        await #expect(throws: BrowserErrorCode.copyFailed) { try await copy(.password, of: id, on: "https://github.com") }
+        await #expect(throws: BrowserErrorCode.copyFailed) {
+            try await h.send(.generatePassword, BrowserPayload.GeneratePassword(copy: true), as: BrowserResult.GeneratedPassword.self)
+        }
+    }
+
+    @Test func aGeneratedPasswordIsStoredAndThenCopiedWhenAskedFor() async throws {
+        _ = try await h.send(.generatePassword, BrowserPayload.GeneratePassword(), as: BrowserResult.GeneratedPassword.self)
+        #expect(h.provider.copied.isEmpty)
+
+        let result = try await h.send(.generatePassword, BrowserPayload.GeneratePassword(copy: true),
+                                      as: BrowserResult.GeneratedPassword.self)
+
+        #expect(result.password == nil)
+        #expect(h.provider.copied == [try #require(h.provider.generated.last).password])
+    }
+
+    @Test func aPasswordThatCannotBeStoredIsNotCopied() async throws {
+        h.provider.failsToSave = true
+
+        await #expect(throws: BrowserErrorCode.saveFailed) {
+            try await h.send(.generatePassword, BrowserPayload.GeneratePassword(copy: true), as: BrowserResult.GeneratedPassword.self)
+        }
+        #expect(h.provider.copied.isEmpty)
     }
 }
 

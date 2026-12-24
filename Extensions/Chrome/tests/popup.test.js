@@ -1,0 +1,100 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+/** Just enough of an element for popup.js. */
+function element() {
+  const listeners = {};
+  return {
+    children: [], textContent: '', hidden: false, value: '', className: '',
+    append(...nodes) { this.children.push(...nodes); },
+    replaceChildren(...nodes) { this.children = nodes; },
+    addEventListener(type, listener) { listeners[type] = listener; },
+    focus() {},
+    click() { return listeners.click?.(); },
+  };
+}
+
+/** Everything written inside `node`, as the user reads it. */
+const text = (node) => (typeof node === 'string' ? node : node.textContent + node.children.map(text).join(''));
+
+const find = (node, label) => (typeof node === 'string' ? undefined
+  : node.textContent === label ? node : node.children.map((child) => find(child, label)).find(Boolean));
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+/**
+ * Opens the popup on a connected browser with one saved login. `replies` maps a message type to what the service
+ * worker answers. popup.js runs once per process, so there is one popup.
+ */
+async function openPopup(replies) {
+  const elements = {};
+  const sent = [];
+  const written = [];
+  const login = { id: 'id-1', title: 'Example', username: 'alice', hasTOTP: true };
+  Object.assign(replies, {
+    status: { ok: true, result: { associated: true, state: 'unlocked' } },
+    'popup-list': { ok: true, result: { url: 'https://example.com/', logins: [login] } },
+  });
+  globalThis.document = {
+    getElementById: (id) => (elements[id] ??= element()),
+    createElement: element,
+  };
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { clipboard: { writeText: async (value) => { written.push(value); } } },
+  });
+  globalThis.chrome = {
+    tabs: { query: async () => [{ id: 7 }] },
+    runtime: {
+      sendMessage: async (message) => {
+        sent.push(message);
+        return replies[message.type] ?? { ok: false, error: 'internal-error' };
+      },
+    },
+  };
+  await import('../popup.js');
+  await settle();
+  const click = async (label) => {
+    const button = find(elements.logins, label) ?? elements[label];
+    await button.click();
+    await settle();
+  };
+  return { elements, sent, written, click };
+}
+
+test('copying goes through the app, and the popup writes nothing to the clipboard', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const replies = { 'popup-copy': { ok: true, result: { code: '123456', remaining: 20 } }, generate: { ok: true, result: {} } };
+  const popup = await openPopup(replies);
+  const [toast, message, logins] = ['toast', 'message', 'logins'].map((id) => document.getElementById(id));
+
+  await popup.click('Copy username');
+  assert.equal(toast.textContent, 'Username copied');
+  await popup.click('Copy password');
+  assert.equal(toast.textContent, 'Password copied');
+  await popup.click('Code');
+  assert.equal(toast.textContent, 'Code copied');
+  assert.match(text(logins), /123456 20s/);
+  await popup.click('generate');
+  assert.equal(toast.textContent, 'New password copied');
+
+  assert.deepEqual(popup.sent.slice(2), [
+    { type: 'popup-copy', tabId: 7, id: 'id-1', field: 'username' },
+    { type: 'popup-copy', tabId: 7, id: 'id-1', field: 'password' },
+    { type: 'popup-copy', tabId: 7, id: 'id-1', field: 'totp' },
+    { type: 'generate', tabId: 7, copy: true },
+  ]);
+
+  // The app can no longer be reached: every button says so, and none claims a copy.
+  replies['popup-copy'] = replies.generate = { ok: false, error: 'app-not-running' };
+  t.mock.timers.tick(20_000);
+  for (const label of ['Copy username', 'Copy password', 'Code', 'generate']) {
+    toast.textContent = 'Password copied';
+    message.hidden = true;
+    await popup.click(label);
+    assert.equal(message.hidden, false, label);
+    assert.match(message.textContent, /Open VaultKeep/, label);
+    assert.equal(toast.textContent, '', label);
+  }
+  assert.deepEqual(popup.written, []);
+});
