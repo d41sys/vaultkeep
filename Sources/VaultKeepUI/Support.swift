@@ -372,7 +372,8 @@ struct StrengthMeter: View {
 }
 
 /// A secret that shows as dots until revealed. Not selectable: ⌘C on selected text would bypass `AppModel.copy`, so
-/// the secret would reach other devices and never be cleared. The same goes for every other secret shown as text.
+/// the secret would reach other devices and never be cleared. The same goes for every other secret shown as text;
+/// one that can be edited uses `SecretTextField`.
 struct SecretText: View {
     let value: String
     let revealed: Bool
@@ -388,18 +389,18 @@ struct SecretText: View {
 struct RevealableField: View {
     let title: String
     @Binding var text: String
+    let onCopy: (String) -> Void
     @State private var revealed = false
 
     var body: some View {
         HStack {
             Group {
                 if revealed {
-                    TextField(title, text: $text).font(.body.monospaced())
+                    SecretTextField(title: title, text: $text, onCopy: onCopy)
                 } else {
-                    SecureField(title, text: $text)
+                    SecureField(title, text: $text).plainTextEntry()
                 }
             }
-            .plainTextEntry()
             Button {
                 revealed.toggle()
             } label: {
@@ -486,6 +487,8 @@ struct TagEditor: View {
 
 struct CustomFieldsEditor: View {
     @Binding var fields: [CustomField]
+    /// Called with text copied from a secret field.
+    let onCopy: (String) -> Void
 
     var body: some View {
         ForEach(Array(fields.indices), id: \.self) { index in
@@ -504,7 +507,7 @@ struct CustomFieldsEditor: View {
                     .accessibilityLabel("Remove field")
                 }
                 if field.wrappedValue.isSecret {
-                    RevealableField(title: "Value", text: field.value)
+                    RevealableField(title: "Value", text: field.value, onCopy: onCopy)
                 } else {
                     TextField("Value", text: field.value).plainTextEntry()
                 }

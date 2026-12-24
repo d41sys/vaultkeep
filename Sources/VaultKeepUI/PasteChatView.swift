@@ -91,14 +91,11 @@ struct DraftCard: View {
             TextField("Username or email", text: $item.draft.username)
                 .textFieldStyle(.roundedBorder)
                 .plainTextEntry()
-            RevealableField(title: "Password", text: $item.draft.password)
+            RevealableField(title: "Password", text: $item.draft.password) { model.copy($0) }
                 .textFieldStyle(.roundedBorder)
             URLListEditor(urls: $item.draft.urls)
                 .textFieldStyle(.roundedBorder)
-            TextField("One-time code secret", text: $item.draft.totpSecret)
-                .textFieldStyle(.roundedBorder)
-                .font(.body.monospaced())
-                .plainTextEntry()
+            SecretTextField(title: "One-time code secret", text: $item.draft.totpSecret) { model.copy($0) }
             if !item.draft.totpSecret.isEmpty, TOTP(item.draft.totpSecret) == nil {
                 Label("Not a valid one-time code secret.", systemImage: "exclamationmark.triangle")
                     .font(.caption)
@@ -411,9 +408,9 @@ struct PasteChatView: View {
         case .pasted(let text):
             HStack {
                 Spacer(minLength: 48)
+                // Not selectable: it usually holds a password. See `SecretText`.
                 Text(text)
                     .font(.callout.monospaced())
-                    .textSelection(.enabled)
                     .padding(VKSpace.sm)
                     .foregroundStyle(accent.onAccentColor)
                     .background(accent.swatchColor, in: RoundedRectangle(cornerRadius: VKRadius.md))

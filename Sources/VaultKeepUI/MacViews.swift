@@ -364,7 +364,7 @@ public struct BrowserRequestView: View {
                     model.session.noteActivity()
                 }
             } else if let save = model.browser.pendingSave {
-                SavePrompt(request: save.request) { decision in
+                SavePrompt(request: save.request, onCopy: { model.copy($0) }) { decision in
                     model.browser.answerSave(decision)
                     model.session.noteActivity()
                 }
@@ -436,13 +436,16 @@ struct AssociationPrompt: View {
 
 struct SavePrompt: View {
     let request: BrowserSaveRequest
+    let onCopy: (String) -> Void
     let answer: (BrowserSaveDecision) -> Void
     @State private var draft: CredentialDraft
     @State private var updateTarget: UUID?
     @State private var errorMessage: String?
 
-    init(request: BrowserSaveRequest, answer: @escaping (BrowserSaveDecision) -> Void) {
+    init(request: BrowserSaveRequest, onCopy: @escaping (String) -> Void,
+         answer: @escaping (BrowserSaveDecision) -> Void) {
         self.request = request
+        self.onCopy = onCopy
         self.answer = answer
         _draft = State(initialValue: request.draft)
         _updateTarget = State(initialValue: request.duplicates.first?.id)
@@ -470,7 +473,7 @@ struct SavePrompt: View {
                 TextField("Username", text: $draft.username)
                     .textFieldStyle(.roundedBorder)
                     .autocorrectionDisabled()
-                RevealableField(title: "Password", text: $draft.password)
+                RevealableField(title: "Password", text: $draft.password, onCopy: onCopy)
                     .textFieldStyle(.roundedBorder)
             }
             .vkCard(padding: 14)

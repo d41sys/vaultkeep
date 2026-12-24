@@ -284,7 +284,7 @@ struct JoinVaultView: View {
     var body: some View {
         Form {
             Section {
-                Text("On a device that already has your vault, open VaultKeep › Devices › Pair a new device. Scan or paste the code it shows. Afterwards this device opens with the same master password.")
+                Text("On a device that already has your vault, open VaultKeep › Devices › Pair a new device. Scan or enter the code it shows. Afterwards this device opens with the same master password.")
                     .foregroundStyle(.secondary)
             }
             PairingContent(model: model, mode: .join)

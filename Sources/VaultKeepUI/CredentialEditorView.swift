@@ -86,7 +86,7 @@ struct CredentialEditorView: View {
                             }
                             fieldRow("Password") {
                                 HStack(spacing: 8) {
-                                    RevealableField(title: "Password", text: $draft.password)
+                                    RevealableField(title: "Password", text: $draft.password) { model.copy($0) }
                                         .textFieldStyle(.roundedBorder)
                                     Button {
                                         showGenerator = true
@@ -122,10 +122,7 @@ struct CredentialEditorView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         VKSectionHeader(title: "One-Time Code (2FA)", systemImage: "clock")
                         VStack(alignment: .leading, spacing: 10) {
-                            TextField("Secret key or otpauth:// link", text: $draft.totpSecret, axis: .vertical)
-                                .textFieldStyle(.roundedBorder)
-                                .font(.body.monospaced())
-                                .plainTextEntry()
+                            SecretTextField(title: "Secret key or otpauth:// link", text: $draft.totpSecret) { model.copy($0) }
                             if !totpSecret.isEmpty {
                                 if let totp = TOTP(totpSecret) {
                                     TOTPCodeView(totp: totp) { model.copy($0) }
@@ -158,7 +155,7 @@ struct CredentialEditorView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         VKSectionHeader(title: "Custom Fields", systemImage: "list.bullet.rectangle")
                         VStack(alignment: .leading, spacing: 10) {
-                            CustomFieldsEditor(fields: $draft.customFields)
+                            CustomFieldsEditor(fields: $draft.customFields) { model.copy($0) }
                                 .textFieldStyle(.roundedBorder)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -220,7 +217,7 @@ struct CredentialEditorView: View {
                         .textContentType(.username)
                         .plainTextEntry()
                     HStack {
-                        RevealableField(title: "Password", text: $draft.password)
+                        RevealableField(title: "Password", text: $draft.password) { model.copy($0) }
                         Button {
                             showGenerator = true
                         } label: {
@@ -261,7 +258,7 @@ struct CredentialEditorView: View {
                 }
 
                 Section("Custom fields") {
-                    CustomFieldsEditor(fields: $draft.customFields)
+                    CustomFieldsEditor(fields: $draft.customFields) { model.copy($0) }
                 }
 
                 Section("Notes") {

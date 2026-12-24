@@ -18,8 +18,7 @@ import VaultPlatform
     }
 
     private func session() -> VaultSession {
-        VaultSession(store: folder.store, biometrics: InMemoryBiometricKeys(),
-                     clipboard: ClipboardService(pasteboard: pasteboard), publishesAutoFillIdentities: false)
+        folder.session(clipboard: ClipboardService(pasteboard: pasteboard), observesSystemEvents: true)
     }
 
     private func quit() {
@@ -38,7 +37,16 @@ import VaultPlatform
         #expect(types.contains("org.nspasteboard.TransientType"))
     }
 
-    // MARK: Quitting
+    // MARK: Locking and quitting
+
+    @Test func lockingClearsACopiedSecret() {
+        let session = session()
+        session.clipboard.copy("secret")
+
+        session.lock()
+
+        #expect(copied == nil)
+    }
 
     @Test func quittingClearsACopiedSecret() {
         let session = session()

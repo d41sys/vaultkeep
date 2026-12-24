@@ -440,7 +440,7 @@ struct PairingContent: View {
         } header: {
             Text("Pairing code")
         } footer: {
-            Text("Copy the code shown under the QR code on the other device and paste it here.")
+            Text("Enter the code shown under the QR code on the other device. A code copied there stays on that device.")
         }
     }
 
