@@ -85,13 +85,17 @@ private final class MemoryChannel: SyncChannel {
     }
 }
 
-/// App settings of its own, removed when the test ends.
+/// App settings of its own, removed when the test ends. They live in the temporary folder: a suite with a plain name
+/// leaves an empty file in ~/Library/Preferences even after its domain is removed.
 private final class TemporaryDefaults {
-    private let name = "VaultPlatformTests-\(UUID().uuidString)"
+    private let path = FileManager.default.temporaryDirectory.appending(path: "VaultPlatformTests-\(UUID().uuidString)").path
     let defaults: UserDefaults
 
-    init() { defaults = UserDefaults(suiteName: name)! }
-    deinit { defaults.removePersistentDomain(forName: name) }
+    init() { defaults = UserDefaults(suiteName: path)! }
+    deinit {
+        defaults.removePersistentDomain(forName: path)
+        try? FileManager.default.removeItem(atPath: path + ".plist")
+    }
 }
 
 // MARK: Turning sync on and off
