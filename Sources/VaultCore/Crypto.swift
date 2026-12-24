@@ -133,6 +133,24 @@ public struct SealedRecord: Codable, Equatable, Sendable {
     }
 }
 
+/// The list of generated passwords as one box.
+enum GeneratedBox {
+    static func aad(_ vaultID: UUID) -> Data { Data("vaultkeep.generated.v1|\(vaultID.uuidString)".utf8) }
+
+    static func seal(_ entries: [GeneratedPassword], vaultID: UUID, key: SymmetricKey) throws -> Data {
+        try AES.GCM.seal(JSONEncoder.canonical.encode(entries), using: key, authenticating: aad(vaultID)).combined!
+    }
+
+    static func open(_ box: Data, vaultID: UUID, key: SymmetricKey) throws -> [GeneratedPassword] {
+        do {
+            let plain = try AES.GCM.open(AES.GCM.SealedBox(combined: box), using: key, authenticating: aad(vaultID))
+            return try JSONDecoder().decode([GeneratedPassword].self, from: plain)
+        } catch {
+            throw VaultError.wrongPasswordOrCorrupted
+        }
+    }
+}
+
 /// Proves a raw vault key (e.g. from the Keychain) belongs to this vault, even when it has no records yet.
 enum KeyCheck {
     static func aad(_ vaultID: UUID) -> Data { Data("vaultkeep.key-check.v1|\(vaultID.uuidString)".utf8) }

@@ -43,6 +43,39 @@ import VaultPlatform
         #expect(try titlesOnDisk() == ["Example", "Not on disk", "Second"])
     }
 
+    @Test func aGeneratedPasswordThatCannotBeStoredIsNotAChangeAtRisk() async throws {
+        try folder.saveExampleVault()
+        let session = folder.session()
+        try await session.unlock(password: TemporaryVaultFolder.password)
+        let browser = BrowserCoordinator(session: session, keychainAccessGroup: nil, onChange: {})
+        try browser.keepGeneratedPassword("stored", site: "https://example.com")
+        try folder.setWritable(false)
+
+        #expect(throws: (any Error).self) { try browser.keepGeneratedPassword("lost", site: "") }
+
+        #expect(session.failedSave == nil)
+        #expect(session.vault?.generatedPasswords.map(\.password) == ["stored"])
+        session.lock()
+        #expect(session.lostChanges == nil)
+        #expect(try UnlockedVault.open(folder.store.load(), password: TemporaryVaultFolder.password)
+            .generatedPasswords.map(\.password) == ["stored"])
+    }
+
+    /// Another process, e.g. a second copy of the app, can add to the list while this one is open.
+    @Test func aPasswordGeneratedElsewhereShowsAfterReloading() async throws {
+        try folder.saveExampleVault()
+        let session = folder.session()
+        try await session.unlock(password: TemporaryVaultFolder.password)
+        let other = try UnlockedVault.open(folder.store.load(), password: TemporaryVaultFolder.password)
+        try folder.store.save(other, adding: ("elsewhere", ""))
+        let revision = session.revision
+
+        try session.reloadFromDisk()
+
+        #expect(session.revision > revision)
+        #expect(session.vault?.generatedPasswords.map(\.password) == ["elsewhere"])
+    }
+
     /// Views re-render on `revision`, so a change that is only in memory must not look as if it was dropped.
     @Test func everyChangeInMemoryIsShownButAFailedRetryIsNotAChange() async throws {
         let session = try await sessionWithAFailedSave()

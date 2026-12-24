@@ -12,8 +12,17 @@ struct MainView: View {
         case allLogins
         case favorites
         case paste
+        case generated
         case devices
         case tag(String)
+
+        /// Whether the detail side shows the list of logins, with its search field.
+        var showsLogins: Bool {
+            switch self {
+            case .allLogins, .favorites, .tag: true
+            case .paste, .generated, .devices: false
+            }
+        }
     }
 
     private enum EditorTarget: Identifiable {
@@ -62,6 +71,8 @@ struct MainView: View {
                 Section("Tools") {
                     sidebarRow("Paste & Parse", systemImage: "text.bubble.fill")
                         .tag(SidebarItem.paste)
+                    sidebarRow("Generated Passwords", systemImage: "wand.and.stars")
+                        .tag(SidebarItem.generated)
                     sidebarRow("Devices & Sync", systemImage: "laptopcomputer.and.iphone",
                                count: model.sync.pairedDevices.isEmpty ? nil : model.sync.pairedDevices.count)
                         .tag(SidebarItem.devices)
@@ -89,6 +100,8 @@ struct MainView: View {
                     macVaultWorkspace(filterTitle: tag, filter: .tag(tag))
                 case .paste:
                     PasteChatView(model: model)
+                case .generated:
+                    GeneratedPasswordsView(model: model)
                 case .devices:
                     DevicesView(model: model)
                 }
@@ -110,7 +123,7 @@ struct MainView: View {
             editor = .new
         }
         .onChange(of: model.focusSearchRequestCount) {
-            if sidebarSelection == .paste || sidebarSelection == .devices {
+            if sidebarSelection?.showsLogins == false {
                 sidebarSelection = .allLogins
             }
             searchFocused = true
@@ -135,7 +148,7 @@ struct MainView: View {
                 case .new:
                     CredentialEditorView(model: model, existing: nil) { id in
                         selectedCredentialID = id
-                        if sidebarSelection == .paste || sidebarSelection == .devices {
+                        if sidebarSelection?.showsLogins == false {
                             sidebarSelection = .allLogins
                         }
                     }
