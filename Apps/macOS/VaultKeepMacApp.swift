@@ -50,7 +50,8 @@ struct VaultKeepMacApp: App {
                     model.session.lock()
                 }
                 .keyboardShortcut("l", modifiers: [.command, .control])
-                .disabled(model.session.vault == nil)
+                // Always enabled: while a vault is being unlocked or created there is no `vault` yet, and the user
+                // must be able to lock it then too.
             }
         }
 

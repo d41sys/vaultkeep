@@ -6,8 +6,8 @@ import VaultPlatform
 
 // MARK: Fixtures
 
-/// A vault folder of its own, removed when the test ends.
-final class TemporaryVault {
+/// A vault folder of its own, empty at first and removed when the test ends.
+final class TemporaryVaultFolder {
     static let password = "correct horse"
     static let kdf = KDFParams(memoryKiB: 8, iterations: 1, parallelism: 1, salt: Data(repeating: 1, count: 16))
 
@@ -17,7 +17,7 @@ final class TemporaryVault {
     deinit { try? FileManager.default.removeItem(at: store.directory) }
 
     /// Puts a vault with one login, "Example", in the folder.
-    func save() throws {
+    func saveExampleVault() throws {
         let vault = try UnlockedVault.create(password: Self.password, kdf: Self.kdf)
         vault.add(CredentialDraft(title: "Example", username: "alice", password: "secret"))
         try store.save(vault)
@@ -53,20 +53,20 @@ extension VaultSession {
     }
 }
 
-/// Starts `opening`, runs `lock` while it is still working off the main actor, and returns how it ended.
-/// The order is fixed: `lock` waits in the main actor's queue before `opening` starts, so it runs as soon as
-/// `opening` leaves the main actor and before `opening` can come back to finish.
+/// Starts `unlock`, runs `lock` while it is still working off the main actor, and returns how it ended.
+/// The order is fixed: `lock` waits in the main actor's queue before `unlock` starts, so it runs as soon as
+/// `unlock` leaves the main actor and before `unlock` can come back to finish.
 @MainActor
-func interrupt(_ opening: @MainActor () async throws -> Void,
+func interrupt(_ unlock: @MainActor () async throws -> Void,
                with lock: @escaping @MainActor () -> Void) async -> Result<Void, any Error> {
     @MainActor final class Progress { var hasEnded = false }
     let progress = Progress()
     let locking = Task {
-        #expect(!progress.hasEnded, "The opening ended before the lock, so this test shows nothing.")
+        #expect(!progress.hasEnded, "The unlock ended before the lock, so this test shows nothing.")
         lock()
     }
     let result: Result<Void, any Error>
-    do { result = .success(try await opening()) } catch { result = .failure(error) }
+    do { result = .success(try await unlock()) } catch { result = .failure(error) }
     progress.hasEnded = true
     await locking.value
     return result
@@ -76,20 +76,20 @@ func interrupt(_ opening: @MainActor () async throws -> Void,
 
 @MainActor
 @Suite struct LockDuringUnlockTests {
-    let folder = TemporaryVault()
+    let folder = TemporaryVaultFolder()
 
     @Test func lockWinsOverAPasswordUnlock() async throws {
-        try folder.save()
+        try folder.saveExampleVault()
         let session = folder.session()
 
-        let result = await interrupt({ try await session.unlock(password: TemporaryVault.password) },
+        let result = await interrupt({ try await session.unlock(password: TemporaryVaultFolder.password) },
                                      with: { session.lock() })
 
         #expect(throws: VaultSession.SessionError.locked) { try result.get() }
         #expect(session.isLocked)
         #expect(session.vault == nil)
 
-        try await session.unlock(password: TemporaryVault.password)
+        try await session.unlock(password: TemporaryVaultFolder.password)
         #expect(session.vault?.credentials.map(\.title.value) == ["Example"])
     }
 
@@ -97,8 +97,8 @@ func interrupt(_ opening: @MainActor () async throws -> Void,
         let session = folder.session()
 
         let result = await interrupt({
-            try await session.createVault(password: TemporaryVault.password, enableBiometrics: false,
-                                          kdf: TemporaryVault.kdf)
+            try await session.createVault(password: TemporaryVaultFolder.password, enableBiometrics: false,
+                                          kdf: TemporaryVaultFolder.kdf)
         }, with: { session.lock() })
 
         // The vault the user asked for exists, but it takes the master password to open it.
@@ -106,7 +106,7 @@ func interrupt(_ opening: @MainActor () async throws -> Void,
         #expect(session.isLocked)
         #expect(session.vault == nil)
 
-        try await session.unlock(password: TemporaryVault.password)
+        try await session.unlock(password: TemporaryVaultFolder.password)
         #expect(session.vault?.credentials.isEmpty == true)
     }
 
@@ -115,8 +115,8 @@ func interrupt(_ opening: @MainActor () async throws -> Void,
         let session = folder.session(biometrics: keys)
 
         let result = await interrupt({
-            try await session.createVault(password: TemporaryVault.password, enableBiometrics: true,
-                                          kdf: TemporaryVault.kdf)
+            try await session.createVault(password: TemporaryVaultFolder.password, enableBiometrics: true,
+                                          kdf: TemporaryVaultFolder.kdf)
         }, with: { session.lock() })
 
         #expect(throws: VaultSession.SessionError.locked) { try result.get() }
@@ -125,9 +125,9 @@ func interrupt(_ opening: @MainActor () async throws -> Void,
     }
 
     @Test func lockWinsOverABiometricUnlock() async throws {
-        try folder.save()
+        try folder.saveExampleVault()
         let session = folder.session()
-        try await session.unlock(password: TemporaryVault.password)
+        try await session.unlock(password: TemporaryVaultFolder.password)
         try session.enableBiometrics()
         session.lock()
 
@@ -143,25 +143,30 @@ func interrupt(_ opening: @MainActor () async throws -> Void,
     }
 
     @Test func lockWinsOverJoiningAVault() async throws {
-        let inviter = try UnlockedVault.create(password: TemporaryVault.password, kdf: TemporaryVault.kdf)
+        let inviter = try UnlockedVault.create(password: TemporaryVaultFolder.password, kdf: TemporaryVaultFolder.kdf)
         let session = folder.session()
 
-        let started = session.lockCount
+        let lockCountAtStart = session.lockCount
         session.lock()
-        try session.adoptJoinedVault(UnlockedVault.join(inviter.identity), startedAt: started)
+        weak var replica: UnlockedVault?
+        do {
+            let joined = UnlockedVault.join(inviter.identity)
+            replica = joined
+            try session.adoptJoinedVault(joined, lockCountAtStart: lockCountAtStart)
+        }
 
         #expect(session.isLocked)
-        #expect(session.vault == nil)
+        #expect(replica == nil, "The session still holds the vault and its key.")
 
-        try await session.unlock(password: TemporaryVault.password)
+        try await session.unlock(password: TemporaryVaultFolder.password)
         #expect(session.vault?.vaultID == inviter.vaultID)
     }
 
     @Test func sleepWinsOverAPasswordUnlock() async throws {
-        try folder.save()
+        try folder.saveExampleVault()
         let session = folder.session(observesSystemEvents: true)
 
-        let result = await interrupt({ try await session.unlock(password: TemporaryVault.password) }, with: {
+        let result = await interrupt({ try await session.unlock(password: TemporaryVaultFolder.password) }, with: {
             NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.willSleepNotification, object: nil)
         })
 
@@ -170,15 +175,27 @@ func interrupt(_ opening: @MainActor () async throws -> Void,
         #expect(session.vault == nil)
     }
 
+    /// The menu bar and the main window can both be unlocking. A failed save leaves a change only in memory.
+    @Test func aSecondUnlockKeepsChangesNotYetOnDisk() async throws {
+        try folder.saveExampleVault()
+        let session = folder.session()
+        try await session.unlock(password: TemporaryVaultFolder.password)
+        session.vault?.add(CredentialDraft(title: "Not on disk", username: "bob", password: "secret"))
+
+        try await session.unlock(password: TemporaryVaultFolder.password)
+
+        #expect(session.vault?.credentials.map(\.title.value) == ["Example", "Not on disk"])
+    }
+
     @Test func anInterruptedUnlockDoesNotDisturbALaterOne() async throws {
-        try folder.save()
+        try folder.saveExampleVault()
         let session = folder.session()
 
         // The user locks and unlocks again before the first unlock ends.
         var second: Task<Void, any Error>?
-        let first = await interrupt({ try await session.unlock(password: TemporaryVault.password) }, with: {
+        let first = await interrupt({ try await session.unlock(password: TemporaryVaultFolder.password) }, with: {
             session.lock()
-            second = Task { try await session.unlock(password: TemporaryVault.password) }
+            second = Task { try await session.unlock(password: TemporaryVaultFolder.password) }
         })
         try await second?.value
 

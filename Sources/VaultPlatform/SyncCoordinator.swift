@@ -65,7 +65,7 @@ public final class SyncCoordinator {
     @ObservationIgnored private var listener: Task<Void, Never>?
     @ObservationIgnored private var activeInvite: PairingInvite?
     /// The invite being joined, and the session's `lockCount` when the user started: a lock since then wins.
-    @ObservationIgnored private var joinInvite: (invite: PairingInvite, lockCount: Int)?
+    @ObservationIgnored private var joinInvite: (invite: PairingInvite, lockCountAtStart: Int)?
     @ObservationIgnored private var links: [UUID: Link] = [:]
 
     public init(session: VaultSession, device: DeviceInfo, keychainAccessGroup: String?) {
@@ -236,12 +236,12 @@ public final class SyncCoordinator {
     }
 
     private func joinPairing(over channel: any SyncChannel) async throws -> PairedDevice {
-        guard let (invite, lockCount) = joinInvite else { throw SyncError.invalidInvite }
+        guard let (invite, lockCountAtStart) = joinInvite else { throw SyncError.invalidInvite }
         joinInvite = nil
         do {
             let result = try await Pairing.join(invite, as: device, currentVaultID: try currentVaultID(), over: channel)
             if case .noVault = session.state {
-                try session.adoptJoinedVault(UnlockedVault.join(result.identity), startedAt: lockCount)
+                try session.adoptJoinedVault(UnlockedVault.join(result.identity), lockCountAtStart: lockCountAtStart)
             }
             didPair(result.device)
             return result.device

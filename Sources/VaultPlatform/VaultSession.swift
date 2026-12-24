@@ -53,8 +53,8 @@ public final class VaultSession {
     }
     @ObservationIgnored public var locksOnBackground = true
 
-    /// Counts calls to `lock()`, also those made while no vault is open. Opening a vault takes time, so every way
-    /// of opening one notes the count when it starts and passes it to `didUnlock`.
+    /// Counts calls to `lock()`, also those made while the session is locked. Unlocking takes time, so every way of
+    /// unlocking notes the count when it starts and passes it to `finishUnlock`.
     @ObservationIgnored public private(set) var lockCount = 0
     @ObservationIgnored private var lastActivity = ContinuousClock.now
     @ObservationIgnored private var autoLockTask: Task<Void, Never>?
@@ -85,36 +85,36 @@ public final class VaultSession {
     /// but stays locked, and `enableBiometrics` throws `SessionError.locked`.
     public func createVault(password: String, enableBiometrics: Bool, kdf: KDFParams = .standard()) async throws {
         guard !store.exists else { throw SessionError.vaultExists }
-        let startCount = lockCount
+        let lockCountAtStart = lockCount
         let vault = try await Self.create(password: password, kdf: kdf)
         try store.save(vault)
-        didUnlock(vault, startedAt: startCount)
+        _ = finishUnlock(vault, lockCountAtStart: lockCountAtStart)
         publishAutoFill(vault)
         if enableBiometrics { try self.enableBiometrics() }
     }
 
     /// Saves and unlocks a replica received by pairing (`UnlockedVault.join`). It opens with the same master
-    /// password as the inviting device; records arrive with the first sync. `startCount` is `lockCount` when the
-    /// user started joining: if the vault was locked since, the replica is saved but stays locked.
-    public func adoptJoinedVault(_ vault: UnlockedVault, startedAt startCount: Int) throws {
+    /// password as the inviting device; records arrive with the first sync. `lockCountAtStart` is `lockCount` when
+    /// the user started joining: if `lock()` was called since, the replica is saved but stays locked.
+    public func adoptJoinedVault(_ vault: UnlockedVault, lockCountAtStart: Int) throws {
         guard !store.exists else { throw SessionError.vaultExists }
         try store.save(vault)
-        didUnlock(vault, startedAt: startCount)
+        _ = finishUnlock(vault, lockCountAtStart: lockCountAtStart)
     }
 
     /// Key derivation runs off the main actor. Throws `SessionError.locked` if `lock()` was called meanwhile.
     public func unlock(password: String) async throws {
-        let startCount = lockCount
+        let lockCountAtStart = lockCount
         let data = try loadVaultData()
         let vault = try await Self.open(data, password: password)
-        guard didUnlock(vault, startedAt: startCount) else { throw SessionError.locked }
+        guard finishUnlock(vault, lockCountAtStart: lockCountAtStart) else { throw SessionError.locked }
     }
 
     /// Shows the biometric prompt with `reason`. On `BiometricError.keyInvalidated` the stored key is gone or
     /// the enrollment changed: `isBiometricUnlockEnabled` turns false and the user must unlock with the password.
     /// Throws `SessionError.locked` if `lock()` was called meanwhile, also while the prompt was showing.
     public func unlockWithBiometrics(reason: String) async throws {
-        let startCount = lockCount
+        let lockCountAtStart = lockCount
         let data = try loadVaultData()
         let id = try UnlockedVault.vaultID(in: data)
         let key: Data
@@ -128,10 +128,10 @@ public final class VaultSession {
             throw error
         }
         let vault = try await Self.open(data, vaultKey: key)
-        guard didUnlock(vault, startedAt: startCount) else { throw SessionError.locked }
+        guard finishUnlock(vault, lockCountAtStart: lockCountAtStart) else { throw SessionError.locked }
     }
 
-    /// Also stops an unlock that is still running from opening the vault.
+    /// Also makes an unlock that is still running end locked.
     public func lock() {
         lockCount += 1
         autoLockTask?.cancel()
@@ -264,15 +264,15 @@ public final class VaultSession {
         try UnlockedVault.vaultID(in: loadVaultData())
     }
 
-    /// The only place that opens the session. A lock always wins: if there was one after the opening started, this
+    /// The only place that unlocks the session. A lock always wins: if there was one after the unlock started, this
     /// returns false, and a vault saved for the first time shows as locked.
-    @discardableResult
-    private func didUnlock(_ vault: UnlockedVault, startedAt startCount: Int) -> Bool {
-        guard lockCount == startCount else {
+    private func finishUnlock(_ vault: UnlockedVault, lockCountAtStart: Int) -> Bool {
+        guard lockCount == lockCountAtStart else {
             if case .noVault = state, store.exists { state = .locked }
             return false
         }
-        state = .unlocked(vault)
+        // Two screens can be unlocking at once. The vault already in use may hold changes that are not on disk.
+        if self.vault == nil { state = .unlocked(vault) }
         revision += 1
         isBiometricUnlockEnabled = biometrics.hasKey(for: vault.vaultID)
         noteActivity()
