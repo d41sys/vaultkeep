@@ -27,7 +27,3 @@ struct VaultKeepApp: App {
     }
 }
 #endif
-
-#if os(iOS)
-private let brokenOnPurpose: Int = "not a number"
-#endif
