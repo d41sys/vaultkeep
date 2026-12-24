@@ -116,7 +116,7 @@ test('before the app approved this session, pages get unknown-client and nothing
   assert.deepEqual(app.seen, []);
 });
 
-test('the popup copies through the app, for the address of its tab, and no secret comes back', async () => {
+test('the popup copies through the app, for the address of its tab, and has it copy a new password', async () => {
   const app = fakeApp();
   const chrome = browser(app);
   chrome.tabs = { get: async () => ({ url: 'https://shop.example/login' }) };
@@ -127,9 +127,8 @@ test('the popup copies through the app, for the address of its tab, and no secre
   assert.deepEqual(app.seen.slice(1), ['copy']);
   assert.deepEqual(app.payloads.at(-1), { id: 'id-1', field: 'password', url: 'https://shop.example/login' });
 
-  const generated = await send({ type: 'generate', tabId: 1, copy: true });
+  await send({ type: 'generate', tabId: 1, copy: true });
   assert.equal(app.payloads.at(-1).copy, true);
-  assert.deepEqual(generated, { ok: true, result: {} });
 });
 
 test('a page cannot make the app copy', async () => {
@@ -139,10 +138,8 @@ test('a page cannot make the app copy', async () => {
   await send({ type: 'associate' });
   const page = { id: 'ext', tab: { id: 1, url: 'https://shop.example/' }, frameId: 0, url: 'https://shop.example/' };
 
-  await send({ type: 'generate', copy: true }, page);
-
-  assert.equal(app.payloads.at(-1).copy, undefined);
-  assert.deepEqual(app.seen.slice(1), ['generate-password']);
+  assert.deepEqual(await send({ type: 'generate', copy: true }, page), { ok: false, error: 'bad-request' });
+  assert.deepEqual(app.seen.slice(1), []);
   let answered = false;
   assert.equal(chrome.listener({ type: 'popup-copy', tabId: 1, id: 'id-1', field: 'password' }, page, () => { answered = true; }), false);
   assert.equal(answered, false);

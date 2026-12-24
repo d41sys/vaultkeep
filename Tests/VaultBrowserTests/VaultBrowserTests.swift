@@ -302,11 +302,11 @@ func login(_ title: String, _ urls: [String], user: String = "alice", password: 
     @Test func generatePasswordClampsLength() async throws {
         let h = try Harness()
         #expect(try await h.send(.generatePassword, BrowserPayload.GeneratePassword(), as: BrowserResult.GeneratedPassword.self)
-            .password.count == 20)
+            .password?.count == 20)
         #expect(try await h.send(.generatePassword, BrowserPayload.GeneratePassword(length: 2), as: BrowserResult.GeneratedPassword.self)
-            .password.count == 8)
+            .password?.count == 8)
         #expect(try await h.send(.generatePassword, BrowserPayload.GeneratePassword(length: 40), as: BrowserResult.GeneratedPassword.self)
-            .password.count == 40)
+            .password?.count == 40)
     }
 
     @Test func aGeneratedPasswordIsStoredForItsSiteBeforeItIsReturned() async throws {
@@ -402,8 +402,8 @@ func login(_ title: String, _ urls: [String], user: String = "alice", password: 
         let result = try await h.send(.generatePassword, BrowserPayload.GeneratePassword(copy: true),
                                       as: BrowserResult.GeneratedPassword.self)
 
-        #expect(h.provider.copied == [result.password])
-        #expect(h.provider.generated.last?.password == result.password)
+        #expect(result.password == nil)
+        #expect(h.provider.copied == [try #require(h.provider.generated.last).password])
     }
 
     @Test func aPasswordThatCannotBeStoredIsNotCopied() async throws {

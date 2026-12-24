@@ -194,7 +194,7 @@ public enum BrowserPayload {
     public struct GeneratePassword: Codable, Equatable, Sendable {
         public var length: Int?
         public var url: String?
-        /// The app also puts the password on the clipboard.
+        /// The app puts the password on the clipboard and does not send it back.
         public var copy: Bool?
         public init(length: Int? = nil, url: String? = nil, copy: Bool? = nil) {
             self.length = length; self.url = url; self.copy = copy
@@ -248,7 +248,8 @@ public enum BrowserResult {
     }
 
     public struct GeneratedPassword: Codable, Equatable, Sendable {
-        public var password: String
+        /// Nil when the app copied it instead.
+        public var password: String?
     }
 
     /// Empty, except for a one-time code, which the extension shows.

@@ -145,10 +145,9 @@ const handlers = {
   // From the popup and content scripts. The app stores the password with the page it is for, if that is a web page.
   'generate': async (m, sender) => {
     const url = sender.tab ? sender.url : await tabURL(m.tabId).catch(() => undefined);
-    // Only the popup can have the app copy the new password, and it does not get it back.
-    const copy = m.copy === true && !sender.tab ? true : undefined;
-    const result = await call('generate-password', { length: m.length, url: url && isWebURL(url) ? url : undefined, copy });
-    return copy ? {} : result;
+    // Only the popup can have the app copy the new password; the app then does not send it back.
+    if (m.copy && sender.tab) throw new VaultKeepError('bad-request');
+    return call('generate-password', { length: m.length, url: url && isWebURL(url) ? url : undefined, copy: m.copy });
   },
 
   // From content scripts; the URL is the sender's frame.

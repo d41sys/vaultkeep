@@ -184,9 +184,7 @@ public final class BrowserService {
     }
 
     private func totp(_ p: BrowserPayload.TOTP) throws(BrowserErrorCode) -> BrowserResult.TOTP {
-        guard Self.webOrigin(p.url) != nil else { throw .badRequest }
-        guard let vault = provider.vault else { throw .locked }
-        guard let c = vault[p.id], Self.fills(c, on: p.url), let totp = TOTP(c.totpSecret.value) else { throw .notFound }
+        guard let totp = TOTP(try fillable(p.id, on: p.url).totpSecret.value) else { throw .notFound }
         let date = now()
         return .init(code: totp.code(at: date), remaining: totp.remaining(at: date))
     }
@@ -204,8 +202,9 @@ public final class BrowserService {
         let password: String
         do { password = try PasswordGenerator.password(PasswordOptions(length: length)) } catch { throw .badRequest }
         do { try provider.keepGeneratedPassword(password, site: site) } catch { throw .saveFailed }
-        if p.copy == true, !provider.copy(password) { throw .copyFailed }
-        return .init(password: password)
+        guard p.copy == true else { return .init(password: password) }
+        guard provider.copy(password) else { throw .copyFailed }
+        return .init(password: nil)
     }
 
     private func copy(_ p: BrowserPayload.Copy) throws(BrowserErrorCode) -> BrowserResult.Copied {
@@ -216,9 +215,7 @@ public final class BrowserService {
             value = totp.code
             result = .init(code: totp.code, remaining: totp.remaining)
         } else {
-            guard Self.webOrigin(p.url) != nil else { throw .badRequest }
-            guard let vault = provider.vault else { throw .locked }
-            guard let c = vault[p.id], Self.fills(c, on: p.url) else { throw .notFound }
+            let c = try fillable(p.id, on: p.url)
             value = p.field == .username ? c.username.value : c.password.value
         }
         guard provider.copy(value) else { throw .copyFailed }
@@ -271,8 +268,13 @@ public final class BrowserService {
         do { return try JSONDecoder().decode(T.self, from: Data(payload.utf8)) } catch { throw .badRequest }
     }
 
-    private static func fills(_ credential: Credential, on url: String) -> Bool {
-        credential.urls.value.contains { URLMatcher.match(saved: $0, requested: url) != nil }
+    /// The login `id`, if it may be filled on the page at `url`.
+    private func fillable(_ id: UUID, on url: String) throws(BrowserErrorCode) -> Credential {
+        guard Self.webOrigin(url) != nil else { throw .badRequest }
+        guard let vault = provider.vault else { throw .locked }
+        guard let c = vault[id], c.urls.value.contains(where: { URLMatcher.match(saved: $0, requested: url) != nil })
+        else { throw .notFound }
+        return c
     }
 
     /// `scheme://host[:port]` for an absolute http(s) URL, else nil.

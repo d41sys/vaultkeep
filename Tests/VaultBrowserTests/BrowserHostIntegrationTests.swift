@@ -161,7 +161,7 @@ private final class ChromeConnection: @unchecked Sendable {
 
         let generated = try await call(.generatePassword, BrowserPayload.GeneratePassword(length: 24),
                                        as: BrowserResult.GeneratedPassword.self)
-        #expect(generated.password.count == 24)
+        #expect(generated.password?.count == 24)
 
         // Locking the vault is reported, not answered with secrets.
         provider.vault = nil
