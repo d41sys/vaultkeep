@@ -36,9 +36,12 @@ public struct VaultStore: Sendable {
     public func load() throws -> Data { try Data(contentsOf: vaultURL) }
 
     /// Merges the file on disk into `vault`, then writes it. Returns ids that changed in memory because another
-    /// process had saved them, so the caller can refresh its UI.
+    /// process had saved them, so the caller can refresh its UI. `generated` is added to the list of generated
+    /// passwords only if the write succeeds. It is dated after the merge, so it is the newest there, whatever the
+    /// clocks of other processes say.
     @discardableResult
-    public func save(_ vault: UnlockedVault, now: Date = Date()) throws -> Set<UUID> {
+    public func save(_ vault: UnlockedVault, adding generated: (password: String, site: String)? = nil,
+                     now: Date = Date()) throws -> Set<UUID> {
         let fm = FileManager.default
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
         return try withExclusiveLock {
@@ -50,8 +53,9 @@ public struct VaultStore: Sendable {
                     try addBackup(previous, now: now)
                 }
             }
-            try write(try vault.serialized(), to: vaultURL)
-            vault.markSaved()
+            let entry = generated.map { vault.newGeneratedPassword($0.password, site: $0.site) }
+            try write(try vault.serialized(adding: entry), to: vaultURL)
+            vault.markSaved(adding: entry)
             return absorbed
         }
     }

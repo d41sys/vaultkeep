@@ -2,7 +2,7 @@ import SwiftUI
 import VaultCore
 import VaultPlatform
 
-/// Adds a login (`existing == nil`) or edits one. `onSaved` receives the saved login's id.
+/// Adds a login (`existing == nil`, starting from `prefill`) or edits one. `onSaved` receives the saved login's id.
 struct CredentialEditorView: View {
     let model: AppModel
     let existingID: UUID?
@@ -15,11 +15,12 @@ struct CredentialEditorView: View {
     @State private var showGenerator = false
     @State private var errorMessage: String?
 
-    init(model: AppModel, existing: Credential?, onSaved: @escaping (UUID) -> Void) {
+    init(model: AppModel, existing: Credential?, prefill: CredentialDraft = CredentialDraft(),
+         onSaved: @escaping (UUID) -> Void) {
         self.model = model
         existingID = existing?.id
         self.onSaved = onSaved
-        original = existing.map(CredentialDraft.init) ?? CredentialDraft()
+        original = existing.map(CredentialDraft.init) ?? prefill
         _draft = State(initialValue: original)
     }
 

@@ -18,9 +18,11 @@ function area() {
 function fakeApp() {
   const keys = new Map();
   const seen = [];
+  const payloads = [];
   async function respond(request) {
     seen.push(request.action);
     const payload = JSON.parse(request.payload);
+    payloads.push(payload);
     if (request.action === 'associate') keys.set(request.clientID, payload.key);
     const stored = keys.get(request.clientID);
     if (!stored) return { error: 'unknown-client' };
@@ -33,7 +35,7 @@ function fakeApp() {
     const mac = await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(canonicalResponse(request.nonce, result)));
     return { payload: result, mac: bytesToBase64(new Uint8Array(mac)) };
   }
-  return { keys, seen, respond };
+  return { keys, seen, payloads, respond };
 }
 
 let launches = 0;
@@ -86,6 +88,23 @@ test('the signing key stays in session storage and each browser launch needs a n
   assert.equal(app.keys.get(clientID), secondSession.data.key);
   assert.equal(app.keys.size, 1);
   assert.deepEqual(Object.keys(local.data), ['clientID']);
+});
+
+test('a generated password is asked for with the page it is for, when there is a web page', async () => {
+  const app = fakeApp();
+  const chrome = browser(app);
+  const tabs = { 1: 'https://popup.example/signup', 2: 'chrome://newtab/' };
+  chrome.tabs = { get: async (id) => ({ url: tabs[id] }) };
+  const send = await startWorker(chrome);
+  await send({ type: 'associate' });
+  const page = { id: 'ext', tab: { id: 1, url: 'https://shop.example/' }, frameId: 3, url: 'https://pay.example/register' };
+
+  await send({ type: 'generate' }, page);
+  await send({ type: 'generate', tabId: 1 });
+  assert.equal((await send({ type: 'generate', tabId: 2 })).ok, true);
+
+  assert.deepEqual(app.payloads.slice(1),
+    [{ url: 'https://pay.example/register' }, { url: 'https://popup.example/signup' }, {}]);
 });
 
 test('before the app approved this session, pages get unknown-client and nothing is sent to the app', async () => {
