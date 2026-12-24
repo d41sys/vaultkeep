@@ -20,9 +20,9 @@ public enum SmartPasteParser {
 
     /// Never throws: if the model is unavailable, fails or finds nothing usable, the rule result is returned.
     public static func parse(_ text: String) async -> Result {
-        let ruleDrafts = PasteParser.parse(text)
+        let (ruleDrafts, leavesText) = PasteParser.read(text)
         let rules = Result(drafts: ruleDrafts, source: .rules)
-        guard ruleDrafts.allSatisfy({ $0.username.isEmpty && $0.password.isEmpty }) else { return rules }
+        guard leavesText else { return rules }
         #if canImport(FoundationModels)
         if #available(iOS 26.0, macOS 26.0, *), let drafts = await modelDrafts(text), !drafts.isEmpty {
             return Result(drafts: keepingSecrets(of: ruleDrafts, in: drafts), source: .onDeviceModel)
@@ -31,15 +31,16 @@ public enum SmartPasteParser {
         return rules
     }
 
-    /// The model's drafts, plus one for each rule draft with a one-time-code secret the model left out.
+    /// The model's drafts, plus one for each rule draft with a one-time-code secret the model left out. The rules put
+    /// secret fields only for such secrets. Their title is left out: here it may be any words of the paste.
     static func keepingSecrets(of ruleDrafts: [CredentialDraft], in drafts: [CredentialDraft]) -> [CredentialDraft] {
         func plain(_ secret: String) -> String { secret.filter { !$0.isWhitespace } }
         let kept = Set(drafts.map { plain($0.totpSecret) })
         return drafts + ruleDrafts.compactMap { rule in
-            let secrets = [rule.totpSecret] + rule.customFields.map(\.value)
+            let secrets = [rule.totpSecret] + rule.customFields.filter(\.isSecret).map(\.value)
             let missing = secrets.filter { !$0.isEmpty && !kept.contains(plain($0)) }
             guard let first = missing.first else { return nil }
-            return CredentialDraft(title: rule.title, totpSecret: first,
+            return CredentialDraft(username: rule.username, totpSecret: first,
                                    customFields: rule.customFields.filter { $0.value != first && missing.contains($0.value) })
         }
     }

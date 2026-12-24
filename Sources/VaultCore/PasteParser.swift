@@ -3,7 +3,10 @@ import Foundation
 /// Rule-based extraction of credentials from pasted text. Runs fully on device.
 /// The app shows every result for confirmation before saving; nothing here is saved automatically.
 public enum PasteParser {
-    public static func parse(_ text: String) -> [CredentialDraft] {
+    public static func parse(_ text: String) -> [CredentialDraft] { read(text).drafts }
+
+    /// The logins found, and whether the text holds no login by these rules but some words they could not place.
+    public static func read(_ text: String) -> (drafts: [CredentialDraft], leavesText: Bool) {
         let lines = text.components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .flatMap(splitInlineLabels)
@@ -12,7 +15,7 @@ public enum PasteParser {
         let nonEmpty = lines.filter { !$0.isEmpty }
         let combos = nonEmpty.compactMap(combo)
         if combos.count > 1, combos.count == nonEmpty.count {
-            return combos.map { CredentialDraft(username: $0.0, password: $0.1) }
+            return (combos.map { CredentialDraft(username: $0.0, password: $0.1) }, false)
         }
 
         // Otherwise blank lines separate credentials.
@@ -24,14 +27,15 @@ public enum PasteParser {
         let parsed = blocks.filter { !$0.isEmpty }.map(parseBlock)
         let logins = parsed.filter(\.isLogin)
         // Several logins: a secret in a block of its own belongs to none of them for certain, so it is shown apart.
-        guard logins.count <= 1 else { return parsed.map(\.named).filter { !$0.isEmpty } }
+        guard logins.count <= 1 else { return (parsed.map(\.named).filter { !$0.isEmpty }, false) }
         // At most one login: the other blocks (site name, URL, 2FA key) describe the same account, except a refused
         // link that names another one.
-        guard let main = logins.first ?? parsed.first(where: { $0.refusedLink != nil }) ?? parsed.first else { return [] }
+        guard let main = logins.first ?? parsed.first(where: { $0.refusedLink != nil }) ?? parsed.first else { return ([], false) }
         let apart = parsed.filter { !$0.isLogin && $0.namesAnotherAccount(than: main) }
         let same = parsed.filter { $0.isLogin || !$0.namesAnotherAccount(than: main) }
         let one = Block(draft: mergeAll(same.map(\.draft)), refusedLink: main.refusedLink)
-        return ([one] + apart).map(\.named).filter { !$0.isEmpty }
+        return (([one] + apart).map(\.named).filter { !$0.isEmpty },
+                logins.isEmpty && parsed.contains { !$0.draft.title.isEmpty || !$0.draft.notes.isEmpty })
     }
 
     // MARK: Block parsing
@@ -48,23 +52,24 @@ public enum PasteParser {
 
         func namesAnotherAccount(than other: Block) -> Bool {
             guard let refusedLink else { return false }
-            // An issuer or account from a link may start with a space ("GitHub:%20alice").
-            func name(_ written: String, orLinks link: String?) -> String {
-                (written.isEmpty ? link ?? "" : written).trimmingCharacters(in: .whitespaces).lowercased()
+            /// The first name that is not blank, to compare. One from a link may start with a space ("GitHub:%20alice").
+            func first(_ names: String?...) -> String {
+                names.lazy.map { ($0 ?? "").trimmingCharacters(in: .whitespaces).lowercased() }.first { !$0.isEmpty } ?? ""
             }
-            let account = name("", orLinks: refusedLink.account)
-            let otherAccount = name(other.draft.username, orLinks: other.refusedLink?.account)
+            let account = first(refusedLink.account)
+            let otherAccount = first(other.draft.username, other.refusedLink?.account)
             if !account.isEmpty, !otherAccount.isEmpty, account != otherAccount { return true }
-            let title = name(draft.title, orLinks: refusedLink.issuer)
-            let otherTitle = name(other.draft.title, orLinks: other.refusedLink?.issuer)
-            return !title.isEmpty && !otherTitle.isEmpty && !title.contains(otherTitle) && !otherTitle.contains(title)
+            // The title of this block is only a line above the link, so what the link says counts more.
+            let site = first(refusedLink.issuer, draft.title)
+            let otherSite = first(other.draft.title, other.refusedLink?.issuer)
+            return !site.isEmpty && !otherSite.isEmpty && !site.contains(otherSite) && !otherSite.contains(site)
         }
 
-        /// The draft, named after its refused link if the paste says nothing else about it.
+        /// The draft, with the names from its refused link where the paste gives none.
         var named: CredentialDraft {
-            guard let refusedLink, !isLogin, draft.title.isEmpty, draft.notes.isEmpty else { return draft }
+            guard let refusedLink, !isLogin else { return draft }
             var d = draft
-            d.title = refusedLink.issuer ?? ""
+            if d.title.isEmpty { d.title = refusedLink.issuer ?? "" }
             d.username = refusedLink.account ?? ""
             return d
         }
@@ -103,7 +108,9 @@ public enum PasteParser {
                     let url = normalizedURL(value) ?? value
                     if !d.urls.contains(url) { d.urls.append(url) }
                 case .title: if d.title.isEmpty { d.title = value }
-                case .totp: addSecret(value.replacingOccurrences(of: " ", with: ""), to: &d)
+                case .totp:
+                    addSecret(value.replacingOccurrences(of: " ", with: ""), to: &d)
+                    if let otp = otpauth(value), TOTP(value) == nil { refusedLink = refusedLink ?? otp }
                 case .notes: leftovers.append(value)
                 }
                 continue
@@ -216,7 +223,7 @@ public enum PasteParser {
         return nil
     }
 
-    private static func otpauth(_ line: String) -> (issuer: String?, account: String?)? {
+    private static func otpauth(_ line: String) -> LinkNames? {
         // Also a link TOTP refuses: it belongs in the one-time-code field, where the user is told it cannot be used.
         guard TOTP.isOTPAuthLink(line), let comps = URLComponents(string: line) else { return nil }
         let label = String(comps.path.dropFirst())

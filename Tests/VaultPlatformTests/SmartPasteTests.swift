@@ -7,10 +7,12 @@ import VaultCore
 
     @Test func aSecretTheModelLeavesOutGetsItsOwnDraft() {
         let other = CustomField(name: "Unused", value: "GEZDGNBVGY3TQOJQ", isSecret: true)
-        let rules = [CredentialDraft(title: "GitHub", totpSecret: link, customFields: [other])]
-        let model = [CredentialDraft(username: "alice", password: "pw")]
+        // The rules may have taken text with a password in it for the title.
+        let rules = [CredentialDraft(title: "mail carol hunter2", username: "alice", totpSecret: link, customFields: [other])]
+        let model = [CredentialDraft(username: "carol", password: "hunter2")]
 
-        #expect(SmartPasteParser.keepingSecrets(of: rules, in: model) == model + rules)
+        #expect(SmartPasteParser.keepingSecrets(of: rules, in: model)
+            == model + [CredentialDraft(username: "alice", totpSecret: link, customFields: [other])])
     }
 
     @Test func aSecretTheModelFoundIsNotRepeated() {
@@ -25,6 +27,6 @@ import VaultCore
         let rules = [CredentialDraft(title: "GitHub", totpSecret: "JBSWY3DPEHPK3PXP", customFields: [other])]
         let model = [CredentialDraft(username: "alice", totpSecret: "JBSWY3DPEHPK3PXP")]
 
-        #expect(SmartPasteParser.keepingSecrets(of: rules, in: model) == model + [CredentialDraft(title: "GitHub", totpSecret: link)])
+        #expect(SmartPasteParser.keepingSecrets(of: rules, in: model) == model + [CredentialDraft(totpSecret: link)])
     }
 }

@@ -99,7 +99,7 @@ import Testing
     ])
     func aRefusedLinkOfAnotherAccountGetsItsOwnLogin(first: String) {
         let link = "otpauth://totp/AWS:bob?secret=\(Self.seed)&algorithm=MD5"
-        for text in ["\(first)\n\n\(link)", "\(link)\n\n\(first)"] {
+        for text in ["\(first)\n\n\(link)", "\(link)\n\n\(first)", "\(first)\n\n2fa: \(link)"] {
             let drafts = PasteParser.parse(text)
             #expect(drafts.count == 2)
             let own = drafts.first { $0.totpSecret == link }
@@ -110,9 +110,42 @@ import Testing
 
     @Test func aRefusedLinkOfTheSameAccountStaysWithItsLogin() {
         let link = "otpauth://totp/GitHub:%20Alice?secret=\(Self.seed)&algorithm=MD5"
-        let drafts = PasteParser.parse("https://github.com\nuser: alice\npass: pw\n\n\(link)")
-        #expect(drafts.map(\.totpSecret) == [link])
-        #expect(drafts.first?.password == "pw")
+        for heading in ["", "GitHub 2FA\n", "My codes\n"] {
+            let drafts = PasteParser.parse("https://github.com\nuser: alice\npass: pw\n\n\(heading)\(link)")
+            #expect(drafts.map(\.totpSecret) == [link])
+            #expect(drafts.first?.password == "pw" && drafts.first?.title == "github.com")
+        }
+    }
+
+    @Test func aRefusedLinkUnderAHeadingKeepsBothNames() {
+        let link = "otpauth://totp/AWS:bob?secret=\(Self.seed)&algorithm=MD5"
+        let drafts = PasteParser.parse("user: alice\npass: pw\n\nWork codes\n\(link)")
+        #expect(drafts.map(\.username) == ["alice", "bob"])
+        #expect(drafts.last?.title == "Work codes")
+    }
+
+    /// The heading is all there is to tell whose link it is.
+    @Test func aHeadingNamesALinkThatNamesNoSite() {
+        let link = "otpauth://totp/alice?secret=\(Self.seed)&algorithm=MD5"
+        let login = "title: GitHub\nuser: alice\npass: pw"
+        #expect(PasteParser.parse("\(login)\n\nAWS\n\(link)").map(\.title) == ["GitHub", "AWS"])
+        #expect(PasteParser.parse("\(login)\n\nGitHub\n\(link)").map(\.totpSecret) == [link])
+    }
+
+    @Test func everySecretOfALaterBlockIsKept() {
+        let secrets = ["JBSWY3DPEHPK3PXP", "GEZDGNBVGY3TQOJQ", "otpauth://totp/?secret=\(Self.seed)&digits=5"]
+        let drafts = PasteParser.parse("user: alice\npass: pw\n\n" + secrets.map { "2fa: \($0)" }.joined(separator: "\n"))
+        #expect(drafts.map(\.totpSecret) == [secrets[0]])
+        #expect(drafts.first.map(unused) == Array(secrets[1...]))
+    }
+
+    /// The on-device model gets a chance at such text, whatever the links in the paste are called.
+    @Test func textTheRulesFindNoLoginInIsReported() {
+        let links = "otpauth://totp/GitHub:alice?secret=\(Self.seed)&algorithm=MD5\n\notpauth://totp/AWS:bob?secret=\(Self.seed)&digits=5"
+        #expect(PasteParser.read("My mail login is carol and the password is hunter2\n\n\(links)").leavesText)
+        #expect(!PasteParser.read(links).leavesText)
+        #expect(!PasteParser.read("user: carol\npass: hunter2\nnote: old\n\n\(links)").leavesText)
+        #expect(!PasteParser.read("a:b\nc:d").leavesText)
     }
 
     @Test func aSecondUsableSecretOfALoginIsKept() {
