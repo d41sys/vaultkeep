@@ -1,0 +1,59 @@
+import ArgumentParser
+import Foundation
+import LocalTransport
+import VaultCore
+
+/// The running app, asked over its socket. One request per exchange.
+enum AppConnection {
+    /// The app's answer. A request it could not carry out ends the program here, with the message on standard error
+    /// and the exit code of that failure.
+    static func send(_ request: CommandRequest) throws -> CommandResponse {
+        let client = LocalSocketClient(
+            paths: SocketLocation.clientPaths(CommandProtocol.socketFileName,
+                                              override: CommandProtocol.socketPathEnvironmentKey),
+            maxMessageLength: CommandProtocol.maxMessageLength)
+        let response: CommandResponse
+        do {
+            let reply = try client.exchange(CommandProtocol.encode(request))
+            response = try CommandProtocol.decode(CommandResponse.self, from: reply)
+        } catch CommandError.badRequest {
+            // Here it is the answer that could not be read.
+            throw unexpectedAnswer()
+        } catch LocalSocketError.appNotRunning {
+            // The socket is only there while access is on, so the two cannot be told apart.
+            throw fail("VaultKeep is not running, or command-line access is off. Open VaultKeep and turn on "
+                       + "command-line access in Settings, under Command Line.", code: 10)
+        } catch let error as CommandError {
+            throw fail(error)
+        } catch FramingError.tooLarge {
+            throw fail(.messageTooLarge)
+        } catch {
+            throw fail("VaultKeep could not be reached: \(error)", code: 1)
+        }
+        if case .failed(let error) = response { throw fail(error) }
+        return response
+    }
+
+    /// For an answer that does not fit the request.
+    static func unexpectedAnswer() -> ExitCode {
+        fail("VaultKeep gave an unexpected answer. Update VaultKeep.", code: 1)
+    }
+
+    private static func fail(_ error: CommandError) -> ExitCode {
+        switch error {
+        case .unsupportedVersion:
+            fail("The app and the vaultkeep command are different versions. Update VaultKeep.", code: 1)
+        case .badRequest:
+            fail("VaultKeep did not understand the request. Update VaultKeep.", code: 1)
+        case .messageTooLarge:
+            fail("The request or the answer is too large.", code: 1)
+        case .notSaved:
+            fail("The vault was not locked: changes in VaultKeep could not be saved. See the app.", code: 1)
+        }
+    }
+
+    private static func fail(_ message: String, code: Int32) -> ExitCode {
+        FileHandle.standardError.write(Data((message + "\n").utf8))
+        return ExitCode(code)
+    }
+}

@@ -439,6 +439,91 @@ private struct BreakingChannel: SyncChannel {
         #expect(session.vault?.credentials.map(\.title.value) == ["Example", "From peer"])
     }
 
+    @Test func afterABackupReplacedTheVaultAPeerStillReceivesAndKeepsLaterChanges() async throws {
+        try folder.saveExampleVault()
+        let session = folder.session()
+        try await session.unlock(password: TemporaryVaultFolder.password)
+        let sync = coordinator(session)
+        sync.isEnabled = true
+        try sync.beginHosting()
+        guard case .hosting(let invite) = sync.pairingStatus else { Issue.record("no code"); return }
+        let peer = DeviceInfo(id: UUID(), name: "Other Mac")
+        let first = network.connect(peer, for: .hostPairing)
+        let pairing = try await Pairing.join(invite, as: peer, currentVaultID: nil, over: first)
+        let peerVault = UnlockedVault.join(pairing.identity)
+        var peerState = SyncState()
+        peerState.add(pairing.device)
+        /// One sync of a device that, unlike `runPeer`, asks only for what is new to it.
+        func syncPeer(over channel: MemoryChannel) async throws {
+            let before = sync.peers[peer.id]?.lastSync
+            let secure = peer.id.uuidString < pairing.device.id.uuidString
+                ? try await SecureSession.initiate(over: channel, as: peer.id, to: pairing.device)
+                : try await SecureSession.accept(over: channel, as: peer.id,
+                                                 pairedDevices: [pairing.device.id: pairing.device])
+            peerState.record(try await SyncEngine.sync(peerVault, over: secure, state: peerState) {})
+            await settle { sync.peers[peer.id]?.lastSync != before }
+        }
+
+        try await syncPeer(over: first)
+        _ = try folder.store.makeBackup(of: try #require(session.vault))
+        // Both devices move on, and each learns how far the other got.
+        for i in 0..<5 { try session.add(CredentialDraft(title: "Later \(i)")) }
+        peerVault.add(CredentialDraft(title: "From peer"))
+        try await syncPeer(over: connectForSync(peer))
+        #expect(session.vault?.credentials.count == 7)
+
+        session.lock()
+        try await session.openBackupToRecover(folder.store.datedBackups().first,
+                                              password: TemporaryVaultFolder.password)
+        try session.replaceVaultWithOpenedBackup()
+        let example = try #require(session.vault?.credentials.first { $0.title.value == "Example" })
+        var draft = CredentialDraft(example)
+        draft.username = "after the restore"
+        try session.update(example.id, to: draft)
+        // Enough changes to pass the number the peer was told, had the old numbering gone on.
+        for i in 0..<8 { try session.add(CredentialDraft(title: "New \(i)")) }
+        try await syncPeer(over: connectForSync(peer))
+
+        #expect(peerVault[example.id]?.username.value == "after the restore")
+        #expect(peerVault.credentials.count == 15)
+        #expect(session.vault?.credentials.contains { $0.title.value == "From peer" } == true)
+        #expect(session.vault?.credentials.count == 15)
+    }
+
+    /// Otherwise the marker it stores says that this device has logins the backup does not have.
+    @Test func aSyncThatEndsAfterABackupReplacedTheVaultDoesNotCountForIt() async throws {
+        try folder.saveExampleVault()
+        let session = folder.session()
+        try await session.unlock(password: TemporaryVaultFolder.password)
+        _ = try folder.store.makeBackup(of: try #require(session.vault))
+        let backup = try #require(try folder.store.datedBackups().first)
+        let sync = coordinator(session)
+        sync.isEnabled = true
+        try sync.beginHosting()
+        guard case .hosting(let invite) = sync.pairingStatus else { Issue.record("no code"); return }
+        let peer = DeviceInfo(id: UUID(), name: "Other Mac")
+        // The first message that arrives after the peer's login was saved is the last one of the sync.
+        let restoreOnceSaved = { @MainActor @Sendable in
+            guard session.vault?.credentials.contains(where: { $0.title.value == "From peer" }) == true else { return }
+            session.lock()
+            try? await session.openBackupToRecover(backup, password: TemporaryVaultFolder.password)
+            try? session.replaceVaultWithOpenedBackup()
+        }
+        let first = network.connect(peer, for: .hostPairing) { step in
+            if case .received = step { await restoreOnceSaved() }
+        }
+        let pairing = try await Pairing.join(invite, as: peer, currentVaultID: nil, over: first)
+        let peerVault = UnlockedVault.join(pairing.identity)
+        peerVault.add(CredentialDraft(title: "From peer", username: "bob", password: "secret"))
+        try await runPeer(peer, peerVault, pairedWith: pairing.device, over: first)
+        await settle { session.vault?.credentials.map(\.title.value) == ["Example"] }
+        #expect(session.vault?.credentials.map(\.title.value) == ["Example"])
+
+        try await runPeer(peer, peerVault, pairedWith: pairing.device, over: connectForSync(peer))
+
+        #expect(session.vault?.credentials.map(\.title.value) == ["Example", "From peer"])
+    }
+
     /// The coordinator works out by itself which side starts the session, so the value here does not matter.
     private func connectForSync(_ peer: DeviceInfo) -> MemoryChannel {
         network.connect(peer, for: .sync(initiates: true))

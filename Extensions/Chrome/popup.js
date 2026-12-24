@@ -2,12 +2,28 @@
 
 const MESSAGES = {
   'app-not-running': 'Open VaultKeep on this Mac to use your passwords.',
-  'host-not-installed': 'The VaultKeep browser helper is not installed. See the extension README.',
+  'host-not-installed': 'Chrome is not set up for VaultKeep. In VaultKeep, open Settings, Browser, and click Connect Chrome.',
   'locked': 'VaultKeep is locked. Unlock it in the app.',
   'denied': 'Connection was declined in VaultKeep.',
   'unknown-client': 'This browser is no longer connected to VaultKeep.',
   'unsupported-page': 'VaultKeep works on http and https pages only.',
   'no-fields': 'No login fields found on this page.',
+  'save-failed': 'VaultKeep could not save the password, so none was generated.',
+  'busy': 'Answer the prompt that is open in VaultKeep first, then connect.',
+  'copy-failed': 'VaultKeep could not put it on the clipboard. Copy it in the app.',
+  'not-found': 'That login is no longer saved for this site.',
+};
+
+const UNSAVED_REASONS = {
+  // For these the app never compared it with the vault, so it may be saved already.
+  'locked': 'Not checked: VaultKeep was locked.',
+  'not-associated': 'Not checked: this browser was not connected.',
+  'unknown-client': 'Not checked: this browser was not connected.',
+  'busy': 'Another VaultKeep prompt was open.',
+  'app-not-running': 'Not checked: VaultKeep was not running.',
+  'host-not-installed': 'The browser helper was not installed.',
+  'save-failed': 'VaultKeep could not write it to disk.',
+  'interrupted': 'No answer came back from VaultKeep.',
 };
 
 const $ = (id) => document.getElementById(id);
@@ -24,17 +40,21 @@ async function ask(message) {
 function say(code) {
   $('message').textContent = MESSAGES[code] ?? `VaultKeep is unavailable (${code}).`;
   $('message').hidden = false;
+  $('toast').textContent = '';
 }
 
 function toast(text) {
+  $('message').hidden = true;
   $('toast').textContent = text;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { $('toast').textContent = ''; }, 2000);
 }
 
-async function copy(text, what) {
-  await navigator.clipboard.writeText(text);
+/** Has the app copy one field; the popup never puts anything on the clipboard itself. */
+async function copy(login, field, what) {
+  const result = await ask({ type: 'popup-copy', tabId, id: login.id, field });
   toast(`${what} copied`);
+  return result;
 }
 
 function button(label, onClick) {
@@ -45,13 +65,12 @@ function button(label, onClick) {
 }
 
 async function showCode(login, b) {
-  const { code, remaining } = await ask({ type: 'popup-totp', tabId, id: login.id });
+  const { code, remaining } = await copy(login, 'totp', 'Code');
   b.textContent = '';
   const span = document.createElement('span');
   span.className = 'code';
   span.textContent = code;
   b.append(span, ` ${remaining}s`);
-  await copy(code, 'Code');
   // Clicking again fetches and copies the current code.
   setTimeout(() => { b.textContent = 'Code'; }, remaining * 1000);
 }
@@ -74,11 +93,8 @@ function render() {
         await ask({ type: 'popup-fill', tabId, id: login.id });
         window.close();
       }),
-      button('Copy username', () => copy(login.username, 'Username')),
-      button('Copy password', async () => {
-        const { value } = await ask({ type: 'popup-secret', tabId, id: login.id, field: 'password' });
-        await copy(value, 'Password');
-      }),
+      button('Copy username', () => copy(login, 'username', 'Username')),
+      button('Copy password', () => copy(login, 'password', 'Password')),
     );
     if (login.hasTOTP) actions.append(button('Code', (b) => showCode(login, b)));
     li.append(title, user, actions);
@@ -91,6 +107,35 @@ function render() {
     li.textContent = logins.length ? 'No matches.' : 'No saved logins for this site.';
     $('logins').append(li);
   }
+}
+
+/** Submitted logins that could not be saved. Shown whatever state the app is in. */
+async function showUnsaved() {
+  const entries = await ask({ type: 'unsaved-list' });
+  $('unsaved').hidden = !entries.length;
+  $('unsaved-list').replaceChildren(...entries.map(({ id, host, username, reason }) => {
+    const li = document.createElement('li');
+    const text = document.createElement('div');
+    const title = document.createElement('div');
+    title.className = 'title';
+    title.textContent = host;
+    title.title = host;
+    const user = document.createElement('div');
+    user.className = 'user';
+    user.textContent = username;
+    user.title = username;
+    const why = document.createElement('div');
+    why.className = 'reason';
+    why.textContent = UNSAVED_REASONS[reason] ?? 'VaultKeep could not save it.';
+    text.append(title, ...(username ? [user] : []), why);
+    const dismiss = button('Dismiss', async () => {
+      await ask({ type: 'unsaved-dismiss', id });
+      await showUnsaved();
+    });
+    dismiss.setAttribute('aria-label', `Dismiss ${username} ${host}`);
+    li.append(text, dismiss);
+    return li;
+  }));
 }
 
 async function load() {
@@ -135,11 +180,12 @@ $('search').addEventListener('input', render);
 
 $('generate').addEventListener('click', async () => {
   try {
-    const { password } = await ask({ type: 'generate' });
-    await copy(password, 'New password');
+    await ask({ type: 'generate', tabId, copy: true });
+    toast('New password copied');
   } catch (e) {
     say(e.message);
   }
 });
 
+showUnsaved().catch((e) => say(e.message));
 load();

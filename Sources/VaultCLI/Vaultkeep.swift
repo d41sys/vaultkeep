@@ -1,0 +1,18 @@
+import ArgumentParser
+import VaultCore
+
+/// Wrong usage, here and in every subcommand, exits with 64 (`EX_USAGE`), as ArgumentParser does by itself.
+@main
+struct Vaultkeep: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "vaultkeep",
+        abstract: "VaultKeep from the terminal.",
+        version: VaultKeepVersion.current,
+        subcommands: [Status.self, Lock.self, Generate.self])
+
+    /// Without this, `vaultkeep` alone prints the help on standard output and succeeds, which a script that lost
+    /// its command would take for a result.
+    func run() throws {
+        throw ValidationError("Missing command.")
+    }
+}

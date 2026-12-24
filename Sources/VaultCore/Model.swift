@@ -34,7 +34,8 @@ public struct HybridClock: Codable, Sendable {
     public mutating func now(wallMillis: UInt64 = UInt64(Date().timeIntervalSince1970 * 1000)) -> Stamp {
         let stamp: Stamp
         if let last, last.millis >= wallMillis {
-            stamp = Stamp(millis: last.millis, counter: last.counter + 1, node: node)
+            stamp = last.counter == .max ? Stamp(millis: last.millis + 1, counter: 0, node: node)
+                                         : Stamp(millis: last.millis, counter: last.counter + 1, node: node)
         } else {
             stamp = Stamp(millis: wallMillis, counter: 0, node: node)
         }
@@ -109,6 +110,13 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
         deleted = .init(value: false, stamp: s)
     }
 
+    /// A new record with the values and password history of `source`.
+    init(id: UUID, copying source: Credential, stamp: Stamp) {
+        self.init(id: id, draft: CredentialDraft(source), stamp: stamp)
+        password = source.password
+        passwordHistory = source.passwordHistory
+    }
+
     public var lastModified: Stamp {
         [title.stamp, urls.stamp, username.stamp, password.stamp, notes.stamp, totpSecret.stamp,
          customFields.stamp, tags.stamp, favorite.stamp, deleted.stamp].max()!
@@ -175,6 +183,26 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
     /// Deduplicated, newest first, capped. Taking the newest N of a union keeps merging associative.
     private static func normalizedHistory(_ entries: [PasswordHistoryEntry]) -> [PasswordHistoryEntry] {
         Array(Set(entries).sorted { $0.stamp > $1.stamp }.prefix(historyLimit))
+    }
+}
+
+/// A password generated for a web page, kept from before the page gets it so that it cannot be lost when the login is
+/// never saved. It stays on this device: the list is not synced.
+public struct GeneratedPassword: Codable, Hashable, Identifiable, Sendable {
+    /// Only the newest are kept.
+    public static let limit = 50
+
+    public let id: UUID
+    public let password: String
+    /// Origin of the page it was generated for, e.g. `https://example.com`; empty if unknown.
+    public let site: String
+    public let stamp: Stamp
+
+    public var date: Date { stamp.date }
+
+    /// Newest first, capped. Taking the newest N of a union keeps merging associative.
+    static func newest(_ entries: [GeneratedPassword]) -> [GeneratedPassword] {
+        Array(Set(entries).sorted { $0.stamp > $1.stamp }.prefix(limit))
     }
 }
 

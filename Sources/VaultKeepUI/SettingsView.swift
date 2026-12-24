@@ -12,20 +12,15 @@ public struct SettingsView: View {
     private enum SettingsTab: String, Hashable {
         case general
         case appearance
+        case backups
         case browser
+        case commandLine
         case shortcuts
     }
 
     @AppStorage("VaultKeepSettingsTab") private var selectedTab = SettingsTab.general.rawValue
-    @State private var extensionIDs = ""
-    @State private var installedManifests: [URL] = []
     @State private var pendingRevoke: BrowserClient?
     #endif
-
-    private static let autoLockChoices: [(label: String, seconds: Int)] = [
-        ("After 1 minute", 60), ("After 5 minutes", 300), ("After 15 minutes", 900),
-        ("After 30 minutes", 1800), ("After 1 hour", 3600), ("Only when the device locks", 0),
-    ]
 
     private let biometryAvailable = BiometricKeyStore.isBiometryAvailable
 
@@ -57,9 +52,23 @@ public struct SettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
 
+            Tab("Backups", systemImage: "clock.arrow.circlepath", value: SettingsTab.backups.rawValue) {
+                BackupsForm(model: model)
+            }
+
             Tab("Browser", systemImage: "puzzlepiece.extension", value: SettingsTab.browser.rawValue) {
                 Form {
                     browser
+                }
+                .formStyle(.grouped)
+                .scrollDisabled(true)
+                .frame(width: VKLayout.settingsWidth)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Tab("Command Line", systemImage: "terminal", value: SettingsTab.commandLine.rawValue) {
+                Form {
+                    CommandLineSettings(model: model)
                 }
                 .formStyle(.grouped)
                 .scrollDisabled(true)
@@ -83,6 +92,13 @@ public struct SettingsView: View {
             security
             appearance
             autoFill
+            Section {
+                NavigationLink {
+                    BackupsForm(model: model)
+                } label: {
+                    Label("Backups", systemImage: "clock.arrow.circlepath")
+                }
+            }
         }
         .formStyle(.grouped)
         .navigationTitle("Settings")
@@ -108,13 +124,7 @@ public struct SettingsView: View {
             } else {
                 BiometryUnavailableNote()
             }
-            Picker("Lock vault automatically", selection: Binding(
-                get: { model.autoLockInterval.map { Int($0.components.seconds) } ?? 0 },
-                set: { model.autoLockInterval = $0 > 0 ? .seconds($0) : nil })) {
-                ForEach(Self.autoLockChoices, id: \.seconds) { choice in
-                    Text(choice.label).tag(choice.seconds)
-                }
-            }
+            AutoLockPicker(model: model)
             LabeledContent("Vault state") {
                 Button("Lock Vault", action: model.lockVault)
                     .disabled(!isUnlocked)
@@ -242,28 +252,7 @@ public struct SettingsView: View {
             Text("The extension can no longer read logins until you approve it again.")
         }
 
-        Section {
-            TextField("Extension ID", text: $extensionIDs, prompt: Text("abcdefghijklmnopabcdefghijklmnop"))
-                .font(.body.monospaced())
-                .autocorrectionDisabled()
-            Button("Install Chrome integration", action: installNativeHost)
-                .disabled(parsedExtensionIDs.isEmpty)
-            if !installedManifests.isEmpty {
-                VStack(alignment: .leading, spacing: VKSpace.xxs) {
-                    Label("Installed for:", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                    ForEach(installedManifests, id: \.self) { url in
-                        Text(url.path(percentEncoded: false))
-                            .font(.caption.monospaced())
-                            .textSelection(.enabled)
-                    }
-                }
-            }
-        } header: {
-            Label("Browser Integration", systemImage: "arrow.down.app")
-        } footer: {
-            Text("Find the VaultKeep extension's ID on chrome://extensions (turn on Developer mode). Separate several IDs with spaces or commas. Restart the browser afterwards.")
-        }
+        ChromeConnectionSection(register: model.browser.installNativeHost, errorMessage: $errorMessage)
     }
 
     @ViewBuilder
@@ -294,15 +283,5 @@ public struct SettingsView: View {
         }
     }
 
-    private var parsedExtensionIDs: [String] {
-        extensionIDs.split(whereSeparator: { $0 == "," || $0.isWhitespace }).map(String.init)
-    }
-
-    private func installNativeHost() {
-        reportingErrors(to: $errorMessage) {
-            installedManifests = []
-            installedManifests = try model.browser.installNativeHost(extensionIDs: parsedExtensionIDs)
-        }
-    }
     #endif
 }

@@ -16,7 +16,8 @@ stable ID `jnpmkdcgfenmdidiklfjlnjbaleolopf` regardless of which folder you load
 sh scripts/dev-bundle.sh [path/to/VaultKeep.app]
 ```
 
-   Without an argument this writes `.build/VaultKeep.app`. With `HOST_ONLY=1` it only refreshes
+   Without an argument this writes `.build/VaultKeep.app`. Registering fails for a bundle in a temporary folder, in
+   the Trash or on a read-only volume. With `HOST_ONLY=1` it only refreshes
    `Contents/Helpers/vaultkeep-browser-host` and the registration, leaving an existing bundle's app binary and
    `Info.plist` untouched. It installs
    `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.vaultkeep.browser.json` (and the same file
@@ -64,12 +65,16 @@ Socket path resolution:
   `~/Library/Group Containers/group.dev.vaultkeep/browser.sock`.
 - Unsigned development builds cannot access the App Group container, so they listen on
   `~/Library/Application Support/VaultKeep/browser.sock` (where they also store the vault).
-- `vaultkeep-browser-host` uses `$VAULTKEEP_BROWSER_SOCKET` if set; otherwise it tries the development socket and then
-  the group container socket, connecting to whichever is accepting connections.
+- `vaultkeep-browser-host` tries the development socket and then the group container socket, connecting to
+  whichever is accepting connections.
+- Debug builds of the app and the host use `$VAULTKEEP_BROWSER_SOCKET` instead if it is set, and the host also takes
+  `--socket <path>`. Release builds accept no other path.
 
 ## Connect
 
-1. Start VaultKeep and unlock it.
+1. Start VaultKeep and unlock it. Once per installation, click **Connect Chrome** in VaultKeep's
+   Settings, Browser tab, so that Chrome can find the app. Do it again after moving the app. VaultKeep
+   refuses while it runs from a temporary or read-only location, such as the disk image or the Trash.
 2. Click the VaultKeep toolbar button, then **Connect to VaultKeep**, and approve the request in the app.
 
 You connect again each time the browser starts, and after the extension is reloaded or updated. The key the
@@ -78,21 +83,28 @@ browser profile, so a program that reads your profile folder cannot use it to as
 unsigned development build, the app cannot persist approved browser keys to the data-protection Keychain (which
 requires signing entitlements), so approvals last in memory until VaultKeep quits.
 
-If the popup says the helper is not installed, check that `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.vaultkeep.browser.json`
+If the popup says Chrome is not set up for VaultKeep, click **Connect Chrome** in VaultKeep's Settings, Browser tab. If it
+still says so, check that `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.vaultkeep.browser.json`
 exists, its `"path"` points to an existing `vaultkeep-browser-host` binary, and `"allowed_origins"` includes the
 extension ID shown in `chrome://extensions` (`chrome-extension://jnpmkdcgfenmdidiklfjlnjbaleolopf/`).
 
 ## What it does
 
 - Shows a VaultKeep button in login, sign-up and one-time-code fields. Choose a login to fill it, pick
-  **Generate strong password** on a sign-up or change-password form, or fill a one-time code. To stop a page from
+  **Generate strong password** on a sign-up or change-password form, or fill a one-time code. A generated password
+  is stored in your vault before it is filled, and listed in the app under **Generated Passwords**. To stop a page from
   tricking you into clicking a hidden menu, the menu only accepts a mouse click made at least 0.3 s after it
   appeared, while the page has not covered, faded, clipped or moved it. If the page changes the menu, it closes
   without filling; use the toolbar popup instead.
 - The toolbar popup lists the logins saved for the current site. You can search them, copy the username, password
-  or current one-time code, and fill the page.
+  or current one-time code, and fill the page. VaultKeep does the copying, so a copy is cleared and kept on this Mac
+  like one made in the app; the popup never writes to the clipboard.
 - When you submit a form with a password VaultKeep does not have, the app asks whether to save it or update an
-  existing login.
+  existing login. It asks only after you click or press Enter; a page that submits a form by itself does not count.
+- If a submitted login is not saved (the app is closed or locked, the browser is not connected, another VaultKeep prompt
+  is open or the vault cannot be written), the toolbar button shows a count and the popup lists the site, the
+  username and why. The password is not kept, and the list is gone
+  when you quit the browser or reload the extension. Choosing **Not now** in the app is not listed.
 
 Logins fill only on the site they were saved for and its subdomains. A login saved for an `https` address never fills
 on plain `http`. The extension does not fill into frames from another origin.
@@ -100,6 +112,13 @@ on plain `http`. The extension does not fill into frames from another origin.
 ## Tests
 
 ```sh
-for f in $(find . -name '*.js'); do node --check "$f"; done
+for f in *.js lib/*.js; do
+  # Modules are read as such: Node 22 accepts a broken module in `--check file`.
+  if [ "$f" = popup.js ] || grep -qE '^(import|export) ' "$f"; then
+    node --input-type=module --check < "$f"
+  else
+    node --check "$f"
+  fi
+done
 node --test tests/*.test.js
 ```

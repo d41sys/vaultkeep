@@ -1,67 +1,28 @@
 import CryptoKit
 import Foundation
-#if os(macOS)
-import Security
-#endif
+import LocalTransport
 
-/// Shared names and paths for the extension, the native host and the app.
+/// Shared names and paths for the extension, the native host and the app. `SocketLocation` says where the sockets are.
 public enum BrowserConfiguration {
-    /// App group whose container holds the socket. The app and the host must both be entitled to it.
-    public static let appGroupID = "group.dev.vaultkeep"
     public static let socketFileName = "browser.sock"
-    /// Overrides the socket path for the host and the app (development builds, tests).
+    /// Chrome refuses host messages over 1 MiB, so both directions of the browser socket are capped there.
+    public static let maxMessageLength = 1 << 20
+    /// Overrides the socket path for the host and the app, in debug builds only.
     public static let socketPathEnvironmentKey = "VAULTKEEP_BROWSER_SOCKET"
 
-    /// `~/Library/Group Containers/<appGroupID>/browser.sock`, under the user's real home even inside the sandbox.
-    /// Only a process signed with the app group may create this directory: macOS refuses `mkdir` there (EPERM)
-    /// for an unsigned or ad-hoc signed build.
-    public static func groupSocketPath(appGroupID: String = appGroupID) -> String {
-        userHomeDirectory.appending(path: "Library/Group Containers/\(appGroupID)/\(socketFileName)").path(percentEncoded: false)
-    }
-
-    /// `~/Library/Application Support/VaultKeep/browser.sock`: where an unsigned development build listens. It is
-    /// the folder such a build keeps its vault in (`VaultSession.vaultDirectory`).
-    public static var developmentSocketPath: String {
-        userHomeDirectory.appending(path: "Library/Application Support/VaultKeep/\(socketFileName)").path(percentEncoded: false)
-    }
-
-    /// The path the app listens on: `$VAULTKEEP_BROWSER_SOCKET` if set, else the app group container when this
-    /// process is signed with `appGroupID`, else `developmentSocketPath`.
-    public static func defaultSocketPath(appGroupID: String = appGroupID,
+    /// The path the app listens on.
+    public static func defaultSocketPath(appGroupID: String = SocketLocation.appGroupID,
                                          environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
-        if let path = environment[socketPathEnvironmentKey], !path.isEmpty { return path }
-        return isEntitled(toAppGroup: appGroupID) ? groupSocketPath(appGroupID: appGroupID) : developmentSocketPath
+        SocketLocation.serverPath(socketFileName, override: socketPathEnvironmentKey, appGroupID: appGroupID,
+                                  environment: environment)
     }
 
     /// Paths the native host tries, in order. The host has no app group of its own (the signed build embeds it
-    /// unentitled) and cannot tell which kind of app is running, so it tries the development socket, then the
-    /// group one; `BrowserSocketClient` uses the first that accepts a connection. A stale development socket
-    /// left by a crash refuses connections and is skipped.
-    public static func hostSocketPaths(appGroupID: String = appGroupID,
+    /// unentitled).
+    public static func hostSocketPaths(appGroupID: String = SocketLocation.appGroupID,
                                        environment: [String: String] = ProcessInfo.processInfo.environment) -> [String] {
-        if let path = environment[socketPathEnvironmentKey], !path.isEmpty { return [path] }
-        return [developmentSocketPath, groupSocketPath(appGroupID: appGroupID)]
-    }
-
-    /// Whether this process's code signature grants `group`. macOS hands out group container URLs regardless,
-    /// so the entitlement is read from the signature.
-    public static func isEntitled(toAppGroup group: String) -> Bool {
-        #if os(macOS)
-        guard let task = SecTaskCreateFromSelf(nil),
-              let groups = SecTaskCopyValueForEntitlement(task, "com.apple.security.application-groups" as CFString, nil)
-        else { return false }
-        return (groups as? [String])?.contains(group) ?? false
-        #else
-        return true
-        #endif
-    }
-
-    /// The account's home directory. Inside an App Sandbox `NSHomeDirectory()` is the container instead.
-    public static var userHomeDirectory: URL {
-        if let pw = getpwuid(getuid()), let dir = pw.pointee.pw_dir {
-            return URL(filePath: String(cString: dir), directoryHint: .isDirectory)
-        }
-        return URL(filePath: NSHomeDirectory(), directoryHint: .isDirectory)
+        SocketLocation.clientPaths(socketFileName, override: socketPathEnvironmentKey, appGroupID: appGroupID,
+                                   environment: environment)
     }
 }
 
@@ -72,6 +33,7 @@ public enum BrowserAction: String, Codable, Sendable, CaseIterable {
     case getTOTP = "get-totp"
     case saveLogin = "save-login"
     case generatePassword = "generate-password"
+    case copy
 }
 
 /// Errors are sent unsigned, so the extension treats them only as a reason to not act.
@@ -87,6 +49,11 @@ public enum BrowserErrorCode: String, Codable, Error, Sendable {
     case locked
     case notFound = "not-found"
     case saveFailed = "save-failed"
+    /// A repeated login the vault already has, while other changes cannot be written.
+    case unsavedChanges = "unsaved-changes"
+    /// Another prompt is open, so the user was not asked about this request.
+    case busy
+    case copyFailed = "copy-failed"
 }
 
 /// One request from the extension. `payload` is the JSON text of the action's parameters, carried as a string
@@ -161,6 +128,12 @@ public struct BrowserResponse: Codable, Equatable, Sendable {
         BrowserResponse(payload: nil, mac: nil, error: error)
     }
 
+    /// The bytes sent on the wire.
+    func encoded() -> Data {
+        // A response holds only optional strings, which always encode.
+        try! JSONEncoder.browser.encode(self)
+    }
+
     static func success(_ result: some Encodable, nonce: String, key: Data) -> BrowserResponse {
         // Result types hold only strings, numbers and bools, which always encode.
         let text = String(decoding: try! JSONEncoder.browser.encode(result), as: UTF8.self)
@@ -221,9 +194,24 @@ public enum BrowserPayload {
     }
 
     /// `generate-password`. Length defaults to 20 and is clamped to `BrowserService.passwordLengthRange`.
+    /// `url` is the page the password is for, stored with it; nil where there is no web page.
     public struct GeneratePassword: Codable, Equatable, Sendable {
         public var length: Int?
-        public init(length: Int? = nil) { self.length = length }
+        public var url: String?
+        /// The app puts the password on the clipboard and does not send it back.
+        public var copy: Bool?
+        public init(length: Int? = nil, url: String? = nil, copy: Bool? = nil) {
+            self.length = length; self.url = url; self.copy = copy
+        }
+    }
+
+    /// `copy`. The app puts one field of a login that may be filled on `url` on the clipboard.
+    public struct Copy: Codable, Equatable, Sendable {
+        public enum Field: String, Codable, Sendable { case username, password, totp }
+        public var id: UUID
+        public var url: String
+        public var field: Field
+        public init(id: UUID, url: String, field: Field) { self.id = id; self.url = url; self.field = field }
     }
 }
 
@@ -264,7 +252,14 @@ public enum BrowserResult {
     }
 
     public struct GeneratedPassword: Codable, Equatable, Sendable {
-        public var password: String
+        /// Nil when the app copied it instead.
+        public var password: String?
+    }
+
+    /// Empty, except for a one-time code, which the extension shows.
+    public struct Copied: Codable, Equatable, Sendable {
+        public var code: String?
+        public var remaining: Int?
     }
 }
 

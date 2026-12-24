@@ -172,7 +172,7 @@ private actor Device {
         let summary = try await SyncEngine.sync(vault, over: session, state: state, batchSize: batchSize) {
             guard let store = disk?.store else { return }
             try beforeSave(store)
-            try store.save(vault)
+            try store.save(self.vault!) // Swift 6.2 rejects capturing the local here
         }
         state.record(summary)
         return summary

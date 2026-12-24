@@ -104,6 +104,18 @@ private struct SeededRNG: RandomNumberGenerator {
         #expect(fancy.filter(\.isNumber).count == 1)
         #expect(throws: PasswordGenerator.Failure.invalidLength) { try PasswordGenerator.passphrase(PassphraseOptions(wordCount: 0)) }
     }
+
+    @Test func passwordsStopAt128Characters() throws {
+        #expect(try PasswordGenerator.password(PasswordOptions(length: 10_000)).count == 128)
+        // A site's rules can ask for more than that.
+        let rules = PasswordRules(parsing: "minlength: 500; required: digit;")
+        #expect(try PasswordGenerator.password(rules.options()).count == 128)
+    }
+
+    @Test func passphrasesStopAt20Words() throws {
+        let phrase = try PasswordGenerator.passphrase(PassphraseOptions(wordCount: 10_000, separator: " "))
+        #expect(phrase.split(separator: " ").count == 20)
+    }
 }
 
 @Suite struct PasswordRulesTests {

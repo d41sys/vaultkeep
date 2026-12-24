@@ -1,0 +1,187 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  swift-tests:
+    name: Swift tests (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The code needs the macOS 26 SDK or later, which the default Xcode on macos-15 does not have.
+          - runner: macos-15
+            xcode: /Applications/Xcode_26.3.app
+          - runner: xcode-27 # macOS 27
+            xcode: /Applications/Xcode_27.2.app
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: ${{ matrix.xcode }}/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sh scripts/test.sh
+
+  extension-tests:
+    name: Extension tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check syntax and run tests
+        working-directory: Extensions/Chrome
+        run: |
+          for f in *.js lib/*.js; do
+            # Node 22 accepts a broken module in `--check file`, so modules are read as such.
+            # popup.html loads popup.js as a module although it imports nothing.
+            if [ "$f" = popup.js ] || grep -qE '^(import|export) ' "$f"; then
+              node --input-type=module --check < "$f"
+            else
+              node --check "$f"
+            fi
+          done
+          node --test tests/*.test.js
+
+  # Builds what a release ships, on every push, and tries the unpacked app: a runner has no real vault.
+  package:
+    name: Package
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the version
+        run: |
+          # Any tag is taken for a version, so that one without the "v" fails instead of releasing nothing.
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            sh scripts/check-version.sh "$GITHUB_REF_NAME"
+          else
+            sh scripts/check-version.sh
+          fi
+      - run: sh scripts/release.sh "$RUNNER_TEMP/dist"
+      - name: Check the ZIPs and the signatures
+        run: |
+          cd "$RUNNER_TEMP/dist"
+          shasum -a 256 -c SHA256SUMS
+          unzip -Z1 VaultKeep-chrome-extension-*.zip | grep -x manifest.json
+          ditto -x -k VaultKeep-*-macos-arm64.zip "$RUNNER_TEMP/unpacked"
+          app="$RUNNER_TEMP/unpacked/VaultKeep.app"
+          codesign --verify --deep --strict "$app"
+          for f in MacOS/VaultKeep Helpers/vaultkeep Helpers/vaultkeep-browser-host; do
+            codesign -d --verbose=2 "$app/Contents/$f" 2>&1 | grep 'flags=.*adhoc,runtime'
+          done
+      - name: Launch the app and ask it for its status
+        run: |
+          app="$RUNNER_TEMP/unpacked/VaultKeep.app"
+          # The command through a symbolic link, which is how it gets on the PATH.
+          cli="$RUNNER_TEMP/vaultkeep"
+          ln -s "$app/Contents/Helpers/vaultkeep" "$cli"
+          defaults write dev.vaultkeep VaultKeepCommandLineAccess -bool true
+          open "$app"
+          for _ in $(seq 60); do
+            "$cli" status > /dev/null 2>&1 && break
+            sleep 1
+          done
+          status=$("$cli" status --json)
+          echo "$status"
+          echo "$status" | jq -e '.vault == "none"'
+          pkill -x VaultKeep
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: release
+          path: |
+            ${{ runner.temp }}/dist/*.zip
+            ${{ runner.temp }}/dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+
+  # A version tag drafts the pre-release; a person checks and publishes it. The only job that may write, and it
+  # builds nothing.
+  release:
+    name: Draft the pre-release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [swift-tests, extension-tests, app-builds, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      - name: Draft it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'EOF'
+          **Preview, not notarized.** Apple has not checked this build. For Apple silicon Macs with macOS 15 or later.
+          AutoFill and Touch ID unlock are not in it.
+
+          1. Download the files and compare their checksums: `shasum -a 256 -c SHA256SUMS`
+             Safari unpacks ZIPs by itself unless "Open safe files after downloading" is off; the check needs the ZIPs.
+          2. Unzip the app and move `VaultKeep.app` to Applications.
+          3. Open it once. macOS refuses; then choose Open Anyway in System Settings, under Privacy & Security.
+          4. Chrome: unzip the extension, turn on Developer mode at `chrome://extensions` and choose Load unpacked.
+             In VaultKeep, unlock the vault and choose Connect Chrome under Settings, Browser. Then choose
+             Connect to VaultKeep in the extension's popup and approve it in the app.
+          5. Command line: `sudo mkdir -p /usr/local/bin`, then
+             `sudo ln -s /Applications/VaultKeep.app/Contents/Helpers/vaultkeep /usr/local/bin/vaultkeep`
+             Then turn on Command-line access in VaultKeep's Settings, under Command Line.
+          EOF
+          # `gh release create` would add a second draft for a tag that has one, as after a rerun.
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "A release for $GITHUB_REF_NAME exists already. Delete it first to draft it again." >&2
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease \
+            --title "VaultKeep ${GITHUB_REF_NAME#v} (preview, not notarized)" --notes-file notes.md dist/*
+
+  app-builds:
+    name: Compile ${{ matrix.scheme }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scheme: VaultKeep-iOS
+            destination: generic/platform=iOS
+          - scheme: VaultKeep-macOS
+            destination: platform=macOS
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      XCODEGEN_VERSION: 2.49.1
+      XCODEGEN_SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Generate the Xcode project
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
+          echo "$XCODEGEN_SHA256  xcodegen.zip" | shasum -a 256 -c -
+          unzip -q xcodegen.zip
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
+      - name: Compile unsigned
+        run: >
+          xcodebuild build
+          -project VaultKeep.xcodeproj
+          -scheme ${{ matrix.scheme }}
+          -destination ${{ matrix.destination }}
+          CODE_SIGNING_ALLOWED=NO

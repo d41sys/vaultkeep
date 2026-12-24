@@ -4,8 +4,8 @@ import VaultPlatform
 import AppKit
 #endif
 
-/// Says that changes are not on disk, until a save succeeds, and which ones an automatic lock dropped, until the user
-/// dismisses it. Empty while there is nothing to say.
+/// Says that changes are not on disk, until a save succeeds, and, until the user dismisses them, which ones an
+/// automatic lock dropped and that a damaged vault file was written over. Empty while there is nothing to say.
 struct SaveNotices: View {
     let model: AppModel
     /// Room around the notices, for a parent that has none of its own.
@@ -15,25 +15,34 @@ struct SaveNotices: View {
 
     var body: some View {
         let failure = model.session.failedSave, lost = model.session.lostChanges
+        let damaged = model.session.keptDamagedCopy
         VStack(spacing: VKSpace.xs) {
             if let failure {
-                VKNotice(title: "Your latest changes are not saved", message: UnsavedText.warning(failure),
+                VKNotice(title: failure.savedUntil == nil ? "Your vault is not saved" : "Your latest changes are not saved",
+                         message: UnsavedText.warning(failure),
                          actionTitle: "Try Again", isCompact: isCompact, action: retry)
             }
             if let lost {
-                VKNotice(title: "Some changes were lost", message: UnsavedText.lost(lost),
+                VKNotice(title: lost.since == nil ? "Your vault was lost" : "Some changes were lost",
+                         message: UnsavedText.lost(lost),
                          actionTitle: "Dismiss", isCompact: isCompact, action: model.session.dismissLostChanges)
             }
+            if let damaged {
+                VKNotice(title: "Your vault file was damaged",
+                         message: "VaultKeep wrote your open vault in its place. The damaged file is kept as “\(damaged)” in the Kept folder, next to the vault file.",
+                         actionTitle: "Dismiss", isCompact: isCompact, action: model.session.dismissKeptDamagedCopy)
+            }
         }
-        .padding(failure == nil && lost == nil ? 0 : inset)
+        .padding(failure == nil && lost == nil && damaged == nil ? 0 : inset)
         .animation(VKMotion.ui(reduceMotion: reduceMotion), value: failure == nil)
         .animation(VKMotion.ui(reduceMotion: reduceMotion), value: lost)
+        .animation(VKMotion.ui(reduceMotion: reduceMotion), value: damaged)
     }
 
     private func retry() {
         model.session.noteActivity()
         do {
-            try model.session.saveUnsavedChanges()
+            try model.session.ensureSaved()
         } catch {
             // The notice stays on screen, with the time of this attempt.
             AccessibilityNotification.Announcement("Your changes could not be saved").post()
@@ -44,16 +53,21 @@ struct SaveNotices: View {
 /// The wording of the notices and of the questions before a lock or quit that loses changes.
 enum UnsavedText {
     static func warning(_ failure: VaultSession.FailedSave) -> String {
-        "\(ErrorText.message(for: failure.error)) Changes since \(time(failure.since)) are lost if VaultKeep locks or quits "
+        "\(ErrorText.message(for: failure.error)) \(atRisk(failure.savedUntil)) are lost if VaultKeep locks or quits "
             + "before they are saved. Last tried at \(failure.lastTried.formatted(date: .omitted, time: .standard))."
     }
 
     static func lost(_ lost: VaultSession.LostChanges) -> String {
-        "Changes since \(time(lost.since)) could not be saved. They were lost when the vault locked at \(time(lost.until))."
+        "\(lost.since.map { "Changes since \(time($0))" } ?? "The logins in this vault") could not be saved. "
+            + "They were lost when the vault locked at \(time(lost.until))."
     }
 
     static func question(_ failure: VaultSession.FailedSave, before action: String) -> String {
-        "\(ErrorText.message(for: failure.error)) If you \(action) now, your changes since \(time(failure.since)) are lost."
+        "\(ErrorText.message(for: failure.error)) \(atRisk(failure.savedUntil)) are lost if you \(action) now."
+    }
+
+    private static func atRisk(_ since: Date?) -> String {
+        since.map { "Changes since \(time($0))" } ?? "All logins in this vault"
     }
 
     private static func time(_ date: Date) -> String {
@@ -74,7 +88,6 @@ extension AppModel {
         do {
             try session.lockAfterSaving()
         } catch {
-            session.noteActivity()
             #if os(macOS)
             if confirmsLoss(title: "Lock without saving?", action: "lock", button: "Lock Anyway") {
                 session.lockDiscardingChanges()
@@ -89,10 +102,9 @@ extension AppModel {
     /// Saves what is not on disk. If that fails, asks the user, and returns false if the app should stay open.
     public func confirmQuit() -> Bool {
         do {
-            try session.saveUnsavedChanges()
+            try session.ensureSaved()
             return true
         } catch {
-            session.noteActivity()
             return confirmsLoss(title: "Quit without saving?", action: "quit", button: "Quit Anyway")
         }
     }
@@ -107,6 +119,9 @@ extension AppModel {
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: button).hasDestructiveAction = true
         NSApp.activate()
+        // The user is here: the idle lock must not come just after they chose to keep the changes.
+        session.noteActivity()
+        defer { session.noteActivity() }
         return alert.runModal() == .alertSecondButtonReturn
     }
     #endif
@@ -120,7 +135,7 @@ struct UnsavedLockAlert: ViewModifier {
     func body(content: Content) -> some View {
         content.alert("Lock without saving?", isPresented: $model.asksBeforeLocking,
                       presenting: model.session.failedSave) { _ in
-            Button("Cancel", role: .cancel) {}
+            Button("Cancel", role: .cancel, action: model.session.noteActivity)
             Button("Lock Anyway", role: .destructive, action: model.session.lockDiscardingChanges)
         } message: { failure in
             Text(UnsavedText.question(failure, before: "lock"))

@@ -60,13 +60,13 @@ func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations: 1, para
 
         var flipped = original
         flipped.records[0].box[20] ^= 0x01
-        #expect(throws: VaultError.wrongPasswordOrCorrupted) {
+        #expect(throws: VaultError.damaged) {
             try UnlockedVault.open(JSONEncoder().encode(flipped), password: "pw")
         }
 
         var swapped = original
         (swapped.records[0].box, swapped.records[1].box) = (original.records[1].box, original.records[0].box)
-        #expect(throws: VaultError.wrongPasswordOrCorrupted) {
+        #expect(throws: VaultError.damaged) {
             try UnlockedVault.open(JSONEncoder().encode(swapped), password: "pw")
         }
     }
@@ -186,12 +186,21 @@ func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations: 1, para
         var file = try JSONSerialization.jsonObject(with: b.serialized()) as! [String: Any]
         file["passwordKey"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(replayed))
         let tampered = try JSONSerialization.data(withJSONObject: file)
-        #expect(throws: VaultError.wrongPasswordOrCorrupted) { try UnlockedVault.open(tampered, vaultKey: b.vaultKeyData) }
+        #expect(throws: VaultError.damaged) { try UnlockedVault.open(tampered, vaultKey: b.vaultKeyData) }
     }
 
     @Test func kdfParametersBeyondTheLimitsAreRefusedBeforeRunning() {
         let huge = KDFParams(memoryKiB: .max, iterations: .max, parallelism: 1, salt: randomBytes(16))
         #expect(throws: VaultError.unsupportedKDF) { try huge.deriveKey(password: "p") }
+        // One changed bit makes 0 of the usual 4.
+        let changes: [(inout KDFParams) -> Void] = [
+            { $0.iterations = 0 }, { $0.parallelism = 0 }, { $0.memoryKiB = 31 }, { $0.salt = Data(count: 7) },
+        ]
+        for change in changes {
+            var small = KDFParams.standard()
+            change(&small)
+            #expect(throws: VaultError.unsupportedKDF) { try small.deriveKey(password: "p") }
+        }
     }
 
     @Test func clockStaysMonotonicWhenWallClockGoesBack() {
@@ -289,7 +298,7 @@ func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations: 1, para
         v.add(CredentialDraft(title: "two"))
         try store.save(v, now: t0.addingTimeInterval(120)) // within 15 min: no new backup
         #expect(try store.backups().count == 1)
-        #expect(try store.newestBackupDate() == t0.addingTimeInterval(60))
+        #expect(try store.datedBackups().map(\.date) == [t0.addingTimeInterval(60)])
 
         v.add(CredentialDraft(title: "three"))
         try store.save(v, now: t0.addingTimeInterval(60 + 15 * 60))
@@ -357,6 +366,32 @@ func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations: 1, para
         try vault.absorb(older)
 
         #expect(vault.hasUnsavedChanges)
+    }
+
+    /// A peer may know the higher number, so it has to reach the file even if the file has the same contents.
+    @Test func aRecordNumberedAboveTheFilesIsUnsaved() throws {
+        let store = tempStore()
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        let app = try UnlockedVault.create(password: "p", kdf: fastKDF())
+        let login = app.add(CredentialDraft(title: "Login"))
+        try store.save(app)
+        let older = try store.load()
+        for name in ["a", "b", "c"] { try app.update(login.id, to: CredentialDraft(title: "Login", username: name)) }
+        try store.save(app)
+        let known = app.sequence
+
+        // The older file is put back, and another process goes on from there.
+        Thread.sleep(forTimeInterval: 0.01) // so that its changes are the later ones
+        let other = try UnlockedVault.open(older, password: "p")
+        try other.update(login.id, to: CredentialDraft(title: "Login", username: "d"))
+        let second = other.add(CredentialDraft(title: "Second"))
+        for i in 0..<10 { try other.update(second.id, to: CredentialDraft(title: "Second", username: "\(i)")) }
+        try app.absorb(other.serialized())
+
+        #expect(app.credentials == other.credentials)
+        #expect(app.sequence == other.sequence)
+        #expect(app.changes(since: known).contains { $0.id == login.id })
+        #expect(app.hasUnsavedChanges)
     }
 
     @Test func takingOverTheFilesChangesLeavesNothingUnsaved() throws {

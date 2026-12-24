@@ -1,0 +1,75 @@
+import Foundation
+
+/// The messages between the `vaultkeep` tool and the app. The protocol has a name and a version of its own: each
+/// message carries both, so that a tool and an app from different releases say so instead of misreading each other.
+public enum CommandProtocol {
+    public static let name = "vaultkeep-cli"
+    public static let version = 1
+    /// The tool's socket, next to the browser's.
+    public static let socketFileName = "cli.sock"
+    /// Overrides the socket path for the tool and the app, in debug builds only.
+    public static let socketPathEnvironmentKey = "VAULTKEEP_CLI_SOCKET"
+    public static let maxMessageLength = 16 << 20
+
+    private struct Header: Codable {
+        var name: String
+        var version: Int
+    }
+
+    public static func encode(_ body: some Encodable) -> Data {
+        let encoder = JSONEncoder()
+        // Neither fails for the strings, numbers and lists these messages are made of.
+        guard let header = try? encoder.encode(Header(name: name, version: version)),
+              let body = try? encoder.encode(body) else { return Data() }
+        // The header is a line of its own, so that another version can be told apart whatever follows it.
+        return header + Data("\n".utf8) + body
+    }
+
+    public static func decode<Body: Decodable>(_ type: Body.Type, from message: Data) throws(CommandError) -> Body {
+        let parts = message.split(separator: UInt8(ascii: "\n"), maxSplits: 1)
+        let decoder = JSONDecoder()
+        guard parts.count == 2, let header = try? decoder.decode(Header.self, from: parts[0]), header.name == name
+        else { throw .badRequest }
+        guard header.version == version else { throw .unsupportedVersion }
+        guard let body = try? decoder.decode(Body.self, from: parts[1]) else { throw .badRequest }
+        return body
+    }
+}
+
+public enum CommandRequest: Codable, Equatable, Sendable {
+    case status
+    case lock
+}
+
+public enum CommandResponse: Codable, Equatable, Sendable {
+    case status(CommandStatus)
+    /// The vault is locked, or there was none to lock.
+    case locked
+    case failed(CommandError)
+}
+
+/// The answer to `status`. Its keys are what `vaultkeep status --json` prints.
+public struct CommandStatus: Codable, Equatable, Sendable {
+    public enum Vault: String, Codable, Sendable {
+        case unlocked, locked
+        case noVault = "none"
+    }
+
+    public var vault: Vault
+    /// Whether the terminal session that asked has the user's approval.
+    public var grant: Bool
+
+    public init(vault: Vault, grant: Bool) {
+        self.vault = vault
+        self.grant = grant
+    }
+}
+
+/// Why the app did not do what was asked. The tool words the message and picks the exit code.
+public enum CommandError: Error, Codable, Equatable, Sendable {
+    case badRequest
+    case unsupportedVersion
+    case messageTooLarge
+    /// Changes are only in memory, so the vault was not locked.
+    case notSaved
+}

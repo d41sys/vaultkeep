@@ -20,6 +20,10 @@ enum ErrorText {
                 return "“\(id)” is not a Chrome extension ID. IDs are 32 letters from a to p, shown on chrome://extensions."
             case .relativeHostPath(let path):
                 return "The browser helper path is not absolute: \(path)"
+            case .temporaryLocation:
+                return "VaultKeep is running from a temporary or read-only location, so Chrome would lose it. Move VaultKeep to the Applications folder, open it from there and try again."
+            case .missingHost:
+                return "VaultKeep cannot find its browser helper. If you moved the app, quit it and open it from its new place. Otherwise build or download VaultKeep again."
             }
         }
         #endif
@@ -32,7 +36,9 @@ enum ErrorText {
             }
         case let error as VaultError:
             switch error {
-            case .wrongPasswordOrCorrupted: return "Wrong master password, or the vault file is damaged."
+            case .wrongPasswordOrCorrupted: return "Wrong master password, or the file is damaged."
+            case .damaged: return "The vault file is damaged."
+            case .otherVault: return "The vault file on this device is of a different vault. It was not replaced."
             case .kdfFailed(let code): return "Key derivation failed (code \(code))."
             case .unsupportedKDF: return "The vault file is damaged: its key settings are out of range."
             case .unsupportedFormat(let format):
@@ -44,6 +50,8 @@ enum ErrorText {
             case .locked: return "The vault is locked. Unlock it first."
             case .noVault: return "There is no vault on this device yet."
             case .vaultExists: return "This device already has a vault."
+            case .needsRecovery: return "Your vault file is missing. Open a backup in the VaultKeep window."
+            case .fileChanged: return "The vault file changed meanwhile. Open the backup again."
             }
         case let error as BiometricError:
             return message(for: error)
@@ -68,6 +76,7 @@ enum ErrorText {
         case .userFallback: "Use your master password."
         case .keyInvalidated:
             "Your \(Biometry.name) settings changed. Unlock with your master password, then turn \(Biometry.name) on again in Settings."
+        case .keyDoesNotFit: "\(Biometry.name) could not open the vault. Use your master password."
         case .notAvailable: "\(Biometry.name) is not available on this device right now."
         case .notEnrolled: "Set up \(Biometry.name) in the system settings first."
         case .lockout: "\(Biometry.name) is locked after too many attempts. Use your master password."

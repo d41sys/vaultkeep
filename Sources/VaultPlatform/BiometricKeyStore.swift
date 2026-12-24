@@ -15,6 +15,8 @@ public enum BiometricError: Error, Equatable {
     /// No key stored for this vault, or the biometric enrollment changed (`.biometryCurrentSet` invalidates the
     /// item when a finger or face is added or removed). Unlock with the password and enable biometrics again.
     case keyInvalidated
+    /// The stored key does not open the vault file. The master password shows what is wrong with it.
+    case keyDoesNotFit
     case notAvailable
     case notEnrolled
     case lockout

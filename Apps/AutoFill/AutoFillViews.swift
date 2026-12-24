@@ -71,6 +71,9 @@ struct AutoFillRootView: View {
             switch model.session.state {
             case .noVault:
                 NoVaultView()
+            case .recovery:
+                ContentUnavailableView("Vault Needs Recovery", systemImage: "exclamationmark.shield",
+                                       description: Text("Open the VaultKeep app to get your logins back from a backup."))
             case .locked:
                 UnlockView(model: model, autoBiometrics: true)
             case .unlocked:
@@ -369,6 +372,9 @@ struct ConfigurationView: View {
                     UnlockView(model: model, autoBiometrics: false, showsHeader: false)
                 case .unlocked:
                     ProgressView("Adding suggestions…")
+                case .recovery:
+                    Text("Your vault file needs recovery. Open the VaultKeep app.")
+                        .multilineTextAlignment(.center)
                 }
             }
             .padding(24)

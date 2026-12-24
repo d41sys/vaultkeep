@@ -1,11 +1,12 @@
 #if os(macOS)
 import Foundation
+import LocalTransport
 import Observation
 import Security
 import VaultBrowser
 import VaultCore
 
-/// Mac only: serves the Chrome extension through `BrowserSocketServer` and turns its association and save
+/// Mac only: serves the Chrome extension through a `LocalSocketServer` and turns its association and save
 /// requests into prompts the UI answers (`pendingAssociation`, `pendingSave`). Approved extension keys are
 /// kept in the Keychain.
 @MainActor
@@ -34,7 +35,7 @@ public final class BrowserCoordinator: BrowserVaultProvider {
     @ObservationIgnored private let onChange: @MainActor () -> Void
     @ObservationIgnored private let clientStore: KeychainValue<[BrowserClient]>
     @ObservationIgnored private var service: BrowserService!
-    @ObservationIgnored private var server: BrowserSocketServer?
+    @ObservationIgnored private var server: LocalSocketServer?
 
     /// - Parameter onChange: called after a browser save changed the vault (e.g. to wake sync).
     public init(session: VaultSession, keychainAccessGroup: String?, onChange: @escaping @MainActor () -> Void) {
@@ -51,8 +52,7 @@ public final class BrowserCoordinator: BrowserVaultProvider {
                 return await withCheckedContinuation { self.pendingAssociation = .init(request: request, reply: $0) }
             },
             confirmSave: { [weak self] request in
-                // One prompt at a time; a second submission while one is open is declined, never left hanging.
-                guard let self, self.pendingSave == nil else { return .decline }
+                guard let self else { return .decline }
                 return await withCheckedContinuation { self.pendingSave = .init(request: request, reply: $0) }
             },
             clientsDidChange: { [weak self] clients in self?.persist(clients) })
@@ -63,13 +63,26 @@ public final class BrowserCoordinator: BrowserVaultProvider {
     public var vault: UnlockedVault? { session.vault }
 
     public func vaultDidChange() throws {
+        let revision = session.revision
         do {
             try session.save()
         } catch {
-            failedSaveCount += 1
+            // Not for a repeated login: only a new change that is at risk raises the revision.
+            if session.revision != revision { failedSaveCount += 1 }
             throw error
         }
         onChange()
+    }
+
+    /// Not reported as a change to sync: the list is not sent to other devices.
+    public func keepGeneratedPassword(_ password: String, site: String) throws {
+        try session.save(adding: (password, site))
+    }
+
+    public func copy(_ secret: String) -> Bool {
+        // A click on a copy button counts against auto-lock, as in the app. Locking would clear the copy at once.
+        session.noteActivity()
+        return session.clipboard.copy(secret)
     }
 
     // MARK: Server
@@ -77,7 +90,7 @@ public final class BrowserCoordinator: BrowserVaultProvider {
     public func start(socketPath: String = BrowserConfiguration.defaultSocketPath()) {
         guard server == nil else { return }
         let service = service!
-        let server = BrowserSocketServer(path: socketPath) { await service.handle(message: $0) }
+        let server = LocalSocketServer.browser(path: socketPath) { await service.handle(message: $0) }
         do {
             try server.start()
             self.server = server
@@ -110,8 +123,7 @@ public final class BrowserCoordinator: BrowserVaultProvider {
 
     /// Writes the native messaging host manifests for `extensionIDs`, pointing at the host embedded in the app.
     public func installNativeHost(extensionIDs: [String]) throws -> [URL] {
-        let host = Bundle.main.bundleURL.appending(path: "Contents/Helpers/vaultkeep-browser-host")
-        return try NativeHostManifest(hostPath: host.path(percentEncoded: false), extensionIDs: extensionIDs).install()
+        try NativeHostManifest.register(appBundle: Bundle.main.bundleURL, extensionIDs: extensionIDs)
     }
 
     private func persist(_ clients: [BrowserClient]) {

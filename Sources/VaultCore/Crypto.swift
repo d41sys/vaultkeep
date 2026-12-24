@@ -4,9 +4,15 @@ import Foundation
 
 public enum VaultError: Error, Equatable {
     case kdfFailed(code: Int32)
-    /// The file asks for more memory, passes or threads than any VaultKeep version writes; it is damaged or forged.
+    /// The file asks for more or less memory, passes, threads or salt than any VaultKeep version writes; it is damaged
+    /// or forged.
     case unsupportedKDF
+    /// The password, or the key given, does not open the vault key. A damaged file can look the same.
     case wrongPasswordOrCorrupted
+    /// The file cannot be read as a vault, or the right key shows that its contents are not what was written.
+    case damaged
+    /// The file belongs to a different vault than the one that is open.
+    case otherVault
     case unsupportedFormat(Int)
     case unknownRecord(UUID)
 }
@@ -34,7 +40,10 @@ public struct KDFParams: Codable, Equatable, Sendable {
 
     public func deriveKey(password: String) throws -> SymmetricKey {
         guard memoryKiB <= Self.maxMemoryKiB, iterations <= Self.maxIterations, parallelism <= Self.maxParallelism,
-              salt.count <= Self.maxSaltBytes else { throw VaultError.unsupportedKDF }
+              salt.count <= Self.maxSaltBytes,
+              // What Argon2 itself needs at least.
+              iterations >= 1, parallelism >= 1, memoryKiB >= 8 * parallelism, salt.count >= 8
+        else { throw VaultError.unsupportedKDF }
         var out = [UInt8](repeating: 0, count: 32)
         // NFC first: Mac and iPhone keyboards may emit composed or decomposed forms of the same
         // accented text (e.g. Vietnamese), which would otherwise derive different keys.
@@ -127,6 +136,24 @@ public struct SealedRecord: Codable, Equatable, Sendable {
             let credential = try JSONDecoder().decode(Credential.self, from: plain)
             guard credential.id == id else { throw VaultError.wrongPasswordOrCorrupted }
             return credential
+        } catch {
+            throw VaultError.wrongPasswordOrCorrupted
+        }
+    }
+}
+
+/// The list of generated passwords as one box.
+enum GeneratedBox {
+    static func aad(_ vaultID: UUID) -> Data { Data("vaultkeep.generated.v1|\(vaultID.uuidString)".utf8) }
+
+    static func seal(_ entries: [GeneratedPassword], vaultID: UUID, key: SymmetricKey) throws -> Data {
+        try AES.GCM.seal(JSONEncoder.canonical.encode(entries), using: key, authenticating: aad(vaultID)).combined!
+    }
+
+    static func open(_ box: Data, vaultID: UUID, key: SymmetricKey) throws -> [GeneratedPassword] {
+        do {
+            let plain = try AES.GCM.open(AES.GCM.SealedBox(combined: box), using: key, authenticating: aad(vaultID))
+            return try JSONDecoder().decode([GeneratedPassword].self, from: plain)
         } catch {
             throw VaultError.wrongPasswordOrCorrupted
         }
