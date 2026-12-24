@@ -98,19 +98,6 @@ private struct BreakingChannel: SyncChannel {
     func receive() async throws -> Data { try await base.receive() }
 }
 
-/// App settings of its own, removed when the test ends. They live in the temporary folder: a suite with a plain name
-/// leaves an empty file in ~/Library/Preferences even after its domain is removed.
-private final class TemporaryDefaults {
-    private let path = FileManager.default.temporaryDirectory.appending(path: "VaultPlatformTests-\(UUID().uuidString)").path
-    let defaults: UserDefaults
-
-    init() { defaults = UserDefaults(suiteName: path)! }
-    deinit {
-        defaults.removePersistentDomain(forName: path)
-        try? FileManager.default.removeItem(atPath: path + ".plist")
-    }
-}
-
 // MARK: Turning sync on and off
 
 @MainActor
@@ -406,6 +393,49 @@ private final class TemporaryDefaults {
         session.lock()
         try await session.unlock(password: TemporaryVaultFolder.password)
 
+        #expect(session.vault?.credentials.map(\.title.value) == ["Example", "From peer"])
+    }
+
+    /// Ending the connection would only make the other device reconnect and send the same logins again and again.
+    @Test func aDeviceThatCannotSaveStaysConnectedAndSyncsOnceItCan() async throws {
+        try folder.saveExampleVault()
+        let session = folder.session()
+        try await session.unlock(password: TemporaryVaultFolder.password)
+        let sync = coordinator(session)
+        sync.isEnabled = true
+        try sync.beginHosting()
+        guard case .hosting(let invite) = sync.pairingStatus else { Issue.record("no code"); return }
+        let peer = DeviceInfo(id: UUID(), name: "Other Mac")
+        let first = network.connect(peer, for: .hostPairing)
+        let pairing = try await Pairing.join(invite, as: peer, currentVaultID: nil, over: first)
+        let peerVault = UnlockedVault.join(pairing.identity)
+        peerVault.add(CredentialDraft(title: "From peer", username: "bob", password: "secret"))
+
+        try folder.setWritable(false)
+        await #expect(throws: SyncError.channelClosed) {
+            try await runPeer(peer, peerVault, pairedWith: pairing.device, over: first)
+        }
+
+        var hasEnded = false
+        let again = connectForSync(peer)
+        let waiting = Task {
+            defer { hasEnded = true }
+            try await runPeer(peer, peerVault, pairedWith: pairing.device, over: again)
+        }
+        await settle { sync.peers[peer.id]?.lastError != nil && sync.peers[peer.id]?.isConnected == true }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(!hasEnded)
+        #expect(sync.peers[peer.id]?.lastError != nil)
+
+        try folder.setWritable(true)
+        try session.save()
+        sync.vaultDidChange()
+        try await waiting.value
+
+        await settle { sync.peers[peer.id]?.lastSync != nil }
+        #expect(sync.peers[peer.id]?.lastError == nil)
+        session.lock()
+        try await session.unlock(password: TemporaryVaultFolder.password)
         #expect(session.vault?.credentials.map(\.title.value) == ["Example", "From peer"])
     }
 

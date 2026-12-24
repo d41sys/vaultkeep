@@ -13,7 +13,7 @@ Every view in `Sources/VaultKeepUI` consumes tokens from `Sources/VaultKeepUI/De
 | `Radius.swift` | `VKRadius` scale (`xs` 6, `sm` 8, `row` 10, `md` 12, `lg` 18, `xl` 24) and `concentric(outer:inset:)` |
 | `Layout.swift` | `VKLayout` window, column, sheet, settings, and hit-area dimensions (`macControlHitArea` 28 pt) |
 | `Motion.swift` | `VKMotion` (`hover`, `quick`, `ui`, `numberRoll`) honoring `@Environment(\.accessibilityReduceMotion)` |
-| `Components.swift` | `.vkCard()`, `.vkHoverFill()`, `MonogramAvatar`, `VaultShieldEmblem`, `VKSectionHeader`, `TagPill`, `ExperimentalPill`, `CopyFeedbackButton`, `CopyActionPill` |
+| `Components.swift` | `.vkCard()`, `.vkWarningSurface()`, `VKNotice`, `.vkHoverFill()`, `MonogramAvatar`, `VaultShieldEmblem`, `VKSectionHeader`, `TagPill`, `ExperimentalPill`, `CopyFeedbackButton`, `CopyActionPill` |
 
 ## Rules
 
@@ -24,4 +24,5 @@ Every view in `Sources/VaultKeepUI` consumes tokens from `Sources/VaultKeepUI/De
 5. **Motion & Responsiveness:** Route every animation through `VKMotion`. Never animate search filtering or initial layout. Hover states use `.vkHoverFill()` and never lower contrast or move selection.
 6. **Keyboard & Menu Bar:** Every toolbar and primary action lives in `.commands` with its standard shortcut (`⌘N` New Login, `⌘F` Find, `⌘E` Edit, `⇧⌘P` Paste & Parse, `⌃⌘L` Lock Vault, `⌃⌘S` Sidebar, `⌘,` Settings).
 7. **Accessibility:** Every icon-only button uses `Button("Title", systemImage:)` + `.labelStyle(.iconOnly)` + `.help("Verb phrase (Shortcut)")` and at least `28 × 28 pt` hit area on macOS (`44 × 44 pt` on iOS).
-8. **MenuBarExtra Popover:** Never use an unbounded `ScrollView.frame(maxHeight:)` inside `MenuBarExtra(.window)` — render `≤ 6` rows in a direct `VStack` and `> 6` in a `ScrollView` with explicit `.frame(height: VKLayout.menuBarScrollHeight)`.
+8. **Lasting Warnings:** A problem that stays true (unsaved changes, lost changes) is a `VKNotice` with one action, shown until it is resolved or dismissed, never an alert. Ask with an alert only before the user does something that loses data.
+9. **MenuBarExtra Popover:** Never use an unbounded `ScrollView.frame(maxHeight:)` inside `MenuBarExtra(.window)` — render `≤ 6` rows in a direct `VStack` and `> 6` in a `ScrollView` with explicit `.frame(height: VKLayout.menuBarScrollHeight)`.

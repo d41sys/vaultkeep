@@ -359,6 +359,25 @@ private func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations:
         #expect(vault.hasUnsavedChanges)
     }
 
+    @Test func takingOverTheFilesChangesLeavesNothingUnsaved() throws {
+        let store = tempStore()
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        let app = try UnlockedVault.create(password: "p", kdf: fastKDF())
+        let kept = app.add(CredentialDraft(title: "Kept"))
+        try store.save(app)
+        let ext = try UnlockedVault.open(store.load(), password: "p")
+        for i in 0..<20 { ext.add(CredentialDraft(title: "From extension \(i)")) }
+        try ext.changePassword(to: "q", kdf: fastKDF())
+        try store.save(ext)
+
+        try app.absorb(store.load())
+        #expect(!app.hasUnsavedChanges)
+
+        try app.delete(kept.id)
+        try app.absorb(store.load())
+        #expect(app.hasUnsavedChanges)
+    }
+
     @Test func prunesToLimit() throws {
         var store = tempStore()
         store.backupLimit = 2
