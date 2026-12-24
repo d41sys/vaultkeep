@@ -346,7 +346,8 @@ public final class SyncCoordinator {
         defer { if links[peer]?.token == token { links[peer]?.isSyncing = false } }
         let summary = try await SyncEngine.sync(vault, over: secure, state: state) {
             // The peer may have answered long after this call started: the vault may have locked, or been unlocked
-            // again as a new object.
+            // again as a new object, and what was merged is gone with the old one. Ending the sync keeps the old
+            // watermark, so the peer sends it again after the reconnect that follows a quiet end.
             guard session.vault === vault else { throw CancellationError() }
             try session.save()
         }

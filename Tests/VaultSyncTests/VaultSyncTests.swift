@@ -92,7 +92,6 @@ private func failure<T>(_ result: Result<T, Error>) -> SyncError? {
 private actor Device {
     let info: DeviceInfo
     private let disk: TemporaryStore?
-    private(set) var savesDuringSync = 0
     private(set) var vault: UnlockedVault?
     private(set) var state = SyncState()
 
@@ -107,25 +106,40 @@ private actor Device {
 
     @discardableResult
     func add(_ title: String, password: String = "secret") -> UUID {
-        defer { try! disk?.store.save(vault!) }
-        return vault!.add(CredentialDraft(title: title, urls: ["https://\(title).example"], username: "me", password: password)).id
+        let id = vault!.add(CredentialDraft(title: title, urls: ["https://\(title).example"], username: "me", password: password)).id
+        save()
+        return id
+    }
+
+    private func save() {
+        do { try disk?.store.save(vault!) } catch { Issue.record(error, "the test's own save failed") }
     }
 
     /// The app quits and starts again: only what is on disk survives.
-    func restart() throws { vault = try UnlockedVault.open(disk!.store.load(), password: "pw") }
+    func restart(password: String = "pw") throws { vault = try UnlockedVault.open(file(), password: password) }
+
+    /// The vault file. Every save changes it, because it is encrypted anew.
+    func file() throws -> Data { try disk!.store.load() }
 
     func edit(_ id: UUID, _ change: @Sendable (inout CredentialDraft) -> Void) throws {
         var draft = CredentialDraft(vault![id]!)
         change(&draft)
         try vault!.update(id, to: draft)
+        save()
     }
 
-    func delete(_ id: UUID) throws { try vault!.delete(id) }
+    func delete(_ id: UUID) throws {
+        try vault!.delete(id)
+        save()
+    }
     func draft(_ id: UUID) -> CredentialDraft? { vault?[id].map(CredentialDraft.init) }
     func titles() -> [String] { vault?.credentials.map(\.title.value) ?? [] }
     /// Every record including tombstones, for comparing replicas.
     func allRecords() -> [Credential] { vault!.changes(since: 0).sorted { $0.id.uuidString < $1.id.uuidString } }
-    func changePassword(_ password: String) throws { try vault!.changePassword(to: password, kdf: fastKDF()) }
+    func changePassword(_ password: String) throws {
+        try vault!.changePassword(to: password, kdf: fastKDF())
+        save()
+    }
     func serialized() throws -> Data { try vault!.serialized() }
     func setPaired(_ device: PairedDevice) { state.add(device) }
 
@@ -143,7 +157,7 @@ private actor Device {
                                             over: channel, now: now)
         if vault == nil {
             vault = UnlockedVault.join(result.identity)
-            try disk?.store.save(vault!)
+            save()
         }
         state.add(result.device)
         return result.device
@@ -156,7 +170,6 @@ private actor Device {
             : try await SecureSession.accept(over: channel, as: info.id, pairedDevices: state.pairedDevices)
         let vault = vault!
         let summary = try await SyncEngine.sync(vault, over: session, state: state, batchSize: batchSize) {
-            savesDuringSync += 1
             guard let store = disk?.store else { return }
             try beforeSave(store)
             try store.save(vault)
@@ -544,14 +557,38 @@ private func sync(_ a: Device, _ b: Device, batchSize: Int = SyncEngine.defaultB
         #expect(await phone.titles() == ["a", "b", "c"])
     }
 
-    /// Connected devices sync every few seconds, so a sync without news must not rewrite the vault file.
-    @Test func aSyncWithoutNewsDoesNotSave() async throws {
+    @Test func aMasterPasswordFromThePeerSurvivesARestart() async throws {
         try await sync(mac, phone)
-        let before = await phone.savesDuringSync
+        try await mac.changePassword("new")
+        try await sync(mac, phone)
+
+        try await phone.restart(password: "new")
+
+        #expect(await phone.titles() == ["a", "b", "c"])
+    }
+
+    @Test func aLoginAddedDuringASyncReachesThePeer() async throws {
+        // Whatever the phone is waiting for, the user adds a login meanwhile.
+        let phone = phone
+        let (onMac, onPhone) = await interruptedSync(breaking: {
+            BreakingChannel(base: $0, beforeReceive: { await phone.add("added") })
+        })
+        _ = try (onMac.get(), onPhone.get())
 
         try await sync(mac, phone)
 
-        #expect(await phone.savesDuringSync == before)
+        #expect(await converged(mac, phone))
+    }
+
+    /// Connected devices sync every few seconds.
+    @Test func aSyncWithoutNewsSendsNothingAndLeavesTheFileAlone() async throws {
+        try await sync(mac, phone)
+        let before = try await phone.file()
+
+        let (_, onPhone) = try await sync(mac, phone)
+
+        #expect(onPhone.recordsSent == 0)
+        #expect(try await phone.file() == before)
     }
 }
 

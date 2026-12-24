@@ -86,9 +86,11 @@ public final class UnlockedVault {
     /// it) into memory. Returns ids whose local state changed. Throws if `data` is another vault or does not decrypt.
     ///
     /// Afterwards the change counter continues from the higher of the two copies, and every record whose content
-    /// differs from the other copy is renumbered above it, so a peer that already pulled up to the other copy's
-    /// counter still receives this process's unsaved changes. A record that is the same in both keeps the higher of
-    /// its two numbers, so a peer that already pulled up to this copy's counter still receives the other process's.
+    /// differs from the other copy is numbered above the other copy's counter, so a peer that already pulled up to
+    /// that counter still receives this process's unsaved changes. One that is above it already keeps its number:
+    /// it may have come from a peer that was told that number, and would otherwise go back to it. A record that is
+    /// the same in both keeps the higher of its two numbers, so a peer that already pulled up to this copy's counter
+    /// still receives the other process's changes.
     @discardableResult
     public func absorb(_ data: Data) throws -> Set<UUID> {
         let file = try Self.decodeFile(data)
@@ -98,9 +100,10 @@ public final class UnlockedVault {
         let changed = merge(Array(other.records.values))
         sequence = max(sequence, other.sequence)
         for (id, credential) in records {
+            let own = recordSequence[id] ?? 0
             if other.records[id] == credential, let s = other.recordSequence[id] {
-                recordSequence[id] = max(s, recordSequence[id] ?? 0)
-            } else {
+                recordSequence[id] = max(s, own)
+            } else if own <= other.sequence {
                 store(credential)
             }
         }

@@ -361,7 +361,7 @@ private final class TemporaryDefaults {
         let pairing = try await Pairing.join(invite, as: peer, currentVaultID: nil, over: first)
         let peerVault = UnlockedVault.join(pairing.identity)
         peerVault.add(CredentialDraft(title: "From peer", username: "bob", password: "secret"))
-        let breaking = BreakingChannel(base: first) { !peerVault.credentials.filter { $0.title.value == "Example" }.isEmpty }
+        let breaking = BreakingChannel(base: first) { peerVault.credentials.contains { $0.title.value == "Example" } }
         await #expect(throws: SyncError.channelClosed) {
             try await runPeer(peer, peerVault, pairedWith: pairing.device, over: breaking)
         }
@@ -369,9 +369,7 @@ private final class TemporaryDefaults {
         #expect(!sync.isEnabled)
 
         sync.isEnabled = true
-        let peerInitiates = peer.id.uuidString < pairing.device.id.uuidString
-        let second = network.connect(peer, for: .sync(initiates: !peerInitiates))
-        try await runPeer(peer, peerVault, pairedWith: pairing.device, over: second)
+        try await runPeer(peer, peerVault, pairedWith: pairing.device, over: connectForSync(peer))
         await settle { sync.peers[peer.id]?.lastSync != nil }
         #expect(sync.peers[peer.id]?.lastSync != nil)
         session.lock()
@@ -380,7 +378,43 @@ private final class TemporaryDefaults {
         #expect(session.vault?.credentials.map(\.title.value) == ["Example", "From peer"])
     }
 
-    /// One sync on the other device, as its app runs it.
+    @Test func aVaultLockedAndUnlockedDuringASyncStillGetsWhatThePeerSent() async throws {
+        try folder.saveExampleVault()
+        let session = folder.session()
+        try await session.unlock(password: TemporaryVaultFolder.password)
+        let sync = coordinator(session)
+        sync.isEnabled = true
+        try sync.beginHosting()
+        guard case .hosting(let invite) = sync.pairingStatus else { Issue.record("no code"); return }
+
+        // Once paired, every message finds the vault unlocked as a new object. The coordinator is not told of the
+        // locks, as when a sync ends before it hears of them.
+        let peer = DeviceInfo(id: UUID(), name: "Other Mac")
+        let first = network.connect(peer, for: .hostPairing) { _ in
+            guard await !sync.pairedDevices.isEmpty else { return }
+            await session.lock()
+            try? await session.unlock(password: TemporaryVaultFolder.password)
+        }
+        let pairing = try await Pairing.join(invite, as: peer, currentVaultID: nil, over: first)
+        let peerVault = UnlockedVault.join(pairing.identity)
+        peerVault.add(CredentialDraft(title: "From peer", username: "bob", password: "secret"))
+        await #expect(throws: SyncError.channelClosed, "what did not reach the disk must not be acknowledged") {
+            try await runPeer(peer, peerVault, pairedWith: pairing.device, over: first)
+        }
+
+        try await runPeer(peer, peerVault, pairedWith: pairing.device, over: connectForSync(peer))
+        session.lock()
+        try await session.unlock(password: TemporaryVaultFolder.password)
+
+        #expect(session.vault?.credentials.map(\.title.value) == ["Example", "From peer"])
+    }
+
+    /// The coordinator works out by itself which side starts the session, so the value here does not matter.
+    private func connectForSync(_ peer: DeviceInfo) -> MemoryChannel {
+        network.connect(peer, for: .sync(initiates: true))
+    }
+
+    /// One sync on the other device, which keeps nothing on disk and asks for everything each time.
     private func runPeer(_ peer: DeviceInfo, _ vault: UnlockedVault, pairedWith device: PairedDevice,
                          over channel: any SyncChannel) async throws {
         let secure = peer.id.uuidString < device.id.uuidString
