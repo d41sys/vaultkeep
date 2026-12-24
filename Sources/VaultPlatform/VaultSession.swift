@@ -388,7 +388,7 @@ public final class VaultSession {
         try UnlockedVault.create(password: password, kdf: kdf)
     }
 
-    private nonisolated static func open(_ data: Data, password: String) async throws -> sending UnlockedVault {
+    nonisolated static func open(_ data: Data, password: String) async throws -> sending UnlockedVault {
         try UnlockedVault.open(data, password: password)
     }
 

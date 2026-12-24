@@ -12,6 +12,7 @@ public struct SettingsView: View {
     private enum SettingsTab: String, Hashable {
         case general
         case appearance
+        case backups
         case browser
         case commandLine
         case shortcuts
@@ -53,6 +54,10 @@ public struct SettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
 
+            Tab("Backups", systemImage: "clock.arrow.circlepath", value: SettingsTab.backups.rawValue) {
+                BackupsForm(model: model)
+            }
+
             Tab("Browser", systemImage: "puzzlepiece.extension", value: SettingsTab.browser.rawValue) {
                 Form {
                     browser
@@ -89,6 +94,13 @@ public struct SettingsView: View {
             security
             appearance
             autoFill
+            Section {
+                NavigationLink {
+                    BackupsForm(model: model)
+                } label: {
+                    Label("Backups", systemImage: "clock.arrow.circlepath")
+                }
+            }
         }
         .formStyle(.grouped)
         .navigationTitle("Settings")
