@@ -7,15 +7,26 @@ import VaultPlatform
 /// Nothing from the vault is part of the view tree while it is locked.
 public struct RootView: View {
     let model: AppModel
+    #if os(iOS)
+    private let isNarrow = true
+    #else
+    private let isNarrow = false
+    #endif
 
     public init(model: AppModel) {
         self.model = model
     }
 
     public var body: some View {
-        content
-            .privacyCover()
-            .errorAlert(Binding(get: { model.errorMessage }, set: { model.errorMessage = $0 }))
+        VStack(spacing: 0) {
+            content
+            SaveNotices(model: model, inset: VKSpace.sm, isCompact: isNarrow)
+        }
+        .privacyCover()
+        .errorAlert(Binding(get: { model.errorMessage }, set: { model.errorMessage = $0 }))
+        #if os(iOS)
+        .modifier(UnsavedLockAlert(model: model))
+        #endif
     }
 
     @ViewBuilder

@@ -10,8 +10,13 @@ import Testing
 final class TestProvider: BrowserVaultProvider {
     var vault: UnlockedVault?
     var saves = 0
+    var failsToSave = false
     init(_ vault: UnlockedVault?) { self.vault = vault }
-    func vaultDidChange() throws { saves += 1 }
+    func vaultDidChange() throws {
+        if failsToSave { throw CocoaError(.fileWriteOutOfSpace) }
+        vault?.markSaved()
+        saves += 1
+    }
 }
 
 @MainActor
@@ -28,6 +33,7 @@ struct Harness {
         let vault = try UnlockedVault.create(password: "pw", kdf: KDFParams(memoryKiB: 8, iterations: 1, parallelism: 1,
                                                                              salt: Data(repeating: 1, count: 16)))
         for d in drafts { vault.add(d) }
+        vault.markSaved()
         provider = TestProvider(locked ? nil : vault)
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         self.now = now
@@ -274,6 +280,23 @@ func login(_ title: String, _ urls: [String], user: String = "alice", password: 
                                         as: BrowserResult.SaveLogin.self)
         #expect(declined == BrowserResult.SaveLogin(result: .declined, id: nil) && prompts == 1)
         #expect(h.provider.vault!.credentials[0].password.value == "same" && h.provider.saves == 0)
+    }
+
+    /// After a failed save the login is in memory. Sending it again must not report it as saved already.
+    @Test func sendingALoginAgainAfterAFailedSaveSavesIt() async throws {
+        let h = try Harness { .save($0.draft) }
+        let payload = BrowserPayload.SaveLogin(url: "https://mail.com", username: "alice", password: "new")
+        h.provider.failsToSave = true
+        for _ in 0..<2 {
+            await #expect(throws: BrowserErrorCode.saveFailed) {
+                try await h.send(.saveLogin, payload, as: BrowserResult.SaveLogin.self)
+            }
+        }
+
+        h.provider.failsToSave = false
+        let result = try await h.send(.saveLogin, payload, as: BrowserResult.SaveLogin.self)
+        #expect(result.result == .unchanged && h.provider.saves == 1)
+        #expect(h.provider.vault!.credentials.count == 1)
     }
 
     @Test func saveLoginReportsLockWhileConfirming() async throws {

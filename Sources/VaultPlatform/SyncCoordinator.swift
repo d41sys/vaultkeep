@@ -331,7 +331,14 @@ public final class SyncCoordinator {
         for await _ in wakeups {
             timer?.cancel()
             if let vault = session.vault, state.pairedDevices[paired.id] != nil {
-                try await syncOnce(vault, over: secure, with: paired.id, token: token)
+                // While the vault cannot be saved, nothing could be acknowledged. Ending the connection would only make
+                // the peer reconnect and send the same again, so it waits, as it does for a locked vault.
+                do {
+                    try session.saveUnsavedChanges()
+                } catch {
+                    peers[paired.id]?.lastError = Self.describe(error)
+                }
+                if session.failedSave == nil { try await syncOnce(vault, over: secure, with: paired.id, token: token) }
             }
             let interval = resyncInterval
             timer = Task {
