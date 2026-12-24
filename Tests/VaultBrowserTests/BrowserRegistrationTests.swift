@@ -24,7 +24,8 @@ import Testing
     @Test func registersTheHostInsideTheAppForTheBundledExtension() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         try makeApp()
-        let written = try NativeHostManifest.register(appBundle: app, applicationSupport: support, temporaryFolders: [])
+        let written = try NativeHostManifest.register(appBundle: app, extensionIDs: [NativeHostManifest.developmentExtensionID],
+                                                      applicationSupport: support, temporaryFolders: [])
         #expect(written == [chromeManifest])
         #expect(try registration()["path"] as? String == helper.path(percentEncoded: false))
         #expect(try registration()["allowed_origins"] as? [String]
@@ -37,7 +38,19 @@ import Testing
         try NativeHostManifest(hostPath: "/Users/someone/Downloads/VaultKeep.app/Contents/Helpers/vaultkeep-browser-host",
                                extensionIDs: [NativeHostManifest.developmentExtensionID])
             .install(applicationSupport: support)
-        try NativeHostManifest.register(appBundle: app, applicationSupport: support, temporaryFolders: [])
+        try NativeHostManifest.register(appBundle: app, extensionIDs: [NativeHostManifest.developmentExtensionID],
+                                        applicationSupport: support, temporaryFolders: [])
+        #expect(try registration()["path"] as? String == helper.path(percentEncoded: false))
+    }
+
+    /// The link may go away, so the registration names what it points to.
+    @Test func registersWhereTheAppReallyIs() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try makeApp()
+        let link = root.appending(path: "Link.app")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: app)
+        try NativeHostManifest.register(appBundle: link, extensionIDs: [NativeHostManifest.developmentExtensionID],
+                                        applicationSupport: support, temporaryFolders: [])
         #expect(try registration()["path"] as? String == helper.path(percentEncoded: false))
     }
 
@@ -45,14 +58,16 @@ import Testing
         defer { try? FileManager.default.removeItem(at: root) }
         try makeApp()
         #expect(throws: NativeHostManifest.Error.temporaryLocation) {
-            try NativeHostManifest.register(appBundle: app, applicationSupport: support)
+            try NativeHostManifest.register(appBundle: app, extensionIDs: [NativeHostManifest.developmentExtensionID],
+                                            applicationSupport: support)
         }
         #expect(!FileManager.default.fileExists(atPath: support.path(percentEncoded: false)))
     }
 
     @Test func registersNothingForACopyWithoutTheHost() throws {
         #expect(throws: NativeHostManifest.Error.missingHost) {
-            try NativeHostManifest.register(appBundle: app, applicationSupport: support, temporaryFolders: [])
+            try NativeHostManifest.register(appBundle: app, extensionIDs: [NativeHostManifest.developmentExtensionID],
+                                            applicationSupport: support, temporaryFolders: [])
         }
         #expect(!FileManager.default.fileExists(atPath: support.path(percentEncoded: false)))
     }

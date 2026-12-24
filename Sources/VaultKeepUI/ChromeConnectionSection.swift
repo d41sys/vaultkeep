@@ -35,7 +35,7 @@ struct ChromeConnectionSection: View {
                     }
                     .font(.body.monospaced())
                     .autocorrectionDisabled()
-                    LabeledContent("Separate several IDs with spaces or commas.") {
+                    LabeledContent("Replaces the allowed IDs. Separate several with spaces.") {
                         Button("Register These IDs") { connect(typedIDs) }
                             .disabled(typedIDs.isEmpty)
                     }

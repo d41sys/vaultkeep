@@ -29,7 +29,7 @@ enum ErrorText {
             case .temporaryLocation:
                 return "VaultKeep is running from a temporary or read-only location, so Chrome would lose it. Move VaultKeep to the Applications folder, open it from there and try again."
             case .missingHost:
-                return "This copy of VaultKeep has no browser helper inside it. Build or download VaultKeep again."
+                return "VaultKeep cannot find its browser helper. If you moved the app, quit it and open it from its new place. Otherwise build or download VaultKeep again."
             }
         }
         #endif

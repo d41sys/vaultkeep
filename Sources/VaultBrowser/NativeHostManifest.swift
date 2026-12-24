@@ -117,11 +117,12 @@ public struct NativeHostManifest: Codable, Equatable, Sendable {
     /// Registers the browser host inside the app at `appBundle` with every installed browser, replacing whatever
     /// is registered. Writes nothing if the app is not somewhere it will stay.
     @discardableResult
-    public static func register(appBundle: URL, extensionIDs: [String] = [developmentExtensionID],
+    public static func register(appBundle: URL, extensionIDs: [String],
                                 applicationSupport: URL = applicationSupportDirectory,
                                 temporaryFolders: [String] = temporaryFolders) throws -> [URL] {
         try checkLasting(appBundle, temporaryFolders: temporaryFolders)
-        let host = appBundle.appending(path: "Contents/Helpers/vaultkeep-browser-host").path(percentEncoded: false)
+        let host = appBundle.resolvingSymlinksInPath().appending(path: "Contents/Helpers/vaultkeep-browser-host")
+            .path(percentEncoded: false)
         guard FileManager.default.isExecutableFile(atPath: host) else { throw Error.missingHost }
         return try NativeHostManifest(hostPath: host, extensionIDs: extensionIDs)
             .install(applicationSupport: applicationSupport)
