@@ -1,8 +1,9 @@
 import CryptoKit
 import Foundation
 
-/// On-disk layout. Only record ids, the record count, change counters and the clock are readable
-/// without the key; every credential field is inside an AES-GCM box.
+/// On-disk layout. Only record ids, the record count, change counters, the clock and roughly how many generated
+/// passwords there are (from the length of their box) are readable without the key; every credential field and
+/// generated password is inside an AES-GCM box.
 struct VaultFile: Codable {
     static let currentFormat = 1
     var format: Int
@@ -167,9 +168,9 @@ public final class UnlockedVault {
         hasUnsavedChanges = false
     }
 
-    /// A new entry for the list of generated passwords. It is not in the list until `VaultStore.save(_:adding:)` has
-    /// written it, so one that cannot be stored leaves no trace.
-    public func newGeneratedPassword(_ password: String, site: String) -> GeneratedPassword {
+    /// A new entry for the list of generated passwords, for `VaultStore.save(_:adding:)`. It is not in the list until
+    /// it is written, so one that cannot be stored leaves no trace.
+    func newGeneratedPassword(_ password: String, site: String) -> GeneratedPassword {
         GeneratedPassword(id: UUID(), password: password, site: site, stamp: clock.now())
     }
 

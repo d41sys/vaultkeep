@@ -285,7 +285,7 @@ public final class VaultSession {
     /// identities. Mutation helpers call this; call it yourself after changing `vault` directly (sync merges,
     /// password change). It does not count as user activity, so merges from other devices never postpone auto-lock.
     /// A `generated` password is kept only if the save succeeds, and is not a change at risk if it fails.
-    public func save(adding generated: GeneratedPassword? = nil) throws {
+    public func save(adding generated: (password: String, site: String)? = nil) throws {
         let vault = try unlockedVault()
         do {
             try store.save(vault, adding: generated)

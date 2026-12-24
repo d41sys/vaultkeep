@@ -15,6 +15,14 @@ struct MainView: View {
         case generated
         case devices
         case tag(String)
+
+        /// Whether the detail side shows the list of logins, with its search field.
+        var showsLogins: Bool {
+            switch self {
+            case .allLogins, .favorites, .tag: true
+            case .paste, .generated, .devices: false
+            }
+        }
     }
 
     private enum EditorTarget: Identifiable {
@@ -115,7 +123,7 @@ struct MainView: View {
             editor = .new
         }
         .onChange(of: model.focusSearchRequestCount) {
-            if sidebarSelection == .paste || sidebarSelection == .generated || sidebarSelection == .devices {
+            if sidebarSelection?.showsLogins == false {
                 sidebarSelection = .allLogins
             }
             searchFocused = true
@@ -140,7 +148,7 @@ struct MainView: View {
                 case .new:
                     CredentialEditorView(model: model, existing: nil) { id in
                         selectedCredentialID = id
-                        if sidebarSelection == .paste || sidebarSelection == .generated || sidebarSelection == .devices {
+                        if sidebarSelection?.showsLogins == false {
                             sidebarSelection = .allLogins
                         }
                     }

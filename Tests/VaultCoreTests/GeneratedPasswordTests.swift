@@ -30,7 +30,7 @@ import Testing
     }
 
     private func keep(_ password: String, in vault: UnlockedVault, site: String = "https://example.com") throws {
-        try store.save(vault, adding: vault.newGeneratedPassword(password, site: site))
+        try store.save(vault, adding: (password, site))
     }
 
     @Test func aKeptPasswordIsInTheFileWithItsSiteAndDateNewestFirst() throws {
@@ -85,6 +85,22 @@ import Testing
         try store.save(app)
         #expect(app.generatedPasswords.count == 50)
         #expect(app.generatedPasswords == (try opened().generatedPasswords))
+    }
+
+    /// Another process whose clock ran ahead filled the list with entries dated later than this one's clock.
+    @Test func aNewPasswordIsStoredAlsoWhenTheListIsFullOfLaterDates() throws {
+        _ = try savedVault()
+        let ahead = try opened(), behind = try opened()
+        let tomorrow = UInt64(Date().timeIntervalSince1970 * 1000) + 86_400_000
+        for i in 0..<50 {
+            ahead.markSaved(adding: GeneratedPassword(id: UUID(), password: "ahead\(i)", site: "",
+                                                      stamp: Stamp(millis: tomorrow, counter: UInt32(i), node: UUID())))
+        }
+        try store.save(ahead)
+
+        try keep("new", in: behind)
+
+        #expect(try opened().generatedPasswords.first?.password == "new")
     }
 
     @Test func theyDoNotSync() throws {

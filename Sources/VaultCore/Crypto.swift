@@ -133,7 +133,7 @@ public struct SealedRecord: Codable, Equatable, Sendable {
     }
 }
 
-/// The list of generated passwords as one box, so that not even their number can be read without the key.
+/// The list of generated passwords as one box.
 enum GeneratedBox {
     static func aad(_ vaultID: UUID) -> Data { Data("vaultkeep.generated.v1|\(vaultID.uuidString)".utf8) }
 

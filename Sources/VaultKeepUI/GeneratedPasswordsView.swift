@@ -19,7 +19,8 @@ struct GeneratedPasswordsView: View {
                                        description: Text("Passwords you generate in Chrome are kept here, "
                                                          + "also when the login is never saved."))
             } else {
-                GeneratedPasswordsList(passwords: passwords, copy: { model.copy($0.password) }, save: { saving = $0 })
+                GeneratedPasswordsList(passwords: passwords, reveal: { model.session.noteActivity() },
+                                       copy: { model.copy($0.password) }, save: { saving = $0 })
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -34,6 +35,7 @@ struct GeneratedPasswordsView: View {
 /// The list itself, apart from the model, so that it only shows what it is given.
 struct GeneratedPasswordsList: View {
     let passwords: [GeneratedPassword]
+    let reveal: () -> Void
     let copy: (GeneratedPassword) -> Void
     let save: (GeneratedPassword) -> Void
 
@@ -41,7 +43,7 @@ struct GeneratedPasswordsList: View {
         Form {
             Section {
                 ForEach(passwords) { entry in
-                    GeneratedPasswordRow(entry: entry, copy: { copy(entry) }, save: { save(entry) })
+                    GeneratedPasswordRow(entry: entry, reveal: reveal, copy: { copy(entry) }, save: { save(entry) })
                 }
             } footer: {
                 Text("The newest \(GeneratedPassword.limit) are kept, on this Mac only. Saving one as a login "
@@ -54,6 +56,7 @@ struct GeneratedPasswordsList: View {
 
 private struct GeneratedPasswordRow: View {
     let entry: GeneratedPassword
+    let reveal: () -> Void
     let copy: () -> Void
     let save: () -> Void
     @State private var revealed = false
@@ -68,19 +71,22 @@ private struct GeneratedPasswordRow: View {
                 Text(entry.date.formatted(date: .abbreviated, time: .shortened))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Text(revealed ? entry.password : String(repeating: "•", count: 12))
-                    .font(.body.monospaced())
+                SecretText(value: entry.password, revealed: revealed)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel(revealed ? entry.password : "Password hidden")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Button(revealed ? "Hide password" : "Show password", systemImage: revealed ? "eye.slash" : "eye") {
+            Button {
                 revealed.toggle()
+                reveal()
+            } label: {
+                Label(revealed ? "Hide password" : "Show password", systemImage: revealed ? "eye.slash" : "eye")
+                    .labelStyle(.iconOnly)
+                    .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
+                    .contentShape(Rectangle())
             }
-            .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
-            .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
             .vkHoverFill(cornerRadius: VKRadius.xs)
             .help(revealed ? "Hide password" : "Show password")
             CopyFeedbackButton(label: "password", action: copy)

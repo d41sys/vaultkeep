@@ -67,7 +67,7 @@ import VaultPlatform
         let session = folder.session()
         try await session.unlock(password: TemporaryVaultFolder.password)
         let other = try UnlockedVault.open(folder.store.load(), password: TemporaryVaultFolder.password)
-        try folder.store.save(other, adding: other.newGeneratedPassword("elsewhere", site: ""))
+        try folder.store.save(other, adding: ("elsewhere", ""))
         let revision = session.revision
 
         try session.reloadFromDisk()
