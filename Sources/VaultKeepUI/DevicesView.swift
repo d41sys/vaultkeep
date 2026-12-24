@@ -121,7 +121,7 @@ struct DevicesView: View {
                                         .foregroundStyle(.tertiary)
                                     Text("No paired devices yet")
                                         .font(.headline)
-                                    Text("Pair your iPhone, iPad, or another Mac to keep your vault automatically in sync whenever VaultKeep is open on both.")
+                                    Text("Turn on sync and pair your iPhone, iPad, or another Mac to keep your vault in sync whenever VaultKeep is open on both.")
                                         .font(.callout)
                                         .foregroundStyle(.secondary)
                                         .multilineTextAlignment(.center)
@@ -236,7 +236,7 @@ struct DevicesView: View {
                         Label("Join another device", systemImage: "qrcode.viewfinder")
                     }
                 } footer: {
-                    Text("Devices sync whenever VaultKeep is open on both. Nothing passes through a server.")
+                    Text("With sync on, devices sync whenever VaultKeep is open on both. Nothing passes through a server.")
                 }
                 .disabled(!model.sync.isEnabled)
                 Section("This device") {

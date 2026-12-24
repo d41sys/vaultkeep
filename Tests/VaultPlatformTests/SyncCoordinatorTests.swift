@@ -7,11 +7,13 @@ import VaultSync
 
 // MARK: Fixtures
 
-/// Stands in for the local network: records whether this device is visible on it.
+/// Stands in for the local network: records whether this device is visible on it. Like the real one, it closes the
+/// connections it drops.
 private final class FakeNetwork: SyncTransport {
     let connections: AsyncStream<MultipeerTransport.Connection>
     private let continuation: AsyncStream<MultipeerTransport.Connection>.Continuation
     private let running = Mutex(false)
+    private let channels = Mutex<[MemoryChannel]>([])
 
     init() { (connections, continuation) = AsyncStream.makeStream() }
 
@@ -20,32 +22,45 @@ private final class FakeNetwork: SyncTransport {
     /// Connects the coordinator under test to `device`, which holds the other end of the returned channel.
     func connect(_ device: DeviceInfo, for purpose: MultipeerTransport.Purpose) -> MemoryChannel {
         let (near, far) = MemoryChannel.pair()
+        channels.withLock { $0.append(near) }
         continuation.yield(.init(peerDeviceID: device.id, purpose: purpose, channel: near))
         return far
     }
 
     func start() { running.withLock { $0 = true } }
-    func stop() { running.withLock { $0 = false } }
+    func stop() {
+        running.withLock { $0 = false }
+        for channel in channels.withLock({ $0 }) { channel.close() }
+    }
     func setPairedDevices(_ ids: Set<UUID>) {}
     func setPairingMode(_ mode: MultipeerTransport.PairingMode) {}
     func connectDiscoveredPeers() {}
-    func disconnect(_ connection: MultipeerTransport.Connection) {}
+    func disconnect(_ connection: MultipeerTransport.Connection) { (connection.channel as? MemoryChannel)?.close() }
 }
 
-/// One end of an in-memory link.
+/// One end of an in-memory link. Closing one end closes both.
 private final class MemoryChannel: SyncChannel {
     private let incoming: AsyncStream<Data>
+    private let ownInbox: AsyncStream<Data>.Continuation
     private let outgoing: AsyncStream<Data>.Continuation
 
-    private init(incoming: AsyncStream<Data>, outgoing: AsyncStream<Data>.Continuation) {
+    private init(incoming: AsyncStream<Data>, ownInbox: AsyncStream<Data>.Continuation,
+                 outgoing: AsyncStream<Data>.Continuation) {
         self.incoming = incoming
+        self.ownInbox = ownInbox
         self.outgoing = outgoing
+    }
+
+    func close() {
+        ownInbox.finish()
+        outgoing.finish()
     }
 
     static func pair() -> (MemoryChannel, MemoryChannel) {
         let (toA, sendToA) = AsyncStream<Data>.makeStream()
         let (toB, sendToB) = AsyncStream<Data>.makeStream()
-        return (MemoryChannel(incoming: toA, outgoing: sendToB), MemoryChannel(incoming: toB, outgoing: sendToA))
+        return (MemoryChannel(incoming: toA, ownInbox: sendToA, outgoing: sendToB),
+                MemoryChannel(incoming: toB, ownInbox: sendToB, outgoing: sendToA))
     }
 
     func send(_ data: Data) async throws { outgoing.yield(data) }
@@ -186,24 +201,58 @@ private final class TemporaryDefaults {
         #expect(!sync.isEnabled)
     }
 
-    @Test func givingUpDuringTheHandshakeStoresNoVault() async throws {
-        let session = folder.session()
-        let sync = coordinator(session)
+    @Test(arguments: [false, true])
+    func givingUpDuringTheHandshakePairsNothing(syncIsOn: Bool) async throws {
+        let sync = coordinator()
+        sync.isEnabled = syncIsOn
         let inviter = DeviceInfo(id: UUID(), name: "Other Mac")
-        try sync.join(scannedText: PairingInvite(inviter: inviter).encoded)
-        let other = network.connect(inviter, for: .joinPairing)
-        _ = try await other.receive()
+        let invite = PairingInvite(inviter: inviter)
+        let identity = try UnlockedVault.create(password: "other password", kdf: TemporaryVaultFolder.kdf).identity
+        try sync.join(scannedText: invite.encoded)
 
-        sync.cancelPairing()
-        await settle { false }
+        // The user gives up right before the other device sends its vault.
+        _ = try? await Pairing.host(invite, identity: identity, over: network.connect(inviter, for: .joinPairing),
+                                    claim: { @MainActor in sync.cancelPairing(); return true })
+        try await Task.sleep(for: .milliseconds(100))
 
         #expect(sync.pairingStatus == .idle)
-        #expect(!network.isRunning)
+        #expect(sync.pairedDevices.isEmpty)
+        #expect(network.isRunning == syncIsOn)
         #expect(!folder.store.exists)
     }
 
-    /// Lets the coordinator's own tasks run until `condition` holds, or for a moment if it never does.
+    @Test func anAttemptTheUserGaveUpDoesNotEndTheNextOne() async throws {
+        let sync = coordinator()
+        sync.isEnabled = true
+        let first = DeviceInfo(id: UUID(), name: "First Mac"), second = DeviceInfo(id: UUID(), name: "Second Mac")
+        try sync.join(scannedText: PairingInvite(inviter: first).encoded)
+        let toFirst = network.connect(first, for: .joinPairing)
+        _ = try await toFirst.receive()
+
+        sync.cancelPairing()
+        try sync.join(scannedText: PairingInvite(inviter: second).encoded)
+        toFirst.close()
+        try await Task.sleep(for: .milliseconds(100))
+
+        #expect(sync.pairingStatus == .joining(inviterName: "Second Mac"))
+    }
+
+    @Test func waitingForADeviceEndsWhenItsCodeExpires() async throws {
+        let sync = coordinator()
+        // Codes last 5 minutes; this one has a moment left.
+        let invite = PairingInvite(inviter: DeviceInfo(id: UUID(), name: "Other Mac"), now: Date(timeIntervalSinceNow: -299.7))
+        try sync.join(scannedText: invite.encoded)
+        #expect(network.isRunning)
+
+        await settle { !network.isRunning }
+
+        #expect(!network.isRunning)
+        #expect(sync.pairingStatus == .failed("The pairing code expired. Show a new one."))
+    }
+
+    /// Lets the coordinator's own tasks run until `condition` holds, for at most 10 seconds.
     private func settle(until condition: () -> Bool) async {
-        for _ in 0..<50 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !condition(), .now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
     }
 }

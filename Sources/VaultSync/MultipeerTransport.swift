@@ -248,13 +248,16 @@ extension MultipeerTransport: MCSessionDelegate {
     public func session(_ session: MCSession, peer peerID: MCPeerID, didChange state: MCSessionState) {
         switch state {
         case .connected:
-            let connection: Connection? = lock.withLock {
-                guard let link = links[peerID], link.session === session, link.channel == nil else { return nil }
+            let (connection, isDropped): (Connection?, Bool) = lock.withLock {
+                guard let link = links[peerID], link.session === session else { return (nil, true) }
+                guard link.channel == nil else { return (nil, false) }
                 let channel = MultipeerChannel(session: session, peer: peerID)
                 links[peerID]?.channel = channel
-                return Connection(peerDeviceID: link.device, purpose: link.purpose, channel: channel)
+                return (Connection(peerDeviceID: link.device, purpose: link.purpose, channel: channel), false)
             }
             if let connection { continuation.yield(connection) }
+            // `stop` or `disconnect` dropped this link while the devices were still connecting.
+            if isDropped { session.disconnect() }
         case .notConnected:
             // Also reached when an invitation is declined or times out. A session of a link that was already
             // dropped or replaced is ignored.
