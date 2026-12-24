@@ -13,6 +13,7 @@ public struct SettingsView: View {
         case general
         case appearance
         case browser
+        case commandLine
         case shortcuts
     }
 
@@ -21,11 +22,6 @@ public struct SettingsView: View {
     @State private var installedManifests: [URL] = []
     @State private var pendingRevoke: BrowserClient?
     #endif
-
-    private static let autoLockChoices: [(label: String, seconds: Int)] = [
-        ("After 1 minute", 60), ("After 5 minutes", 300), ("After 15 minutes", 900),
-        ("After 30 minutes", 1800), ("After 1 hour", 3600), ("Only when the device locks", 0),
-    ]
 
     private let biometryAvailable = BiometricKeyStore.isBiometryAvailable
 
@@ -60,6 +56,16 @@ public struct SettingsView: View {
             Tab("Browser", systemImage: "puzzlepiece.extension", value: SettingsTab.browser.rawValue) {
                 Form {
                     browser
+                }
+                .formStyle(.grouped)
+                .scrollDisabled(true)
+                .frame(width: VKLayout.settingsWidth)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Tab("Command Line", systemImage: "terminal", value: SettingsTab.commandLine.rawValue) {
+                Form {
+                    CommandLineSettings(model: model)
                 }
                 .formStyle(.grouped)
                 .scrollDisabled(true)
@@ -108,13 +114,7 @@ public struct SettingsView: View {
             } else {
                 BiometryUnavailableNote()
             }
-            Picker("Lock vault automatically", selection: Binding(
-                get: { model.autoLockInterval.map { Int($0.components.seconds) } ?? 0 },
-                set: { model.autoLockInterval = $0 > 0 ? .seconds($0) : nil })) {
-                ForEach(Self.autoLockChoices, id: \.seconds) { choice in
-                    Text(choice.label).tag(choice.seconds)
-                }
-            }
+            AutoLockPicker(model: model)
             LabeledContent("Vault state") {
                 Button("Lock Vault", action: model.lockVault)
                     .disabled(!isUnlocked)

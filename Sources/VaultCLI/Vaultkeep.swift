@@ -8,7 +8,7 @@ struct Vaultkeep: ParsableCommand {
         commandName: "vaultkeep",
         abstract: "VaultKeep from the terminal.",
         version: VaultKeepVersion.current,
-        subcommands: [Generate.self])
+        subcommands: [Status.self, Lock.self, Generate.self])
 
     /// Without this, `vaultkeep` alone prints the help on standard output and succeeds, which a script that lost
     /// its command would take for a result.

@@ -13,7 +13,11 @@ struct CLIResult: Sendable {
 /// Runs the built `vaultkeep` with `arguments` and `input` on standard input, and waits for it to end without
 /// blocking, so a test can answer it from the same process. Neither stream is a terminal. Cancelling the calling
 /// task, for example by a time limit, ends the program.
-func vaultkeep(_ arguments: [String], input: Data = Data()) async throws -> CLIResult {
+///
+/// `socket` is where the program looks for the app. It is always set, so that no test reaches a VaultKeep the person
+/// running the tests has open: without one, nothing listens there.
+func vaultkeep(_ arguments: [String], input: Data = Data(), socket: String = "/nonexistent/cli.sock") async throws
+    -> CLIResult {
     // Files instead of pipes: no amount of output can stall the program while nobody reads.
     let folder = FileManager.default.temporaryDirectory.appending(path: "vaultkeep-cli-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -27,6 +31,8 @@ func vaultkeep(_ arguments: [String], input: Data = Data()) async throws -> CLIR
     let process = Process()
     process.executableURL = try builtExecutable()
     process.arguments = arguments
+    process.environment = ProcessInfo.processInfo.environment
+        .merging(["VAULTKEEP_CLI_SOCKET": socket]) { _, new in new }
     process.standardInput = try FileHandle(forReadingFrom: stdin)
     process.standardOutput = try FileHandle(forWritingTo: stdout)
     process.standardError = try FileHandle(forWritingTo: stderr)
