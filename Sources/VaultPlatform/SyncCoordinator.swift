@@ -171,8 +171,10 @@ public final class SyncCoordinator {
         pairingStatus = .joining(inviterName: invite.deviceName)
         transport.setPairingMode(.joining(inviterID: invite.deviceID))
         start()
+        // The date comes from the scanned code, so it does not decide alone how long this device stays visible.
+        let remaining = min(invite.expires.timeIntervalSinceNow, PairingInvite.lifetime)
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(invite.expires.timeIntervalSinceNow))
+            try? await Task.sleep(for: .seconds(remaining))
             guard let self, self.joinInvite?.invite == invite else { return }
             self.failPairing(SyncError.inviteExpired)
         }
@@ -249,7 +251,7 @@ public final class SyncCoordinator {
         case .hostPairing:
             paired = try await hostPairing(over: connection.channel)
         case .joinPairing:
-            paired = try await joinPairing(over: connection.channel)
+            paired = try await joinPairing(with: connection.peerDeviceID, over: connection.channel)
         case .sync:
             guard let known = state.pairedDevices[connection.peerDeviceID] else {
                 throw SyncError.unknownDevice(connection.peerDeviceID)
@@ -274,6 +276,8 @@ public final class SyncCoordinator {
                 return true
             }
             didPair(paired)
+            // The other device has the vault now, so it stays paired even if the user withdrew the code meanwhile.
+            if pairingStatus == .hosting(invite) { endPairing(.paired(deviceName: paired.name)) }
             return paired
         } catch {
             // The device that claimed the invite did not finish: this code is used up, so say so, unless the user
@@ -283,17 +287,20 @@ public final class SyncCoordinator {
         }
     }
 
-    private func joinPairing(over channel: any SyncChannel) async throws -> PairedDevice {
-        guard let (invite, lockCountAtStart) = joinInvite else { throw SyncError.invalidInvite }
+    private func joinPairing(with peer: UUID, over channel: any SyncChannel) async throws -> PairedDevice {
+        // A device whose code the user gave up can still connect late.
+        guard let (invite, lockCountAtStart) = joinInvite, invite.deviceID == peer else { throw SyncError.invalidInvite }
         do {
             let result = try await Pairing.join(invite, as: device, currentVaultID: try currentVaultID(), over: channel)
-            // The user may have given up while the last message was on its way.
+            // The user may have given up, or the app left the foreground, while the last message was on its way.
+            try Task.checkCancellation()
             guard joinInvite?.invite == invite else { throw CancellationError() }
             if case .noVault = session.state {
                 try session.adoptJoinedVault(UnlockedVault.join(result.identity), lockCountAtStart: lockCountAtStart)
             }
             didPair(result.device)
             isEnabled = true
+            endPairing(.paired(deviceName: result.device.name))
             return result.device
         } catch {
             // Nothing to report to a user who gave up.
@@ -352,13 +359,11 @@ public final class SyncCoordinator {
         }
     }
 
+    /// Remembers the device; its connection goes on to sync.
     private func didPair(_ device: PairedDevice) {
-        joinInvite = nil
         links[device.id]?.isPairing = false
         state.add(device)
         persist()
-        transport.setPairingMode(.off)
-        pairingStatus = .paired(deviceName: device.name)
     }
 
     private func failPairing(_ error: any Error) { endPairing(.failed(Self.describe(error))) }

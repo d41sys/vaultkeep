@@ -250,6 +250,31 @@ private final class TemporaryDefaults {
         #expect(sync.pairingStatus == .failed("The pairing code expired. Show a new one."))
     }
 
+    @Test func aLateConnectionToAnAbandonedDeviceDoesNotEndTheNextAttempt() async throws {
+        let sync = coordinator()
+        sync.isEnabled = true
+        let first = DeviceInfo(id: UUID(), name: "First Mac"), second = DeviceInfo(id: UUID(), name: "Second Mac")
+        try sync.join(scannedText: PairingInvite(inviter: first).encoded)
+        sync.cancelPairing()
+        try sync.join(scannedText: PairingInvite(inviter: second).encoded)
+
+        network.connect(first, for: .joinPairing).close()
+        try await Task.sleep(for: .milliseconds(100))
+
+        #expect(sync.pairingStatus == .joining(inviterName: "Second Mac"))
+    }
+
+    @Test func aCodeWithAnAbsurdExpiryIsHarmless() async throws {
+        let sync = coordinator()
+        var invite = PairingInvite(inviter: DeviceInfo(id: UUID(), name: "Other Mac"))
+        invite.expires = Date(timeIntervalSince1970: 1e300)
+
+        try sync.join(scannedText: invite.encoded)
+        try await Task.sleep(for: .milliseconds(100))
+
+        #expect(sync.pairingStatus == .joining(inviterName: "Other Mac"))
+    }
+
     /// Lets the coordinator's own tasks run until `condition` holds, for at most 10 seconds.
     private func settle(until condition: () -> Bool) async {
         let deadline = ContinuousClock.now + .seconds(10)
