@@ -43,6 +43,9 @@ private struct MacSecretTextField: NSViewRepresentable {
         field.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
         field.placeholderString = title
         field.setAccessibilityLabel(title)
+        // Set on the field, which overrides its editor's own settings for these two when editing starts.
+        field.isAutomaticTextCompletionEnabled = false
+        if #available(macOS 15.2, *) { field.allowsWritingTools = false }
         field.delegate = context.coordinator
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -105,11 +108,9 @@ private final class SecretFieldEditor: NSTextView {
         isAutomaticQuoteSubstitutionEnabled = false
         isAutomaticDashSubstitutionEnabled = false
         isContinuousSpellCheckingEnabled = false
-        isAutomaticTextCompletionEnabled = false
         smartInsertDeleteEnabled = false
         inlinePredictionType = .no
         mathExpressionCompletionType = .no
-        writingToolsBehavior = .none
         for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(undoHistoryDidChange), name: name,
                                                    object: undoHistory)
