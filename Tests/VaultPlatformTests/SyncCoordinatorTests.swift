@@ -20,8 +20,10 @@ private final class FakeNetwork: SyncTransport {
     var isRunning: Bool { running.withLock { $0 } }
 
     /// Connects the coordinator under test to `device`, which holds the other end of the returned channel.
-    func connect(_ device: DeviceInfo, for purpose: MultipeerTransport.Purpose) -> MemoryChannel {
-        let (near, far) = MemoryChannel.pair()
+    /// `onStep` runs after each message the coordinator sends or receives, before it goes on.
+    func connect(_ device: DeviceInfo, for purpose: MultipeerTransport.Purpose,
+                 onStep: @escaping @Sendable (MemoryChannel.Step) async -> Void = { _ in }) -> MemoryChannel {
+        let (near, far) = MemoryChannel.pair(onStep: onStep)
         channels.withLock { $0.append(near) }
         continuation.yield(.init(peerDeviceID: device.id, purpose: purpose, channel: near))
         return far
@@ -40,12 +42,18 @@ private final class FakeNetwork: SyncTransport {
 
 /// One end of an in-memory link. Closing one end closes both.
 private final class MemoryChannel: SyncChannel {
+    /// How many messages this end has sent or received so far.
+    enum Step: Equatable { case sent(Int), received(Int) }
+
+    private let onStep: @Sendable (Step) async -> Void
+    private let counts = Mutex((sent: 0, received: 0))
     private let incoming: AsyncStream<Data>
     private let ownInbox: AsyncStream<Data>.Continuation
     private let outgoing: AsyncStream<Data>.Continuation
 
     private init(incoming: AsyncStream<Data>, ownInbox: AsyncStream<Data>.Continuation,
-                 outgoing: AsyncStream<Data>.Continuation) {
+                 outgoing: AsyncStream<Data>.Continuation, onStep: @escaping @Sendable (Step) async -> Void) {
+        self.onStep = onStep
         self.incoming = incoming
         self.ownInbox = ownInbox
         self.outgoing = outgoing
@@ -56,17 +64,23 @@ private final class MemoryChannel: SyncChannel {
         outgoing.finish()
     }
 
-    static func pair() -> (MemoryChannel, MemoryChannel) {
+    static func pair(onStep: @escaping @Sendable (Step) async -> Void) -> (MemoryChannel, MemoryChannel) {
         let (toA, sendToA) = AsyncStream<Data>.makeStream()
         let (toB, sendToB) = AsyncStream<Data>.makeStream()
-        return (MemoryChannel(incoming: toA, ownInbox: sendToA, outgoing: sendToB),
-                MemoryChannel(incoming: toB, ownInbox: sendToB, outgoing: sendToA))
+        return (MemoryChannel(incoming: toA, ownInbox: sendToA, outgoing: sendToB, onStep: onStep),
+                MemoryChannel(incoming: toB, ownInbox: sendToB, outgoing: sendToA, onStep: { _ in }))
     }
 
-    func send(_ data: Data) async throws { outgoing.yield(data) }
+    func send(_ data: Data) async throws {
+        outgoing.yield(data)
+        await onStep(.sent(counts.withLock { $0.sent += 1; return $0.sent }))
+    }
 
     func receive() async throws -> Data {
-        for await data in incoming { return data }
+        for await data in incoming {
+            await onStep(.received(counts.withLock { $0.received += 1; return $0.received }))
+            return data
+        }
         throw SyncError.channelClosed
     }
 }
@@ -219,6 +233,42 @@ private final class TemporaryDefaults {
         #expect(sync.pairedDevices.isEmpty)
         #expect(network.isRunning == syncIsOn)
         #expect(!folder.store.exists)
+    }
+
+    @Test func aJoinInterruptedAtItsLastMessageKeepsSyncOff() async throws {
+        let sync = coordinator()
+        let inviter = DeviceInfo(id: UUID(), name: "Other Mac")
+        let invite = PairingInvite(inviter: inviter)
+        let identity = try UnlockedVault.create(password: "other password", kdf: TemporaryVaultFolder.kdf).identity
+        try sync.join(scannedText: invite.encoded)
+
+        // The app leaves the foreground. The joiner's fourth message tells the other device that it has the vault.
+        let other = network.connect(inviter, for: .joinPairing) { if $0 == .sent(4) { await sync.stop() } }
+        _ = try await Pairing.host(invite, identity: identity, over: other)
+        await settle { sync.pairingStatus != .joining(inviterName: "Other Mac") }
+
+        #expect(!sync.isEnabled)
+        #expect(!network.isRunning)
+        #expect(sync.pairedDevices.isEmpty)
+        #expect(!folder.store.exists)
+    }
+
+    @Test func aCodeWithdrawnAtTheLastMessageKeepsTheDeviceButShowsNoResult() async throws {
+        try folder.saveExampleVault()
+        let session = folder.session()
+        try await session.unlock(password: TemporaryVaultFolder.password)
+        let sync = coordinator(session)
+        sync.isEnabled = true
+        try sync.beginHosting()
+        guard case .hosting(let invite) = sync.pairingStatus else { Issue.record("no code"); return }
+        let joiner = DeviceInfo(id: UUID(), name: "Other Mac")
+
+        let other = network.connect(joiner, for: .hostPairing) { if $0 == .received(4) { await sync.cancelPairing() } }
+        _ = try await Pairing.join(invite, as: joiner, currentVaultID: nil, over: other)
+        await settle { !sync.pairedDevices.isEmpty }
+
+        #expect(sync.pairedDevices.map(\.id) == [joiner.id])
+        #expect(sync.pairingStatus == .idle)
     }
 
     @Test func anAttemptTheUserGaveUpDoesNotEndTheNextOne() async throws {

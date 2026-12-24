@@ -172,7 +172,7 @@ public final class SyncCoordinator {
         transport.setPairingMode(.joining(inviterID: invite.deviceID))
         start()
         // The date comes from the scanned code, so it does not decide alone how long this device stays visible.
-        let remaining = min(invite.expires.timeIntervalSinceNow, PairingInvite.lifetime)
+        let remaining = min(PairingInvite.lifetime, invite.expires.timeIntervalSinceNow)
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(remaining))
             guard let self, self.joinInvite?.invite == invite else { return }
@@ -289,7 +289,7 @@ public final class SyncCoordinator {
 
     private func joinPairing(with peer: UUID, over channel: any SyncChannel) async throws -> PairedDevice {
         // A device whose code the user gave up can still connect late.
-        guard let (invite, lockCountAtStart) = joinInvite, invite.deviceID == peer else { throw SyncError.invalidInvite }
+        guard let (invite, lockCountAtStart) = joinInvite, invite.deviceID == peer else { throw CancellationError() }
         do {
             let result = try await Pairing.join(invite, as: device, currentVaultID: try currentVaultID(), over: channel)
             // The user may have given up, or the app left the foreground, while the last message was on its way.
