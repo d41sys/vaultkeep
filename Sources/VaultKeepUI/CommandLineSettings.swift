@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// How long the vault stays open without use. Shown under General, and under Command Line because locking is what
+/// How long the vault stays unlocked without use. Shown under General, and under Command Line because locking is what
 /// ends a terminal's approval.
 struct AutoLockPicker: View {
     private static let choices: [(label: String, seconds: Int)] = [
