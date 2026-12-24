@@ -79,7 +79,9 @@ struct VaultKeepMacApp: App {
             Image(systemName: model.hasSaveNotice ? "exclamationmark.shield"
                               : model.session.vault == nil ? "lock.shield" : "lock.open")
                 .presentsBrowserRequests(model)
-                .presentsFailedSaves(model)
+                .presentsFailedBrowserSaves(model)
+                .accessibilityLabel(model.hasSaveNotice ? "VaultKeep, changes not saved"
+                                    : model.session.vault == nil ? "VaultKeep, locked" : "VaultKeep, unlocked")
         }
         .menuBarExtraStyle(.window)
     }
