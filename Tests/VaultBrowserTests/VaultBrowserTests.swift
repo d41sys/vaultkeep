@@ -301,6 +301,35 @@ func login(_ title: String, _ urls: [String], user: String = "alice", password: 
         #expect(prompts == 1)
     }
 
+    /// Closing the connect window also closes a save prompt queued behind it, unseen.
+    @Test func aSaveWhileABrowserIsBeingConnectedIsBusy() async throws {
+        var reply: CheckedContinuation<Bool, Never>?
+        var now = Date(timeIntervalSince1970: 1_700_000_000)
+        let provider = try Harness().provider
+        var prompts = 0
+        let key = Data(repeating: 7, count: 32)
+        let service = BrowserService(
+            provider: provider, clients: [BrowserClient(id: "client-001", name: "a", key: key, associatedAt: now)],
+            approveAssociation: { _ in await withCheckedContinuation { reply = $0 } },
+            confirmSave: { _ in
+                prompts += 1
+                return .decline
+            }, now: { now })
+        let other = Data(repeating: 9, count: 32)
+        let association = try BrowserRequest.signed(
+            .associate, clientID: "client-002", key: other,
+            payload: BrowserPayload.Associate(key: other.base64EncodedString(), name: "b"), date: now)
+        let connecting = Task { await service.handle(association) }
+        while reply == nil { await Task.yield() }
+        let save = try BrowserRequest.signed(
+            .saveLogin, clientID: "client-001", key: key,
+            payload: BrowserPayload.SaveLogin(url: "https://a.com", username: "u", password: "p"), date: now)
+        #expect(await service.handle(save).error == .busy)
+        reply?.resume(returning: false)
+        _ = await connecting.value
+        #expect(prompts == 0)
+    }
+
     /// The prompt preselects a login to update only when there is no doubt which one.
     @Test(arguments: [
         ([["https://mail.com/in"]], true),

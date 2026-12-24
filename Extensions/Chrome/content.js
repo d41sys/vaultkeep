@@ -468,18 +468,13 @@
 
   function onEnter(e) {
     if (e.key !== 'Enter') return;
-    const target = eventTarget(e);
-    offers.act(e, target.form ?? target.closest?.('form') ?? null);
-    const role = roles.get(target);
+    offers.act(e, e.composedPath());
+    const role = roles.get(eventTarget(e));
     if (role) capture(role.group, e);
   }
 
   function onClick(e) {
-    const target = eventTarget(e);
-    // Clicking into a field is not an action that submits anything.
-    if (!target?.closest || target.closest('input:not([type=submit], [type=button], [type=image]), textarea, select')) return;
-    const button = target.closest('button, input[type=submit], input[type=button], input[type=image], [role=button], a');
-    offers.act(e, button?.form ?? target.closest('form'));
+    const button = offers.act(e, e.composedPath());
     if (!button || !button.isConnected) return;
     const isSubmit = (button.type === 'submit' && button.form) || SUBMIT_TEXT.test(button.textContent || button.value || button.getAttribute('aria-label') || '');
     if (!isSubmit) return;

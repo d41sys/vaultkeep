@@ -14,11 +14,12 @@ const MESSAGES = {
 };
 
 const UNSAVED_REASONS = {
-  'locked': 'VaultKeep was locked.',
-  'not-associated': 'This browser was not connected.',
-  'unknown-client': 'This browser was not connected.',
+  // For these the app never compared it with the vault, so it may be saved already.
+  'locked': 'Not checked: VaultKeep was locked.',
+  'not-associated': 'Not checked: this browser was not connected.',
+  'unknown-client': 'Not checked: this browser was not connected.',
   'busy': 'Another save prompt was open.',
-  'app-not-running': 'VaultKeep was not running.',
+  'app-not-running': 'Not checked: VaultKeep was not running.',
   'host-not-installed': 'The browser helper was not installed.',
   'save-failed': 'VaultKeep could not write it to disk.',
   'interrupted': 'No answer came back from VaultKeep.',
@@ -107,7 +108,7 @@ function render() {
   }
 }
 
-/** Logins that were submitted on a page but are not in the vault. Shown whatever state the app is in. */
+/** Submitted logins that could not be saved. Shown whatever state the app is in. */
 async function showUnsaved() {
   const entries = await ask({ type: 'unsaved-list' });
   $('unsaved').hidden = !entries.length;

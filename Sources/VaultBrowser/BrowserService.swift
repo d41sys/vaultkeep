@@ -246,7 +246,8 @@ public final class BrowserService {
             }
             return .init(result: .unchanged, id: same.id)
         }
-        guard !savePending else { throw .busy }
+        // A connect prompt hides this one, and closing that window would decline a save nobody saw.
+        guard !savePending && !associationPending else { throw .busy }
         savePending = true
         defer { savePending = false }
         let decision = await confirmSave(BrowserSaveRequest(url: p.url, draft: draft, duplicates: duplicates))
