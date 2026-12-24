@@ -1,0 +1,244 @@
+import SwiftUI
+import VaultCore
+import VaultPlatform
+#if os(macOS)
+import AppKit
+#endif
+
+/// Replaces the master password, says what that does not protect, and then offers to delete the backups that still
+/// open with an earlier one.
+struct ChangeMasterPasswordView: View {
+    let model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var current = ""
+    @State private var password = ""
+    @State private var confirmation = ""
+    @State private var isWorking = false
+    @State private var isChanged = false
+    @State private var errorMessage: String?
+    /// The copies that still open with an earlier password; nil while unknown.
+    @State private var oldCopies: (backups: [URL], kept: [URL])?
+    @State private var deletedCount: Int?
+    @State private var confirmsDeletion = false
+    @FocusState private var currentFocused: Bool
+
+    private var problem: String? {
+        if !password.isEmpty, password.count < CreateVaultView.minimumLength {
+            "Use at least \(CreateVaultView.minimumLength) characters."
+        } else if !password.isEmpty, password == current {
+            "The new password is the same as the current one."
+        } else if !confirmation.isEmpty, password != confirmation {
+            "The new passwords do not match."
+        } else {
+            nil
+        }
+    }
+
+    private var canChange: Bool {
+        !isWorking && !current.isEmpty && !password.isEmpty && password == confirmation && problem == nil
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if isChanged {
+                    done
+                    oldBackups
+                } else {
+                    fields
+                }
+                limits
+            }
+            .formStyle(.grouped)
+            .fixedSize(horizontal: false, vertical: true)
+            .navigationTitle("Change Master Password")
+            .toolbar {
+                if isChanged {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
+                            .disabled(isWorking)
+                    }
+                } else {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel", role: .cancel) { dismiss() }
+                            .disabled(isWorking)
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Change Password", action: change)
+                            .disabled(!canChange)
+                    }
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(width: VKLayout.passwordSheetWidth)
+        #endif
+        .interactiveDismissDisabled(isWorking)
+        .onChange(of: [current, password, confirmation]) {
+            model.session.noteActivity()
+            errorMessage = nil
+        }
+        // The passwords typed here go when the vault locks.
+        .onChange(of: model.session.vault == nil) { dismiss() }
+        .confirmationDialog("Delete the old backups?", isPresented: $confirmsDeletion) {
+            Button("Delete Old Backups", role: .destructive, action: deleteOldBackups)
+        } message: {
+            Text("A new backup is made first. Logins that are only in the old backups cannot be brought back afterwards.")
+        }
+    }
+
+    private var fields: some View {
+        Section {
+            // What is typed while the change runs would not be the password that gets set.
+            Group {
+                SecureField("Current password", text: $current)
+                    .textContentType(.password)
+                    .focused($currentFocused)
+                    .onAppear { currentFocused = true }
+                SecureField("New password", text: $password)
+                    .textContentType(.newPassword)
+                SecureField("Confirm new password", text: $confirmation)
+                    .textContentType(.newPassword)
+                    .onSubmit(change)
+            }
+            .disabled(isWorking)
+            if !password.isEmpty {
+                StrengthMeter(password: password)
+            }
+        } footer: {
+            if isWorking {
+                ProgressView("Changing the password…")
+                    .controlSize(.small)
+            } else if let message = errorMessage ?? problem {
+                warning(message)
+            }
+        }
+    }
+
+    private var done: some View {
+        Section {
+            Label {
+                Text("Your master password has been changed.")
+            } icon: {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+            }
+        }
+    }
+
+    private var oldBackups: some View {
+        Section {
+            if let count = oldCopies?.backups.count, count > 0 {
+                LabeledContent(count == 1 ? "1 backup opens with an earlier password."
+                                          : "\(count) backups open with an earlier password.") {
+                    Button("Delete…", role: .destructive) { confirmsDeletion = true }
+                        .accessibilityLabel("Delete the old backups")
+                        .disabled(isWorking)
+                }
+            } else if let deletedCount {
+                Text(deletedCount == 1 ? "Deleted 1 old backup and made a new one."
+                                       : "Deleted \(deletedCount) old backups and made a new one.")
+            } else if oldCopies != nil {
+                Text("VaultKeep found no backup that opens with an earlier password. A backup it cannot read stays.")
+            }
+            if let kept = oldCopies?.kept, !kept.isEmpty {
+                Text("VaultKeep never deletes what is in its Kept folder. Vault files you replaced with a backup still open with an earlier password, and damaged ones may.")
+                #if os(macOS)
+                Button("Show Kept Files in Finder") { NSWorkspace.shared.activateFileViewerSelecting(kept) }
+                #endif
+            }
+        } header: {
+            Text("Old backups")
+        } footer: {
+            if isWorking {
+                ProgressView("Making a new backup…")
+                    .controlSize(.small)
+            } else if let errorMessage {
+                warning(errorMessage)
+            }
+        }
+    }
+
+    private var limits: some View {
+        Section("What a new password does not protect") {
+            limit("The encryption key stays the same. Anyone with the old password and an older copy of the vault file can still open your current vault.",
+                  systemImage: "key")
+            limit("Paired devices get the new password when they next sync. Until then they open with the old one.",
+                  systemImage: "arrow.triangle.2.circlepath")
+            limit("Copies elsewhere, such as in Time Machine, stay and open with the old password.",
+                  systemImage: "externaldrive")
+        }
+        .foregroundStyle(.secondary)
+    }
+
+    /// The symbols differ in width; the same column for all of them lines the texts up.
+    private func limit(_ text: LocalizedStringKey, systemImage: String) -> some View {
+        Label {
+            Text(text)
+        } icon: {
+            Image(systemName: systemImage)
+                .frame(width: VKSpace.lg)
+        }
+    }
+
+    private func warning(_ message: String) -> some View {
+        Label(message, systemImage: "exclamationmark.triangle.fill")
+            .foregroundStyle(.red)
+    }
+
+    private func change() {
+        guard canChange else { return }
+        isWorking = true
+        errorMessage = nil
+        Task {
+            defer { isWorking = false }
+            do {
+                try await model.session.changeMasterPassword(from: current, to: password)
+                isChanged = true
+                listOldCopies()
+            } catch VaultError.wrongPasswordOrCorrupted {
+                fail("The current password is wrong. Nothing was changed.")
+            } catch let error as VaultError {
+                fail(ErrorText.message(for: error))
+            } catch {
+                fail("\(ErrorText.message(for: error)) Your old password still works.")
+            }
+        }
+    }
+
+    private func deleteOldBackups() {
+        guard let before = oldCopies?.backups else { return }
+        isWorking = true
+        errorMessage = nil
+        Task {
+            defer { isWorking = false }
+            do {
+                try await model.session.deleteOldBackups(password: password)
+                listOldCopies()
+                deletedCount = before.count
+            } catch {
+                // Some may be gone already.
+                listOldCopies()
+                // The password set here no longer opens the vault file: it was replaced elsewhere.
+                let cause = error as? VaultError == .wrongPasswordOrCorrupted ? VaultError.passwordChanged : error
+                let outcome = oldCopies?.backups == before ? "No old backup was deleted."
+                                                           : "Not all old backups could be deleted."
+                fail("\(outcome) \(ErrorText.message(for: cause))")
+            }
+        }
+    }
+
+    private func listOldCopies() {
+        guard let vault = model.session.vault else { return }
+        do {
+            oldCopies = try model.session.store.copiesUnderOtherPasswords(than: vault)
+        } catch {
+            fail("The backups could not be listed. \(ErrorText.message(for: error))")
+        }
+    }
+
+    private func fail(_ message: String) {
+        errorMessage = message
+        AccessibilityNotification.Announcement(message).post()
+    }
+}

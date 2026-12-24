@@ -39,6 +39,7 @@ enum ErrorText {
             case .wrongPasswordOrCorrupted: return "Wrong master password, or the file is damaged."
             case .damaged: return "The vault file is damaged."
             case .otherVault: return "The vault file on this device is of a different vault. It was not replaced."
+            case .passwordChanged: return "The master password was changed meanwhile. Try again."
             case .kdfFailed(let code): return "Key derivation failed (code \(code))."
             case .unsupportedKDF: return "The vault file is damaged: its key settings are out of range."
             case .unsupportedFormat(let format):
