@@ -2,13 +2,15 @@
 
 const MESSAGES = {
   'app-not-running': 'Open VaultKeep on this Mac to use your passwords.',
-  'host-not-installed': 'The VaultKeep browser helper is not installed. See the extension README.',
+  'host-not-installed': 'Chrome is not set up for VaultKeep. In VaultKeep, open Settings, Browser, and click Connect Chrome.',
   'locked': 'VaultKeep is locked. Unlock it in the app.',
   'denied': 'Connection was declined in VaultKeep.',
   'unknown-client': 'This browser is no longer connected to VaultKeep.',
   'unsupported-page': 'VaultKeep works on http and https pages only.',
   'no-fields': 'No login fields found on this page.',
   'save-failed': 'VaultKeep could not save the password, so none was generated.',
+  'copy-failed': 'VaultKeep could not put it on the clipboard. Copy it in the app.',
+  'not-found': 'That login is no longer saved for this site.',
 };
 
 const UNSAVED_REASONS = {
@@ -36,17 +38,21 @@ async function ask(message) {
 function say(code) {
   $('message').textContent = MESSAGES[code] ?? `VaultKeep is unavailable (${code}).`;
   $('message').hidden = false;
+  $('toast').textContent = '';
 }
 
 function toast(text) {
+  $('message').hidden = true;
   $('toast').textContent = text;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { $('toast').textContent = ''; }, 2000);
 }
 
-async function copy(text, what) {
-  await navigator.clipboard.writeText(text);
+/** Has the app copy one field; the popup never puts anything on the clipboard itself. */
+async function copy(login, field, what) {
+  const result = await ask({ type: 'popup-copy', tabId, id: login.id, field });
   toast(`${what} copied`);
+  return result;
 }
 
 function button(label, onClick) {
@@ -57,13 +63,12 @@ function button(label, onClick) {
 }
 
 async function showCode(login, b) {
-  const { code, remaining } = await ask({ type: 'popup-totp', tabId, id: login.id });
+  const { code, remaining } = await copy(login, 'totp', 'Code');
   b.textContent = '';
   const span = document.createElement('span');
   span.className = 'code';
   span.textContent = code;
   b.append(span, ` ${remaining}s`);
-  await copy(code, 'Code');
   // Clicking again fetches and copies the current code.
   setTimeout(() => { b.textContent = 'Code'; }, remaining * 1000);
 }
@@ -86,11 +91,8 @@ function render() {
         await ask({ type: 'popup-fill', tabId, id: login.id });
         window.close();
       }),
-      button('Copy username', () => copy(login.username, 'Username')),
-      button('Copy password', async () => {
-        const { value } = await ask({ type: 'popup-secret', tabId, id: login.id, field: 'password' });
-        await copy(value, 'Password');
-      }),
+      button('Copy username', () => copy(login, 'username', 'Username')),
+      button('Copy password', () => copy(login, 'password', 'Password')),
     );
     if (login.hasTOTP) actions.append(button('Code', (b) => showCode(login, b)));
     li.append(title, user, actions);
@@ -176,8 +178,8 @@ $('search').addEventListener('input', render);
 
 $('generate').addEventListener('click', async () => {
   try {
-    const { password } = await ask({ type: 'generate', tabId });
-    await copy(password, 'New password');
+    await ask({ type: 'generate', tabId, copy: true });
+    toast('New password copied');
   } catch (e) {
     say(e.message);
   }

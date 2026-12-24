@@ -37,6 +37,18 @@ import VaultPlatform
         #expect(types.contains("org.nspasteboard.TransientType"))
     }
 
+    @Test func aSecretCopiedForTheBrowserIsProtectedTheSameWay() {
+        let session = session()
+        let browser = BrowserCoordinator(session: session, keychainAccessGroup: nil, onChange: {})
+
+        #expect(browser.copy("secret"))
+        #expect(copied == "secret")
+        #expect(pasteboard.types?.map(\.rawValue).contains("org.nspasteboard.ConcealedType") == true)
+
+        session.lock()
+        #expect(copied == nil)
+    }
+
     // MARK: Locking and quitting
 
     @Test func lockingClearsACopiedSecret() {

@@ -79,6 +79,12 @@ public final class BrowserCoordinator: BrowserVaultProvider {
         try session.save(adding: (password, site))
     }
 
+    public func copy(_ secret: String) -> Bool {
+        // A click on a copy button counts against auto-lock, as in the app. Locking would clear the copy at once.
+        session.noteActivity()
+        return session.clipboard.copy(secret)
+    }
+
     // MARK: Server
 
     public func start(socketPath: String = BrowserConfiguration.defaultSocketPath()) {

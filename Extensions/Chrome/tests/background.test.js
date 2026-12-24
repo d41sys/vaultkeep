@@ -47,7 +47,7 @@ let launches = 0;
 /** Loads a fresh service worker against `chrome`, as a browser launch or a worker restart does. */
 async function startWorker(chrome) {
   let listener;
-  chrome.runtime.onMessage = { addListener: (l) => { listener = l; } };
+  chrome.runtime.onMessage = { addListener: (l) => { listener = chrome.listener = l; } };
   globalThis.chrome = chrome;
   await import(`../background.js?launch=${++launches}`);
   return (message, sender = { id: chrome.runtime.id }) => new Promise((resolve) => {
@@ -235,4 +235,45 @@ test('a page cannot read or dismiss the list of unsaved logins', async () => {
   await import(`../background.js?launch=${++launches}`);
   assert.equal(listener({ type: 'unsaved-list' }, page(), () => {}), false);
   assert.equal(listener({ type: 'unsaved-dismiss', id: 'x' }, page(), () => {}), false);
+});
+
+test('the popup copies through the app, for the address of its tab, and has it copy a new password', async () => {
+  const app = fakeApp();
+  const chrome = browser(app);
+  chrome.tabs = { get: async () => ({ url: 'https://shop.example/login' }) };
+  const send = await startWorker(chrome);
+  await send({ type: 'associate' });
+
+  assert.equal((await send({ type: 'popup-copy', tabId: 1, id: 'id-1', field: 'password', url: 'https://evil.example/' })).ok, true);
+  assert.deepEqual(app.seen.slice(1), ['copy']);
+  assert.deepEqual(app.payloads.at(-1), { id: 'id-1', field: 'password', url: 'https://shop.example/login' });
+
+  await send({ type: 'generate', tabId: 1, copy: true });
+  assert.equal(app.payloads.at(-1).copy, true);
+});
+
+test('a page cannot make the app copy', async () => {
+  const app = fakeApp();
+  const chrome = browser(app);
+  const send = await startWorker(chrome);
+  await send({ type: 'associate' });
+  const page = { id: 'ext', tab: { id: 1, url: 'https://shop.example/' }, frameId: 0, url: 'https://shop.example/' };
+
+  assert.deepEqual(await send({ type: 'generate', copy: true }, page), { ok: false, error: 'bad-request' });
+  assert.deepEqual(app.seen.slice(1), []);
+  let answered = false;
+  assert.equal(chrome.listener({ type: 'popup-copy', tabId: 1, id: 'id-1', field: 'password' }, page, () => { answered = true; }), false);
+  assert.equal(answered, false);
+});
+
+test('copying while the app cannot be reached answers with an error', async () => {
+  const app = fakeApp();
+  const chrome = browser(app);
+  chrome.tabs = { get: async () => ({ url: 'https://shop.example/' }) };
+  const send = await startWorker(chrome);
+  await send({ type: 'associate' });
+  app.respond = async () => ({ error: 'app-not-running' });
+
+  assert.deepEqual(await send({ type: 'popup-copy', tabId: 1, id: 'id-1', field: 'password' }),
+    { ok: false, error: 'app-not-running' });
 });

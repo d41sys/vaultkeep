@@ -83,7 +83,7 @@ browser profile, so a program that reads your profile folder cannot use it to as
 unsigned development build, the app cannot persist approved browser keys to the data-protection Keychain (which
 requires signing entitlements), so approvals last in memory until VaultKeep quits.
 
-If the popup says the helper is not installed, click **Connect Chrome** in VaultKeep's Settings, Browser tab. If it
+If the popup says Chrome is not set up for VaultKeep, click **Connect Chrome** in VaultKeep's Settings, Browser tab. If it
 still says so, check that `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.vaultkeep.browser.json`
 exists, its `"path"` points to an existing `vaultkeep-browser-host` binary, and `"allowed_origins"` includes the
 extension ID shown in `chrome://extensions` (`chrome-extension://jnpmkdcgfenmdidiklfjlnjbaleolopf/`).
@@ -97,7 +97,8 @@ extension ID shown in `chrome://extensions` (`chrome-extension://jnpmkdcgfenmdid
   appeared, while the page has not covered, faded, clipped or moved it. If the page changes the menu, it closes
   without filling; use the toolbar popup instead.
 - The toolbar popup lists the logins saved for the current site. You can search them, copy the username, password
-  or current one-time code, and fill the page.
+  or current one-time code, and fill the page. VaultKeep does the copying, so a copy is cleared and kept on this Mac
+  like one made in the app; the popup never writes to the clipboard.
 - When you submit a form with a password VaultKeep does not have, the app asks whether to save it or update an
   existing login. It asks only after you click or press Enter; a page that submits a form by itself does not count.
 - If a submitted login is not saved (the app is closed or locked, the browser is not connected, another save prompt

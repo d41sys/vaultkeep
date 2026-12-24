@@ -177,7 +177,7 @@
     'app-not-running': 'Open VaultKeep to fill passwords.',
     'locked': 'Unlock VaultKeep to fill passwords.',
     'unknown-client': 'Connect VaultKeep from the toolbar button.',
-    'host-not-installed': 'The VaultKeep browser helper is not installed.',
+    'host-not-installed': 'Click Connect Chrome in VaultKeep’s Settings, Browser.',
     'not-found': 'That login is no longer available.',
     'save-failed': 'VaultKeep could not save the password, so none was generated.',
   };
