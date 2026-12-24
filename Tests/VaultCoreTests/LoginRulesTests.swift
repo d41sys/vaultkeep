@@ -145,22 +145,48 @@ import Testing
         }
     }
 
+    @Test func aWorkingSecretDoesNotTakeTheNamesOfARefusedLink() {
+        let link = "otpauth://totp/AWS:bob?secret=\(Self.seed)&algorithm=MD5"
+        let apart = PasteParser.parse("GitHub\n2fa: JBSWY3DPEHPK3PXP\n\n\(link)")
+        #expect(Set(apart.map { "\($0.title)/\($0.username)/\($0.totpSecret)" }) == ["GitHub//JBSWY3DPEHPK3PXP", "AWS/bob/\(link)"])
+
+        let unnamed = PasteParser.parse("2fa: JBSWY3DPEHPK3PXP\n\n\(link)")
+        #expect(unnamed.map(\.username) == [""] && unnamed.first.map(unused) == [link])
+    }
+
+    @Test(arguments: ["link", "site", "url", "note", "title", "2fa"])
+    func aOneTimeCodeLinkBehindAnyLabelIsASecret(label: String) {
+        for query in ["", "&algorithm=MD5"] {
+            let link = uri(query)
+            let drafts = PasteParser.parse("user: alice\npass: pw\n\(label): \(link)")
+            #expect(drafts == [CredentialDraft(username: "alice", password: "pw", totpSecret: link)])
+        }
+    }
+
     /// Every paste of up to four of these lines.
-    @Test func noArrangementOfLinesLosesASecret() {
+    @Test func noArrangementOfLinesLosesOrShowsASecret() {
         let usable = "otpauth://totp/GitHub:alice?secret=JBSWY3DPEHPK3PXP", key = "MFRGGZDFMZTWQ2LK"
         let refused = "otpauth://totp/AWS:bob?secret=\(Self.seed)&algorithm=MD5", other = "otpauth://hotp/alice?secret=GEZDGNBVGY3TQOJQ"
-        let lines = ["", "user: alice", "pass: pw", "Work codes", "https://github.com", usable, "2fa: \(key)", refused, "2fa: \(other)"]
+        let lines = ["", "user: alice", "pass: pw", "Work codes", "https://github.com", usable, "2fa: \(key)", refused, "site: \(other)"]
         var pastes: [[Int]] = [[]]
-        var lost: [String] = []
+        var lost: [String] = [], shown: [String] = [], misnamed: [String] = []
         for _ in 1...4 {
             pastes = pastes.flatMap { paste in lines.indices.map { paste + [$0] } }
             for paste in pastes where paste.last != 0 && paste.contains(where: { $0 >= 5 }) {
                 let text = paste.map { lines[$0] }.joined(separator: "\n")
-                let kept = PasteParser.parse(text).flatMap { [$0.totpSecret] + unused($0) }
+                let drafts = PasteParser.parse(text)
+                let kept = drafts.flatMap { [$0.totpSecret] + unused($0) }
                 for secret in [usable, key, refused, other] where text.contains(secret) && !kept.contains(secret) { lost.append(text) }
+                for draft in drafts {
+                    let clear = ([draft.title, draft.username, draft.password, draft.notes] + draft.urls).joined(separator: "\n")
+                    if clear.contains("secret=") || clear.contains(key) { shown.append(text) }
+                    if draft.username == "bob", draft.totpSecret != refused { misnamed.append(text) }
+                }
             }
         }
         #expect(lost.isEmpty, "\(lost.count) pastes, such as: \(lost.first ?? "")")
+        #expect(shown.isEmpty, "\(shown.count) pastes, such as: \(shown.first ?? "")")
+        #expect(misnamed.isEmpty, "\(misnamed.count) pastes, such as: \(misnamed.first ?? "")")
     }
 
     @Test func everySecretOfALaterBlockIsKept() {
@@ -173,10 +199,11 @@ import Testing
     /// The on-device model gets a chance at such text, whatever the links in the paste are called.
     @Test func textTheRulesFindNoLoginInIsReported() {
         let links = "otpauth://totp/GitHub:alice?secret=\(Self.seed)&algorithm=MD5\n\notpauth://totp/AWS:bob?secret=\(Self.seed)&digits=5"
-        #expect(PasteParser.read("My mail login is carol and the password is hunter2\n\n\(links)").leavesText)
-        #expect(!PasteParser.read(links).leavesText)
-        #expect(!PasteParser.read("user: carol\npass: hunter2\nnote: old\n\n\(links)").leavesText)
-        #expect(!PasteParser.read("a:b\nc:d").leavesText)
+        func isUnread(_ text: String) -> Bool { PasteParser.parseNotingUnreadText(text).isUnread }
+        #expect(isUnread("My mail login is carol and the password is hunter2\n\n\(links)"))
+        #expect(!isUnread(links))
+        #expect(!isUnread("user: carol\npass: hunter2\nnote: old\n\n\(links)"))
+        #expect(!isUnread("a:b\nc:d"))
     }
 
     @Test func aSecondUsableSecretOfALoginIsKept() {

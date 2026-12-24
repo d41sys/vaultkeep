@@ -3,10 +3,10 @@ import Foundation
 /// Rule-based extraction of credentials from pasted text. Runs fully on device.
 /// The app shows every result for confirmation before saving; nothing here is saved automatically.
 public enum PasteParser {
-    public static func parse(_ text: String) -> [CredentialDraft] { read(text).drafts }
+    public static func parse(_ text: String) -> [CredentialDraft] { parseNotingUnreadText(text).drafts }
 
-    /// The logins found, and whether the text holds no login by these rules but some words they could not place.
-    public static func read(_ text: String) -> (drafts: [CredentialDraft], leavesText: Bool) {
+    /// Also tells whether these rules found no login, only words they could not place.
+    public static func parseNotingUnreadText(_ text: String) -> (drafts: [CredentialDraft], isUnread: Bool) {
         let lines = text.components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .flatMap(splitInlineLabels)
@@ -28,8 +28,8 @@ public enum PasteParser {
         let logins = parsed.filter(\.isLogin)
         // Several logins: a secret in a block of its own belongs to none of them for certain, so it is shown apart.
         guard logins.count <= 1 else { return (parsed.map(\.named).filter { !$0.isEmpty }, false) }
-        // At most one login: the other blocks (site name, URL, 2FA key) describe the same account, except a refused
-        // link that names another one.
+        // At most one login: the other blocks (site name, URL, 2FA key) describe the same account, except where a
+        // refused link names another one.
         guard let main = logins.first ?? parsed.first(where: { $0.refusedLink != nil }) ?? parsed.first else { return ([], false) }
         let apart = parsed.filter { $0.isApart(from: main) }
         let same = parsed.filter { !$0.isApart(from: main) }
@@ -61,18 +61,20 @@ public enum PasteParser {
                     first(draft.username, refusedLink?.account))
         }
 
-        /// Whether this block holds no login but a refused link that cannot belong to `other`. Never true of `other`
-        /// itself.
+        /// Whether this block holds no login but a secret of another account than `other`, as far as a refused link in
+        /// one of them tells. Never true of `other` itself.
         func isApart(from other: Block) -> Bool {
-            guard !isLogin, refusedLink != nil else { return false }
+            guard !isLogin, !draft.totpSecret.isEmpty, refusedLink != nil || (!other.isLogin && other.refusedLink != nil)
+            else { return false }
             let (site, account) = names, (otherSite, otherAccount) = other.names
             if !account.isEmpty, !otherAccount.isEmpty, account != otherAccount { return true }
             return !site.isEmpty && !otherSite.isEmpty && !site.contains(otherSite) && !otherSite.contains(site)
         }
 
-        /// The draft, with the names from its refused link where the paste gives none.
+        /// The draft, with the names from its refused link where the paste gives none. Not if a secret that works took
+        /// the link's place: that one may be of another account.
         var named: CredentialDraft {
-            guard let refusedLink, !isLogin else { return draft }
+            guard let refusedLink, !isLogin, TOTP(draft.totpSecret) == nil else { return draft }
             var d = draft
             if d.title.isEmpty { d.title = refusedLink.issuer ?? "" }
             d.username = refusedLink.account ?? ""
@@ -105,7 +107,9 @@ public enum PasteParser {
                 if d.username.isEmpty, let account = otp.account { d.username = account }
                 continue
             }
-            if let (field, value) = labeled(line) {
+            if let (label, value) = labeled(line) {
+                // "link: otpauth://..." is a secret, not a website shown in clear.
+                let field = TOTP.isOTPAuthLink(value) ? .totp : label
                 switch field {
                 case .username: if d.username.isEmpty { d.username = value }
                 case .password: if d.password.isEmpty { d.password = value }

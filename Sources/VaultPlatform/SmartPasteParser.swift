@@ -20,9 +20,9 @@ public enum SmartPasteParser {
 
     /// Never throws: if the model is unavailable, fails or finds nothing usable, the rule result is returned.
     public static func parse(_ text: String) async -> Result {
-        let (ruleDrafts, leavesText) = PasteParser.read(text)
+        let (ruleDrafts, isUnread) = PasteParser.parseNotingUnreadText(text)
         let rules = Result(drafts: ruleDrafts, source: .rules)
-        guard leavesText else { return rules }
+        guard isUnread else { return rules }
         #if canImport(FoundationModels)
         if #available(iOS 26.0, macOS 26.0, *), let drafts = await modelDrafts(text), !drafts.isEmpty {
             return Result(drafts: keepingSecrets(of: ruleDrafts, in: drafts), source: .onDeviceModel)

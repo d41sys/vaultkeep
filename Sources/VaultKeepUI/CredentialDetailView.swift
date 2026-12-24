@@ -291,9 +291,7 @@ struct CredentialDetailView: View {
                 if let totp = c.totp {
                     TOTPCodeView(totp: totp) { model.copy($0) }
                 } else {
-                    Label("VaultKeep cannot make codes from the saved secret. Edit the login to fix it.",
-                          systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.orange)
+                    UnusableSecretLabel(text: "VaultKeep cannot make codes from the saved secret. Edit the login to fix it.")
                 }
             }
             .vkCard()
