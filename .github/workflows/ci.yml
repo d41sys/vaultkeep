@@ -64,10 +64,12 @@ jobs:
           persist-credentials: false
       - name: Check the version
         run: |
-          case "$GITHUB_REF" in
-            refs/tags/v*) sh scripts/check-version.sh "$GITHUB_REF_NAME" ;;
-            *) sh scripts/check-version.sh ;;
-          esac
+          # Any tag is taken for a version, so that one without the "v" fails instead of releasing nothing.
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            sh scripts/check-version.sh "$GITHUB_REF_NAME"
+          else
+            sh scripts/check-version.sh
+          fi
       - run: sh scripts/release.sh "$RUNNER_TEMP/dist"
       - name: Check the ZIPs and the signatures
         run: |
@@ -97,6 +99,7 @@ jobs:
           echo "$status" | jq -e '.vault == "none"'
           pkill -x VaultKeep
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: startsWith(github.ref, 'refs/tags/v')
         with:
           name: release
           path: |
@@ -129,6 +132,7 @@ jobs:
           AutoFill and Touch ID unlock are not in it.
 
           1. Download the files and compare their checksums: `shasum -a 256 -c SHA256SUMS`
+             Safari unpacks ZIPs by itself unless "Open safe files after downloading" is off; the check needs the ZIPs.
           2. Unzip the app and move `VaultKeep.app` to Applications.
           3. Open it once. macOS refuses; then choose Open Anyway in System Settings, under Privacy & Security.
           4. Chrome: unzip the extension, turn on Developer mode at `chrome://extensions`, choose Load unpacked,

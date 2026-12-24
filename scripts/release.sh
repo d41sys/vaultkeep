@@ -5,7 +5,7 @@
 #
 #   sh scripts/release.sh [output folder]      default: .build/dist
 #
-# Writes into the output folder:
+# Writes into the output folder, replacing what an earlier run left under the same names:
 #   VaultKeep.app                                  move it to Applications
 #     Contents/MacOS/VaultKeep                     the app
 #     Contents/Helpers/vaultkeep                   the command-line tool
@@ -25,6 +25,7 @@ cd "$ROOT"
 
 VERSION=$(sh scripts/check-version.sh)
 BUILD=$(sed -n 's/^ *CURRENT_PROJECT_VERSION: "\(.*\)"$/\1/p' project.yml)
+MINIMUM_MACOS=$(sed -n 's/^ *macOS: "\(.*\)"$/\1/p' project.yml)
 
 for product in VaultKeepMac vaultkeep vaultkeep-browser-host; do
   swift build -c release --product "$product"
@@ -32,7 +33,9 @@ done
 BIN=$(swift build -c release --show-bin-path)
 
 APP="$OUT/VaultKeep.app"
-rm -rf "$APP" "$OUT"/VaultKeep-*.zip "$OUT/SHA256SUMS"
+EXTENSION_ZIP="VaultKeep-chrome-extension-$VERSION.zip"
+# Both are added to if they exist; the other two files are overwritten.
+rm -rf "$APP" "$OUT/$EXTENSION_ZIP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources"
 cp "$BIN/VaultKeepMac" "$APP/Contents/MacOS/VaultKeep"
 cp "$BIN/vaultkeep" "$BIN/vaultkeep-browser-host" "$APP/Contents/Helpers/"
@@ -49,7 +52,7 @@ set_key CFBundleName VaultKeep
 set_key CFBundlePackageType APPL
 set_key CFBundleShortVersionString "$VERSION"
 set_key CFBundleVersion "$BUILD"
-set_key LSMinimumSystemVersion 15.0
+set_key LSMinimumSystemVersion "$MINIMUM_MACOS"
 plutil -remove VaultKeepAppGroup "$PLIST"
 plutil -remove VaultKeepKeychainGroup "$PLIST"
 if grep -F '$(' "$PLIST"; then echo "Info.plist has a build setting this script does not fill in" >&2; exit 1; fi
@@ -66,7 +69,6 @@ built=$("$APP/Contents/Helpers/vaultkeep" --version)
 [ "$built" = "$VERSION" ] || { echo "the built command says \"$built\", expected \"$VERSION\"" >&2; exit 1; }
 
 APP_ZIP="VaultKeep-$VERSION-macos-$(lipo -archs "$APP/Contents/MacOS/VaultKeep").zip"
-EXTENSION_ZIP="VaultKeep-chrome-extension-$VERSION.zip"
 ditto -c -k --norsrc --noextattr --keepParent "$APP" "$OUT/$APP_ZIP"
 (cd Extensions/Chrome && zip -q -r -X "$OUT/$EXTENSION_ZIP" . -x 'tests/*' README.md '.*' '*/.*')
 (cd "$OUT" && shasum -a 256 "$APP_ZIP" "$EXTENSION_ZIP" > SHA256SUMS)
