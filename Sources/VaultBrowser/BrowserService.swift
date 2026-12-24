@@ -55,7 +55,7 @@ public final class BrowserService {
 
     public private(set) var clients: [BrowserClient]
 
-    public static let passwordLengthRange = 8...128
+    public static let passwordLengthRange = 8...PasswordGenerator.maxLength
     public static let defaultPasswordLength = 20
 
     private let provider: any BrowserVaultProvider
@@ -97,8 +97,7 @@ public final class BrowserService {
         } else {
             response = .failure(.badRequest)
         }
-        // A response holds only optional strings, which always encode.
-        return try! JSONEncoder.browser.encode(response)
+        return response.encoded()
     }
 
     public func handle(_ request: BrowserRequest) async -> BrowserResponse {
