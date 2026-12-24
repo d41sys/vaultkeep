@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+@testable import LocalTransport
 @testable import VaultBrowser
 @testable import VaultCore
 
@@ -36,13 +37,13 @@ private let packageRoot = URL(filePath: #filePath).deletingLastPathComponent().d
         let stale = socket(AF_UNIX, SOCK_STREAM, 0)
         #expect(try SocketAddress(stalePath).withSockaddr { bind(stale, $0, $1) } == 0)
         close(stale)
-        let server = BrowserSocketServer(path: livePath) { $0 }
+        let server = LocalSocketServer.browser(path: livePath) { $0 }
         try server.start()
         defer { server.stop() }
-        let client = BrowserSocketClient(paths: ["\(dir)/missing.sock", stalePath, livePath])
+        let client = LocalSocketClient.browser(paths: ["\(dir)/missing.sock", stalePath, livePath])
         #expect(try client.exchange(Data("ping".utf8)) == Data("ping".utf8))
-        #expect(throws: BrowserSocketError.appNotRunning) {
-            try BrowserSocketClient(paths: ["\(dir)/missing.sock", stalePath]).exchange(Data("ping".utf8))
+        #expect(throws: LocalSocketError.appNotRunning) {
+            try LocalSocketClient.browser(paths: ["\(dir)/missing.sock", stalePath]).exchange(Data("ping".utf8))
         }
     }
 
@@ -74,7 +75,7 @@ private final class ChromeConnection: @unchecked Sendable {
     /// so it must find the app's socket by itself.
     init(host: URL, socketPath: String?, useSocketFlag: Bool = false) throws {
         process.executableURL = host
-        // Chrome passes the caller's origin as the only argument; --socket is accepted for CLI/test use.
+        // Chrome passes the caller's origin as the only argument; a debug build also accepts --socket.
         process.arguments = ["chrome-extension://\(NativeHostManifest.developmentExtensionID)/"]
             + (useSocketFlag ? ["--socket", socketPath!] : [])
         var environment = ProcessInfo.processInfo.environment
@@ -89,8 +90,8 @@ private final class ChromeConnection: @unchecked Sendable {
     func send(_ message: Data) async throws -> Data {
         let input = toHost.fileHandleForWriting.fileDescriptor, output = fromHost.fileHandleForReading.fileDescriptor
         return try await Task.detached {
-            try FrameChannel(fd: input).writeFrame(message)
-            guard let reply = try FrameChannel(fd: output).readFrame() else { throw FramingError.truncated }
+            try FrameChannel(fd: input, maxLength: BrowserConfiguration.maxMessageLength).writeFrame(message)
+            guard let reply = try FrameChannel(fd: output, maxLength: BrowserConfiguration.maxMessageLength).readFrame() else { throw FramingError.truncated }
             return reply
         }.value
     }
@@ -124,7 +125,7 @@ private final class ChromeConnection: @unchecked Sendable {
                                      confirmSave: { _ in .decline }, clientsDidChange: { persisted = $0 })
         let path = TransportTests.tempSocketPath()
         defer { try? FileManager.default.removeItem(atPath: (path as NSString).deletingLastPathComponent) }
-        let server = BrowserSocketServer(path: path) { await service.handle(message: $0) }
+        let server = LocalSocketServer.browser(path: path) { await service.handle(message: $0) }
         try server.start()
         defer { server.stop() }
 
@@ -186,7 +187,7 @@ private final class ChromeConnection: @unchecked Sendable {
             confirmSave: { .save($0.draft) })
         let path = TransportTests.tempSocketPath()
         defer { try? FileManager.default.removeItem(atPath: (path as NSString).deletingLastPathComponent) }
-        let server = BrowserSocketServer(path: path) { await service.handle(message: $0) }
+        let server = LocalSocketServer.browser(path: path) { await service.handle(message: $0) }
         try server.start()
         defer { server.stop() }
 
@@ -249,7 +250,7 @@ private final class ChromeConnection: @unchecked Sendable {
         // What the unsigned app passes to BrowserCoordinator.start (AppModel.activate).
         let path = BrowserConfiguration.defaultSocketPath(environment: [:])
         #expect(path == BrowserConfiguration.developmentSocketPath)
-        let server = BrowserSocketServer(path: path) { await service.handle(message: $0) }
+        let server = LocalSocketServer.browser(path: path) { await service.handle(message: $0) }
         try server.start()
         defer { server.stop() }
 

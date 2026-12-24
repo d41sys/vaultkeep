@@ -131,6 +131,7 @@ schemes:
         VaultKeep-macOS: all
     test:
       targets:
+        - package: VaultKeep/LocalTransportTests
         - package: VaultKeep/VaultCoreTests
         - package: VaultKeep/VaultSyncTests
         - package: VaultKeep/VaultBrowserTests
