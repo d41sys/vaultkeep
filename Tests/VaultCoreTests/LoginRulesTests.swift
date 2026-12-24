@@ -154,6 +154,20 @@ import Testing
         #expect(unnamed.map(\.username) == [""] && unnamed.first.map(unused) == [link])
     }
 
+    @Test func aLoginWithOnlyAPasswordTakesTheNamesOfTheLinkBelow() {
+        let link = "otpauth://totp/GitHub:alice?secret=\(Self.seed)&algorithm=MD5"
+        #expect(PasteParser.parse("pass: pw\n\n\(link)")
+            == [CredentialDraft(title: "GitHub", username: "alice", password: "pw", totpSecret: link)])
+    }
+
+    @Test func aLinkFromTheSourceOfAWebPageKeepsItsParameters() throws {
+        let link = "otpauth://totp/me?secret=\(Self.seed)&algorithm=SHA256&digits=8&issuer=GitHub"
+        let escaped = link.replacingOccurrences(of: "&", with: "&amp;")
+        #expect(try #require(TOTP(escaped)) == TOTP(link))
+        #expect(PasteParser.parse(escaped) == [CredentialDraft(title: "GitHub", username: "me", totpSecret: escaped)])
+        #expect(TOTP(escaped.replacingOccurrences(of: "SHA256", with: "MD5")) == nil)
+    }
+
     @Test(arguments: ["link", "site", "url", "note", "title", "2fa"])
     func aOneTimeCodeLinkBehindAnyLabelIsASecret(label: String) {
         for query in ["", "&algorithm=MD5"] {

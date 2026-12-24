@@ -190,7 +190,8 @@ struct DraftCard: View {
         let targetID = item.updateTarget.flatMap { id in duplicates.first { $0.id == id }?.id } ?? duplicates[0].id
         reportingErrors(to: $errorMessage) {
             guard let existing = model.credential(targetID) else { throw VaultError.unknownRecord(targetID) }
-            try model.session.update(targetID, to: item.draft.cleaned().applied(to: existing))
+            let cleaned = try item.draft.cleaned(savedSecret: existing.totpSecret.value)
+            try model.session.update(targetID, to: cleaned.applied(to: existing))
             item.settle(.updated(existing.displayTitle), in: model.session)
         }
     }

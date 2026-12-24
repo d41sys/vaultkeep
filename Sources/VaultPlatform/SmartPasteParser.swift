@@ -33,8 +33,20 @@ public enum SmartPasteParser {
 
     /// The model's drafts, plus one for each rule draft with a one-time-code secret the model left out. The rules put
     /// secret fields only for such secrets. Their title is left out: here it may be any words of the paste.
+    /// If the model returned only a part of a link, its draft gets the whole link: without the link's algorithm, digits
+    /// and period it would give wrong codes.
     static func keepingSecrets(of ruleDrafts: [CredentialDraft], in drafts: [CredentialDraft]) -> [CredentialDraft] {
         func plain(_ secret: String) -> String { secret.filter { !$0.isWhitespace } }
+        let ruleSecrets = ruleDrafts.flatMap { [$0.totpSecret] + $0.customFields.filter(\.isSecret).map(\.value) }
+        let drafts = drafts.map { draft in
+            let secret = plain(draft.totpSecret)
+            guard !secret.isEmpty, !ruleSecrets.contains(where: { plain($0) == secret }),
+                  let link = ruleSecrets.first(where: { TOTP.isOTPAuthLink($0) && plain($0).contains(secret) })
+            else { return draft }
+            var whole = draft
+            whole.totpSecret = link
+            return whole
+        }
         let kept = Set(drafts.map { plain($0.totpSecret) })
         return drafts + ruleDrafts.compactMap { rule in
             let secrets = [rule.totpSecret] + rule.customFields.filter(\.isSecret).map(\.value)

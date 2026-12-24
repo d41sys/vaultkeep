@@ -33,7 +33,8 @@ public enum PasteParser {
         guard let main = logins.first ?? parsed.first(where: { $0.refusedLink != nil }) ?? parsed.first else { return ([], false) }
         let apart = parsed.filter { $0.isApart(from: main) }
         let same = parsed.filter { !$0.isApart(from: main) }
-        let one = Block(draft: mergeAll(same.map(\.draft)), refusedLink: main.refusedLink)
+        // Like the secret in the one-time-code field, the names are those of the first refused link.
+        let one = Block(draft: mergeAll(same.map(\.draft)), refusedLink: same.lazy.compactMap(\.refusedLink).first)
         return (([one] + apart).map(\.named).filter { !$0.isEmpty },
                 logins.isEmpty && parsed.contains { !$0.draft.title.isEmpty || !$0.draft.notes.isEmpty })
     }
@@ -232,7 +233,7 @@ public enum PasteParser {
 
     private static func otpauth(_ line: String) -> LinkNames? {
         // Also a link TOTP refuses: it belongs in the one-time-code field, where the user is told it cannot be used.
-        guard TOTP.isOTPAuthLink(line), let comps = URLComponents(string: line) else { return nil }
+        guard TOTP.isOTPAuthLink(line), let comps = TOTP.components(ofLink: line) else { return nil }
         // The names may have spaces around them ("GitHub:%20alice").
         func name(_ s: String?) -> String? {
             s.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }

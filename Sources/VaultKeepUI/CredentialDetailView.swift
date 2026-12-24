@@ -292,6 +292,7 @@ struct CredentialDetailView: View {
                     TOTPCodeView(totp: totp) { model.copy($0) }
                 } else {
                     UnusableSecretLabel(text: "VaultKeep cannot make codes from the saved secret. Edit the login to fix it.")
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .vkCard()

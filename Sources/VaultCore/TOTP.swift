@@ -22,7 +22,7 @@ public struct TOTP: Equatable, Sendable {
         // An empty key would still give a normal-looking code.
         func key(_ base32: String?) -> Data? { base32.flatMap(Base32.decode).flatMap { $0.isEmpty ? nil : $0 } }
         if Self.isOTPAuthLink(s) || s.lowercased().hasPrefix("steam://") {
-            guard let comps = URLComponents(string: s) else { return nil }
+            guard let comps = Self.components(ofLink: s) else { return nil }
             if comps.scheme?.lowercased() == "steam" {
                 guard let key = key(comps.host) else { return nil }
                 self.init(secret: key, digits: 5, isSteam: true)
@@ -43,6 +43,11 @@ public struct TOTP: Equatable, Sendable {
             guard let key = key(s) else { return nil }
             self.init(secret: key)
         }
+    }
+
+    /// In a link copied from the source of a web page "&" is "&amp;". Left so, its algorithm and digits would be ignored.
+    static func components(ofLink link: String) -> URLComponents? {
+        URLComponents(string: link.replacingOccurrences(of: "&amp;", with: "&"))
     }
 
     /// Whether the text is meant as an otpauth link, usable or not.
