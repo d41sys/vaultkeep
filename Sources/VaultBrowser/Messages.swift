@@ -33,6 +33,7 @@ public enum BrowserAction: String, Codable, Sendable, CaseIterable {
     case getTOTP = "get-totp"
     case saveLogin = "save-login"
     case generatePassword = "generate-password"
+    case copy
 }
 
 /// Errors are sent unsigned, so the extension treats them only as a reason to not act.
@@ -48,6 +49,7 @@ public enum BrowserErrorCode: String, Codable, Error, Sendable {
     case locked
     case notFound = "not-found"
     case saveFailed = "save-failed"
+    case copyFailed = "copy-failed"
 }
 
 /// One request from the extension. `payload` is the JSON text of the action's parameters, carried as a string
@@ -192,7 +194,20 @@ public enum BrowserPayload {
     public struct GeneratePassword: Codable, Equatable, Sendable {
         public var length: Int?
         public var url: String?
-        public init(length: Int? = nil, url: String? = nil) { self.length = length; self.url = url }
+        /// The app puts the password on the clipboard and does not send it back.
+        public var copy: Bool?
+        public init(length: Int? = nil, url: String? = nil, copy: Bool? = nil) {
+            self.length = length; self.url = url; self.copy = copy
+        }
+    }
+
+    /// `copy`. The app puts one field of a login that may be filled on `url` on the clipboard.
+    public struct Copy: Codable, Equatable, Sendable {
+        public enum Field: String, Codable, Sendable { case username, password, totp }
+        public var id: UUID
+        public var url: String
+        public var field: Field
+        public init(id: UUID, url: String, field: Field) { self.id = id; self.url = url; self.field = field }
     }
 }
 
@@ -233,7 +248,14 @@ public enum BrowserResult {
     }
 
     public struct GeneratedPassword: Codable, Equatable, Sendable {
-        public var password: String
+        /// Nil when the app copied it instead.
+        public var password: String?
+    }
+
+    /// Empty, except for a one-time code, which the extension shows.
+    public struct Copied: Codable, Equatable, Sendable {
+        public var code: String?
+        public var remaining: Int?
     }
 }
 
