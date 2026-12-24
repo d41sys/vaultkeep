@@ -10,12 +10,6 @@ import VaultBrowser
 
 // MARK: Errors
 
-/// Problems with a draft the user is about to save.
-enum DraftError: Error {
-    case empty
-    case invalidTOTP
-}
-
 /// User-facing text for every error the app's APIs throw.
 enum ErrorText {
     static func message(for error: any Error) -> String {
@@ -189,35 +183,9 @@ extension Credential {
     }
 
     var totp: TOTP? { totpSecret.value.isEmpty ? nil : TOTP(totpSecret.value) }
-
-    /// Case-insensitive match on title, username, websites and tags.
-    func matches(_ query: String) -> Bool {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return true }
-        func has(_ s: String) -> Bool { s.localizedCaseInsensitiveContains(q) }
-        return has(title.value) || has(username.value) || urls.value.contains(where: has) || tags.value.contains(where: has)
-    }
 }
 
 extension CredentialDraft {
-    /// Trimmed, empty websites and tags dropped, title defaulted from the website; throws if nothing to save or
-    /// the TOTP secret does not parse.
-    func cleaned() throws -> CredentialDraft {
-        var d = self
-        let trim = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines) }
-        d.title = trim(d.title)
-        d.username = trim(d.username)
-        d.urls = d.urls.map(trim).filter { !$0.isEmpty }
-        d.totpSecret = trim(d.totpSecret)
-        var seen = Set<String>()
-        d.tags = d.tags.map(trim).filter { !$0.isEmpty && seen.insert($0).inserted }
-        d.customFields = d.customFields.filter { !trim($0.name).isEmpty || !$0.value.isEmpty }
-        if !d.totpSecret.isEmpty, TOTP(d.totpSecret) == nil { throw DraftError.invalidTOTP }
-        if d.title.isEmpty, let host = d.urls.lazy.compactMap({ URLMatcher.site($0)?.host }).first { d.title = host }
-        guard !d.title.isEmpty || !d.username.isEmpty || !d.password.isEmpty else { throw DraftError.empty }
-        return d
-    }
-
     /// `existing` with this draft's non-empty values written over it; websites, tags, fields and notes are added.
     func applied(to existing: Credential) -> CredentialDraft {
         var d = CredentialDraft(existing)

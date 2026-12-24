@@ -60,10 +60,13 @@ public enum SmartPasteParser {
         }
         let lowered = text.lowercased()
         let urls = login.urls.filter { URLMatcher.site($0).map { lowered.contains($0.host) } ?? false }
+        // A link TOTP refuses is kept, so the review shows it and says so instead of dropping it.
+        let totp = verbatim(login.totp)
+        let keepsTOTP = TOTP(totp) != nil || totp.lowercased().hasPrefix("otpauth://")
         let draft = CredentialDraft(
             title: login.title.trimmingCharacters(in: .whitespacesAndNewlines),
             urls: urls, username: verbatim(login.username), password: verbatim(login.password),
-            notes: verbatim(login.notes), totpSecret: TOTP(verbatim(login.totp)) != nil ? verbatim(login.totp) : "")
+            notes: verbatim(login.notes), totpSecret: keepsTOTP ? totp : "")
         return draft.username.isEmpty && draft.password.isEmpty ? nil : draft
     }
     #endif

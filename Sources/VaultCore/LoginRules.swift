@@ -1,0 +1,37 @@
+import Foundation
+
+/// Why a draft cannot be saved.
+public enum DraftError: Error {
+    case empty
+    case invalidTOTP
+}
+
+extension CredentialDraft {
+    /// Trimmed (the password and notes are kept as they are), empty websites, tags and fields dropped, title
+    /// defaulted from the website; throws if nothing to save or the one-time-code secret cannot be computed.
+    public func cleaned() throws(DraftError) -> CredentialDraft {
+        var d = self
+        let trim = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines) }
+        d.title = trim(d.title)
+        d.username = trim(d.username)
+        d.urls = d.urls.map(trim).filter { !$0.isEmpty }
+        d.totpSecret = trim(d.totpSecret)
+        var seen = Set<String>()
+        d.tags = d.tags.map(trim).filter { !$0.isEmpty && seen.insert($0).inserted }
+        d.customFields = d.customFields.filter { !trim($0.name).isEmpty || !$0.value.isEmpty }
+        if !d.totpSecret.isEmpty, TOTP(d.totpSecret) == nil { throw .invalidTOTP }
+        if d.title.isEmpty, let host = d.urls.lazy.compactMap({ URLMatcher.site($0)?.host }).first { d.title = host }
+        guard !d.title.isEmpty || !d.username.isEmpty || !d.password.isEmpty else { throw .empty }
+        return d
+    }
+}
+
+extension Credential {
+    /// Case-insensitive match on title, username, websites and tags. A blank query matches every login.
+    public func matches(_ query: String) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return true }
+        func has(_ s: String) -> Bool { s.localizedCaseInsensitiveContains(q) }
+        return has(title.value) || has(username.value) || urls.value.contains(where: has) || tags.value.contains(where: has)
+    }
+}

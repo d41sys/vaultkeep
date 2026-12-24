@@ -1,0 +1,95 @@
+import Foundation
+import Testing
+@testable import VaultCore
+
+@Suite struct OneTimeCodeSecretTests {
+    private static let seed = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ" // "12345678901234567890"
+
+    private func uri(_ query: String) -> String { "otpauth://totp/X:me?secret=\(Self.seed)\(query)" }
+
+    /// RFC 6238 appendix B, T = 59 s, with each algorithm's own seed.
+    @Test(arguments: [
+        ("SHA1", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "94287082"),
+        ("sha-1", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "94287082"),
+        ("SHA256", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA", "46119246"),
+        ("SHA-256", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA", "46119246"),
+        ("sha512", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNA",
+         "90693936"),
+        ("SHA-512", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNA",
+         "90693936"),
+    ])
+    func computesEverySupportedAlgorithm(algorithm: String, seed: String, expected: String) throws {
+        let totp = try #require(TOTP("otpauth://totp/X:me?secret=\(seed)&digits=8&algorithm=\(algorithm)"))
+        #expect(totp.code(at: Date(timeIntervalSince1970: 59)) == expected)
+    }
+
+    @Test(arguments: [6, 7, 8, 9, 10])
+    func computesEverySupportedDigitCount(digits: Int) throws {
+        let totp = try #require(TOTP(uri("&digits=\(digits)")))
+        #expect(totp.code(at: Date(timeIntervalSince1970: 59)).count == digits)
+    }
+
+    @Test(arguments: [
+        "&algorithm=MD5", "&algorithm=SHA384", "&algorithm=",
+        "&digits=5", "&digits=11", "&digits=eight", "&digits=",
+        "&period=0", "&period=60s",
+    ])
+    func refusesWhatItCannotCompute(parameter: String) {
+        #expect(TOTP(uri(parameter)) == nil)
+    }
+
+    /// The secret stays where the user can see that it is refused, instead of turning into a password or a note.
+    @Test func pasteKeepsARefusedLinkAsTheOneTimeCodeSecret() throws {
+        let link = uri("&algorithm=MD5")
+        let drafts = PasteParser.parse("user: alice\n\(link)")
+        #expect(drafts.map(\.totpSecret) == [link])
+        #expect(drafts.first?.password == "" && drafts.first?.notes == "")
+    }
+}
+
+@Suite struct DraftCleanupTests {
+    @Test func trimsEverythingButThePasswordAndDropsBlanks() throws {
+        let draft = CredentialDraft(title: "  GitHub \n", urls: [" github.com ", "  "], username: " alice ",
+                                    password: "  pass word \n", notes: " note ", totpSecret: " JBSWY3DPEHPK3PXP ",
+                                    customFields: [CustomField(name: " ", value: ""), CustomField(name: "pin", value: " 1 ")],
+                                    tags: [" work ", "work", " "])
+        let cleaned = try draft.cleaned()
+        #expect(cleaned.title == "GitHub")
+        #expect(cleaned.urls == ["github.com"])
+        #expect(cleaned.username == "alice")
+        #expect(cleaned.password == "  pass word \n")
+        #expect(cleaned.notes == " note ")
+        #expect(cleaned.totpSecret == "JBSWY3DPEHPK3PXP")
+        #expect(cleaned.customFields.map(\.value) == [" 1 "])
+        #expect(cleaned.tags == ["work"])
+    }
+
+    @Test func titlesAnUntitledLoginAfterItsWebsite() throws {
+        #expect(try CredentialDraft(urls: ["https://github.com/login"]).cleaned().title == "github.com")
+    }
+
+    @Test func refusesAnEmptyLoginAndAnUnusableOneTimeCodeSecret() {
+        #expect(throws: DraftError.empty) { try CredentialDraft(notes: "only a note").cleaned() }
+        #expect(throws: DraftError.invalidTOTP) {
+            try CredentialDraft(title: "X", totpSecret: "otpauth://totp/X?secret=JBSWY3DPEHPK3PXP&algorithm=MD5").cleaned()
+        }
+    }
+}
+
+@Suite struct TextSearchTests {
+    private func login() throws -> Credential {
+        var vault = try UnlockedVault.create(password: "pw", kdf: fastKDF())
+        return vault.add(CredentialDraft(title: "GitHub", urls: ["https://github.com"], username: "Alice",
+                                         password: "hunter2", notes: "recovery", tags: ["Work"]))
+    }
+
+    @Test(arguments: ["", "  ", "git", "ALICE", ".com", " work "])
+    func findsTitleUsernameWebsiteAndTagWhateverTheCase(query: String) throws {
+        #expect(try login().matches(query))
+    }
+
+    @Test(arguments: ["hunter2", "recovery", "gitlab"])
+    func neverSearchesThePasswordOrNotes(query: String) throws {
+        #expect(try !login().matches(query))
+    }
+}
