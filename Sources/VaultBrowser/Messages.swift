@@ -11,8 +11,11 @@ public enum BrowserConfiguration {
     public static let socketFileName = "browser.sock"
     /// Chrome refuses host messages over 1 MiB, so both directions of the browser socket are capped there.
     public static let maxMessageLength = 1 << 20
-    /// Overrides the socket path for the host and the app (development builds, tests).
+    #if DEBUG
+    /// Overrides the socket path for the host and the app. Debug builds only, for development and tests: in a
+    /// release build, whoever sets the environment must not choose where logins are sent.
     public static let socketPathEnvironmentKey = "VAULTKEEP_BROWSER_SOCKET"
+    #endif
 
     /// `~/Library/Group Containers/<appGroupID>/browser.sock`, under the user's real home even inside the sandbox.
     /// Only a process signed with the app group may create this directory: macOS refuses `mkdir` there (EPERM)
@@ -27,11 +30,13 @@ public enum BrowserConfiguration {
         userHomeDirectory.appending(path: "Library/Application Support/VaultKeep/\(socketFileName)").path(percentEncoded: false)
     }
 
-    /// The path the app listens on: `$VAULTKEEP_BROWSER_SOCKET` if set, else the app group container when this
+    /// The path the app listens on: `$VAULTKEEP_BROWSER_SOCKET` if set in a debug build, else the app group container when this
     /// process is signed with `appGroupID`, else `developmentSocketPath`.
     public static func defaultSocketPath(appGroupID: String = appGroupID,
                                          environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
+        #if DEBUG
         if let path = environment[socketPathEnvironmentKey], !path.isEmpty { return path }
+        #endif
         return isEntitled(toAppGroup: appGroupID) ? groupSocketPath(appGroupID: appGroupID) : developmentSocketPath
     }
 
@@ -41,7 +46,9 @@ public enum BrowserConfiguration {
     /// left by a crash refuses connections and is skipped.
     public static func hostSocketPaths(appGroupID: String = appGroupID,
                                        environment: [String: String] = ProcessInfo.processInfo.environment) -> [String] {
+        #if DEBUG
         if let path = environment[socketPathEnvironmentKey], !path.isEmpty { return [path] }
+        #endif
         return [developmentSocketPath, groupSocketPath(appGroupID: appGroupID)]
     }
 

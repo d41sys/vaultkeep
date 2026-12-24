@@ -132,6 +132,26 @@ private func echoServer(_ path: String) -> LocalSocketServer {
         #expect(await seen.next() == "cancelled")
     }
 
+    @Test(.timeLimit(.minutes(1))) func stoppingTheServerCancelsRunningHandlers() async throws {
+        let path = tempSocketPath()
+        defer { removeDirectory(of: path) }
+        let (events, event) = AsyncStream.makeStream(of: String.self)
+        let server = LocalSocketServer(path: path, maxMessageLength: limit, tooLargeReply: Data()) { message, _ in
+            event.yield("started")
+            do { try await Task.sleep(for: .seconds(20)) } catch { event.yield("cancelled"); return message }
+            event.yield("ran to the end")
+            return message
+        }
+        try server.start()
+        let fd = try connectRaw(path)
+        defer { close(fd) }
+        send(fd, try MessageFraming.encode(Data("prompt".utf8), maxLength: limit))
+        var seen = events.makeAsyncIterator()
+        #expect(await seen.next() == "started")
+        server.stop()
+        #expect(await seen.next() == "cancelled")
+    }
+
     @Test func aRequestSentBeforeTheReplyIsNotADisconnect() async throws {
         let path = tempSocketPath()
         defer { removeDirectory(of: path) }

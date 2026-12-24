@@ -95,7 +95,7 @@ public final class LocalSocketServer: Sendable {
         source.resume()
     }
 
-    /// Stops accepting, closes open connections and removes the socket file if it is still ours.
+    /// Stops accepting, closes open connections, which cancels running handlers, and removes the socket file if it is still ours.
     public func stop() {
         let (source, file) = state.withLock { s in
             defer { s.source = nil; s.socketFile = nil }
