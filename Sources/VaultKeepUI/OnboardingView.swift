@@ -371,7 +371,9 @@ struct UnlockView: View {
 
                     if model.session.offersBackup {
                         Button("Open a Backup…") { showsBackups = true }
+                            #if os(macOS)
                             .buttonStyle(.link)
+                            #endif
                             .disabled(isUnlocking)
                     }
                 }

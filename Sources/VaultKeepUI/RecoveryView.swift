@@ -21,16 +21,11 @@ struct RecoveryView: View {
                 VStack(spacing: VKSpace.xs) {
                     Text(problem == .damaged ? "Your vault file is damaged" : "Your vault file is missing")
                         .font(.title2.bold())
-                    Text(problem == .damaged
-                         ? "VaultKeep keeps the damaged file. Open a backup to get your logins back."
-                         : "VaultKeep found backups of your vault. Open one to get your logins back.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    BackupRecoveryForm(model: model)
                 }
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                BackupRecoveryForm(model: model)
             }
+            .frame(maxWidth: .infinity)
             .vkCard(padding: VKSpace.xl, cornerRadius: VKRadius.lg, elevated: true)
             .frame(maxWidth: VKLayout.onboardingCardWidth)
             .padding(VKSpace.xl)
@@ -79,7 +74,7 @@ struct BackupRecoveryForm: View {
         VStack(spacing: VKSpace.sm) {
             if let opened = model.session.openedBackup {
                 contents(of: opened)
-            } else if backups?.isEmpty == true {
+            } else if hasNoBackups {
                 noBackups
             } else {
                 opener
@@ -100,13 +95,31 @@ struct BackupRecoveryForm: View {
         }
     }
 
+    private var hasNoBackups: Bool { backups?.isEmpty == true }
+
+    private func explanation(_ text: String) -> some View {
+        Text(text)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.bottom, VKSpace.xs)
+    }
+
     private var opener: some View {
         VStack(spacing: VKSpace.sm) {
-            Picker("Backup", selection: $choice) {
-                Text("Newest that opens").tag(VaultStore.Backup?.none)
-                ForEach(backups ?? []) { backup in
-                    Text(backup.title).tag(Optional(backup))
+            explanation("Open a backup to get your logins back. Nothing is replaced until you confirm it.")
+            HStack {
+                Text("Backup")
+                Spacer(minLength: VKSpace.xs)
+                Picker("Backup", selection: $choice) {
+                    Text("Newest that opens").tag(VaultStore.Backup?.none)
+                    ForEach(backups ?? []) { backup in
+                        Text(backup.title).tag(Optional(backup))
+                    }
                 }
+                .labelsHidden()
+                .fixedSize()
             }
             SecureField("Master password of the backup", text: $password)
                 .textContentType(.password)
@@ -131,11 +144,7 @@ struct BackupRecoveryForm: View {
 
     private var noBackups: some View {
         VStack(spacing: VKSpace.sm) {
-            Text("There is no backup to open. If you have an older copy, for example in Time Machine, put it in place of “\(model.session.store.vaultURL.lastPathComponent)” in the vault folder.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+            explanation("There is no backup to open. If you have an older copy, for example in Time Machine, put it in place of “\(model.session.store.vaultURL.lastPathComponent)” in the vault folder.")
             #if os(macOS)
             Button("Show in Finder") {
                 NSWorkspace.shared.activateFileViewerSelecting([model.session.store.vaultURL])
@@ -174,6 +183,7 @@ struct BackupRecoveryForm: View {
                 }
                 Button("Replace Vault…") { asksToReplace = true }
                     .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
             }
             .controlSize(.large)
         }
@@ -182,8 +192,8 @@ struct BackupRecoveryForm: View {
             Button("Replace Vault", role: .destructive, action: replace)
         } message: {
             Text("Backup from \(opened.date.backupTitle), with \(opened.logins.count == 1 ? "1 login" : "\(opened.logins.count) logins").\n"
-                 + "\(currentFile(opened))\n"
-                 + (opened.currentFileDate == nil ? "" : "The current file is kept as a copy."))
+                 + currentFile(opened)
+                 + (opened.currentFileDate == nil ? "" : "\nThe current file is kept as a copy."))
         }
     }
 
