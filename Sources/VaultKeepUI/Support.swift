@@ -26,6 +26,10 @@ enum ErrorText {
                 return "“\(id)” is not a Chrome extension ID. IDs are 32 letters from a to p, shown on chrome://extensions."
             case .relativeHostPath(let path):
                 return "The browser helper path is not absolute: \(path)"
+            case .temporaryLocation:
+                return "VaultKeep is running from a temporary or read-only location, so Chrome would lose it. Move VaultKeep to the Applications folder, open it from there and try again."
+            case .missingHost:
+                return "VaultKeep cannot find its browser helper. If you moved the app, quit it and open it from its new place. Otherwise build or download VaultKeep again."
             }
         }
         #endif
