@@ -8,6 +8,7 @@ import VaultBrowser
 public struct SettingsView: View {
     let model: AppModel
     @State private var errorMessage: String?
+    @State private var changesPassword = false
     #if os(macOS)
     private enum SettingsTab: String, Hashable {
         case general
@@ -86,6 +87,7 @@ public struct SettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .sheet(isPresented: $changesPassword) { passwordSheet }
         .errorAlert($errorMessage)
         #else
         Form {
@@ -102,11 +104,17 @@ public struct SettingsView: View {
         }
         .formStyle(.grouped)
         .navigationTitle("Settings")
+        .sheet(isPresented: $changesPassword) { passwordSheet }
         .errorAlert($errorMessage)
         #endif
     }
 
     private var isUnlocked: Bool { model.session.vault != nil }
+
+    private var passwordSheet: some View {
+        ChangeMasterPasswordView(model: model)
+            .privacyCover()
+    }
 
     @ViewBuilder
     private var security: some View {
@@ -123,6 +131,11 @@ public struct SettingsView: View {
                     .disabled(!isUnlocked)
             } else {
                 BiometryUnavailableNote()
+            }
+            LabeledContent("Master password") {
+                Button("Change…") { changesPassword = true }
+                    .accessibilityLabel("Change the master password")
+                    .disabled(!isUnlocked)
             }
             AutoLockPicker(model: model)
             LabeledContent("Vault state") {

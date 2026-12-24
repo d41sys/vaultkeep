@@ -13,6 +13,8 @@ public enum VaultError: Error, Equatable {
     case damaged
     /// The file belongs to a different vault than the one that is open.
     case otherVault
+    /// The master password was changed, elsewhere, since the one this change was to replace.
+    case passwordChanged
     case unsupportedFormat(Int)
     case unknownRecord(UUID)
 }
