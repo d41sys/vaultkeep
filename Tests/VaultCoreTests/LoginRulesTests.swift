@@ -132,6 +132,37 @@ import Testing
         #expect(PasteParser.parse("\(login)\n\nGitHub\n\(link)").map(\.totpSecret) == [link])
     }
 
+    /// Without any login in the paste.
+    @Test func aRefusedLinkUnderAHeadingAloneIsKept() {
+        let link = "otpauth://totp/AWS:bob?secret=\(Self.seed)&algorithm=MD5"
+        for heading in ["Work codes", "title: Amazon", "https://console.amazon.com"] {
+            for line in [link, "2fa: \(link)"] {
+                let alone = PasteParser.parse("\(heading)\n\(line)")
+                #expect(alone.map(\.totpSecret) == [link] && alone.first?.username == "bob")
+                let again = PasteParser.parse("\(heading)\n\(line)\n\nAmazon\notpauth://totp/AWS:bob?secret=JBSWY3DPEHPK3PXP&digits=5")
+                #expect(again.count == 1, "the same account twice")
+            }
+        }
+    }
+
+    /// Every paste of up to four of these lines.
+    @Test func noArrangementOfLinesLosesASecret() {
+        let usable = "otpauth://totp/GitHub:alice?secret=JBSWY3DPEHPK3PXP", key = "MFRGGZDFMZTWQ2LK"
+        let refused = "otpauth://totp/AWS:bob?secret=\(Self.seed)&algorithm=MD5", other = "otpauth://hotp/alice?secret=GEZDGNBVGY3TQOJQ"
+        let lines = ["", "user: alice", "pass: pw", "Work codes", "https://github.com", usable, "2fa: \(key)", refused, "2fa: \(other)"]
+        var pastes: [[Int]] = [[]]
+        var lost: [String] = []
+        for _ in 1...4 {
+            pastes = pastes.flatMap { paste in lines.indices.map { paste + [$0] } }
+            for paste in pastes where paste.last != 0 && paste.contains(where: { $0 >= 5 }) {
+                let text = paste.map { lines[$0] }.joined(separator: "\n")
+                let kept = PasteParser.parse(text).flatMap { [$0.totpSecret] + unused($0) }
+                for secret in [usable, key, refused, other] where text.contains(secret) && !kept.contains(secret) { lost.append(text) }
+            }
+        }
+        #expect(lost.isEmpty, "\(lost.count) pastes, such as: \(lost.first ?? "")")
+    }
+
     @Test func everySecretOfALaterBlockIsKept() {
         let secrets = ["JBSWY3DPEHPK3PXP", "GEZDGNBVGY3TQOJQ", "otpauth://totp/?secret=\(Self.seed)&digits=5"]
         let drafts = PasteParser.parse("user: alice\npass: pw\n\n" + secrets.map { "2fa: \($0)" }.joined(separator: "\n"))

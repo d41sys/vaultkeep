@@ -31,8 +31,8 @@ public enum PasteParser {
         // At most one login: the other blocks (site name, URL, 2FA key) describe the same account, except a refused
         // link that names another one.
         guard let main = logins.first ?? parsed.first(where: { $0.refusedLink != nil }) ?? parsed.first else { return ([], false) }
-        let apart = parsed.filter { !$0.isLogin && $0.namesAnotherAccount(than: main) }
-        let same = parsed.filter { $0.isLogin || !$0.namesAnotherAccount(than: main) }
+        let apart = parsed.filter { $0.isApart(from: main) }
+        let same = parsed.filter { !$0.isApart(from: main) }
         let one = Block(draft: mergeAll(same.map(\.draft)), refusedLink: main.refusedLink)
         return (([one] + apart).map(\.named).filter { !$0.isEmpty },
                 logins.isEmpty && parsed.contains { !$0.draft.title.isEmpty || !$0.draft.notes.isEmpty })
@@ -50,18 +50,23 @@ public enum PasteParser {
 
         var isLogin: Bool { !draft.username.isEmpty || !draft.password.isEmpty }
 
-        func namesAnotherAccount(than other: Block) -> Bool {
-            guard let refusedLink else { return false }
-            /// The first name that is not blank, to compare. One from a link may start with a space ("GitHub:%20alice").
+        /// Whose block it is, to compare: what a login says itself, but in a block without one the title is only a line
+        /// near the link, so what the link says counts more.
+        private var names: (site: String, account: String) {
+            // A name from a link may start with a space ("GitHub:%20alice").
             func first(_ names: String?...) -> String {
                 names.lazy.map { ($0 ?? "").trimmingCharacters(in: .whitespaces).lowercased() }.first { !$0.isEmpty } ?? ""
             }
-            let account = first(refusedLink.account)
-            let otherAccount = first(other.draft.username, other.refusedLink?.account)
+            return (isLogin ? first(draft.title, refusedLink?.issuer) : first(refusedLink?.issuer, draft.title),
+                    first(draft.username, refusedLink?.account))
+        }
+
+        /// Whether this block holds no login but a refused link that cannot belong to `other`. Never true of `other`
+        /// itself.
+        func isApart(from other: Block) -> Bool {
+            guard !isLogin, refusedLink != nil else { return false }
+            let (site, account) = names, (otherSite, otherAccount) = other.names
             if !account.isEmpty, !otherAccount.isEmpty, account != otherAccount { return true }
-            // The title of this block is only a line above the link, so what the link says counts more.
-            let site = first(refusedLink.issuer, draft.title)
-            let otherSite = first(other.draft.title, other.refusedLink?.issuer)
             return !site.isEmpty && !otherSite.isEmpty && !site.contains(otherSite) && !otherSite.contains(site)
         }
 
