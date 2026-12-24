@@ -556,7 +556,8 @@ public final class VaultSession {
     // MARK: Location
 
     /// `<App Group container>/Vault` when the process is entitled to `appGroup`, so the app and its AutoFill
-    /// extension share one file; otherwise `<Application Support>/VaultKeep` (unsigned development builds).
+    /// extension share one file; otherwise `<Application Support>/VaultKeep` (unsigned development builds and
+    /// the ad-hoc signed release).
     public nonisolated static func vaultDirectory(appGroup: String?) -> URL {
         if let appGroup, SocketLocation.isEntitled(toAppGroup: appGroup),
            let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) {

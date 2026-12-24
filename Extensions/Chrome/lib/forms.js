@@ -128,7 +128,19 @@
     return filled.length >= 2 ? filled[1].value : filled[0].value;
   }
 
-  const api = { otpScore, isOTPField, isPasswordField, isNewPasswordField, usernameScore, classify, submittedPassword };
+  /**
+   * The type to classify an input as: 'password' for one that ever was a password field, also while the page
+   * shows its text. Such a field must never be taken for the username, which is stored and displayed.
+   */
+  function passwordMemory() {
+    const secrets = new WeakSet();
+    return (el) => {
+      if (el.type === 'password') secrets.add(el);
+      return secrets.has(el) ? 'password' : el.type;
+    };
+  }
+
+  const api = { passwordMemory, otpScore, isOTPField, isPasswordField, isNewPasswordField, usernameScore, classify, submittedPassword };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.VaultKeepForms = api;
 })(globalThis);

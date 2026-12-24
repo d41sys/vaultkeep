@@ -52,8 +52,7 @@ public final class BrowserCoordinator: BrowserVaultProvider {
                 return await withCheckedContinuation { self.pendingAssociation = .init(request: request, reply: $0) }
             },
             confirmSave: { [weak self] request in
-                // One prompt at a time; a second submission while one is open is declined, never left hanging.
-                guard let self, self.pendingSave == nil else { return .decline }
+                guard let self else { return .decline }
                 return await withCheckedContinuation { self.pendingSave = .init(request: request, reply: $0) }
             },
             clientsDidChange: { [weak self] clients in self?.persist(clients) })
@@ -78,6 +77,12 @@ public final class BrowserCoordinator: BrowserVaultProvider {
     /// Not reported as a change to sync: the list is not sent to other devices.
     public func keepGeneratedPassword(_ password: String, site: String) throws {
         try session.save(adding: (password, site))
+    }
+
+    public func copy(_ secret: String) -> Bool {
+        // A click on a copy button counts against auto-lock, as in the app. Locking would clear the copy at once.
+        session.noteActivity()
+        return session.clipboard.copy(secret)
     }
 
     // MARK: Server

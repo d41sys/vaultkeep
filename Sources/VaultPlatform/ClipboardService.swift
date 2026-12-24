@@ -32,7 +32,9 @@ public final class ClipboardService {
     }
     #endif
 
-    public func copy(_ string: String) {
+    /// False if the pasteboard refused the string.
+    @discardableResult
+    public func copy(_ string: String) -> Bool {
         #if canImport(UIKit)
         let pasteboard = UIPasteboard.general
         pasteboard.setItems([[UTType.utf8PlainText.identifier: string]], options: [
@@ -40,6 +42,7 @@ public final class ClipboardService {
             .expirationDate: Date().addingTimeInterval(clearAfter.timeInterval),
         ])
         ownedChangeCount = pasteboard.changeCount
+        let written = true
         #elseif canImport(AppKit)
         let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
         let transient = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
@@ -50,7 +53,7 @@ public final class ClipboardService {
         // Only this call keeps the secret on this Mac. `clearContents` or `declareTypes` after it would start new
         // contents without the limit; writing an item does not.
         ownedChangeCount = pasteboard.prepareForNewContents(with: .currentHostOnly)
-        pasteboard.writeObjects([item])
+        let written = pasteboard.writeObjects([item])
         #endif
 
         clearTask?.cancel()
@@ -58,6 +61,7 @@ public final class ClipboardService {
             guard (try? await Task.sleep(for: clearAfter)) != nil else { return }
             self?.clearIfUnchanged()
         }
+        return written
     }
 
     /// Clears the pasteboard if its content is still the last string copied here.
