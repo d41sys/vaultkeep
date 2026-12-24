@@ -42,7 +42,8 @@ jobs:
         run: |
           for f in *.js lib/*.js; do
             # Node 22 accepts a broken module in `--check file`, so modules are read as such.
-            if grep -qE '^(import|export) ' "$f"; then
+            # popup.html loads popup.js as a module although it imports nothing.
+            if [ "$f" = popup.js ] || grep -qE '^(import|export) ' "$f"; then
               node --input-type=module --check < "$f"
             else
               node --check "$f"
