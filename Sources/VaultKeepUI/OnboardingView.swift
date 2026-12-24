@@ -262,13 +262,16 @@ struct CreateVaultView: View {
             do {
                 try await model.session.createVault(password: password, enableBiometrics: biometrics)
             } catch {
-                let message = ErrorText.message(for: error)
+                var message = ErrorText.message(for: error)
                 if error is BiometricError || error as? VaultSession.SessionError == .locked {
                     // Only the step after saving throws these: the vault exists, unlocked or already locked again.
-                    // This screen is gone, so report at the root.
-                    model.errorMessage = "Your vault was created, but \(Biometry.name) could not be turned on: \(message) You can try again in Settings."
-                } else {
+                    message = "Your vault was created, but \(Biometry.name) could not be turned on: \(message) You can try again in Settings."
+                }
+                if case .noVault = model.session.state {
                     errorMessage = message
+                } else {
+                    // There is a vault now, so this screen is gone: report at the root.
+                    model.errorMessage = message
                 }
             }
         }
