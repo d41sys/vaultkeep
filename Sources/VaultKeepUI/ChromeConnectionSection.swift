@@ -29,13 +29,18 @@ struct ChromeConnectionSection: View {
                 }
             }
             DisclosureGroup("Advanced", isExpanded: $showsAdvanced) {
-                TextField("Extension ID", text: $extensionIDs, prompt: Text("abcdefghijklmnopabcdefghijklmnop"))
+                VStack(spacing: VKSpace.xs) {
+                    TextField(text: $extensionIDs, prompt: Text("abcdefghijklmnopabcdefghijklmnop")) {
+                        Text("Extension ID").font(.body)
+                    }
                     .font(.body.monospaced())
                     .autocorrectionDisabled()
-                LabeledContent("Separate several IDs with spaces or commas.") {
-                    Button("Register These IDs") { connect(typedIDs) }
-                        .disabled(typedIDs.isEmpty)
+                    LabeledContent("Separate several IDs with spaces or commas.") {
+                        Button("Register These IDs") { connect(typedIDs) }
+                            .disabled(typedIDs.isEmpty)
+                    }
                 }
+                .padding(.top, VKSpace.xs)
             }
         } header: {
             Label("Browser Integration", systemImage: "arrow.down.app")
