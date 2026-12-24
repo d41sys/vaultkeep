@@ -309,9 +309,9 @@ private func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations:
         // The app and the AutoFill extension each open the file, then edit independently.
         let app = try UnlockedVault.open(store.load(), password: "p")
         let ext = try UnlockedVault.open(store.load(), password: "p")
-        let peerWatermark = app.sequence // a paired phone has pulled everything up to here
         let fromApp = app.add(CredentialDraft(title: "From app"))
         try store.save(app)
+        let peerWatermark = app.sequence // a paired phone has pulled everything up to here
         var d = CredentialDraft(ext[shared.id]!); d.password = "new"; try ext.update(shared.id, to: d)
         let absorbed = try store.save(ext)
 
@@ -342,6 +342,21 @@ private func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations:
         #expect(app.changes(since: phoneWatermark).map(\.id).contains(fromExtension.id))
         let reopened = try UnlockedVault.open(store.load(), password: "p")
         #expect(reopened.changes(since: phoneWatermark).map(\.id).contains(fromExtension.id))
+    }
+
+    @Test func anOlderFilePutBackLeavesTheOpenVaultUnsaved() throws {
+        let store = tempStore()
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        let vault = try UnlockedVault.create(password: "p", kdf: fastKDF())
+        try store.save(vault)
+        let older = try store.load()
+        vault.add(CredentialDraft(title: "Newer"))
+        try store.save(vault)
+        #expect(!vault.hasUnsavedChanges)
+
+        try vault.absorb(older)
+
+        #expect(vault.hasUnsavedChanges)
     }
 
     @Test func prunesToLimit() throws {

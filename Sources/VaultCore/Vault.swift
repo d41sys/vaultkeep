@@ -103,8 +103,10 @@ public final class UnlockedVault {
             let own = recordSequence[id] ?? 0
             if other.records[id] == credential, let s = other.recordSequence[id] {
                 recordSequence[id] = max(s, own)
-            } else if own <= other.sequence {
-                store(credential)
+            } else {
+                // Everything in the other copy is merged by now, so a difference means that this copy is ahead.
+                hasUnsavedChanges = true
+                if own <= other.sequence { store(credential) }
             }
         }
         return changed
