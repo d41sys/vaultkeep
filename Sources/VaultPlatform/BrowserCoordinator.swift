@@ -75,6 +75,12 @@ public final class BrowserCoordinator: BrowserVaultProvider {
         onChange()
     }
 
+    /// Not a change to sync: the list stays on this Mac.
+    public func keepGeneratedPassword(_ password: String, site: String) throws {
+        guard let vault = session.vault else { throw VaultSession.SessionError.locked }
+        try session.save(adding: vault.newGeneratedPassword(password, site: site))
+    }
+
     // MARK: Server
 
     public func start(socketPath: String = BrowserConfiguration.defaultSocketPath()) {

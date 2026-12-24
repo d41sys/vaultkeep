@@ -87,7 +87,8 @@ extension ID shown in `chrome://extensions` (`chrome-extension://jnpmkdcgfenmdid
 ## What it does
 
 - Shows a VaultKeep button in login, sign-up and one-time-code fields. Choose a login to fill it, pick
-  **Generate strong password** on a sign-up or change-password form, or fill a one-time code. To stop a page from
+  **Generate strong password** on a sign-up or change-password form, or fill a one-time code. A generated password
+  is stored in your vault before it is filled, and listed in the app under **Generated Passwords**. To stop a page from
   tricking you into clicking a hidden menu, the menu only accepts a mouse click made at least 0.3 s after it
   appeared, while the page has not covered, faded, clipped or moved it. If the page changes the menu, it closes
   without filling; use the toolbar popup instead.
