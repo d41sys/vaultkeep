@@ -26,6 +26,10 @@ _Avoid_: Passphrase, PIN
 Whether the running app currently holds the decrypted **Vault**. Closing a window does not lock.
 _Avoid_: Signed in, open
 
+**Generated Password**:
+A password made for a web page and stored in the **Vault** before the page gets it, with the site and the date. It is not a **Login**. The newest 50 are kept, and they do not sync.
+_Avoid_: Password history (that is the earlier passwords of one **Login**)
+
 **Backup**:
 An earlier encrypted copy of the **Vault** that the app keeps automatically. It opens with the **Master Password** in force when it was made.
 _Avoid_: Snapshot, export

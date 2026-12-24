@@ -75,7 +75,7 @@ public final class BrowserCoordinator: BrowserVaultProvider {
         onChange()
     }
 
-    /// Not a change to sync: the list stays on this Mac.
+    /// Not reported as a change to sync: the list is not sent to other devices.
     public func keepGeneratedPassword(_ password: String, site: String) throws {
         try session.save(adding: (password, site))
     }

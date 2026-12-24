@@ -83,6 +83,8 @@ private struct GeneratedPasswordRow: View {
             } label: {
                 Label(revealed ? "Hide password" : "Show password", systemImage: revealed ? "eye.slash" : "eye")
                     .labelStyle(.iconOnly)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
                     .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
                     .contentShape(Rectangle())
             }
