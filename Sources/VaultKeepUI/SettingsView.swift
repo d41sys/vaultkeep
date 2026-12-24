@@ -17,8 +17,6 @@ public struct SettingsView: View {
     }
 
     @AppStorage("VaultKeepSettingsTab") private var selectedTab = SettingsTab.general.rawValue
-    @State private var extensionIDs = ""
-    @State private var installedManifests: [URL] = []
     @State private var pendingRevoke: BrowserClient?
     #endif
 
@@ -242,28 +240,7 @@ public struct SettingsView: View {
             Text("The extension can no longer read logins until you approve it again.")
         }
 
-        Section {
-            TextField("Extension ID", text: $extensionIDs, prompt: Text("abcdefghijklmnopabcdefghijklmnop"))
-                .font(.body.monospaced())
-                .autocorrectionDisabled()
-            Button("Install Chrome integration", action: installNativeHost)
-                .disabled(parsedExtensionIDs.isEmpty)
-            if !installedManifests.isEmpty {
-                VStack(alignment: .leading, spacing: VKSpace.xxs) {
-                    Label("Installed for:", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                    ForEach(installedManifests, id: \.self) { url in
-                        Text(url.path(percentEncoded: false))
-                            .font(.caption.monospaced())
-                            .textSelection(.enabled)
-                    }
-                }
-            }
-        } header: {
-            Label("Browser Integration", systemImage: "arrow.down.app")
-        } footer: {
-            Text("Find the VaultKeep extension's ID on chrome://extensions (turn on Developer mode). Separate several IDs with spaces or commas. Restart the browser afterwards.")
-        }
+        ChromeConnectionSection(register: model.browser.installNativeHost, errorMessage: $errorMessage)
     }
 
     @ViewBuilder
@@ -294,15 +271,5 @@ public struct SettingsView: View {
         }
     }
 
-    private var parsedExtensionIDs: [String] {
-        extensionIDs.split(whereSeparator: { $0 == "," || $0.isWhitespace }).map(String.init)
-    }
-
-    private func installNativeHost() {
-        reportingErrors(to: $errorMessage) {
-            installedManifests = []
-            installedManifests = try model.browser.installNativeHost(extensionIDs: parsedExtensionIDs)
-        }
-    }
     #endif
 }

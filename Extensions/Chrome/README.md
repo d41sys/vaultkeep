@@ -69,7 +69,9 @@ Socket path resolution:
 
 ## Connect
 
-1. Start VaultKeep and unlock it.
+1. Start VaultKeep and unlock it. Once per installation, click **Connect Chrome** in VaultKeep's
+   Settings, Browser tab, so that Chrome can find the app. Do it again after moving the app. VaultKeep
+   refuses while it runs from a temporary or read-only location, such as the disk image or the Trash.
 2. Click the VaultKeep toolbar button, then **Connect to VaultKeep**, and approve the request in the app.
 
 You connect again each time the browser starts, and after the extension is reloaded or updated. The key the

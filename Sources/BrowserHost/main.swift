@@ -32,6 +32,11 @@ case "install":
     let ids = values(of: "--extension-id", in: args)
     guard !ids.isEmpty else { fail(usage) }
     do {
+        try NativeHostManifest.checkLasting(executable)
+    } catch {
+        fail("install failed: this binary is in a temporary or read-only location, so the browser would lose it")
+    }
+    do {
         let manifest = try NativeHostManifest(hostPath: executable.path(percentEncoded: false), extensionIDs: ids)
         for url in try manifest.install() { print(url.path(percentEncoded: false)) }
     } catch {
