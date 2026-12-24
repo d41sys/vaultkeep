@@ -10,6 +10,17 @@ const MESSAGES = {
   'no-fields': 'No login fields found on this page.',
 };
 
+const UNSAVED_REASONS = {
+  'locked': 'VaultKeep was locked.',
+  'not-associated': 'This browser was not connected.',
+  'unknown-client': 'This browser was not connected.',
+  'busy': 'Another save prompt was open.',
+  'app-not-running': 'VaultKeep was not running.',
+  'host-not-installed': 'The browser helper was not installed.',
+  'save-failed': 'VaultKeep could not write it to disk.',
+  'interrupted': 'No answer came back from VaultKeep.',
+};
+
 const $ = (id) => document.getElementById(id);
 let tabId;
 let logins = [];
@@ -93,6 +104,35 @@ function render() {
   }
 }
 
+/** Logins that were submitted on a page but are not in the vault. Shown whatever state the app is in. */
+async function showUnsaved() {
+  const entries = await ask({ type: 'unsaved-list' });
+  $('unsaved').hidden = !entries.length;
+  $('unsaved-list').replaceChildren(...entries.map(({ id, host, username, reason }) => {
+    const li = document.createElement('li');
+    const text = document.createElement('div');
+    const title = document.createElement('div');
+    title.className = 'title';
+    title.textContent = host;
+    title.title = host;
+    const user = document.createElement('div');
+    user.className = 'user';
+    user.textContent = username;
+    user.title = username;
+    const why = document.createElement('div');
+    why.className = 'reason';
+    why.textContent = UNSAVED_REASONS[reason] ?? 'VaultKeep could not save it.';
+    text.append(title, ...(username ? [user] : []), why);
+    const dismiss = button('Dismiss', async () => {
+      await ask({ type: 'unsaved-dismiss', id });
+      await showUnsaved();
+    });
+    dismiss.setAttribute('aria-label', `Dismiss ${username} ${host}`);
+    li.append(text, dismiss);
+    return li;
+  }));
+}
+
 async function load() {
   $('message').hidden = true;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -142,4 +182,5 @@ $('generate').addEventListener('click', async () => {
   }
 });
 
+showUnsaved().catch((e) => say(e.message));
 load();

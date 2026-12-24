@@ -4,6 +4,7 @@
 import {
   HOST_NAME, VaultKeepError, base64ToBytes, bytesToBase64, randomToken, signRequest, verifyResponse,
 } from './lib/protocol.js';
+import { unsavedLogins } from './lib/unsaved-logins.js';
 
 // The HMAC key and the "connected" flag live in chrome.storage.session: held in memory, never written to disk,
 // readable only by this worker and extension pages, and gone when the browser quits or the extension reloads.
@@ -106,6 +107,33 @@ async function logins(url) {
   return (await call('get-logins', { url })).logins;
 }
 
+const unsaved = unsavedLogins({
+  storage: chrome.storage.session,
+  showCount: async (count) => {
+    await chrome.action.setBadgeBackgroundColor({ color: '#c4321f' });
+    await chrome.action.setBadgeText({ text: count ? String(count) : '' });
+  },
+});
+unsaved.resume();
+
+/** Logins the app has not answered for yet, so that sending one again does not open or report a second prompt. */
+const saving = new Map();
+
+async function saveLogin(url, username, password) {
+  const host = new URL(url).host;
+  const id = await unsaved.started(host, username);
+  try {
+    const result = (await isAssociated())
+      ? await call('save-login', { url, username, password })
+      : { result: 'not-associated' };
+    await unsaved.finished(id, result.result);
+    return result;
+  } catch (error) {
+    await unsaved.finished(id, error instanceof VaultKeepError ? error.code : 'internal-error');
+    throw error;
+  }
+}
+
 function summary(login) {
   return { id: login.id, title: login.title, username: login.username, hasTOTP: login.hasTOTP };
 }
@@ -124,7 +152,7 @@ async function fillTab(tabId, id) {
   } catch {
     // Page loaded before the extension was installed or reloaded: inject and retry once.
     await chrome.scripting.executeScript({
-      target: { tabId, frameIds: [0] }, files: ['lib/forms.js', 'lib/ui-guard.js', 'content.js'],
+      target: { tabId, frameIds: [0] }, files: ['lib/forms.js', 'lib/ui-guard.js', 'lib/save-offer.js', 'content.js'],
     });
     await chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
   }
@@ -145,6 +173,8 @@ const handlers = {
   },
   'popup-totp': async (m) => call('get-totp', { id: m.id, url: await tabURL(m.tabId) }),
   'popup-fill': (m) => fillTab(m.tabId, m.id),
+  'unsaved-list': () => unsaved.list(),
+  'unsaved-dismiss': (m) => unsaved.dismiss(m.id),
   'generate': async (m) => call('generate-password', m.length ? { length: m.length } : {}),
 
   // From content scripts; the URL is the sender's frame.
@@ -154,15 +184,21 @@ const handlers = {
     return { username: l.username, password: l.password };
   },
   'totp': async (m, sender) => call('get-totp', { id: m.id, url: frameURL(sender) }),
-  'save': async (m, sender) => {
+  'save': (m, sender) => {
     const url = frameURL(sender);
     if (typeof m.password !== 'string' || !m.password) throw new VaultKeepError('bad-request');
-    if (!(await isAssociated())) return { result: 'not-associated' };
-    return call('save-login', { url, username: typeof m.username === 'string' ? m.username : '', password: m.password });
+    const username = typeof m.username === 'string' ? m.username : '';
+    const key = JSON.stringify([new URL(url).host, username, m.password]);
+    let answer = saving.get(key);
+    if (!answer) {
+      answer = saveLogin(url, username, m.password).finally(() => saving.delete(key));
+      saving.set(key, answer);
+    }
+    return answer;
   },
 };
 
-const popupOnly = new Set(['status', 'associate', 'popup-list', 'popup-secret', 'popup-totp', 'popup-fill']);
+const popupOnly = new Set(['status', 'associate', 'popup-list', 'popup-secret', 'popup-totp', 'popup-fill', 'unsaved-list', 'unsaved-dismiss']);
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const handler = handlers[message?.type];
@@ -170,7 +206,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // Extension pages have no tab; content scripts must not reach popup-only actions.
   if (popupOnly.has(message.type) && sender.tab) return false;
   if (!popupOnly.has(message.type) && message.type !== 'generate' && !sender.tab) return false;
-  handler(message, sender).then(
+  new Promise((resolve) => resolve(handler(message, sender))).then(
     (result) => sendResponse({ ok: true, result }),
     (error) => sendResponse({ ok: false, error: error instanceof VaultKeepError ? error.code : 'internal-error' }),
   );

@@ -254,16 +254,62 @@ func login(_ title: String, _ urls: [String], user: String = "alice", password: 
         let h = try Harness { .save($0.draft) }
         let payload = BrowserPayload.SaveLogin(url: "https://mail.com", username: "alice", password: "new")
         h.provider.failsToSave = true
-        for _ in 0..<2 {
-            await #expect(throws: BrowserErrorCode.saveFailed) {
-                try await h.send(.saveLogin, payload, as: BrowserResult.SaveLogin.self)
-            }
+        await #expect(throws: BrowserErrorCode.saveFailed) {
+            try await h.send(.saveLogin, payload, as: BrowserResult.SaveLogin.self)
+        }
+        // Sent again, it is a login the vault has but could not write, which the browser must not call lost.
+        await #expect(throws: BrowserErrorCode.unsavedChanges) {
+            try await h.send(.saveLogin, payload, as: BrowserResult.SaveLogin.self)
         }
 
         h.provider.failsToSave = false
         let result = try await h.send(.saveLogin, payload, as: BrowserResult.SaveLogin.self)
         #expect(result.result == .unchanged && h.provider.saves == 1)
         #expect(h.provider.vault!.credentials.count == 1)
+    }
+
+    @Test func aSecondSaveWhilePromptIsOpenIsBusyNotDeclined() async throws {
+        var reply: CheckedContinuation<BrowserSaveDecision, Never>?
+        var prompts = 0
+        let h = try Harness { _ in
+            prompts += 1
+            return await withCheckedContinuation { reply = $0 }
+        }
+        let first = Task {
+            try await h.send(.saveLogin, BrowserPayload.SaveLogin(url: "https://a.com", username: "u", password: "1"),
+                             as: BrowserResult.SaveLogin.self)
+        }
+        while reply == nil { await Task.yield() }
+        await #expect(throws: BrowserErrorCode.busy) {
+            try await h.send(.saveLogin, BrowserPayload.SaveLogin(url: "https://b.com", username: "u", password: "2"),
+                             as: BrowserResult.SaveLogin.self)
+        }
+        reply?.resume(returning: .decline)
+        #expect(try await first.value.result == .declined)
+        #expect(prompts == 1)
+    }
+
+    /// The prompt preselects a login to update only when there is no doubt which one.
+    @Test(arguments: [
+        ([["https://mail.com/in"]], true),
+        ([["https://www.mail.com"]], true),
+        ([["https://example.org", "https://login.mail.com"]], false),
+        ([["https://eu.login.mail.com"]], false),
+        ([["https://mail.com"], ["https://eu.login.mail.com"]], false),
+        ([["https://mail.com"], ["https://mail.com"]], false),
+    ] as [([[String]], Bool)])
+    func preselectsOnlyTheOnlyMatchWithTheSameHost(saved: [[String]], preselects: Bool) async throws {
+        var seen: BrowserSaveRequest?
+        let h = try Harness(saved.enumerated().map { login("Mail \($0.offset)", $0.element, password: "old") }) {
+            seen = $0
+            return .decline
+        }
+        let page = saved.count == 1 && saved[0][0] == "https://www.mail.com" ? "https://mail.com" : "https://mail.com/login"
+        _ = try await h.send(.saveLogin, BrowserPayload.SaveLogin(url: page, username: "alice", password: "new"),
+                             as: BrowserResult.SaveLogin.self)
+        let request = try #require(seen)
+        #expect(request.duplicates.count == saved.count)
+        #expect(request.preselected == (preselects ? request.duplicates[0].id : nil))
     }
 
     @Test func saveLoginReportsLockWhileConfirming() async throws {

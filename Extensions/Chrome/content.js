@@ -117,11 +117,14 @@
     scanTimer = setTimeout(() => { scanTimer = 0; scan(); }, 300);
   }
 
-  // `submit` does not cross shadow boundaries, so every root gets its own listener.
+  // `submit` does not cross shadow boundaries, and from outside a closed shadow root a click or key shows only
+  // its host, so every root gets its own listeners.
   function observeRoot(root) {
     if (observedRoots.has(root)) return;
     observedRoots.add(root);
     root.addEventListener('submit', onSubmit, true);
+    root.addEventListener('click', onClick, true);
+    root.addEventListener('keydown', onEnter, true);
     new MutationObserver(scheduleScan).observe(root, {
       childList: true, subtree: true, attributes: true, attributeFilter: ['type', 'autocomplete', 'style', 'class', 'hidden'],
     });
@@ -436,10 +439,6 @@
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && current && !ui.menu.hidden) ui.menu.hidden = true;
-    if (e.key === 'Enter') {
-      const role = roles.get(eventTarget(e));
-      if (role) capture(role.group);
-    }
   }, true);
 
   addEventListener('scroll', place, { capture: true, passive: true });
@@ -447,36 +446,46 @@
 
   // MARK: Submission
 
-  const offered = new Set();
+  const offers = globalThis.VaultKeepSaveOffer.create({ now: () => performance.now() });
   const SUBMIT_TEXT = /log.?in|sign.?in|sign.?up|register|continue|next|submit|save|create|change|update|join|anmelden|connexion|entrar|iniciar/i;
 
-  function capture(group) {
+  async function capture(group, event) {
     if (group.username?.value) lastUsername = group.username.value;
     const password = F.submittedPassword(group.passwords.map((el, k) => ({ value: el.value, isNew: group.newPasswords[k] })));
     if (!password) return;
     const username = group.username?.value || lastUsername;
-    const key = `${username}\u0000${password}`;
-    if (offered.has(key)) return;
-    offered.add(key);
-    ask({ type: 'save', username, password });
+    const key = offers.offer(event, group.owner, username, password);
+    if (key === null) return;
+    offers.answered(key, await ask({ type: 'save', username, password }));
   }
 
   function onSubmit(e) {
     const form = eventTarget(e);
     const group = groups.find((g) => g.owner === form);
-    if (group) capture(group);
+    if (group) capture(group, e);
   }
 
-  document.addEventListener('click', (e) => {
-    if (!e.isTrusted) return;
-    const button = eventTarget(e)?.closest?.('button, input[type=submit], input[type=button], input[type=image], [role=button], a');
+  function onEnter(e) {
+    if (e.key !== 'Enter') return;
+    const target = eventTarget(e);
+    offers.act(e, target.form ?? target.closest?.('form') ?? null);
+    const role = roles.get(target);
+    if (role) capture(role.group, e);
+  }
+
+  function onClick(e) {
+    const target = eventTarget(e);
+    // Clicking into a field is not an action that submits anything.
+    if (!target?.closest || target.closest('input:not([type=submit], [type=button], [type=image]), textarea, select')) return;
+    const button = target.closest('button, input[type=submit], input[type=button], input[type=image], [role=button], a');
+    offers.act(e, button?.form ?? target.closest('form'));
     if (!button || !button.isConnected) return;
     const isSubmit = (button.type === 'submit' && button.form) || SUBMIT_TEXT.test(button.textContent || button.value || button.getAttribute('aria-label') || '');
     if (!isSubmit) return;
     const group = groups.find((g) => g.owner === button.form)
       ?? groups.find((g) => g.owner === button.getRootNode() && (g.passwords.some((p) => p.value) || g.username?.value));
-    if (group) capture(group);
-  }, true);
+    if (group) capture(group, e);
+  }
 
   // MARK: Popup fill
 

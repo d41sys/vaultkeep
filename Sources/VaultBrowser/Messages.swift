@@ -48,6 +48,10 @@ public enum BrowserErrorCode: String, Codable, Error, Sendable {
     case locked
     case notFound = "not-found"
     case saveFailed = "save-failed"
+    /// A repeated login the vault already has, while other changes cannot be written.
+    case unsavedChanges = "unsaved-changes"
+    /// Another save prompt is open, so the user was not asked about this login.
+    case busy
 }
 
 /// One request from the extension. `payload` is the JSON text of the action's parameters, carried as a string
