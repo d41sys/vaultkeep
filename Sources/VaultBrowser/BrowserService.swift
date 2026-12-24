@@ -55,7 +55,7 @@ public final class BrowserService {
 
     public private(set) var clients: [BrowserClient]
 
-    public static let passwordLengthRange = 8...128
+    public static let passwordLengthRange = 8...PasswordGenerator.maxLength
     public static let defaultPasswordLength = 20
 
     private let provider: any BrowserVaultProvider
