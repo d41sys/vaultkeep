@@ -12,7 +12,8 @@ import VaultPlatform
         try folder.saveExampleVault()
         let session = folder.session()
         try await session.unlock(password: TemporaryVaultFolder.password)
-        let backup = try #require(try folder.store.makeBackup())
+        let vault = try #require(session.vault)
+        let backup = try #require(try folder.store.makeBackup(of: vault))
         try session.delete(try #require(session.vault?.credentials.first).id)
         return (session, backup)
     }
@@ -27,7 +28,7 @@ import VaultPlatform
         let vault = try UnlockedVault.create(password: "other", kdf: TemporaryVaultFolder.kdf)
         vault.add(CredentialDraft(title: "Theirs", username: "dan", password: "secret"))
         try other.save(vault)
-        return try #require(try other.makeBackup())
+        return try #require(try other.makeBackup(of: vault))
     }
 
     @Test func aDeletedLoginComesBackFromABackup() async throws {
@@ -63,7 +64,7 @@ import VaultPlatform
             _ = try await session.openBackup(theirs, password: "wrong")
         }
         try Data("junk".utf8).write(to: theirs.url)
-        #expect(throws: VaultError.wrongPasswordOrCorrupted) { _ = try session.openBackup(theirs) }
+        #expect(throws: VaultError.damaged) { _ = try session.openBackup(theirs) }
 
         #expect(try folder.store.load() == file)
         #expect(session.revision == revision)

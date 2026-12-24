@@ -35,7 +35,8 @@ public final class CommandService {
     private var status: CommandStatus {
         let vault: CommandStatus.Vault = switch session.state {
         case .noVault: .noVault
-        case .locked: .locked
+        // There is a vault, and it is not open.
+        case .locked, .recovery: .locked
         case .unlocked: .unlocked
         }
         return CommandStatus(vault: vault, grant: false)

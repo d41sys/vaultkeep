@@ -112,6 +112,7 @@ public final class SyncCoordinator {
         self.transport = transport
             ?? MultipeerTransport(device: device, pairedDeviceIDs: Set(loaded.pairedDevices.keys))
         pairedDevices = Self.sorted(loaded)
+        session.willReplaceVaultFile = { [weak self] in self?.forgetSyncProgress() }
     }
 
     // MARK: Lifecycle
@@ -197,6 +198,13 @@ public final class SyncCoordinator {
         peers[id] = nil
         persist()
         drop(id)
+    }
+
+    /// The vault is about to go back to a backup: the next sync asks every device for all its changes again.
+    private func forgetSyncProgress() {
+        let before = state
+        state.resetWatermarks()
+        if state != before { persist() }
     }
 
     // MARK: Connections
@@ -358,6 +366,8 @@ public final class SyncCoordinator {
             guard session.vault === vault else { throw CancellationError() }
             try session.save()
         }
+        // The vault may be another one now, e.g. a backup without what this sync brought.
+        guard session.vault === vault else { throw CancellationError() }
         let before = state
         state.record(summary)
         if state != before { persist() }
@@ -380,6 +390,7 @@ public final class SyncCoordinator {
         case .noVault: nil
         case .unlocked(let vault): vault.vaultID
         case .locked: throw VaultSession.SessionError.locked
+        case .recovery: throw VaultSession.SessionError.vaultExists
         }
     }
 

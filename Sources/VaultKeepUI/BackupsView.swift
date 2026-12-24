@@ -12,6 +12,14 @@ struct BackupsForm: View {
 
     private var isUnlocked: Bool { model.session.vault != nil }
 
+    private var hint: String {
+        switch model.session.state {
+        case .unlocked: "Open a backup to copy lost logins back. Nothing in your vault is replaced."
+        case .recovery: "Your vault needs recovery. The VaultKeep window shows how."
+        case .locked, .noVault: "Unlock VaultKeep to open a backup."
+        }
+    }
+
     var body: some View {
         #if os(macOS)
         // A short list sizes the window like the other tabs; a long one scrolls.
@@ -70,8 +78,7 @@ struct BackupsForm: View {
             Label("Backups", systemImage: "clock.arrow.circlepath")
         } footer: {
             VStack(alignment: .leading, spacing: VKSpace.xxs) {
-                Text(isUnlocked ? "Open a backup to copy lost logins back. Nothing in your vault is replaced."
-                                : "Unlock VaultKeep to open a backup.")
+                Text(hint)
                 if let copiedMessage {
                     Label(copiedMessage, systemImage: "checkmark.circle.fill")
                         .foregroundStyle(.green)
@@ -87,7 +94,7 @@ struct BackupsForm: View {
             opening = OpenBackup(backup: backup, contents: opened.map {
                 BackupContents($0, comparedTo: model.session.vault)
             })
-        } catch VaultError.wrongPasswordOrCorrupted, VaultError.unsupportedKDF {
+        } catch VaultError.damaged, VaultError.unsupportedKDF {
             errorMessage = "This backup is damaged and cannot be opened. Your vault was not changed."
         } catch {
             errorMessage = ErrorText.message(for: error)
@@ -129,8 +136,27 @@ private struct BackupContents {
     }
 }
 
-private extension VaultStore.Backup {
-    var title: String { date.formatted(date: .abbreviated, time: .shortened) }
+extension VaultStore.Backup {
+    var title: String { date.backupTitle }
+}
+
+/// A login of a backup in a list: its title, username and website.
+struct LoginSummary: View {
+    let login: Credential
+
+    var body: some View {
+        let site = login.urls.value.lazy.compactMap { URLMatcher.site($0)?.host }.first
+        let detail = [login.username.value, site ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        VStack(alignment: .leading) {
+            Text(login.displayTitle)
+            if !detail.isEmpty {
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .lineLimit(1)
+    }
 }
 
 /// Asks for the password of a backup of another vault, then lets the user pick logins to copy.
@@ -232,18 +258,8 @@ private struct BackupSheet: View {
     }
 
     private func row(_ login: Credential, isStillInVault: Bool) -> some View {
-        let site = login.urls.value.lazy.compactMap { URLMatcher.site($0)?.host }.first
-        let detail = [login.username.value, site ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
-        return HStack(spacing: VKSpace.xs) {
-            VStack(alignment: .leading) {
-                Text(login.displayTitle)
-                if !detail.isEmpty {
-                    Text(detail)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .lineLimit(1)
+        HStack(spacing: VKSpace.xs) {
+            LoginSummary(login: login)
             Spacer(minLength: VKSpace.xs)
             if isStillInVault {
                 // Under another id it may be a second account, so say no more than that it looks like one.
@@ -264,7 +280,7 @@ private struct BackupSheet: View {
                 let opened = try await model.session.openBackup(backup, password: password)
                 contents = BackupContents(opened, comparedTo: model.session.vault)
                 password = ""
-            } catch VaultError.wrongPasswordOrCorrupted, VaultError.unsupportedKDF {
+            } catch VaultError.wrongPasswordOrCorrupted, VaultError.damaged, VaultError.unsupportedKDF {
                 passwordError = "Wrong master password, or the backup is damaged."
             } catch {
                 passwordError = ErrorText.message(for: error)

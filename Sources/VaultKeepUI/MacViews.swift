@@ -90,24 +90,18 @@ public struct QuickSearchView: View {
             case .unlocked: unlocked
             case .locked: locked
             case .noVault:
-                VStack(spacing: 10) {
-                    VaultShieldEmblem(symbol: "lock.shield.fill", size: 42)
-                    Text("Set up VaultKeep to start saving passwords.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                    Button("Open VaultKeep") { showMainWindow(openWindow) }
-                        .buttonStyle(.borderedProminent)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
+                openApp("Set up VaultKeep to start saving passwords.", symbol: "lock.shield.fill")
+            case .recovery:
+                openApp("Your vault file needs recovery.", symbol: "exclamationmark.shield.fill")
             }
             if let errorMessage {
                 Text(errorMessage)
                     .font(.caption)
                     .foregroundStyle(.red)
             }
-            if model.hasSaveNotice { SaveNotices(model: model, isCompact: true) }
+            if model.hasSaveNotice || model.session.keptDamagedCopy != nil {
+                SaveNotices(model: model, isCompact: true)
+            }
             Divider()
             HStack(spacing: 12) {
                 Button {
@@ -130,6 +124,21 @@ public struct QuickSearchView: View {
         }
         .padding(VKSpace.md - 2)
         .frame(width: VKLayout.menuBarWidth)
+    }
+
+    /// What the menu bar shows when only the main window can help.
+    private func openApp(_ message: String, symbol: String) -> some View {
+        VStack(spacing: 10) {
+            VaultShieldEmblem(symbol: symbol, size: 42)
+            Text(message)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button("Open VaultKeep") { showMainWindow(openWindow) }
+                .buttonStyle(.borderedProminent)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
     }
 
     private var results: [Credential] {

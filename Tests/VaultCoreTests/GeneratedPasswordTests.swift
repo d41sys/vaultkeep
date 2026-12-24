@@ -131,7 +131,7 @@ import Testing
     @Test func aBackupHasTheListItWasMadeWith() throws {
         let vault = try savedVault()
         try keep("kept", in: vault)
-        let backup = try #require(try store.makeBackup())
+        let backup = try #require(try store.makeBackup(of: vault))
 
         let copy = try #require(try vault.openCopy(Data(contentsOf: backup.url)))
 

@@ -35,16 +35,16 @@ import Testing
     }
 
     @Test func aBackupCanBeMadeAtAnyTimeAndNeverReplacesAnother() throws {
-        #expect(try store.makeBackup() == nil)
         let vault = try makeVault()
+        #expect(try store.makeBackup(of: vault) == nil)
         vault.add(CredentialDraft(title: "One"))
         try store.save(vault)
         let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-        let first = try #require(try store.makeBackup(now: now))
+        let first = try #require(try store.makeBackup(of: vault, now: now))
         vault.add(CredentialDraft(title: "Two"))
         try store.save(vault, now: now)
-        let second = try #require(try store.makeBackup(now: now))
+        let second = try #require(try store.makeBackup(of: vault, now: now))
 
         #expect(try titles(in: first) == ["One"])
         #expect(try titles(in: second) == ["One", "Two"])
@@ -59,9 +59,9 @@ import Testing
         let vault = try makeVault()
         try store.save(vault)
         let now = Date(timeIntervalSince1970: 1_800_000_000)
-        for hour in [2.0, 3.0] { _ = try store.makeBackup(now: now.addingTimeInterval(hour * 3600)) }
+        for hour in [2.0, 3.0] { _ = try store.makeBackup(of: vault, now: now.addingTimeInterval(hour * 3600)) }
 
-        let made = try #require(try store.makeBackup(now: now))
+        let made = try #require(try store.makeBackup(of: vault, now: now))
 
         let left = try store.datedBackups().map(\.url.lastPathComponent)
         #expect(left.count == 2 && left.contains(made.url.lastPathComponent))
@@ -89,8 +89,8 @@ import Testing
         file.records[0].box[file.records[0].box.count - 1] ^= 1
         let damaged = try JSONEncoder.canonical.encode(file)
 
-        #expect(throws: VaultError.wrongPasswordOrCorrupted) { try vault.openCopy(damaged) }
-        #expect(throws: VaultError.wrongPasswordOrCorrupted) { try vault.openCopy(Data("junk".utf8)) }
+        #expect(throws: VaultError.damaged) { try vault.openCopy(damaged) }
+        #expect(throws: VaultError.damaged) { try vault.openCopy(Data("junk".utf8)) }
     }
 
     @Test func aCopiedLoginIsANewLoginWithTheSameValuesAndPasswordHistory() throws {
