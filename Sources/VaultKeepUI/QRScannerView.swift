@@ -19,7 +19,7 @@ struct QRScannerSheet: View {
                 } else {
                     ContentUnavailableView(
                         "Camera unavailable", systemImage: "camera",
-                        description: Text("Allow camera access for VaultKeep in Settings, or paste the pairing code instead."))
+                        description: Text("Allow camera access for VaultKeep in Settings, or enter the pairing code instead."))
                 }
             }
             .navigationTitle("Scan pairing code")

@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// An editable secret shown in clear. Copy and Cut hand the selected text to `onCopy` instead of the system, which
-/// would put it on the clipboard without `ClipboardService`: shared with other devices and never cleared.
+/// An editable secret shown in clear. On the Mac, Copy and Cut hand the selected text to `onCopy` instead of the
+/// system, which would put it on the clipboard without `ClipboardService`: shared with other devices and never
+/// cleared. On iOS this is an ordinary text field.
 struct SecretTextField: View {
     let title: String
     @Binding var text: String
@@ -50,7 +51,10 @@ private struct MacSecretTextField: NSViewRepresentable {
 
     func updateNSView(_ field: NSTextField, context: Context) {
         context.coordinator.parent = self
-        if field.stringValue != text { field.stringValue = text }
+        guard field.stringValue != text else { return }
+        field.stringValue = text
+        // The recorded edits belong to the replaced text.
+        (field.cell as? SecretFieldCell)?.editor.undoHistory.removeAllActions()
     }
 
     @MainActor
@@ -75,6 +79,21 @@ private final class SecretFieldCell: NSTextFieldCell {
 
 private final class SecretFieldEditor: NSTextView {
     var onCopy: ((String) -> Void)?
+    /// Its own, because the window's would outlive this editor and keep the secret.
+    let undoHistory = UndoManager()
+    override var undoManager: UndoManager? { undoHistory }
+
+    // The Edit menu's actions. Unhandled here, they would go to the window and its own undo manager.
+    @objc func undo(_ sender: Any?) { undoHistory.undo() }
+    @objc func redo(_ sender: Any?) { undoHistory.redo() }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        switch item.action {
+        case #selector(undo(_:)): undoHistory.canUndo
+        case #selector(redo(_:)): undoHistory.canRedo
+        default: super.validateUserInterfaceItem(item)
+        }
+    }
 
     convenience init() {
         self.init(frame: .zero)
@@ -86,26 +105,33 @@ private final class SecretFieldEditor: NSTextView {
         isAutomaticQuoteSubstitutionEnabled = false
         isAutomaticDashSubstitutionEnabled = false
         isContinuousSpellCheckingEnabled = false
+        isAutomaticTextCompletionEnabled = false
+        smartInsertDeleteEnabled = false
+        inlinePredictionType = .no
+        mathExpressionCompletionType = .no
+        writingToolsBehavior = .none
         for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
-            NotificationCenter.default.addObserver(self, selector: #selector(undoManagerDidChange), name: name, object: nil)
+            NotificationCenter.default.addObserver(self, selector: #selector(undoHistoryDidChange), name: name,
+                                                   object: undoHistory)
         }
     }
 
     /// Undo and Redo change the text without a text-change notification. Without one, the field would show one
     /// password and the draft would save another.
-    @objc private func undoManagerDidChange(_ notification: Notification) {
-        guard let manager = notification.object as? UndoManager, manager === undoManager else { return }
-        didChangeText()
+    @objc private func undoHistoryDidChange(_ notification: Notification) { didChangeText() }
+
+    /// ⌘-dragging can select several parts.
+    private var selectedText: String {
+        selectedRanges.map { (string as NSString).substring(with: $0.rangeValue) }.joined()
     }
 
     override func copy(_ sender: Any?) {
-        let range = selectedRange()
-        guard range.length > 0 else { return }
-        onCopy?((string as NSString).substring(with: range))
+        let selected = selectedText
+        if !selected.isEmpty { onCopy?(selected) }
     }
 
     override func cut(_ sender: Any?) {
-        guard selectedRange().length > 0 else { return }
+        guard !selectedText.isEmpty else { return }
         copy(sender)
         delete(sender)
     }
