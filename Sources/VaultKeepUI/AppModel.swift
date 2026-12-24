@@ -53,6 +53,9 @@ public final class AppModel {
     public var newLoginRequestCount = 0
     public var focusSearchRequestCount = 0
     public var openPasteRequestCount = 0
+    #else
+    /// Shows the question before a lock that would lose changes.
+    var asksBeforeLocking = false
     #endif
 
     /// Idle time before the vault locks itself; nil never. Kept in the app's defaults.
@@ -107,6 +110,8 @@ public final class AppModel {
     public func activate() {
         try? session.reloadFromDisk()
         session.lockIfIdle()
+        // The user may have just made room on the disk.
+        try? session.saveUnsavedChanges()
         sync.start()
         #if os(macOS)
         browser.start(socketPath: BrowserConfiguration.defaultSocketPath(appGroupID: configuration.appGroup))

@@ -30,6 +30,21 @@ extension View {
     public func presentsBrowserRequests(_ model: AppModel) -> some View {
         modifier(BrowserRequestPresenter(model: model))
     }
+
+    /// Brings the main window and its warning forward when a login from Chrome could not be saved: Chrome is in front
+    /// then, and there may be no window.
+    public func presentsFailedBrowserSaves(_ model: AppModel) -> some View {
+        modifier(FailedBrowserSavePresenter(model: model))
+    }
+}
+
+struct FailedBrowserSavePresenter: ViewModifier {
+    let model: AppModel
+    @Environment(\.openWindow) private var openWindow
+
+    func body(content: Content) -> some View {
+        content.onChange(of: model.browser.failedSaveCount) { showMainWindow(openWindow) }
+    }
 }
 
 struct BrowserRequestPresenter: ViewModifier {
@@ -92,6 +107,7 @@ public struct QuickSearchView: View {
                     .font(.caption)
                     .foregroundStyle(.red)
             }
+            if model.hasSaveNotice { SaveNotices(model: model, isCompact: true) }
             Divider()
             HStack(spacing: 12) {
                 Button {
@@ -102,7 +118,7 @@ public struct QuickSearchView: View {
                 }
                 Spacer()
                 if model.session.vault != nil {
-                    Button("Lock") { model.session.lock() }
+                    Button("Lock", action: model.lockVault)
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }

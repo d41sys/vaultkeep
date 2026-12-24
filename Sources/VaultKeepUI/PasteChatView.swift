@@ -17,9 +17,21 @@ final class DraftItem: Identifiable {
     var outcome: Outcome?
     /// The duplicate to update; nil means the first one.
     var updateTarget: UUID?
+    /// Identifies the run of failed saves this login was added in.
+    private var failingSince: Date?
 
     init(_ draft: CredentialDraft) {
         self.draft = draft
+    }
+
+    /// Call right after adding or updating the login in the vault.
+    func settle(_ outcome: Outcome, in session: VaultSession) {
+        self.outcome = outcome
+        failingSince = session.failedSave?.since
+    }
+
+    func isUnsaved(in session: VaultSession) -> Bool {
+        failingSince != nil && failingSince == session.failedSave?.since
     }
 }
 
@@ -58,6 +70,11 @@ struct DraftCard: View {
     @ViewBuilder
     private func summary(_ outcome: DraftItem.Outcome) -> some View {
         switch outcome {
+        case .saved(let title) where item.isUnsaved(in: model.session),
+             .updated(let title) where item.isUnsaved(in: model.session):
+            Label("“\(title)” is not saved yet", systemImage: "exclamationmark.triangle.fill")
+                .font(.callout.weight(.medium))
+                .foregroundStyle(.orange)
         case .saved(let title):
             Label("Saved “\(title)”", systemImage: "checkmark.circle.fill")
                 .font(.callout.weight(.medium))
@@ -154,13 +171,7 @@ struct DraftCard: View {
                         .buttonStyle(.bordered)
                 }
             }
-            .padding(VKSpace.sm)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(VKSurface.warningFill, in: RoundedRectangle(cornerRadius: VKRadius.row))
-            .overlay {
-                RoundedRectangle(cornerRadius: VKRadius.row)
-                    .strokeBorder(VKSurface.warningBorder, lineWidth: 1)
-            }
+            .vkWarningSurface()
         }
     }
 
@@ -172,7 +183,7 @@ struct DraftCard: View {
     private func saveNew() {
         reportingErrors(to: $errorMessage) {
             let saved = try model.session.add(item.draft.cleaned())
-            item.outcome = .saved(saved.displayTitle)
+            item.settle(.saved(saved.displayTitle), in: model.session)
         }
     }
 
@@ -181,7 +192,7 @@ struct DraftCard: View {
         reportingErrors(to: $errorMessage) {
             guard let existing = model.credential(targetID) else { throw VaultError.unknownRecord(targetID) }
             try model.session.update(targetID, to: item.draft.cleaned().applied(to: existing))
-            item.outcome = .updated(existing.displayTitle)
+            item.settle(.updated(existing.displayTitle), in: model.session)
         }
     }
 }
@@ -205,7 +216,7 @@ struct SaveAllNewButton: View {
                 reportingErrors(to: $errorMessage) {
                     for item in pending {
                         let saved = try model.session.add(item.draft.cleaned())
-                        item.outcome = .saved(saved.displayTitle)
+                        item.settle(.saved(saved.displayTitle), in: model.session)
                     }
                 }
             }

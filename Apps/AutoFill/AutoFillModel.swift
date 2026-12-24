@@ -255,6 +255,7 @@ final class AutoFillModel {
         } catch {
             return
         }
+        guard session.failedSave == nil else { return }
         if let vault = session.vault { _ = try? await AutoFillIdentities.rebuild(from: vault.credentials) }
     }
 
@@ -285,6 +286,8 @@ final class AutoFillModel {
             } else {
                 try session.add(draft.credentialDraft)
             }
+            // This process ends with the request, so a change that is not on disk now is as good as lost.
+            if let failure = session.failedSave { throw failure.error }
         } catch {
             return cancel(.failed)
         }

@@ -6,7 +6,8 @@ import VaultCore
 public protocol BrowserVaultProvider: AnyObject {
     /// The open vault, or nil while locked.
     var vault: UnlockedVault? { get }
-    /// Called after the service added or edited a credential; the app persists and syncs.
+    /// Called after the service added or edited a credential, and again when the browser repeats a login while the
+    /// vault has unsaved changes; the app persists and syncs.
     func vaultDidChange() throws
 }
 
@@ -197,6 +198,10 @@ public final class BrowserService {
         let draft = CredentialDraft(title: site.host, urls: [origin], username: p.username, password: p.password)
         let duplicates = vault.duplicates(of: draft)
         if let same = duplicates.first(where: { $0.password.value == p.password }) {
+            // An earlier save may have failed and left this login only in memory.
+            if vault.hasUnsavedChanges {
+                do { try provider.vaultDidChange() } catch { throw .saveFailed }
+            }
             return .init(result: .unchanged, id: same.id)
         }
         let decision = await confirmSave(BrowserSaveRequest(url: p.url, draft: draft, duplicates: duplicates))

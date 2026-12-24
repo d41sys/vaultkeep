@@ -4,6 +4,7 @@ import VaultKeepUI
 
 @main
 struct VaultKeepMacApp: App {
+    @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
     @State private var model: AppModel
 
     init() {
@@ -12,6 +13,7 @@ struct VaultKeepMacApp: App {
         // window.
         model.activate()
         _model = State(initialValue: model)
+        appDelegate.model = model
     }
 
     var body: some Scene {
@@ -48,7 +50,7 @@ struct VaultKeepMacApp: App {
                 Divider()
 
                 Button("Lock Vault") {
-                    model.session.lock()
+                    model.lockVault()
                 }
                 .keyboardShortcut("l", modifiers: [.command, .control])
                 // Always enabled: while a vault is being unlocked or created there is no `vault` yet, and the user
@@ -74,10 +76,22 @@ struct VaultKeepMacApp: App {
                 .vkThemed(model.theme)
         } label: {
             // The label is always alive, so it also opens browser prompts while no window is open.
-            Image(systemName: model.session.vault == nil ? "lock.shield" : "lock.open")
+            Image(systemName: model.hasSaveNotice ? "exclamationmark.shield"
+                              : model.session.vault == nil ? "lock.shield" : "lock.open")
                 .presentsBrowserRequests(model)
+                .presentsFailedBrowserSaves(model)
+                .accessibilityLabel(model.hasSaveNotice ? "VaultKeep, changes not saved"
+                                    : model.session.vault == nil ? "VaultKeep, locked" : "VaultKeep, unlocked")
         }
         .menuBarExtraStyle(.window)
+    }
+}
+
+private final class AppDelegate: NSObject, NSApplicationDelegate {
+    var model: AppModel?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        model?.confirmQuit() == false ? .terminateCancel : .terminateNow
     }
 }
 

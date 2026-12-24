@@ -12,8 +12,11 @@ import AppKit
 ///
 /// Persistence is immediate: every mutation helper (and `save()`, for changes made directly on `vault`, such as
 /// sync merges) writes the whole vault through `VaultStore` before returning, so nothing is lost if the app is
-/// killed. A vault serializes in milliseconds, and `VaultStore` throttles backups itself. If a save throws, the
-/// change stays in memory and is written by the next successful save.
+/// killed. A vault serializes in milliseconds, and `VaultStore` throttles backups itself.
+///
+/// If a save fails, the change stays in the open vault and `failedSave` is set until a save succeeds. The mutation
+/// helpers do not throw for it, because the change was made: a caller that repeated it would add a login twice. A
+/// caller whose user cannot see `failedSave` checks it afterwards.
 ///
 /// Auto-lock: the vault locks once `autoLockInterval` passes without `noteActivity()`, measured on the
 /// continuous clock (time asleep counts), and immediately on system sleep, screen lock, session switch, or (iOS)
@@ -34,6 +37,22 @@ public final class VaultSession {
         case vaultExists
     }
 
+    /// Changes that are only in memory because they could not be written.
+    public struct FailedSave {
+        /// When the first of these changes failed to save.
+        public let since: Date
+        public let lastTried: Date
+        public let error: any Error
+        /// The vault's change counter at the last attempt.
+        fileprivate let sequence: UInt64
+    }
+
+    /// Changes that were dropped because the vault locked while it could not be saved.
+    public struct LostChanges: Codable, Equatable, Sendable {
+        public let since: Date
+        public let until: Date
+    }
+
     public private(set) var state: State
     /// Whether a biometric-protected copy of the vault key exists for this vault.
     public private(set) var isBiometricUnlockEnabled = false
@@ -42,10 +61,18 @@ public final class VaultSession {
     /// Increments whenever vault contents may have changed (unlock, local edit, merge from disk or sync).
     /// `UnlockedVault` is not observable, so views read this to re-render.
     public private(set) var revision = 0
+    /// Set while the open vault holds changes that failed to save.
+    public private(set) var failedSave: FailedSave?
+    /// What automatic locking dropped, until `dismissLostChanges()`. Kept in `defaults`, so it also outlives the app.
+    public private(set) var lostChanges: LostChanges? {
+        didSet { defaults.set(lostChanges.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.lostChangesKey) }
+    }
+    private static let lostChangesKey = "VaultKeepLostChanges"
 
     @ObservationIgnored public let store: VaultStore
     @ObservationIgnored public let biometrics: any BiometricKeyStoring
     @ObservationIgnored public let clipboard: ClipboardService
+    @ObservationIgnored private let defaults: UserDefaults
     /// Whether saving updates the system's AutoFill suggestions. By default only in an app with the extension that
     /// can fill them in.
     @ObservationIgnored public let publishesAutoFillIdentities: Bool
@@ -55,7 +82,7 @@ public final class VaultSession {
     }
     @ObservationIgnored public var locksOnBackground = true
 
-    /// Counts calls to `lock()`, also those made while the session is locked. Unlocking takes time, so every way of
+    /// Counts locks, also those made while the session is locked. Unlocking takes time, so every way of
     /// unlocking notes the count when it starts and passes it to `finishUnlock`.
     @ObservationIgnored public private(set) var lockCount = 0
     @ObservationIgnored private var lastActivity = ContinuousClock.now
@@ -64,15 +91,19 @@ public final class VaultSession {
     @ObservationIgnored private var observers: NotificationObservers?
 
     public init(store: VaultStore, biometrics: any BiometricKeyStoring = BiometricKeyStore(),
-                clipboard: ClipboardService = ClipboardService(), autoLockInterval: Duration? = .seconds(300),
+                clipboard: ClipboardService = ClipboardService(), defaults: UserDefaults = .standard,
+                autoLockInterval: Duration? = .seconds(300),
                 publishesAutoFillIdentities: Bool = Bundle.main.containsAutoFillExtension,
                 observesSystemEvents: Bool = true) {
         self.store = store
         self.biometrics = biometrics
         self.clipboard = clipboard
+        self.defaults = defaults
         self.autoLockInterval = autoLockInterval
         self.publishesAutoFillIdentities = publishesAutoFillIdentities
         state = store.exists ? .locked : .noVault
+        lostChanges = defaults.data(forKey: Self.lostChangesKey)
+            .flatMap { try? JSONDecoder().decode(LostChanges.self, from: $0) }
         if let id = try? storedVaultID() { isBiometricUnlockEnabled = biometrics.hasKey(for: id) }
         if observesSystemEvents { observers = NotificationObservers(session: self) }
     }
@@ -134,13 +165,42 @@ public final class VaultSession {
         guard finishUnlock(vault, lockCountAtStart: lockCountAtStart) else { throw SessionError.locked }
     }
 
-    /// Also makes an unlock that is still running end locked.
+    /// Locks whatever happens, for locks nobody can answer a question about (idle, sleep, screen lock). Tries to save
+    /// unsaved changes first; if that fails they are lost, which `lostChanges` then says. Also makes an unlock that is
+    /// still running end locked.
     public func lock() {
+        guard let failure = endSession() else { return }
+        lostChanges = LostChanges(since: min(failure.since, lostChanges?.since ?? failure.since), until: .now)
+    }
+
+    /// The lock a user asks for. If unsaved changes cannot be saved, throws and stays unlocked, so that the user can
+    /// be asked before `lockDiscardingChanges()`.
+    public func lockAfterSaving() throws {
+        try saveUnsavedChanges()
+        lock()
+    }
+
+    /// Like `lock()`, once the user agreed to lose what cannot be saved: does not report it again.
+    public func lockDiscardingChanges() {
+        _ = endSession()
+    }
+
+    /// Returns what could not be saved.
+    private func endSession() -> FailedSave? {
         lockCount += 1
         autoLockTask?.cancel()
         autoLockTask = nil
         clipboard.clearIfUnchanged()
-        if case .unlocked = state { state = .locked }
+        guard case .unlocked = state else { return nil }
+        try? saveUnsavedChanges()
+        let failure = failedSave
+        failedSave = nil
+        state = .locked
+        return failure
+    }
+
+    public func dismissLostChanges() {
+        lostChanges = nil
     }
 
     /// Stores the vault key behind the current biometric enrollment.
@@ -198,27 +258,27 @@ public final class VaultSession {
         let vault = try unlockedVault()
         noteActivity()
         let credential = vault.add(draft)
-        try save()
+        try? save()
         return credential
     }
 
     public func update(_ id: UUID, to draft: CredentialDraft) throws {
         try unlockedVault().update(id, to: draft)
         noteActivity()
-        try save()
+        try? save()
     }
 
     public func delete(_ id: UUID) throws {
         try unlockedVault().delete(id)
         noteActivity()
-        try save()
+        try? save()
     }
 
     /// Self-learning AutoFill: remembers that the user picked `id` for `url`.
     public func learn(url: String, for id: UUID) throws {
         try unlockedVault().learn(url: url, for: id)
         noteActivity()
-        try save()
+        try? save()
     }
 
     /// Merges changes another process (the AutoFill extension) saved, writes the vault and republishes AutoFill
@@ -226,9 +286,30 @@ public final class VaultSession {
     /// password change). It does not count as user activity, so merges from other devices never postpone auto-lock.
     public func save() throws {
         let vault = try unlockedVault()
-        try store.save(vault)
+        do {
+            try store.save(vault)
+        } catch {
+            // Show a change that is only in memory, but do not count retries: sync tries again on every revision.
+            if failedSave?.sequence != vault.sequence { revision += 1 }
+            let now = Date()
+            failedSave = vault.hasUnsavedChanges
+                ? FailedSave(since: failedSave?.since ?? now, lastTried: now, error: error, sequence: vault.sequence) : nil
+            throw error
+        }
+        failedSave = nil
         revision += 1
         publishAutoFill(vault)
+    }
+
+    /// Does nothing if everything is on disk. If it throws, `failedSave` says what is at risk.
+    public func saveUnsavedChanges() throws {
+        guard let vault, vault.hasUnsavedChanges else { return }
+        do {
+            try save()
+        } catch {
+            // Reading the file can show that it has every change already.
+            if vault.hasUnsavedChanges { throw error }
+        }
     }
 
     /// Catches up with what another process did to the vault file. Unlocked: merges the changes the AutoFill
@@ -245,8 +326,11 @@ public final class VaultSession {
             if enabled != isBiometricUnlockEnabled { isBiometricUnlockEnabled = enabled }
             return
         }
-        guard store.exists, !(try vault.absorb(store.load())).isEmpty else { return }
-        revision += 1
+        guard store.exists else { return }
+        let changed = try vault.absorb(store.load())
+        // What another process wrote can replace the change that failed to save.
+        if !vault.hasUnsavedChanges { failedSave = nil }
+        if !changed.isEmpty { revision += 1 }
     }
 
     // MARK: Helpers

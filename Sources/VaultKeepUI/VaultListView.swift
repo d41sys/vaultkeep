@@ -102,10 +102,8 @@ struct MainView: View {
                 .help("Create a new login (⌘N)")
             }
             ToolbarItem(placement: .automatic) {
-                Button("Lock Vault", systemImage: "lock") {
-                    model.session.lock()
-                }
-                .help("Lock the vault (⌃⌘L)")
+                Button("Lock Vault", systemImage: "lock", action: model.lockVault)
+                    .help("Lock the vault (⌃⌘L)")
             }
         }
         .onChange(of: model.newLoginRequestCount) {
@@ -604,11 +602,7 @@ struct VaultListView: View {
             .disabled(allTags.isEmpty)
         }
         ToolbarItem {
-            Button {
-                model.session.lock()
-            } label: {
-                Label("Lock", systemImage: "lock")
-            }
+            Button("Lock", systemImage: "lock", action: model.lockVault)
         }
     }
 
