@@ -13,6 +13,14 @@ import Foundation
 /// backup is older than `backupInterval`, keeping the newest `backupLimit`. Backups are the same encrypted
 /// format, so they open with the same password.
 public struct VaultStore: Sendable {
+    /// One of the earlier copies in Backups. It is a vault file like any other.
+    public struct Backup: Identifiable, Hashable, Sendable {
+        public let url: URL
+        /// When the copy was made.
+        public let date: Date
+        public var id: URL { url }
+    }
+
     public let directory: URL
     public var backupLimit = 30
     public var backupInterval: TimeInterval = 15 * 60
@@ -39,9 +47,7 @@ public struct VaultStore: Sendable {
                 let previous = try load()
                 absorbed = try vault.absorb(previous)
                 if try newestBackupDate().map({ now.timeIntervalSince($0) >= backupInterval }) ?? true {
-                    try fm.createDirectory(at: backupsURL, withIntermediateDirectories: true)
-                    try write(previous, to: backupsURL.appending(path: "vault-\(Self.stampFormatter.string(from: now)).vaultkeep"))
-                    try pruneBackups()
+                    try addBackup(previous, now: now)
                 }
             }
             try write(try vault.serialized(), to: vaultURL)
@@ -69,14 +75,48 @@ public struct VaultStore: Sendable {
             .sorted { $0.lastPathComponent > $1.lastPathComponent }
     }
 
+    /// Newest first, with their dates.
+    public func datedBackups() throws -> [Backup] {
+        try backups().map {
+            Backup(url: $0, date: try Self.date(ofBackup: $0)
+                ?? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate ?? .distantPast)
+        }
+        .sorted { $0.date > $1.date }
+    }
+
+    /// Copies the vault file into Backups now, however new the newest backup is, for a change the user may want to
+    /// undo. Returns nil if there is no vault file.
+    @discardableResult
+    public func makeBackup(now: Date = Date()) throws -> Backup? {
+        guard exists else { return nil }
+        return try withExclusiveLock { try addBackup(load(), now: now) }
+    }
+
+    /// Writes `data` as a new backup and prunes the oldest. Call with the lock held.
+    @discardableResult
+    private func addBackup(_ data: Data, now: Date) throws -> Backup {
+        try FileManager.default.createDirectory(at: backupsURL, withIntermediateDirectories: true)
+        var date = now, url: URL
+        repeat {
+            url = backupsURL.appending(path: "vault-\(Self.stampFormatter.string(from: date)).vaultkeep")
+            // A backup made in the same millisecond is another state of the vault: keep both.
+            date += 0.001
+        } while FileManager.default.fileExists(atPath: url.path(percentEncoded: false))
+        try write(data, to: url)
+        try pruneBackups()
+        return Backup(url: url, date: Self.date(ofBackup: url) ?? now)
+    }
+
+    private static func date(ofBackup url: URL) -> Date? {
+        stampFormatter.date(from: String(url.deletingPathExtension().lastPathComponent.dropFirst("vault-".count)))
+    }
+
     private func pruneBackups() throws {
         for old in try backups().dropFirst(backupLimit) { try FileManager.default.removeItem(at: old) }
     }
 
     func newestBackupDate() throws -> Date? {
-        try backups().first.flatMap {
-            Self.stampFormatter.date(from: String($0.deletingPathExtension().lastPathComponent.dropFirst("vault-".count)))
-        }
+        try backups().first.flatMap(Self.date(ofBackup:))
     }
 
     private func write(_ data: Data, to url: URL) throws {

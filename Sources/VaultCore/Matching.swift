@@ -62,6 +62,21 @@ extension UnlockedVault {
     /// Existing logins a new draft would duplicate: same username (case-insensitive) on an overlapping site,
     /// or, when neither has a site, the same username and title.
     public func duplicates(of draft: CredentialDraft) -> [Credential] {
+        Self.duplicates(of: draft, among: credentials)
+    }
+
+    /// Ids of the logins in `others`, e.g. from a backup, that this vault still has: the same record, or one that
+    /// adding it would duplicate.
+    public func stillHas(_ others: [Credential]) -> Set<UUID> {
+        let byUser = Dictionary(grouping: credentials) { $0.username.value.lowercased() }
+        return Set(others.filter { other in
+            self[other.id] != nil
+                || !Self.duplicates(of: CredentialDraft(other),
+                                    among: byUser[other.username.value.lowercased()] ?? []).isEmpty
+        }.map(\.id))
+    }
+
+    private static func duplicates(of draft: CredentialDraft, among credentials: [Credential]) -> [Credential] {
         let user = draft.username.lowercased()
         let draftHosts = Set(draft.urls.compactMap { URLMatcher.site($0)?.host })
         return credentials.filter { c in
