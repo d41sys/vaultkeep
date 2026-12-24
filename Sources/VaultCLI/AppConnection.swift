@@ -16,6 +16,9 @@ enum AppConnection {
         do {
             let reply = try client.exchange(CommandProtocol.encode(request))
             response = try CommandProtocol.decode(CommandResponse.self, from: reply)
+        } catch CommandError.badRequest {
+            // Here it is the answer that could not be read.
+            throw unexpectedAnswer()
         } catch LocalSocketError.appNotRunning {
             // The socket is only there while access is on, so the two cannot be told apart.
             throw fail("VaultKeep is not running, or command-line access is off. Open VaultKeep and turn on "

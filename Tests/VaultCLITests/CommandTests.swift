@@ -139,5 +139,19 @@ import VaultCore
         #expect(result.text == "")
         #expect(result.errorText.contains("Update VaultKeep"))
     }
+    @Test @MainActor func anAnswerThatCannotBeReadIsNotBlamedOnTheRequest() async throws {
+        let app = try RunningApp()
+        let other = LocalSocketServer(path: app.socket, maxMessageLength: 1024, tooLargeReply: Data()) { _, _ in
+            Data("{\"name\":\"vaultkeep-cli\",\"version\":1}\n{\"something\":{}}".utf8)
+        }
+        try other.start()
+        defer { other.stop() }
+
+        let result = try await app.vaultkeep("status")
+
+        #expect(result.exitCode == 1)
+        #expect(result.text == "")
+        #expect(result.errorText.contains("unexpected answer"))
+    }
 }
 #endif
