@@ -46,6 +46,13 @@ public struct KeychainValue<Value: Codable>: Sendable {
         guard status == errSecSuccess else { throw .keychain(status) }
     }
 
+    /// False when the build is not signed for the data-protection Keychain. Reading does not tell: it reports that
+    /// nothing is stored. This asks with a write that leaves a stored value as it is.
+    public var canStore: Bool {
+        let update = [kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly] as CFDictionary
+        return SecItemUpdate(baseQuery as CFDictionary, update) != errSecMissingEntitlement
+    }
+
     /// Idempotent.
     public func delete() throws(Failure) {
         let status = SecItemDelete(baseQuery as CFDictionary)

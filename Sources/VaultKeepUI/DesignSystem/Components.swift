@@ -205,6 +205,25 @@ struct TagPill: View {
     }
 }
 
+// MARK: - Experimental Label
+
+/// Marks a surface that this release does not test end to end or promise to work.
+struct ExperimentalPill: View {
+    var body: some View {
+        Text("Experimental")
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.primary)
+            .textCase(nil)
+            .padding(.horizontal, VKSpace.xs)
+            .padding(.vertical, VKSpace.xxs)
+            .background(VKSurface.warningFill, in: Capsule())
+            .overlay {
+                Capsule().strokeBorder(VKSurface.warningBorder, lineWidth: 0.75)
+            }
+            .help("VaultKeep does not test this end to end yet, so it may not work.")
+    }
+}
+
 // MARK: - Copy Controls with Inline Feedback
 
 /// Icon copy button with 28x28 pt Mac hit area, hover fill, and brief green checkmark feedback.

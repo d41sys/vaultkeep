@@ -185,18 +185,25 @@ public struct SettingsView: View {
     @ViewBuilder
     private var autoFill: some View {
         Section {
-            #if os(iOS)
-            Text("To fill passwords in apps and Safari, open Settings › General › AutoFill & Passwords and turn on VaultKeep.")
-            #else
-            Text("To fill passwords in apps and Safari, open System Settings › General › AutoFill & Passwords and turn on VaultKeep.")
-            #endif
+            if model.session.publishesAutoFillIdentities {
+                #if os(iOS)
+                Text("To fill passwords in apps and Safari, open Settings › General › AutoFill & Passwords and turn on VaultKeep.")
+                #else
+                Text("To fill passwords in apps and Safari, open System Settings › General › AutoFill & Passwords and turn on VaultKeep.")
+                #endif
+            } else {
+                Text("Filling passwords in apps and Safari needs a signed build of VaultKeep. This build cannot do it.")
+            }
             if let error = model.session.autoFillError {
                 Label("AutoFill suggestions could not be updated: \(ErrorText.message(for: error))",
                       systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
             }
         } header: {
-            Label("AutoFill", systemImage: "rectangle.and.pencil.and.ellipsis")
+            HStack(spacing: VKSpace.xs) {
+                Label("AutoFill", systemImage: "rectangle.and.pencil.and.ellipsis")
+                ExperimentalPill()
+            }
         }
     }
 

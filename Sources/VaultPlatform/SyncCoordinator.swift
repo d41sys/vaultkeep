@@ -7,6 +7,7 @@ import VaultSync
 /// Runs pairing and device-to-device sync for the app over `MultipeerTransport`.
 ///
 /// Lifecycle: `start()` when the app becomes active, `stop()` when it resigns (iOS suspends networking anyway).
+/// Nothing runs until the user turns sync on (`isEnabled`).
 /// A connection stays open after a sync. Both sides sync again after a local change or every `resyncInterval`,
 /// whichever comes first, and the protocol pairs the two runs up by itself.
 ///
@@ -17,7 +18,8 @@ import VaultSync
 /// Each peer has at most one live connection: a new one replaces the old one. Every way a connection ends
 /// (error, unpair, lock, replacement) also closes it in the transport, so the peer never waits on a dead channel.
 ///
-/// Pairing keys live in the Keychain (`KeychainValue<SyncState>`). An invite pairs one device.
+/// Pairing keys live in the Keychain (`KeychainValue<SyncState>`), or only in memory if the build is not signed for
+/// it. An invite pairs one device.
 @MainActor
 @Observable
 public final class SyncCoordinator {
@@ -30,12 +32,32 @@ public final class SyncCoordinator {
         case failed(String)
     }
 
+    /// Showing a pairing code needs sync, which is off.
+    public struct SyncIsOff: Error {}
+
     public struct PeerStatus: Equatable {
         public var lastSync: Date?
         public var isConnected: Bool
         public var lastError: String?
     }
 
+    /// Whether the user turned sync on. Off for a new user, and remembered between launches. While it is off this
+    /// device neither advertises itself nor looks for others, except to join the vault of a device whose code the
+    /// user entered. Joining turns sync on once it succeeds, because the vault's logins arrive with the first sync.
+    public var isEnabled: Bool {
+        didSet {
+            guard isEnabled != oldValue else { return }
+            defaults.set(isEnabled, forKey: Self.enabledKey)
+            if isEnabled {
+                start()
+            } else {
+                cancelPairing()
+                stop()
+            }
+        }
+    }
+    /// False in a build that is not signed for the Keychain: its pairings then last until the app quits.
+    public let keepsPairings: Bool
     public private(set) var pairedDevices: [PairedDevice] = []
     public private(set) var peers: [UUID: PeerStatus] = [:]
     public private(set) var pairingStatus = PairingStatus.idle
@@ -58,33 +80,42 @@ public final class SyncCoordinator {
     @ObservationIgnored public var resyncInterval: Duration = .seconds(15)
     /// How long to wait before reconnecting after a connection closed, so a peer that keeps failing is not hammered.
     @ObservationIgnored public var reconnectDelay: Duration = .seconds(2)
+    private static let enabledKey = "VaultKeepSyncEnabled"
+    @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let session: VaultSession
     @ObservationIgnored private let stateStore: KeychainValue<SyncState>
     @ObservationIgnored private var state: SyncState
-    @ObservationIgnored private let transport: MultipeerTransport
+    @ObservationIgnored private let transport: any SyncTransport
     @ObservationIgnored private var listener: Task<Void, Never>?
     @ObservationIgnored private var activeInvite: PairingInvite?
     /// The invite being joined, and the session's `lockCount` when the user started: a lock since then wins.
     @ObservationIgnored private var joinInvite: (invite: PairingInvite, lockCountAtStart: Int)?
     @ObservationIgnored private var links: [UUID: Link] = [:]
 
-    public init(session: VaultSession, device: DeviceInfo, keychainAccessGroup: String?) {
+    public init(session: VaultSession, device: DeviceInfo, keychainAccessGroup: String?,
+                defaults: UserDefaults = .standard, transport: (any SyncTransport)? = nil) {
+        self.defaults = defaults
+        isEnabled = defaults.bool(forKey: Self.enabledKey)
         self.session = session
         self.device = device
         stateStore = KeychainValue(service: "app.vaultkeep.sync-state", account: device.id.uuidString,
                                    accessGroup: keychainAccessGroup)
+        keepsPairings = stateStore.canStore
         var loaded = SyncState()
         var loadError: String?
         do { loaded = try stateStore.load() ?? SyncState() } catch { loadError = "\(error)" }
         state = loaded
         storageError = loadError
-        transport = MultipeerTransport(device: device, pairedDeviceIDs: Set(loaded.pairedDevices.keys))
+        self.transport = transport
+            ?? MultipeerTransport(device: device, pairedDeviceIDs: Set(loaded.pairedDevices.keys))
         pairedDevices = Self.sorted(loaded)
     }
 
     // MARK: Lifecycle
 
+    /// Does nothing while sync is off and no pairing code is being joined.
     public func start() {
+        guard isEnabled || joinInvite != nil else { return }
         transport.start()
         transport.connectDiscoveredPeers()
         guard listener == nil else { return }
@@ -119,6 +150,7 @@ public final class SyncCoordinator {
 
     /// Shows a fresh invite on this device (it must have an unlocked vault). Valid for 5 minutes, one device.
     public func beginHosting() throws {
+        guard isEnabled else { throw SyncIsOff() }
         guard session.vault != nil else { throw VaultSession.SessionError.locked }
         let invite = PairingInvite(inviter: device)
         activeInvite = invite
@@ -142,6 +174,7 @@ public final class SyncCoordinator {
         joinInvite = nil
         pairingStatus = .idle
         transport.setPairingMode(.off)
+        if !isEnabled { stop() }
     }
 
     public func unpair(_ id: UUID) {
@@ -229,8 +262,9 @@ public final class SyncCoordinator {
             didPair(paired)
             return paired
         } catch {
-            // The device that claimed the invite did not finish: this code is used up, so say so.
-            if claimed { failPairing(error) }
+            // The device that claimed the invite did not finish: this code is used up, so say so, unless the user
+            // withdrew it.
+            if claimed, case .hosting = pairingStatus { failPairing(error) }
             throw error
         }
     }
@@ -240,13 +274,17 @@ public final class SyncCoordinator {
         joinInvite = nil
         do {
             let result = try await Pairing.join(invite, as: device, currentVaultID: try currentVaultID(), over: channel)
+            // The user gave up, or turned sync off, while the last message was on its way.
+            try Task.checkCancellation()
             if case .noVault = session.state {
                 try session.adoptJoinedVault(UnlockedVault.join(result.identity), lockCountAtStart: lockCountAtStart)
             }
             didPair(result.device)
+            isEnabled = true
             return result.device
         } catch {
-            failPairing(error)
+            // Nothing to report to a user who gave up.
+            if case .joining = pairingStatus { failPairing(error) }
             throw error
         }
     }
@@ -313,6 +351,7 @@ public final class SyncCoordinator {
         joinInvite = nil
         pairingStatus = .failed(Self.describe(error))
         transport.setPairingMode(.off)
+        if !isEnabled { stop() }
     }
 
     private func currentVaultID() throws -> UUID? {
@@ -324,11 +363,13 @@ public final class SyncCoordinator {
     }
 
     private func persist() {
-        do {
-            try stateStore.save(state)
-            storageError = nil
-        } catch {
-            storageError = "\(error)"
+        if keepsPairings {
+            do {
+                try stateStore.save(state)
+                storageError = nil
+            } catch {
+                storageError = "\(error)"
+            }
         }
         pairedDevices = Self.sorted(state)
         transport.setPairedDevices(Set(state.pairedDevices.keys))

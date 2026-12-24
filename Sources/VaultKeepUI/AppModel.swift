@@ -103,7 +103,7 @@ public final class AppModel {
         observeSession()
     }
 
-    /// Call when the app becomes active (scene phase `.active`).
+    /// Call when the app becomes active (scene phase `.active`). Sync starts only if the user turned it on.
     public func activate() {
         try? session.reloadFromDisk()
         session.lockIfIdle()

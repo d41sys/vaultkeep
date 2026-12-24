@@ -284,8 +284,14 @@ struct JoinVaultView: View {
     var body: some View {
         Form {
             Section {
-                Text("On a device that already has your vault, open VaultKeep › Devices › Pair a new device. Scan or enter the code it shows. Afterwards this device opens with the same master password.")
+                Text("On a device that already has your vault, open VaultKeep › Devices, turn on sync and choose Pair a new device. Scan or enter the code it shows. Afterwards this device opens with the same master password, and sync is on here too.")
                     .foregroundStyle(.secondary)
+                if !model.sync.keepsPairings { UnkeptPairingsNote() }
+            } header: {
+                HStack(spacing: VKSpace.xs) {
+                    Text("Device sync")
+                    ExperimentalPill()
+                }
             }
             PairingContent(model: model, mode: .join)
         }

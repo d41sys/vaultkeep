@@ -8,7 +8,8 @@ struct VaultKeepMacApp: App {
 
     init() {
         let model = AppModel()
-        // Starts sync and the browser socket right away: the menu bar item and Chrome work without a window.
+        // Starts the browser socket, and sync if it is on, right away: Chrome and the menu bar item work without a
+        // window.
         model.activate()
         _model = State(initialValue: model)
     }

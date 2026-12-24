@@ -13,7 +13,7 @@ Every view in `Sources/VaultKeepUI` consumes tokens from `Sources/VaultKeepUI/De
 | `Radius.swift` | `VKRadius` scale (`xs` 6, `sm` 8, `row` 10, `md` 12, `lg` 18, `xl` 24) and `concentric(outer:inset:)` |
 | `Layout.swift` | `VKLayout` window, column, sheet, settings, and hit-area dimensions (`macControlHitArea` 28 pt) |
 | `Motion.swift` | `VKMotion` (`hover`, `quick`, `ui`, `numberRoll`) honoring `@Environment(\.accessibilityReduceMotion)` |
-| `Components.swift` | `.vkCard()`, `.vkHoverFill()`, `MonogramAvatar`, `VaultShieldEmblem`, `VKSectionHeader`, `TagPill`, `CopyFeedbackButton`, `CopyActionPill` |
+| `Components.swift` | `.vkCard()`, `.vkHoverFill()`, `MonogramAvatar`, `VaultShieldEmblem`, `VKSectionHeader`, `TagPill`, `ExperimentalPill`, `CopyFeedbackButton`, `CopyActionPill` |
 
 ## Rules
 

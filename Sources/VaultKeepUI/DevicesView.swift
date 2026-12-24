@@ -16,6 +16,19 @@ struct DevicesView: View {
     @State private var sheet: Sheet?
     @State private var pendingUnpair: PairedDevice?
 
+    private var isSyncOn: Binding<Bool> {
+        Binding(get: { model.sync.isEnabled }, set: {
+            model.sync.isEnabled = $0
+            model.session.noteActivity()
+        })
+    }
+
+    private var syncStateText: String {
+        model.sync.isEnabled
+            ? "Nearby devices running VaultKeep can find this device."
+            : "This device does not show itself to others or look for them."
+    }
+
     var body: some View {
         #if os(macOS)
         macBody
@@ -45,9 +58,12 @@ struct DevicesView: View {
         VStack(spacing: 0) {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Devices & Sync")
-                        .font(.title2.bold())
-                    Text("End-to-end encrypted sync directly over Wi-Fi and Bluetooth. Nothing passes through a server.")
+                    HStack(spacing: VKSpace.xs) {
+                        Text("Devices & Sync")
+                            .font(.title2.bold())
+                        ExperimentalPill()
+                    }
+                    Text("End-to-end encrypted sync directly between your devices nearby. Nothing passes through a server.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
@@ -81,24 +97,16 @@ struct DevicesView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(model.sync.device.name)
                                     .font(.headline)
-                                Text("Ready for peer-to-peer sync")
+                                Text(syncStateText)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
                             Spacer()
-                            HStack(spacing: 6) {
-                                Circle()
-                                    .fill(Color.green)
-                                    .frame(width: 7, height: 7)
-                                Text("Active")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(VKSurface.subtle, in: Capsule())
+                            Toggle("Sync", isOn: isSyncOn)
+                                .toggleStyle(.switch)
                         }
                         .vkCard()
+                        if !model.sync.keepsPairings { UnkeptPairingsNote() }
                     }
 
                     // Paired Devices Card
@@ -126,7 +134,8 @@ struct DevicesView: View {
                                     ForEach(Array(model.sync.pairedDevices.enumerated()), id: \.element.id) { index, device in
                                         if index > 0 { Divider() }
                                         HStack(spacing: 12) {
-                                            DeviceRow(device: device, status: model.sync.peers[device.id])
+                                            DeviceRow(device: device, status: model.sync.peers[device.id],
+                                                      isSyncOn: model.sync.isEnabled)
                                             Button("Unpair", role: .destructive) {
                                                 pendingUnpair = device
                                             }
@@ -162,6 +171,7 @@ struct DevicesView: View {
 
                                 Spacer()
                             }
+                            .disabled(!model.sync.isEnabled)
                         }
                         .vkCard()
                     }
@@ -185,12 +195,23 @@ struct DevicesView: View {
                     }
                 }
                 Section {
+                    Toggle("Sync", isOn: isSyncOn)
+                    if !model.sync.keepsPairings { UnkeptPairingsNote() }
+                } header: {
+                    HStack(spacing: VKSpace.xs) {
+                        Text("Device sync")
+                        ExperimentalPill()
+                    }
+                } footer: {
+                    Text(syncStateText)
+                }
+                Section {
                     if model.sync.pairedDevices.isEmpty {
                         Text("No devices yet. Pair one to keep your vault in sync, directly over Wi-Fi or Bluetooth.")
                             .foregroundStyle(.secondary)
                     }
                     ForEach(model.sync.pairedDevices, id: \.id) { device in
-                        DeviceRow(device: device, status: model.sync.peers[device.id])
+                        DeviceRow(device: device, status: model.sync.peers[device.id], isSyncOn: model.sync.isEnabled)
                             .contextMenu {
                                 Button("Unpair", systemImage: "minus.circle", role: .destructive) {
                                     pendingUnpair = device
@@ -217,6 +238,7 @@ struct DevicesView: View {
                 } footer: {
                     Text("Devices sync whenever VaultKeep is open on both. Nothing passes through a server.")
                 }
+                .disabled(!model.sync.isEnabled)
                 Section("This device") {
                     LabeledContent("Name", value: model.sync.device.name)
                 }
@@ -242,19 +264,35 @@ struct DevicesView: View {
     }
 }
 
+/// Shown when `SyncCoordinator.keepsPairings` is false.
+struct UnkeptPairingsNote: View {
+    var body: some View {
+        Label("This build is not signed, so the system does not let it store pairings. They last until VaultKeep quits.",
+              systemImage: "info.circle")
+            .font(.callout)
+            .foregroundStyle(.secondary)
+    }
+}
+
 struct DeviceRow: View {
     let device: PairedDevice
     let status: SyncCoordinator.PeerStatus?
+    let isSyncOn: Bool
+
+    private var connectionText: String {
+        guard isSyncOn else { return "Sync is off" }
+        return status?.isConnected == true ? "Connected" : "Not nearby"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Circle()
-                    .fill(status?.isConnected == true ? Color.green : Color.secondary)
+                    .fill(isSyncOn && status?.isConnected == true ? Color.green : Color.secondary)
                     .frame(width: 8, height: 8)
                 Text(device.name).font(.headline)
                 Spacer()
-                Text(status?.isConnected == true ? "Connected" : "Not nearby")
+                Text(connectionText)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -384,7 +422,7 @@ struct PairingContent: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 6)
         } footer: {
-            Text("On the new device, open VaultKeep and choose “Join from another device” (or Devices › Join another device), then scan this code. Each code works once.")
+            Text("On the new device, open VaultKeep and choose “Join from another device” (or turn on sync in Devices and choose “Join another device”), then scan this code. Each code works once.")
         }
         Section("Or enter the code by hand") {
             Text(invite.encoded)

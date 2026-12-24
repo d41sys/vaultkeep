@@ -46,7 +46,9 @@ public final class VaultSession {
     @ObservationIgnored public let store: VaultStore
     @ObservationIgnored public let biometrics: any BiometricKeyStoring
     @ObservationIgnored public let clipboard: ClipboardService
-    @ObservationIgnored public var publishesAutoFillIdentities: Bool
+    /// Whether saving updates the system's AutoFill suggestions. By default only in an app with the extension that
+    /// can fill them in.
+    @ObservationIgnored public let publishesAutoFillIdentities: Bool
     /// Nil disables idle locking (system events still lock).
     @ObservationIgnored public var autoLockInterval: Duration? {
         didSet { scheduleAutoLock() }
@@ -63,7 +65,8 @@ public final class VaultSession {
 
     public init(store: VaultStore, biometrics: any BiometricKeyStoring = BiometricKeyStore(),
                 clipboard: ClipboardService = ClipboardService(), autoLockInterval: Duration? = .seconds(300),
-                publishesAutoFillIdentities: Bool = true, observesSystemEvents: Bool = true) {
+                publishesAutoFillIdentities: Bool = Bundle.main.containsAutoFillExtension,
+                observesSystemEvents: Bool = true) {
         self.store = store
         self.biometrics = biometrics
         self.clipboard = clipboard

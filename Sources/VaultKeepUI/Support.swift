@@ -54,6 +54,8 @@ enum ErrorText {
             return message(for: error)
         case let error as SyncError:
             return message(for: error)
+        case is SyncCoordinator.SyncIsOff:
+            return "Sync is off. Turn it on in Devices first."
         case let error as PasswordGenerator.Failure:
             switch error {
             case .invalidLength: return "Choose a length of at least 1."
