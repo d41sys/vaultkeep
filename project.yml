@@ -132,6 +132,7 @@ schemes:
     test:
       targets:
         - package: VaultKeep/LocalTransportTests
+        - package: VaultKeep/VaultCLITests
         - package: VaultKeep/VaultCoreTests
         - package: VaultKeep/VaultSyncTests
         - package: VaultKeep/VaultBrowserTests
