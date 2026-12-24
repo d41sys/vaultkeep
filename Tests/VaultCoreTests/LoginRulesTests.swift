@@ -62,6 +62,17 @@ import Testing
         #expect(draft.notes == refused)
     }
 
+    /// A refused link names an account too, but that must not turn its block into a second login or rename this one.
+    @Test func aRefusedLinksAccountNameChangesNothingElseInThePaste() throws {
+        let link = "otpauth://hotp/GitHub:alice?secret=\(Self.seed)&counter=1"
+        let apart = PasteParser.parse("user: alice\npass: pw\n\n\(link)\n\n2fa: JBSWY3DPEHPK3PXP")
+        #expect(apart.map(\.totpSecret) == ["JBSWY3DPEHPK3PXP"])
+        #expect(apart.first?.notes == link)
+
+        let above = try #require(PasteParser.parse("\(link)\nuser: bob\ntitle: Work\npass: pw").first)
+        #expect(above.username == "bob" && above.title == "Work")
+    }
+
     /// The secret stays where the user can see that it is refused, instead of turning into a password or a note.
     @Test func pasteKeepsARefusedLinkAsTheOneTimeCodeSecret() throws {
         let link = uri("&algorithm=MD5")

@@ -54,6 +54,8 @@ public enum PasteParser {
             if let otp = otpauth(line) {
                 // Keep the whole URI: it carries algorithm, digits and period that TOTP needs.
                 addSecret(line, to: &d, spare: &spareSecrets)
+                // A refused link names nothing, so it cannot make its block a login of its own.
+                guard TOTP(line) != nil else { continue }
                 if d.title.isEmpty, let issuer = otp.issuer { d.title = issuer }
                 if d.username.isEmpty, let account = otp.account { d.username = account }
                 continue

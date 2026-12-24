@@ -291,7 +291,7 @@ struct CredentialDetailView: View {
                 if let totp = c.totp {
                     TOTPCodeView(totp: totp) { model.copy($0) }
                 } else {
-                    Label("The saved secret is not a valid one-time code key. Edit the login to fix it.",
+                    Label("VaultKeep cannot make codes from the saved secret. Edit the login to fix it.",
                           systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange)
                 }
