@@ -80,6 +80,10 @@ public final class BrowserCoordinator: BrowserVaultProvider {
         try session.save(adding: (password, site))
     }
 
+    public func copy(_ secret: String) -> Bool {
+        session.clipboard.copy(secret)
+    }
+
     // MARK: Server
 
     public func start(socketPath: String = BrowserConfiguration.defaultSocketPath()) {

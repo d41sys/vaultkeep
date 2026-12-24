@@ -11,6 +11,8 @@ public protocol BrowserVaultProvider: AnyObject {
     func vaultDidChange() throws
     /// Stores a password generated for `site` (an origin, or empty) in the vault file. Throws if it is not on disk.
     func keepGeneratedPassword(_ password: String, site: String) throws
+    /// Puts `secret` on the clipboard, protected like a copy made in the app. False if that failed.
+    func copy(_ secret: String) -> Bool
 }
 
 /// A browser extension the user approved. `key` is the shared HMAC key; store it like a secret.
@@ -148,6 +150,9 @@ public final class BrowserService {
             case .generatePassword:
                 return .success(try generate(try decode(BrowserPayload.GeneratePassword.self, request.payload)),
                                 nonce: request.nonce, key: key)
+            case .copy:
+                return .success(try copy(try decode(BrowserPayload.Copy.self, request.payload)),
+                                nonce: request.nonce, key: key)
             }
         } catch {
             return .failure(error)
@@ -181,9 +186,7 @@ public final class BrowserService {
     private func totp(_ p: BrowserPayload.TOTP) throws(BrowserErrorCode) -> BrowserResult.TOTP {
         guard Self.webOrigin(p.url) != nil else { throw .badRequest }
         guard let vault = provider.vault else { throw .locked }
-        guard let c = vault[p.id], c.urls.value.contains(where: { URLMatcher.match(saved: $0, requested: p.url) != nil }),
-              let totp = TOTP(c.totpSecret.value)
-        else { throw .notFound }
+        guard let c = vault[p.id], Self.fills(c, on: p.url), let totp = TOTP(c.totpSecret.value) else { throw .notFound }
         let date = now()
         return .init(code: totp.code(at: date), remaining: totp.remaining(at: date))
     }
@@ -201,7 +204,25 @@ public final class BrowserService {
         let password: String
         do { password = try PasswordGenerator.password(PasswordOptions(length: length)) } catch { throw .badRequest }
         do { try provider.keepGeneratedPassword(password, site: site) } catch { throw .saveFailed }
+        if p.copy == true, !provider.copy(password) { throw .copyFailed }
         return .init(password: password)
+    }
+
+    private func copy(_ p: BrowserPayload.Copy) throws(BrowserErrorCode) -> BrowserResult.Copied {
+        let value: String
+        var result = BrowserResult.Copied()
+        if p.field == .totp {
+            let totp = try totp(.init(id: p.id, url: p.url))
+            value = totp.code
+            result = .init(code: totp.code, remaining: totp.remaining)
+        } else {
+            guard Self.webOrigin(p.url) != nil else { throw .badRequest }
+            guard let vault = provider.vault else { throw .locked }
+            guard let c = vault[p.id], Self.fills(c, on: p.url) else { throw .notFound }
+            value = p.field == .username ? c.username.value : c.password.value
+        }
+        guard provider.copy(value) else { throw .copyFailed }
+        return result
     }
 
     private func save(_ p: BrowserPayload.SaveLogin) async throws(BrowserErrorCode) -> BrowserResult.SaveLogin {
@@ -248,6 +269,10 @@ public final class BrowserService {
 
     private func decode<T: Decodable>(_ type: T.Type, _ payload: String) throws(BrowserErrorCode) -> T {
         do { return try JSONDecoder().decode(T.self, from: Data(payload.utf8)) } catch { throw .badRequest }
+    }
+
+    private static func fills(_ credential: Credential, on url: String) -> Bool {
+        credential.urls.value.contains { URLMatcher.match(saved: $0, requested: url) != nil }
     }
 
     /// `scheme://host[:port]` for an absolute http(s) URL, else nil.

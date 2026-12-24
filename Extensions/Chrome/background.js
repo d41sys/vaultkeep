@@ -139,16 +139,16 @@ const handlers = {
     const url = await tabURL(m.tabId);
     return { url, logins: (await logins(url)).map(summary) };
   },
-  'popup-secret': async (m) => {
-    const l = await login(await tabURL(m.tabId), m.id);
-    return { value: m.field === 'username' ? l.username : l.password };
-  },
-  'popup-totp': async (m) => call('get-totp', { id: m.id, url: await tabURL(m.tabId) }),
+  // The app writes the clipboard, so the copy is cleared later and stays on this Mac.
+  'popup-copy': async (m) => call('copy', { id: m.id, field: m.field, url: await tabURL(m.tabId) }),
   'popup-fill': (m) => fillTab(m.tabId, m.id),
   // From the popup and content scripts. The app stores the password with the page it is for, if that is a web page.
   'generate': async (m, sender) => {
     const url = sender.tab ? sender.url : await tabURL(m.tabId).catch(() => undefined);
-    return call('generate-password', { length: m.length, url: url && isWebURL(url) ? url : undefined });
+    // Only the popup can have the app copy the new password, and it does not get it back.
+    const copy = m.copy === true && !sender.tab ? true : undefined;
+    const result = await call('generate-password', { length: m.length, url: url && isWebURL(url) ? url : undefined, copy });
+    return copy ? {} : result;
   },
 
   // From content scripts; the URL is the sender's frame.
@@ -166,7 +166,7 @@ const handlers = {
   },
 };
 
-const popupOnly = new Set(['status', 'associate', 'popup-list', 'popup-secret', 'popup-totp', 'popup-fill']);
+const popupOnly = new Set(['status', 'associate', 'popup-list', 'popup-copy', 'popup-fill']);
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const handler = handlers[message?.type];
