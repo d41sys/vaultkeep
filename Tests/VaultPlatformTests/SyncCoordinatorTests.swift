@@ -473,7 +473,7 @@ private struct BreakingChannel: SyncChannel {
         #expect(session.vault?.credentials.count == 7)
 
         session.lock()
-        try await session.openBackupToRecover(try #require(try folder.store.datedBackups().first),
+        try await session.openBackupToRecover(folder.store.datedBackups().first,
                                               password: TemporaryVaultFolder.password)
         try session.replaceVaultWithOpenedBackup()
         let example = try #require(session.vault?.credentials.first { $0.title.value == "Example" })

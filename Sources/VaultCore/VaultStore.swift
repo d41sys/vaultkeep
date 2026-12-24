@@ -43,14 +43,16 @@ public struct VaultStore: Sendable {
     public func load() throws -> Data { try Data(contentsOf: vaultURL) }
 
     /// Merges the file on disk into `vault`, then writes it. Returns ids that changed in memory because another
-    /// process had saved them, so the caller can refresh its UI.
+    /// process had saved them, so the caller can refresh its UI. `generated` is added to the list of generated
+    /// passwords only if the write succeeds. It is dated after the merge, so it is the newest there, whatever the
+    /// clocks of other processes say.
     ///
     /// A damaged file is copied into Kept first, and `keptDamaged` gets that copy once the vault is written over the
     /// original. If the copy fails, or the file is of another vault or a newer version, this throws and the file
     /// stays.
     @discardableResult
-    public func save(_ vault: UnlockedVault, now: Date = Date(),
-                     keptDamaged: (URL) -> Void = { _ in }) throws -> Set<UUID> {
+    public func save(_ vault: UnlockedVault, adding generated: (password: String, site: String)? = nil,
+                     now: Date = Date(), keptDamaged: (URL) -> Void = { _ in }) throws -> Set<UUID> {
         // Said before anything can fail, so that a caller knows these changes are at risk.
         if !exists { vault.markUnsaved() }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -68,8 +70,9 @@ public struct VaultStore: Sendable {
                     damagedCopy = try keep(previous, as: .damaged, now: now)
                 }
             }
-            try write(try vault.serialized(), to: vaultURL)
-            vault.markSaved()
+            let entry = generated.map { vault.newGeneratedPassword($0.password, site: $0.site) }
+            try write(try vault.serialized(adding: entry), to: vaultURL)
+            vault.markSaved(adding: entry)
             if let damagedCopy { keptDamaged(damagedCopy) }
             return absorbed
         }
@@ -77,25 +80,25 @@ public struct VaultStore: Sendable {
 
     /// Replaces the vault file with `vault`, as opened from a backup. Restored logins are numbered above any number a
     /// synced device can know, from the current time or a file's change counter. The current file is first copied
-    /// into Kept; if that fails, nothing is replaced. The file is written atomically.
+    /// into Kept; if that fails, nothing is replaced. Its generated passwords stay (`UnlockedVault.succeed`). The file
+    /// is written atomically.
     ///
-    /// `currentIsDamaged` says what only the master password could show. `beforeWriting` runs once the copy is made.
+    /// `currentIsDamaged` says what only the current file's own master password could show. `beforeWriting` runs once the copy is made.
     public func replaceVault(with vault: UnlockedVault, currentIsDamaged: Bool = false, now: Date = Date(),
                              beforeWriting: () throws -> Void = {}) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try withExclusiveLock {
-            var floor = UInt64(max(now.timeIntervalSince1970, 0) * 1000)
             if exists {
                 let current = try load()
                 var kind: Kept = currentIsDamaged ? .damaged : .replaced
                 do {
-                    floor = max(floor, try UnlockedVault.changeCounter(in: current))
+                    try vault.succeed(current)
                 } catch VaultError.damaged {
                     kind = .damaged
                 }
                 _ = try keep(current, as: kind, now: now)
             }
-            vault.renumber(above: floor)
+            vault.renumber(above: UInt64(max(now.timeIntervalSince1970, 0) * 1000))
             try beforeWriting()
             try write(try vault.serialized(), to: vaultURL)
             vault.markSaved()

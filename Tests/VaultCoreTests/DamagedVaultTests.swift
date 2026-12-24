@@ -6,7 +6,7 @@ import Testing
 
 /// Ways a vault file goes bad while the password stays right.
 enum Damage: CaseIterable {
-    case junk, empty, cutShort, aChangedLogin, aChangedKeyCheck, aChangedPasswordTag
+    case junk, empty, cutShort, aChangedLogin, aChangedKeyCheck, aChangedPasswordTag, aChangedGeneratedList
 
     func apply(to data: Data) throws -> Data {
         var file = try JSONDecoder().decode(VaultFile.self, from: data)
@@ -17,6 +17,8 @@ enum Damage: CaseIterable {
         case .aChangedLogin: file.records[0].box[file.records[0].box.count - 1] ^= 1
         case .aChangedKeyCheck: file.keyCheck[file.keyCheck.count - 1] ^= 1
         case .aChangedPasswordTag: file.passwordKey.value.tag[0] ^= 1
+        // Not sealed with the vault's key.
+        case .aChangedGeneratedList: file.generated = Data(repeating: 1, count: 40)
         }
         return try JSONEncoder.canonical.encode(file)
     }
@@ -392,6 +394,40 @@ private let newerFile = Data(#"{"format":2,"whatever":true}"#.utf8)
         let floor = max(UInt64(now * 1000), counter, marker)
         #expect(restored.changes(since: floor).map(\.title.value) == ["Old"])
         #expect(restored.sequence == floor + 1)
+    }
+
+    /// They are only in the vault file: no other device has them.
+    @Test(arguments: [nil, Damage.aChangedLogin]) func generatedPasswordsOfBothFilesStay(_ damage: Damage?) throws {
+        let vault = try makeVault("One")
+        try store.save(vault, adding: ("in both", ""))
+        let made = try #require(try store.makeBackup(of: vault))
+        try store.save(vault, adding: ("newer", ""))
+        if let damage { try damage.apply(to: store.load()).write(to: store.vaultURL) }
+
+        try store.replaceVault(with: UnlockedVault.open(Data(contentsOf: made.url), password: password))
+
+        let restored = try UnlockedVault.open(store.load(), password: password)
+        #expect(restored.generatedPasswords.map(\.password) == ["newer", "in both"])
+        #expect(try kept().keys.first == (damage == nil ? "replaced" : "damaged"))
+    }
+
+    /// A device whose clock is ahead leaves stamps from the future. An edit after the restore still has to win there.
+    @Test func editsAfterTheRestoreAreLaterThanAnyInTheReplacedFile() throws {
+        let (_, backup) = try fileAndOpenedBackup()
+        let current = try UnlockedVault.open(store.load(), password: password)
+        var login = try #require(current.credentials.first { $0.title.value == "Old" })
+        login.username = Versioned(value: "from the future",
+                                   stamp: Stamp(millis: 4_000_000_000_000, counter: 0, node: UUID()))
+        current.merge([login])
+        try store.save(current)
+
+        try store.replaceVault(with: backup)
+        var draft = CredentialDraft(try #require(backup[login.id]))
+        draft.username = "after the restore"
+        try backup.update(login.id, to: draft)
+
+        current.merge(backup.changes(since: 0))
+        #expect(current[login.id]?.username.value == "after the restore")
     }
 
     @Test func theNewestBackupThatOpensIsFound() throws {

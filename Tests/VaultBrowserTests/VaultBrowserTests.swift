@@ -12,7 +12,12 @@ final class TestProvider: BrowserVaultProvider {
     var vault: UnlockedVault?
     var saves = 0
     var failsToSave = false
+    var generated: [(password: String, site: String)] = []
     init(_ vault: UnlockedVault?) { self.vault = vault }
+    func keepGeneratedPassword(_ password: String, site: String) throws {
+        if failsToSave { throw CocoaError(.fileWriteOutOfSpace) }
+        generated.append((password, site))
+    }
     func vaultDidChange() throws {
         if failsToSave { throw CocoaError(.fileWriteOutOfSpace) }
         vault?.markSaved()
@@ -295,6 +300,37 @@ func login(_ title: String, _ urls: [String], user: String = "alice", password: 
             .password.count == 8)
         #expect(try await h.send(.generatePassword, BrowserPayload.GeneratePassword(length: 40), as: BrowserResult.GeneratedPassword.self)
             .password.count == 40)
+    }
+
+    @Test func aGeneratedPasswordIsStoredForItsSiteBeforeItIsReturned() async throws {
+        let h = try Harness()
+        let result = try await h.send(.generatePassword, BrowserPayload.GeneratePassword(url: "https://Shop.example/register?x=1"),
+                                      as: BrowserResult.GeneratedPassword.self)
+        _ = try await h.send(.generatePassword, BrowserPayload.GeneratePassword(), as: BrowserResult.GeneratedPassword.self)
+
+        #expect(h.provider.generated.first?.password == result.password)
+        #expect(h.provider.generated.map(\.site) == ["https://shop.example", ""])
+
+        let notAPage = try h.request(.generatePassword, BrowserPayload.GeneratePassword(url: "chrome://newtab"))
+        #expect(await h.service.handle(notAPage).error == .badRequest)
+    }
+
+    @Test func noPasswordIsReturnedWhenItCannotBeStored() async throws {
+        let h = try Harness()
+        h.provider.failsToSave = true
+        let r = try h.request(.generatePassword, BrowserPayload.GeneratePassword())
+
+        let response = await h.service.handle(r)
+
+        #expect(response.error == .saveFailed && response.payload == nil)
+    }
+
+    @Test func generatingNeedsAnUnlockedVault() async throws {
+        let h = try Harness(locked: true)
+        let r = try h.request(.generatePassword, BrowserPayload.GeneratePassword())
+
+        #expect(await h.service.handle(r).error == .locked)
+        #expect(h.provider.generated.isEmpty)
     }
 }
 
