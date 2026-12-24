@@ -48,12 +48,16 @@ public struct VaultStore: Sendable {
     /// passwords only if the write succeeds. It is dated after the merge, so it is the newest there, whatever the
     /// clocks of other processes say.
     ///
+    /// The master password changes with `change` only if the write succeeds. Throws `passwordChanged`, and writes
+    /// nothing, if the password it is to replace is no longer the current one.
+    ///
     /// A damaged file is copied into Kept first, and `keptDamaged` gets that copy once the vault is written over the
     /// original. If the copy fails, or the file is of another vault or a newer version, this throws and the file
     /// stays.
     @discardableResult
     public func save(_ vault: UnlockedVault, adding generated: (password: String, site: String)? = nil,
-                     now: Date = Date(), keptDamaged: (URL) -> Void = { _ in }) throws -> Set<UUID> {
+                     changing change: PasswordChange? = nil, now: Date = Date(),
+                     keptDamaged: (URL) -> Void = { _ in }) throws -> Set<UUID> {
         // Said before anything can fail, so that a caller knows these changes are at risk.
         if !FileManager.default.isReadableFile(atPath: vaultURL.path(percentEncoded: false)) { vault.markUnsaved() }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -76,9 +80,10 @@ public struct VaultStore: Sendable {
                     damagedCopy = try keep(previous, as: .damaged, now: now)
                 }
             }
+            if let change, vault.passwordKey != change.replacing { throw VaultError.passwordChanged }
             let entry = generated.map { vault.newGeneratedPassword($0.password, site: $0.site) }
-            try write(try vault.serialized(adding: entry), to: vaultURL)
-            vault.markSaved(adding: entry)
+            try write(try vault.serialized(adding: entry, changing: change), to: vaultURL)
+            vault.markSaved(adding: entry, changing: change)
             if let damagedCopy { keptDamaged(damagedCopy) }
             return absorbed
         }
@@ -149,25 +154,54 @@ public struct VaultStore: Sendable {
 
     /// Copies the vault file into Backups now, however new the newest backup is, for a change the user may want to
     /// undo. Returns nil if there is no vault file. `vault`, the open vault, checks the file first: one it cannot read
-    /// throws and is not copied, so that it never pushes out a good backup.
+    /// throws and is not copied, so that it never pushes out a good backup. Without `pruning`, no backup is deleted
+    /// for it, for a caller that does not know yet whether this one will do.
     @discardableResult
-    public func makeBackup(of vault: UnlockedVault, now: Date = Date()) throws -> Backup? {
+    public func makeBackup(of vault: UnlockedVault, pruning: Bool = true, now: Date = Date()) throws -> Backup? {
         guard exists else { return nil }
         return try withExclusiveLock {
             let data = try load()
             guard try vault.openCopy(data) != nil else { throw VaultError.otherVault }
-            return try addBackup(data, of: vault.vaultID, now: now)
+            return try addBackup(data, of: vault.vaultID, pruning: pruning, now: now)
         }
+    }
+
+    /// The copies that do not hold `vault`'s wrapping of the vault key, so that an earlier master password may open
+    /// them: this vault's files in Backups, which `deleteBackups` deletes, and any file in Kept, which nothing deletes.
+    public func copiesUnderOtherPasswords(than vault: UnlockedVault) throws -> (backups: [URL], kept: [URL]) {
+        let current = vault.passwordKey.value
+        return (try backups().filter { Self.isBackup($0, of: vault.vaultID) && !Self.holds(current, $0) },
+                try vaultFiles(in: keptURL).filter { !Self.holds(current, $0) })
+    }
+
+    /// Deletes the backups of `vault` that `copiesUnderOtherPasswords` lists. `proof` is a backup the caller opened
+    /// with the current master password; throws `passwordChanged`, and deletes nothing, unless it still has the
+    /// wrapping that `vault` and the vault file have.
+    public func deleteBackups(of vault: UnlockedVault, provenBy proof: Backup) throws {
+        try withExclusiveLock {
+            let current = vault.passwordKey.value
+            guard Self.holds(current, proof.url), Self.holds(current, vaultURL) else {
+                throw VaultError.passwordChanged
+            }
+            for url in try copiesUnderOtherPasswords(than: vault).backups {
+                try FileManager.default.removeItem(at: url)
+            }
+        }
+    }
+
+    /// Whether the file at `url` says it holds this wrapping of the vault key. One that cannot be read does not.
+    private static func holds(_ wrapping: PasswordWrappedKey, _ url: URL) -> Bool {
+        (try? UnlockedVault.passwordKey(in: Data(contentsOf: url)))?.value == wrapping
     }
 
     /// Writes `data` as a new backup of the vault `vaultID` and prunes that vault's oldest others. Call with the lock
     /// held, and only with data that was read successfully.
     @discardableResult
-    private func addBackup(_ data: Data, of vaultID: UUID, now: Date) throws -> Backup {
+    private func addBackup(_ data: Data, of vaultID: UUID, pruning: Bool = true, now: Date) throws -> Backup {
         try FileManager.default.createDirectory(at: backupsURL, withIntermediateDirectories: true)
         let url = freeURL(in: backupsURL, prefix: "vault", date: now)
         try write(data, to: url)
-        try pruneBackups(keeping: url.lastPathComponent, of: vaultID)
+        if pruning { try pruneBackups(keeping: url.lastPathComponent, of: vaultID) }
         return Backup(url: url, date: Self.date(ofBackup: url) ?? now)
     }
 

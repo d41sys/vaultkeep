@@ -90,7 +90,7 @@ struct CreateVaultView: View {
     @State private var isCreating = false
     @State private var errorMessage: String?
 
-    private static let minimumLength = 8
+    static let minimumLength = 8
     private let biometryAvailable = BiometricKeyStore.isBiometryAvailable
 
     private var isValid: Bool {

@@ -17,6 +17,12 @@ struct VaultFile: Codable {
     var generated: Data?
 }
 
+/// A new wrapping of the vault key that takes the place of `replacing`, once `VaultStore` has written it.
+public struct PasswordChange: Sendable {
+    let replacing: Versioned<PasswordWrappedKey>
+    let new: Versioned<PasswordWrappedKey>
+}
+
 /// What a new device needs to join an existing vault. Only ever sent over a paired, encrypted channel.
 public struct VaultIdentity: Codable, Sendable {
     public var vaultID: UUID
@@ -132,6 +138,11 @@ public final class UnlockedVault {
         return false
     }
 
+    /// The wrapping of the vault key in a file, which is stored in clear.
+    static func passwordKey(in data: Data) throws -> Versioned<PasswordWrappedKey> {
+        try decodeFile(data).passwordKey
+    }
+
     /// The vault id is stored in clear in the file header, so it is known while locked.
     public static func vaultID(in data: Data) throws -> UUID {
         try decodeFile(data).vaultID
@@ -244,9 +255,13 @@ public final class UnlockedVault {
         return vault
     }
 
-    /// Called by `VaultStore` once `serialized(adding:)` is on disk.
-    func markSaved(adding entry: GeneratedPassword? = nil) {
+    /// Called by `VaultStore` once `serialized(adding:changing:)` is on disk.
+    func markSaved(adding entry: GeneratedPassword? = nil, changing change: PasswordChange? = nil) {
         if let entry { generatedPasswords = GeneratedPassword.newest(generatedPasswords + [entry]) }
+        if let change {
+            passwordKey = change.new
+            clock.observe(change.new.stamp)
+        }
         hasUnsavedChanges = false
     }
 
@@ -291,11 +306,11 @@ public final class UnlockedVault {
 
     public func serialized() throws -> Data { try serialized(adding: nil) }
 
-    func serialized(adding entry: GeneratedPassword?) throws -> Data {
+    func serialized(adding entry: GeneratedPassword?, changing change: PasswordChange? = nil) throws -> Data {
         let sealed = try records.values.sorted { $0.id.uuidString < $1.id.uuidString }
             .map { try SealedRecord.seal($0, sequence: recordSequence[$0.id] ?? 0, vaultID: vaultID, key: key) }
         let generated = entry.map { GeneratedPassword.newest(generatedPasswords + [$0]) } ?? generatedPasswords
-        let file = VaultFile(format: VaultFile.currentFormat, vaultID: vaultID, passwordKey: passwordKey,
+        let file = VaultFile(format: VaultFile.currentFormat, vaultID: vaultID, passwordKey: change?.new ?? passwordKey,
                              clock: clock, sequence: sequence, keyCheck: try KeyCheck.make(vaultID: vaultID, key: key),
                              records: sealed,
                              generated: generated.isEmpty
@@ -312,6 +327,19 @@ public final class UnlockedVault {
         passwordKey = Versioned(value: try .wrap(key, password: newPassword, kdf: kdf, vaultID: vaultID, stamp: stamp),
                                 stamp: stamp)
         hasUnsavedChanges = true
+    }
+
+    /// A change of the master password that is not made yet: `VaultStore.save(_:changing:)` makes it, so that one that
+    /// cannot be written leaves the old password in place. Throws `wrongPasswordOrCorrupted` if `current` is not the
+    /// master password. Takes a `VaultIdentity`, not the open vault, so that the two slow key derivations can run off
+    /// the main actor.
+    public static func passwordChange(of identity: VaultIdentity, from current: String, to new: String,
+                                      kdf: KDFParams = .standard()) throws -> PasswordChange {
+        guard try identity.passwordKey.value.unwrap(password: current).rawData == identity.vaultKey
+        else { throw VaultError.wrongPasswordOrCorrupted }
+        let replica = join(identity)
+        try replica.changePassword(to: new, kdf: kdf)
+        return PasswordChange(replacing: identity.passwordKey, new: replica.passwordKey)
     }
 
     /// Adopts a newer master-password wrapping from a peer or another copy of the file. Returns true if it
