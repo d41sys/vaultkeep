@@ -6,7 +6,7 @@ struct GeneratorOptions: ParsableArguments {
     private static let lengths = 8...PasswordGenerator.maxLength
     private static let wordCounts = 3...PasswordGenerator.maxWords
 
-    @Option(help: "Password length, \(lengths.lowerBound) to \(lengths.upperBound). (default: 20)")
+    @Option(help: "Password length, \(lengths.lowerBound) to \(lengths.upperBound). (default: \(PasswordOptions().length))")
     var length: Int?
     @Flag(help: "Leave symbols out of the password.")
     var noSymbols = false

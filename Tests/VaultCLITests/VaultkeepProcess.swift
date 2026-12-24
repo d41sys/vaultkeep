@@ -41,21 +41,22 @@ func vaultkeep(_ arguments: [String], input: Data = Data()) async throws -> CLIR
     }
     try Task.checkCancellation()
     process.waitUntilExit()
+    // A crash reports the signal number, which reads like one of the program's own exit codes.
+    guard process.terminationReason == .exit else { throw Crashed(signal: process.terminationStatus) }
 
     return CLIResult(output: try Data(contentsOf: stdout), errorOutput: try Data(contentsOf: stderr),
                      exitCode: process.terminationStatus)
 }
 
+private struct Crashed: Error { var signal: Int32 }
 private struct ExecutableNotBuilt: Error {}
 
-/// The `vaultkeep` product next to this test bundle (same build directory).
+private final class InThisBundle {}
+
+/// The `vaultkeep` product next to this test bundle (same build directory), never one from an earlier build.
 private func builtExecutable() throws -> URL {
-    let packageRoot = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        .deletingLastPathComponent()
-    let candidates = Bundle.allBundles.map { $0.bundleURL.deletingLastPathComponent() }
-        + [packageRoot.appending(path: ".build/debug")]
-    guard let found = candidates.map({ $0.appending(path: "vaultkeep") })
-        .first(where: { FileManager.default.isExecutableFile(atPath: $0.path(percentEncoded: false)) })
+    let found = Bundle(for: InThisBundle.self).bundleURL.deletingLastPathComponent().appending(path: "vaultkeep")
+    guard FileManager.default.isExecutableFile(atPath: found.path(percentEncoded: false))
     else { throw ExecutableNotBuilt() }
     return found
 }
