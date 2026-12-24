@@ -63,10 +63,12 @@ public final class BrowserCoordinator: BrowserVaultProvider {
     public var vault: UnlockedVault? { session.vault }
 
     public func vaultDidChange() throws {
+        let revision = session.revision
         do {
             try session.save()
         } catch {
-            failedSaveCount += 1
+            // Not for a repeated login: only a new change that is at risk raises the revision.
+            if session.revision != revision { failedSaveCount += 1 }
             throw error
         }
         onChange()
