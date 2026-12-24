@@ -59,7 +59,13 @@ import Testing
         let draft = try #require(PasteParser.parse(text.hasPrefix("user") ? text : "user: alice\n" + text).first)
         let secret = try #require(TOTP(draft.totpSecret))
         #expect(secret == TOTP(usable))
-        #expect(draft.notes == refused)
+        #expect(unused(draft) == [refused])
+        #expect(draft.notes.isEmpty, "notes are shown in clear")
+    }
+
+    /// Secrets that did not fit into the one-time-code field.
+    private func unused(_ draft: CredentialDraft) -> [String] {
+        draft.customFields.filter(\.isSecret).map(\.value)
     }
 
     /// A refused link names an account too, but that must not turn its block into a second login or rename this one.
@@ -67,10 +73,57 @@ import Testing
         let link = "otpauth://hotp/GitHub:alice?secret=\(Self.seed)&counter=1"
         let apart = PasteParser.parse("user: alice\npass: pw\n\n\(link)\n\n2fa: JBSWY3DPEHPK3PXP")
         #expect(apart.map(\.totpSecret) == ["JBSWY3DPEHPK3PXP"])
-        #expect(apart.first?.notes == link)
+        #expect(apart.first.map(unused) == [link])
 
         let above = try #require(PasteParser.parse("\(link)\nuser: bob\ntitle: Work\npass: pw").first)
         #expect(above.username == "bob" && above.title == "Work")
+    }
+
+    @Test func severalPastedLoginsKeepARefusedLinkStandingAlone() {
+        let link = "otpauth://totp/GitHub:alice?secret=JBSWY3DPEHPK3PXP&algorithm=MD5"
+        let drafts = PasteParser.parse("user: a\npass: 1\n\nuser: b\npass: 2\n\n\(link)")
+        #expect(drafts.map(\.username) == ["a", "b", "alice"])
+        #expect(drafts.map(\.title) == ["", "", "GitHub"])
+        #expect(drafts.last?.totpSecret == link)
+    }
+
+    @Test func severalPastedLoginsKeepASecretStandingAlone() {
+        let drafts = PasteParser.parse("user: a\npass: 1\n\nuser: b\npass: 2\n\n2fa: JBSWY3DPEHPK3PXP")
+        #expect(drafts.map(\.totpSecret) == ["", "", "JBSWY3DPEHPK3PXP"])
+    }
+
+    /// It must not end up in someone else's login.
+    @Test(arguments: [
+        "otpauth://totp/GitHub:alice?secret=JBSWY3DPEHPK3PXP", "user: alice\npass: pw",
+        "otpauth://totp/GitHub:alice?secret=JBSWY3DPEHPK3PXP&digits=5", "title: GitHub\nuser: bob\npass: pw",
+    ])
+    func aRefusedLinkOfAnotherAccountGetsItsOwnLogin(first: String) {
+        let link = "otpauth://totp/AWS:bob?secret=\(Self.seed)&algorithm=MD5"
+        for text in ["\(first)\n\n\(link)", "\(link)\n\n\(first)"] {
+            let drafts = PasteParser.parse(text)
+            #expect(drafts.count == 2)
+            let own = drafts.first { $0.totpSecret == link }
+            #expect(own?.username == "bob" && own?.title == "AWS" && own?.password == "")
+            #expect(drafts.allSatisfy { unused($0).isEmpty && $0.notes.isEmpty })
+        }
+    }
+
+    @Test func aRefusedLinkOfTheSameAccountStaysWithItsLogin() {
+        let link = "otpauth://totp/GitHub:%20Alice?secret=\(Self.seed)&algorithm=MD5"
+        let drafts = PasteParser.parse("https://github.com\nuser: alice\npass: pw\n\n\(link)")
+        #expect(drafts.map(\.totpSecret) == [link])
+        #expect(drafts.first?.password == "pw")
+    }
+
+    @Test func aSecondUsableSecretOfALoginIsKept() {
+        let second = "GEZDGNBVGY3TQOJQ"
+        for gap in ["\n", "\n\n"] {
+            let drafts = PasteParser.parse("user: alice\npass: pw\n2fa: JBSWY3DPEHPK3PXP\(gap)2fa: \(second)")
+            #expect(drafts.map(\.totpSecret) == ["JBSWY3DPEHPK3PXP"])
+            #expect(drafts.first.map(unused) == [second])
+        }
+        let same = PasteParser.parse("user: a\npass: b\n2fa: JBSWY3DPEHPK3PXP\n2fa: jbsw y3dp ehpk 3pxp")
+        #expect(same.first.map(unused) == [])
     }
 
     /// The secret stays where the user can see that it is refused, instead of turning into a password or a note.
@@ -97,6 +150,16 @@ import Testing
         #expect(cleaned.totpSecret == "JBSWY3DPEHPK3PXP")
         #expect(cleaned.customFields.map(\.value) == [" 1 "])
         #expect(cleaned.tags == ["work"])
+    }
+
+    /// A login saved before such links were refused must still take a new password.
+    @Test func aRefusedSecretTheLoginAlreadyHasDoesNotBlockOtherEdits() throws {
+        let link = "otpauth://totp/X?secret=JBSWY3DPEHPK3PXP&algorithm=MD5"
+        let draft = CredentialDraft(title: "X", password: "new", totpSecret: link)
+
+        #expect(try draft.cleaned(savedSecret: link).password == "new")
+        #expect(throws: DraftError.invalidTOTP) { try draft.cleaned(savedSecret: "JBSWY3DPEHPK3PXP") }
+        #expect(throws: DraftError.invalidTOTP) { try draft.cleaned() }
     }
 
     @Test func titlesAnUntitledLoginAfterItsWebsite() throws {

@@ -25,10 +25,23 @@ public enum SmartPasteParser {
         guard ruleDrafts.allSatisfy({ $0.username.isEmpty && $0.password.isEmpty }) else { return rules }
         #if canImport(FoundationModels)
         if #available(iOS 26.0, macOS 26.0, *), let drafts = await modelDrafts(text), !drafts.isEmpty {
-            return Result(drafts: drafts, source: .onDeviceModel)
+            return Result(drafts: keepingSecrets(of: ruleDrafts, in: drafts), source: .onDeviceModel)
         }
         #endif
         return rules
+    }
+
+    /// The model's drafts, plus one for each rule draft with a one-time-code secret the model left out.
+    static func keepingSecrets(of ruleDrafts: [CredentialDraft], in drafts: [CredentialDraft]) -> [CredentialDraft] {
+        func plain(_ secret: String) -> String { secret.filter { !$0.isWhitespace } }
+        let kept = Set(drafts.map { plain($0.totpSecret) })
+        return drafts + ruleDrafts.compactMap { rule in
+            let secrets = [rule.totpSecret] + rule.customFields.map(\.value)
+            let missing = secrets.filter { !$0.isEmpty && !kept.contains(plain($0)) }
+            guard let first = missing.first else { return nil }
+            return CredentialDraft(title: rule.title, totpSecret: first,
+                                   customFields: rule.customFields.filter { $0.value != first && missing.contains($0.value) })
+        }
     }
 
     #if canImport(FoundationModels)

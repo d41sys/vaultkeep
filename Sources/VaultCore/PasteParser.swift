@@ -21,18 +21,54 @@ public enum PasteParser {
             if line.isEmpty { if !blocks[blocks.count - 1].isEmpty { blocks.append([]) } }
             else { blocks[blocks.count - 1].append(line) }
         }
-        let drafts = blocks.filter { !$0.isEmpty }.map(parseBlock)
-        let logins = drafts.filter { !$0.username.isEmpty || !$0.password.isEmpty }
-        // At most one login: the other blocks (site name, URL, 2FA key) describe the same account.
-        if logins.count <= 1 {
-            guard !drafts.isEmpty else { return [] }
-            let one = mergeAll(drafts)
-            return one.username.isEmpty && one.password.isEmpty && one.totpSecret.isEmpty ? [] : [one]
-        }
-        return logins
+        let parsed = blocks.filter { !$0.isEmpty }.map(parseBlock)
+        let logins = parsed.filter(\.isLogin)
+        // Several logins: a secret in a block of its own belongs to none of them for certain, so it is shown apart.
+        guard logins.count <= 1 else { return parsed.map(\.named).filter { !$0.isEmpty } }
+        // At most one login: the other blocks (site name, URL, 2FA key) describe the same account, except a refused
+        // link that names another one.
+        guard let main = logins.first ?? parsed.first(where: { $0.refusedLink != nil }) ?? parsed.first else { return [] }
+        let apart = parsed.filter { !$0.isLogin && $0.namesAnotherAccount(than: main) }
+        let same = parsed.filter { $0.isLogin || !$0.namesAnotherAccount(than: main) }
+        let one = Block(draft: mergeAll(same.map(\.draft)), refusedLink: main.refusedLink)
+        return ([one] + apart).map(\.named).filter { !$0.isEmpty }
     }
 
     // MARK: Block parsing
+
+    private typealias LinkNames = (issuer: String?, account: String?)
+
+    private struct Block {
+        var draft: CredentialDraft
+        /// What the first one-time-code link that `TOTP` refuses calls its account. It must not make the block a login
+        /// of its own, because the link may belong to the login next to it.
+        var refusedLink: LinkNames?
+
+        var isLogin: Bool { !draft.username.isEmpty || !draft.password.isEmpty }
+
+        func namesAnotherAccount(than other: Block) -> Bool {
+            guard let refusedLink else { return false }
+            // An issuer or account from a link may start with a space ("GitHub:%20alice").
+            func name(_ written: String, orLinks link: String?) -> String {
+                (written.isEmpty ? link ?? "" : written).trimmingCharacters(in: .whitespaces).lowercased()
+            }
+            let account = name("", orLinks: refusedLink.account)
+            let otherAccount = name(other.draft.username, orLinks: other.refusedLink?.account)
+            if !account.isEmpty, !otherAccount.isEmpty, account != otherAccount { return true }
+            let title = name(draft.title, orLinks: refusedLink.issuer)
+            let otherTitle = name(other.draft.title, orLinks: other.refusedLink?.issuer)
+            return !title.isEmpty && !otherTitle.isEmpty && !title.contains(otherTitle) && !otherTitle.contains(title)
+        }
+
+        /// The draft, named after its refused link if the paste says nothing else about it.
+        var named: CredentialDraft {
+            guard let refusedLink, !isLogin, draft.title.isEmpty, draft.notes.isEmpty else { return draft }
+            var d = draft
+            d.title = refusedLink.issuer ?? ""
+            d.username = refusedLink.account ?? ""
+            return d
+        }
+    }
 
     private enum Field { case username, password, url, title, totp, notes }
 
@@ -45,17 +81,16 @@ public enum PasteParser {
         (.notes, ["note", "notes", "comment"]),
     ]
 
-    private static func parseBlock(_ lines: [String]) -> CredentialDraft {
+    private static func parseBlock(_ lines: [String]) -> Block {
         var d = CredentialDraft()
         var leftovers: [String] = []
-        var spareSecrets: [String] = []
+        var refusedLink: LinkNames?
 
         for line in lines {
             if let otp = otpauth(line) {
                 // Keep the whole URI: it carries algorithm, digits and period that TOTP needs.
-                addSecret(line, to: &d, spare: &spareSecrets)
-                // A refused link names nothing, so it cannot make its block a login of its own.
-                guard TOTP(line) != nil else { continue }
+                addSecret(line, to: &d)
+                guard TOTP(line) != nil else { refusedLink = refusedLink ?? otp; continue }
                 if d.title.isEmpty, let issuer = otp.issuer { d.title = issuer }
                 if d.username.isEmpty, let account = otp.account { d.username = account }
                 continue
@@ -68,7 +103,7 @@ public enum PasteParser {
                     let url = normalizedURL(value) ?? value
                     if !d.urls.contains(url) { d.urls.append(url) }
                 case .title: if d.title.isEmpty { d.title = value }
-                case .totp: addSecret(value.replacingOccurrences(of: " ", with: ""), to: &d, spare: &spareSecrets)
+                case .totp: addSecret(value.replacingOccurrences(of: " ", with: ""), to: &d)
                 case .notes: leftovers.append(value)
                 }
                 continue
@@ -97,11 +132,11 @@ public enum PasteParser {
             else if !d.password.isEmpty, let last = free.last, looksLikeToken(last) { d.username = free.removeLast() }
         }
         if d.title.isEmpty, let first = free.first, first.count <= 40 { d.title = free.removeFirst() }
-        d.notes = (free + spareSecrets).joined(separator: "\n")
+        d.notes = free.joined(separator: "\n")
         if d.title.isEmpty, let host = d.urls.first.flatMap({ URL(string: $0)?.host() }) {
             d.title = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
         }
-        return d
+        return Block(draft: d, refusedLink: refusedLink)
     }
 
     private static func mergeAll(_ drafts: [CredentialDraft]) -> CredentialDraft {
@@ -111,24 +146,25 @@ public enum PasteParser {
             if m.title.isEmpty { m.title = b.title }
             if m.username.isEmpty { m.username = b.username }
             if m.password.isEmpty { m.password = b.password }
-            var spare: [String] = []
-            addSecret(b.totpSecret, to: &m, spare: &spare)
-            m.notes = ([m.notes, b.notes] + spare).filter { !$0.isEmpty }.joined(separator: "\n")
+            addSecret(b.totpSecret, to: &m)
+            for field in b.customFields { addSecret(field.value, to: &m) }
+            m.notes = [m.notes, b.notes].filter { !$0.isEmpty }.joined(separator: "\n")
             return m
         }
     }
 
-    /// The first secret wins, except that one TOTP refuses never pushes out or swallows one it can use: the usable
-    /// one takes the field and the other goes to `spare`, for the notes.
-    private static func addSecret(_ secret: String, to draft: inout CredentialDraft, spare: inout [String]) {
+    /// The first secret that TOTP can use takes the one-time-code field, or else the first one. Every other secret
+    /// becomes a secret field, so that none is lost or shown in clear.
+    private static func addSecret(_ secret: String, to draft: inout CredentialDraft) {
         let current = draft.totpSecret
-        guard !secret.isEmpty, secret != current else { return }
+        guard !secret.isEmpty else { return }
         guard !current.isEmpty else { draft.totpSecret = secret; return }
-        switch (TOTP(current) != nil, TOTP(secret) != nil) {
-        case (true, true): break
-        case (false, true): draft.totpSecret = secret; spare.append(current)
-        default: spare.append(secret)
-        }
+        let usable = TOTP(secret), currentUsable = TOTP(current)
+        guard secret != current, usable == nil || usable != currentUsable else { return }
+        let takesField = currentUsable == nil && usable != nil
+        if takesField { draft.totpSecret = secret }
+        let unused = CustomField(name: "Unused one-time code secret", value: takesField ? current : secret, isSecret: true)
+        if !draft.customFields.contains(unused) { draft.customFields.append(unused) }
     }
 
     // MARK: Line recognizers

@@ -9,7 +9,9 @@ public enum DraftError: Error {
 extension CredentialDraft {
     /// Trimmed (the password and notes are kept as they are), empty websites, tags and fields dropped, title
     /// defaulted from the website; throws if nothing to save or the one-time-code secret cannot be computed.
-    public func cleaned() throws(DraftError) -> CredentialDraft {
+    /// `savedSecret` is the one the login being edited already has: an older version may have saved one that is refused
+    /// now, and that must not keep the other fields from being edited.
+    public func cleaned(savedSecret: String = "") throws(DraftError) -> CredentialDraft {
         var d = self
         let trim = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines) }
         d.title = trim(d.title)
@@ -19,7 +21,7 @@ extension CredentialDraft {
         var seen = Set<String>()
         d.tags = d.tags.map(trim).filter { !$0.isEmpty && seen.insert($0).inserted }
         d.customFields = d.customFields.filter { !trim($0.name).isEmpty || !$0.value.isEmpty }
-        if !d.totpSecret.isEmpty, TOTP(d.totpSecret) == nil { throw .invalidTOTP }
+        if !d.totpSecret.isEmpty, d.totpSecret != trim(savedSecret), TOTP(d.totpSecret) == nil { throw .invalidTOTP }
         if d.title.isEmpty, let host = d.urls.lazy.compactMap({ URLMatcher.site($0)?.host }).first { d.title = host }
         guard !d.title.isEmpty || !d.username.isEmpty || !d.password.isEmpty else { throw .empty }
         return d

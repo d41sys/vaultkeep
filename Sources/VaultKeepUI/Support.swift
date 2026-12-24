@@ -185,6 +185,14 @@ extension AppModel {
     }
 }
 
+/// Shown next to a one-time-code secret or link that `TOTP` refuses.
+struct UnusableSecretLabel: View {
+    var body: some View {
+        Label("VaultKeep cannot make codes from this secret or link.", systemImage: "exclamationmark.triangle")
+            .foregroundStyle(.orange)
+    }
+}
+
 extension Credential {
     var displayTitle: String {
         if !title.value.isEmpty { return title.value }

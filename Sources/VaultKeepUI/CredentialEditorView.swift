@@ -130,9 +130,8 @@ struct CredentialEditorView: View {
                                         .padding(VKSpace.sm - 2)
                                         .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.sm))
                                 } else {
-                                    Label("VaultKeep cannot make codes from this secret or link.", systemImage: "exclamationmark.triangle")
+                                    UnusableSecretLabel()
                                         .font(.caption)
-                                        .foregroundStyle(.orange)
                                 }
                             }
                             Text("The setup key a website shows when you turn on two-factor authentication.")
@@ -244,8 +243,7 @@ struct CredentialEditorView: View {
                         if let totp = TOTP(totpSecret) {
                             TOTPCodeView(totp: totp) { model.copy($0) }
                         } else {
-                            Label("VaultKeep cannot make codes from this secret or link.", systemImage: "exclamationmark.triangle")
-                                .foregroundStyle(.orange)
+                            UnusableSecretLabel()
                         }
                     }
                 } header: {
@@ -293,7 +291,7 @@ struct CredentialEditorView: View {
 
     private func save() {
         reportingErrors(to: $errorMessage) {
-            let cleaned = try draft.cleaned()
+            let cleaned = try draft.cleaned(savedSecret: existingID == nil ? "" : original.totpSecret)
             let id: UUID
             if let existingID {
                 // The record may have changed by sync, AutoFill or the browser while the form was open:

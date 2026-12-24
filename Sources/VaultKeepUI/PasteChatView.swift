@@ -114,9 +114,8 @@ struct DraftCard: View {
                 .textFieldStyle(.roundedBorder)
             SecretTextField(title: "One-time code secret", text: $item.draft.totpSecret) { model.copy($0) }
             if !item.draft.totpSecret.isEmpty, TOTP(item.draft.totpSecret) == nil {
-                Label("VaultKeep cannot make codes from this secret or link.", systemImage: "exclamationmark.triangle")
+                UnusableSecretLabel()
                     .font(.caption)
-                    .foregroundStyle(.orange)
             }
             TextField("Notes", text: $item.draft.notes, axis: .vertical)
                 .textFieldStyle(.roundedBorder)
@@ -124,7 +123,7 @@ struct DraftCard: View {
         }
 
         if !item.draft.customFields.isEmpty {
-            Text("\(item.draft.customFields.count) more fields: \(item.draft.customFields.map(\.name).joined(separator: ", "))")
+            Text("\(item.draft.customFields.count) more \(item.draft.customFields.count == 1 ? "field" : "fields"): \(item.draft.customFields.map(\.name).joined(separator: ", "))")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -197,7 +196,7 @@ struct DraftCard: View {
     }
 }
 
-/// Saves every pending item that duplicates nothing.
+/// Saves every pending item that can be saved and duplicates nothing. The others keep their own card and message.
 struct SaveAllNewButton: View {
     let model: AppModel
     let items: [DraftItem]
@@ -206,7 +205,9 @@ struct SaveAllNewButton: View {
     private var newItems: [DraftItem] {
         _ = model.session.revision
         guard let vault = model.session.vault else { return [] }
-        return items.filter { $0.outcome == nil && vault.duplicates(of: $0.draft).isEmpty }
+        return items.filter {
+            $0.outcome == nil && (try? $0.draft.cleaned()) != nil && vault.duplicates(of: $0.draft).isEmpty
+        }
     }
 
     var body: some View {
