@@ -77,6 +77,14 @@ public final class UnlockedVault {
         try open(decodeFile(data), key: SymmetricKey(data: vaultKey))
     }
 
+    /// Opens another copy of this vault, e.g. a backup, with this vault's key, which a change of the master password
+    /// keeps. Returns nil for a file of a different vault, which needs its own password. Throws if the file is not a
+    /// readable vault file.
+    public func openCopy(_ data: Data) throws -> UnlockedVault? {
+        let file = try Self.decodeFile(data)
+        return file.vaultID == vaultID ? try Self.open(file, key: key) : nil
+    }
+
     /// The vault id is stored in clear in the file header, so it is known while locked.
     public static func vaultID(in data: Data) throws -> UUID {
         try decodeFile(data).vaultID
@@ -190,6 +198,16 @@ public final class UnlockedVault {
     @discardableResult
     public func add(_ draft: CredentialDraft) -> Credential {
         let c = Credential(id: UUID(), draft: draft, stamp: clock.now())
+        store(c)
+        return c
+    }
+
+    /// Adds a login taken from another copy of a vault, e.g. a backup, as a new one with its password history.
+    @discardableResult
+    public func add(copying source: Credential) -> Credential {
+        // The password keeps the time it was set, which the history shows once it is replaced.
+        clock.observe(source.password.stamp)
+        let c = Credential(id: UUID(), copying: source, stamp: clock.now())
         store(c)
         return c
     }
