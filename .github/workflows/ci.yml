@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  swift-tests:
+    name: Swift tests (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The code needs the macOS 26 SDK or later, which the default Xcode on macos-15 does not have.
+          - runner: macos-15
+            xcode: /Applications/Xcode_26.3.app
+          - runner: xcode-27 # macOS 27
+            xcode: /Applications/Xcode_27.2.app
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: ${{ matrix.xcode }}/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sh scripts/test.sh
+
+  extension-tests:
+    name: Extension tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check syntax and run tests
+        working-directory: Extensions/Chrome
+        run: |
+          for f in *.js lib/*.js; do node --check "$f"; done
+          node --test tests/*.test.js
+
+  app-builds:
+    name: Compile ${{ matrix.scheme }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scheme: VaultKeep-iOS
+            destination: generic/platform=iOS
+          - scheme: VaultKeep-macOS
+            destination: platform=macOS
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      XCODEGEN_VERSION: 2.49.1
+      XCODEGEN_SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Generate the Xcode project
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
+          echo "$XCODEGEN_SHA256  xcodegen.zip" | shasum -a 256 -c -
+          unzip -q xcodegen.zip
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
+      - name: Compile unsigned
+        run: >
+          xcodebuild build
+          -project VaultKeep.xcodeproj
+          -scheme ${{ matrix.scheme }}
+          -destination ${{ matrix.destination }}
+          CODE_SIGNING_ALLOWED=NO
