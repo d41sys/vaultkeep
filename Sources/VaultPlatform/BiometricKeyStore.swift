@@ -24,13 +24,22 @@ public enum BiometricError: Error, Equatable {
     case keychain(OSStatus)
 }
 
+/// Where a session keeps a vault's raw key for biometric unlock. The app uses `BiometricKeyStore`; tests pass their
+/// own, because the Keychain refuses unsigned processes and a prompt needs a person.
+public protocol BiometricKeyStoring: Sendable {
+    func store(_ key: Data, for vaultID: UUID) throws(BiometricError)
+    func load(for vaultID: UUID, reason: String) async throws(BiometricError) -> Data
+    func hasKey(for vaultID: UUID) -> Bool
+    func delete(for vaultID: UUID) throws(BiometricError)
+}
+
 /// Keeps a vault's raw key in the data-protection Keychain, released only by the currently enrolled biometrics.
 ///
 /// Items are `kSecClassGenericPassword` with service `service`, account = vault id, accessible
 /// `WhenUnlockedThisDeviceOnly` (never synced, never in backups) and access control `.biometryCurrentSet`.
 /// `accessGroup` must be a keychain access group shared by the app and its AutoFill extension, or nil for the
 /// app's default group.
-public struct BiometricKeyStore: Sendable {
+public struct BiometricKeyStore: BiometricKeyStoring {
     public var service: String
     public var accessGroup: String?
 

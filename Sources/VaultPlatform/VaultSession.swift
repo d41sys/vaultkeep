@@ -44,7 +44,7 @@ public final class VaultSession {
     public private(set) var revision = 0
 
     @ObservationIgnored public let store: VaultStore
-    @ObservationIgnored public let biometrics: BiometricKeyStore
+    @ObservationIgnored public let biometrics: any BiometricKeyStoring
     @ObservationIgnored public let clipboard: ClipboardService
     @ObservationIgnored public var publishesAutoFillIdentities: Bool
     /// Nil disables idle locking (system events still lock).
@@ -53,12 +53,15 @@ public final class VaultSession {
     }
     @ObservationIgnored public var locksOnBackground = true
 
+    /// Counts calls to `lock()`, also those made while no vault is open. Opening a vault takes time, so every way
+    /// of opening one notes the count when it starts and passes it to `didUnlock`.
+    @ObservationIgnored public private(set) var lockCount = 0
     @ObservationIgnored private var lastActivity = ContinuousClock.now
     @ObservationIgnored private var autoLockTask: Task<Void, Never>?
     @ObservationIgnored private var autoFillTask: Task<Void, Never>?
     @ObservationIgnored private var observers: NotificationObservers?
 
-    public init(store: VaultStore, biometrics: BiometricKeyStore = BiometricKeyStore(),
+    public init(store: VaultStore, biometrics: any BiometricKeyStoring = BiometricKeyStore(),
                 clipboard: ClipboardService = ClipboardService(), autoLockInterval: Duration? = .seconds(300),
                 publishesAutoFillIdentities: Bool = true, observesSystemEvents: Bool = true) {
         self.store = store
@@ -78,33 +81,40 @@ public final class VaultSession {
     // MARK: Lifecycle
 
     /// Creates, saves and unlocks a new vault. If `enableBiometrics` is set and storing the key fails, the vault
-    /// still exists and stays unlocked; the error is rethrown.
+    /// still exists and stays unlocked; the error is rethrown. If `lock()` was called meanwhile, the vault is saved
+    /// but stays locked, and `enableBiometrics` throws `SessionError.locked`.
     public func createVault(password: String, enableBiometrics: Bool, kdf: KDFParams = .standard()) async throws {
         guard !store.exists else { throw SessionError.vaultExists }
+        let startCount = lockCount
         let vault = try await Self.create(password: password, kdf: kdf)
         try store.save(vault)
-        didUnlock(vault)
+        didUnlock(vault, startedAt: startCount)
         publishAutoFill(vault)
         if enableBiometrics { try self.enableBiometrics() }
     }
 
     /// Saves and unlocks a replica received by pairing (`UnlockedVault.join`). It opens with the same master
-    /// password as the inviting device; records arrive with the first sync.
-    public func adoptJoinedVault(_ vault: UnlockedVault) throws {
+    /// password as the inviting device; records arrive with the first sync. `startCount` is `lockCount` when the
+    /// user started joining: if the vault was locked since, the replica is saved but stays locked.
+    public func adoptJoinedVault(_ vault: UnlockedVault, startedAt startCount: Int) throws {
         guard !store.exists else { throw SessionError.vaultExists }
         try store.save(vault)
-        didUnlock(vault)
+        didUnlock(vault, startedAt: startCount)
     }
 
-    /// Key derivation runs off the main actor.
+    /// Key derivation runs off the main actor. Throws `SessionError.locked` if `lock()` was called meanwhile.
     public func unlock(password: String) async throws {
+        let startCount = lockCount
         let data = try loadVaultData()
-        didUnlock(try await Self.open(data, password: password))
+        let vault = try await Self.open(data, password: password)
+        guard didUnlock(vault, startedAt: startCount) else { throw SessionError.locked }
     }
 
     /// Shows the biometric prompt with `reason`. On `BiometricError.keyInvalidated` the stored key is gone or
     /// the enrollment changed: `isBiometricUnlockEnabled` turns false and the user must unlock with the password.
+    /// Throws `SessionError.locked` if `lock()` was called meanwhile, also while the prompt was showing.
     public func unlockWithBiometrics(reason: String) async throws {
+        let startCount = lockCount
         let data = try loadVaultData()
         let id = try UnlockedVault.vaultID(in: data)
         let key: Data
@@ -117,10 +127,13 @@ public final class VaultSession {
             }
             throw error
         }
-        didUnlock(try await Self.open(data, vaultKey: key))
+        let vault = try await Self.open(data, vaultKey: key)
+        guard didUnlock(vault, startedAt: startCount) else { throw SessionError.locked }
     }
 
+    /// Also stops an unlock that is still running from opening the vault.
     public func lock() {
+        lockCount += 1
         autoLockTask?.cancel()
         autoLockTask = nil
         clipboard.clearIfUnchanged()
@@ -251,12 +264,20 @@ public final class VaultSession {
         try UnlockedVault.vaultID(in: loadVaultData())
     }
 
-    private func didUnlock(_ vault: UnlockedVault) {
+    /// The only place that opens the session. A lock always wins: if there was one after the opening started, this
+    /// returns false, and a vault saved for the first time shows as locked.
+    @discardableResult
+    private func didUnlock(_ vault: UnlockedVault, startedAt startCount: Int) -> Bool {
+        guard lockCount == startCount else {
+            if case .noVault = state, store.exists { state = .locked }
+            return false
+        }
         state = .unlocked(vault)
         revision += 1
         isBiometricUnlockEnabled = biometrics.hasKey(for: vault.vaultID)
         noteActivity()
         scheduleAutoLock()
+        return true
     }
 
     /// Identity-store updates run in order, so an older snapshot can never overwrite a newer one.

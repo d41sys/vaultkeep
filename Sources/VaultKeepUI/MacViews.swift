@@ -323,8 +323,8 @@ public struct QuickSearchView: View {
             defer { isUnlocking = false }
             do {
                 try await model.session.unlockWithBiometrics(reason: "Unlock your passwords")
-            } catch BiometricError.cancelled {
-                // The user closed the prompt; nothing to report.
+            } catch BiometricError.cancelled, VaultSession.SessionError.locked {
+                // The user closed the prompt or locked the vault meanwhile; nothing to report.
             } catch {
                 errorMessage = ErrorText.message(for: error)
             }

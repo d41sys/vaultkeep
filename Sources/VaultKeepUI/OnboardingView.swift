@@ -263,11 +263,11 @@ struct CreateVaultView: View {
                 try await model.session.createVault(password: password, enableBiometrics: biometrics)
             } catch {
                 let message = ErrorText.message(for: error)
-                if model.session.vault != nil {
-                    // The vault exists and is open; this screen is gone, so report at the root.
-                    model.errorMessage = "Your vault was created, but \(Biometry.name) could not be turned on: \(message) You can try again in Settings."
-                } else {
+                if case .noVault = model.session.state {
                     errorMessage = message
+                } else {
+                    // The vault exists, open or already locked again; this screen is gone, so report at the root.
+                    model.errorMessage = "Your vault was created, but \(Biometry.name) could not be turned on: \(message) You can try again in Settings."
                 }
             }
         }
@@ -410,6 +410,9 @@ struct UnlockView: View {
             do {
                 try await model.session.unlock(password: entered)
                 password = ""
+            } catch VaultSession.SessionError.locked {
+                // Locked meanwhile: this screen already says so. Do not keep the password in the field.
+                password = ""
             } catch {
                 errorMessage = ErrorText.message(for: error)
             }
@@ -423,7 +426,7 @@ struct UnlockView: View {
             defer { isUnlocking = false }
             do {
                 try await model.session.unlockWithBiometrics(reason: "Unlock your passwords")
-            } catch BiometricError.cancelled, BiometricError.userFallback {
+            } catch BiometricError.cancelled, BiometricError.userFallback, VaultSession.SessionError.locked {
                 passwordFocused = true
             } catch {
                 errorMessage = ErrorText.message(for: error)

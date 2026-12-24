@@ -134,3 +134,4 @@ schemes:
         - package: VaultKeep/VaultCoreTests
         - package: VaultKeep/VaultSyncTests
         - package: VaultKeep/VaultBrowserTests
+        - package: VaultKeep/VaultPlatformTests
