@@ -8,6 +8,7 @@ const MESSAGES = {
   'unknown-client': 'This browser is no longer connected to VaultKeep.',
   'unsupported-page': 'VaultKeep works on http and https pages only.',
   'no-fields': 'No login fields found on this page.',
+  'save-failed': 'VaultKeep could not save the password, so none was generated.',
 };
 
 const UNSAVED_REASONS = {
@@ -175,7 +176,7 @@ $('search').addEventListener('input', render);
 
 $('generate').addEventListener('click', async () => {
   try {
-    const { password } = await ask({ type: 'generate' });
+    const { password } = await ask({ type: 'generate', tabId });
     await copy(password, 'New password');
   } catch (e) {
     say(e.message);

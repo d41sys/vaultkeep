@@ -179,6 +179,7 @@
     'unknown-client': 'Connect VaultKeep from the toolbar button.',
     'host-not-installed': 'The VaultKeep browser helper is not installed.',
     'not-found': 'That login is no longer available.',
+    'save-failed': 'VaultKeep could not save the password, so none was generated.',
   };
 
   const supportsPopover = typeof HTMLElement.prototype.showPopover === 'function';

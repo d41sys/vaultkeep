@@ -192,9 +192,11 @@ public enum BrowserPayload {
     }
 
     /// `generate-password`. Length defaults to 20 and is clamped to `BrowserService.passwordLengthRange`.
+    /// `url` is the page the password is for, stored with it; nil where there is no web page.
     public struct GeneratePassword: Codable, Equatable, Sendable {
         public var length: Int?
-        public init(length: Int? = nil) { self.length = length }
+        public var url: String?
+        public init(length: Int? = nil, url: String? = nil) { self.length = length; self.url = url }
     }
 }
 

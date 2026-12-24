@@ -175,7 +175,11 @@ const handlers = {
   'popup-fill': (m) => fillTab(m.tabId, m.id),
   'unsaved-list': () => unsaved.list(),
   'unsaved-dismiss': (m) => unsaved.dismiss(m.id),
-  'generate': async (m) => call('generate-password', m.length ? { length: m.length } : {}),
+  // From the popup and content scripts. The app stores the password with the page it is for, if that is a web page.
+  'generate': async (m, sender) => {
+    const url = sender.tab ? sender.url : await tabURL(m.tabId).catch(() => undefined);
+    return call('generate-password', { length: m.length, url: url && isWebURL(url) ? url : undefined });
+  },
 
   // From content scripts; the URL is the sender's frame.
   'list': async (_m, sender) => ({ logins: (await logins(frameURL(sender))).map(summary) }),

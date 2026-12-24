@@ -9,6 +9,8 @@ public protocol BrowserVaultProvider: AnyObject {
     /// Called after the service added or edited a credential, and again when the browser repeats a login while the
     /// vault has unsaved changes; the app persists and syncs.
     func vaultDidChange() throws
+    /// Stores a password generated for `site` (an origin, or empty) in the vault file. Throws if it is not on disk.
+    func keepGeneratedPassword(_ password: String, site: String) throws
 }
 
 /// A browser extension the user approved. `key` is the shared HMAC key; store it like a secret.
@@ -154,12 +156,8 @@ public final class BrowserService {
                 return .success(try await save(try decode(BrowserPayload.SaveLogin.self, request.payload)),
                                 nonce: request.nonce, key: key)
             case .generatePassword:
-                let p = try decode(BrowserPayload.GeneratePassword.self, request.payload)
-                let length = min(max(p.length ?? Self.defaultPasswordLength, Self.passwordLengthRange.lowerBound),
-                                 Self.passwordLengthRange.upperBound)
-                let password: String
-                do { password = try PasswordGenerator.password(PasswordOptions(length: length)) } catch { throw .badRequest }
-                return .success(BrowserResult.GeneratedPassword(password: password), nonce: request.nonce, key: key)
+                return .success(try generate(try decode(BrowserPayload.GeneratePassword.self, request.payload)),
+                                nonce: request.nonce, key: key)
             }
         } catch {
             return .failure(error)
@@ -198,6 +196,22 @@ public final class BrowserService {
         else { throw .notFound }
         let date = now()
         return .init(code: totp.code(at: date), remaining: totp.remaining(at: date))
+    }
+
+    /// The password is in the vault file before the browser gets it, so it is not lost if the login is never saved.
+    private func generate(_ p: BrowserPayload.GeneratePassword) throws(BrowserErrorCode) -> BrowserResult.GeneratedPassword {
+        var site = ""
+        if let url = p.url {
+            guard let origin = Self.webOrigin(url) else { throw .badRequest }
+            site = origin
+        }
+        guard provider.vault != nil else { throw .locked }
+        let length = min(max(p.length ?? Self.defaultPasswordLength, Self.passwordLengthRange.lowerBound),
+                         Self.passwordLengthRange.upperBound)
+        let password: String
+        do { password = try PasswordGenerator.password(PasswordOptions(length: length)) } catch { throw .badRequest }
+        do { try provider.keepGeneratedPassword(password, site: site) } catch { throw .saveFailed }
+        return .init(password: password)
     }
 
     private func save(_ p: BrowserPayload.SaveLogin) async throws(BrowserErrorCode) -> BrowserResult.SaveLogin {

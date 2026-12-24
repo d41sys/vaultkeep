@@ -74,6 +74,11 @@ public final class BrowserCoordinator: BrowserVaultProvider {
         onChange()
     }
 
+    /// Not reported as a change to sync: the list is not sent to other devices.
+    public func keepGeneratedPassword(_ password: String, site: String) throws {
+        try session.save(adding: (password, site))
+    }
+
     // MARK: Server
 
     public func start(socketPath: String = BrowserConfiguration.defaultSocketPath()) {
