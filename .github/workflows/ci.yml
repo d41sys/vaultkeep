@@ -40,7 +40,14 @@ jobs:
       - name: Check syntax and run tests
         working-directory: Extensions/Chrome
         run: |
-          for f in *.js lib/*.js; do node --check "$f"; done
+          for f in *.js lib/*.js; do
+            # Node 22 accepts a broken module in `--check file`, so modules are read as such.
+            if grep -qE '^(import|export) ' "$f"; then
+              node --input-type=module --check < "$f"
+            else
+              node --check "$f"
+            fi
+          done
           node --test tests/*.test.js
 
   app-builds:
