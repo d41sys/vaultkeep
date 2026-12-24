@@ -9,6 +9,8 @@ public enum BrowserConfiguration {
     /// App group whose container holds the socket. The app and the host must both be entitled to it.
     public static let appGroupID = "group.dev.vaultkeep"
     public static let socketFileName = "browser.sock"
+    /// Chrome refuses host messages over 1 MiB, so both directions of the browser socket are capped there.
+    public static let maxMessageLength = 1 << 20
     /// Overrides the socket path for the host and the app (development builds, tests).
     public static let socketPathEnvironmentKey = "VAULTKEEP_BROWSER_SOCKET"
 
@@ -35,7 +37,7 @@ public enum BrowserConfiguration {
 
     /// Paths the native host tries, in order. The host has no app group of its own (the signed build embeds it
     /// unentitled) and cannot tell which kind of app is running, so it tries the development socket, then the
-    /// group one; `BrowserSocketClient` uses the first that accepts a connection. A stale development socket
+    /// group one; `LocalSocketClient` uses the first that accepts a connection. A stale development socket
     /// left by a crash refuses connections and is skipped.
     public static func hostSocketPaths(appGroupID: String = appGroupID,
                                        environment: [String: String] = ProcessInfo.processInfo.environment) -> [String] {

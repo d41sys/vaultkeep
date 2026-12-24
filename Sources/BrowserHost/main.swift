@@ -48,5 +48,5 @@ case "-h", "--help", "help":
 default:
     signal(SIGPIPE, SIG_IGN)
     let paths = values(of: "--socket", in: args).last.map { [$0] } ?? BrowserConfiguration.hostSocketPaths()
-    exit(NativeMessagingRelay.run(client: BrowserSocketClient(paths: paths)))
+    exit(NativeMessagingRelay.run(socketPaths: paths))
 }

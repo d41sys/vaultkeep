@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Testing
+@testable import LocalTransport
 @testable import VaultBrowser
 @testable import VaultCore
 
@@ -49,40 +50,6 @@ struct Harness {
 
 func login(_ title: String, _ urls: [String], user: String = "alice", password: String = "secret", totp: String = "") -> CredentialDraft {
     CredentialDraft(title: title, urls: urls, username: user, password: password, totpSecret: totp)
-}
-
-// MARK: Framing
-
-@Suite struct FramingTests {
-    @Test func roundTripsSeveralFramesInOneBuffer() throws {
-        var buffer = try MessageFraming.encode(Data("{\"a\":1}".utf8)) + MessageFraming.encode(Data())
-        buffer.append(contentsOf: [0x05, 0, 0]) // start of a third frame's header
-        #expect(buffer.prefix(4) == Data([7, 0, 0, 0]))
-        #expect(try MessageFraming.decode(&buffer) == Data("{\"a\":1}".utf8))
-        #expect(try MessageFraming.decode(&buffer) == Data())
-        #expect(try MessageFraming.decode(&buffer) == nil)
-        #expect(buffer.count == 3)
-    }
-
-    @Test func rejectsOversizeOnEncodeAndOnHeader() throws {
-        let big = Data(count: MessageFraming.maxMessageLength + 1)
-        #expect(throws: FramingError.tooLarge(big.count)) { try MessageFraming.encode(big) }
-        #expect(try MessageFraming.encode(Data(count: MessageFraming.maxMessageLength)).count == MessageFraming.maxMessageLength + 4)
-        var header = Data([0x01, 0x00, 0x10, 0x00]) // 1 MiB + 1, body not yet received
-        #expect(throws: FramingError.tooLarge(MessageFraming.maxMessageLength + 1)) { try MessageFraming.decode(&header) }
-    }
-
-    @Test func channelReadsWhatWasWrittenAndReportsTruncation() throws {
-        var fds: [Int32] = [0, 0]
-        #expect(pipe(&fds) == 0)
-        let (r, w) = (FrameChannel(fd: fds[0]), FrameChannel(fd: fds[1]))
-        try w.writeFrame(Data("hello".utf8))
-        #expect(try r.readFrame() == Data("hello".utf8))
-        _ = Darwin.write(fds[1], [UInt8]([9, 0, 0, 0, 0x41]), 5)
-        close(fds[1])
-        #expect(throws: FramingError.truncated) { try r.readFrame() }
-        close(fds[0])
-    }
 }
 
 // MARK: Authentication
@@ -321,7 +288,7 @@ func login(_ title: String, _ urls: [String], user: String = "alice", password: 
         let path = Self.tempSocketPath()
         defer { try? FileManager.default.removeItem(atPath: (path as NSString).deletingLastPathComponent) }
         let service = h.service
-        let server = BrowserSocketServer(path: path) { await service.handle(message: $0) }
+        let server = LocalSocketServer.browser(path: path) { await service.handle(message: $0) }
         try server.start()
 
         var st = stat()
@@ -332,19 +299,19 @@ func login(_ title: String, _ urls: [String], user: String = "alice", password: 
         let second = try h.request(.status, BrowserPayload.Empty())
         var stdinPipe: [Int32] = [0, 0], stdoutPipe: [Int32] = [0, 0]
         #expect(pipe(&stdinPipe) == 0 && pipe(&stdoutPipe) == 0)
-        let writer = FrameChannel(fd: stdinPipe[1])
+        let writer = FrameChannel(fd: stdinPipe[1], maxLength: BrowserConfiguration.maxMessageLength)
         try writer.writeFrame(JSONEncoder().encode(first))
         try writer.writeFrame(JSONEncoder().encode(second))
         close(stdinPipe[1])
 
         let (input, output) = (stdinPipe[0], stdoutPipe[1])
         let status = await Task.detached {
-            NativeMessagingRelay.run(input: input, output: output, client: BrowserSocketClient(path: path))
+            NativeMessagingRelay.run(input: input, output: output, socketPaths: [path])
         }.value
         close(output)
         #expect(status == 0)
 
-        let reader = FrameChannel(fd: stdoutPipe[0])
+        let reader = FrameChannel(fd: stdoutPipe[0], maxLength: BrowserConfiguration.maxMessageLength)
         let r1 = try JSONDecoder().decode(BrowserResponse.self, from: try #require(try reader.readFrame()))
         let r2 = try JSONDecoder().decode(BrowserResponse.self, from: try #require(try reader.readFrame()))
         #expect(try reader.readFrame() == nil)
@@ -360,12 +327,12 @@ func login(_ title: String, _ urls: [String], user: String = "alice", password: 
         let path = Self.tempSocketPath()
         var stdinPipe: [Int32] = [0, 0], stdoutPipe: [Int32] = [0, 0]
         #expect(pipe(&stdinPipe) == 0 && pipe(&stdoutPipe) == 0)
-        try FrameChannel(fd: stdinPipe[1]).writeFrame(Data("{}".utf8))
+        try FrameChannel(fd: stdinPipe[1], maxLength: BrowserConfiguration.maxMessageLength).writeFrame(Data("{}".utf8))
         close(stdinPipe[1])
-        let status = NativeMessagingRelay.run(input: stdinPipe[0], output: stdoutPipe[1], client: BrowserSocketClient(path: path))
+        let status = NativeMessagingRelay.run(input: stdinPipe[0], output: stdoutPipe[1], socketPaths: [path])
         close(stdoutPipe[1])
         #expect(status == 0)
-        #expect(try FrameChannel(fd: stdoutPipe[0]).readFrame() == Data(#"{"error":"app-not-running"}"#.utf8))
+        #expect(try FrameChannel(fd: stdoutPipe[0], maxLength: BrowserConfiguration.maxMessageLength).readFrame() == Data(#"{"error":"app-not-running"}"#.utf8))
         close(stdinPipe[0]); close(stdoutPipe[0])
     }
 
@@ -374,34 +341,11 @@ func login(_ title: String, _ urls: [String], user: String = "alice", password: 
         #expect(pipe(&stdinPipe) == 0 && pipe(&stdoutPipe) == 0)
         _ = Darwin.write(stdinPipe[1], [UInt8]([0x00, 0x00, 0x20, 0x00]), 4) // 2 MiB announced
         close(stdinPipe[1])
-        let status = NativeMessagingRelay.run(input: stdinPipe[0], output: stdoutPipe[1], client: BrowserSocketClient(path: "/tmp/none"))
+        let status = NativeMessagingRelay.run(input: stdinPipe[0], output: stdoutPipe[1], socketPaths: ["/tmp/none"])
         close(stdoutPipe[1])
         #expect(status == 1)
-        #expect(try FrameChannel(fd: stdoutPipe[0]).readFrame() == Data(#"{"error":"message-too-large"}"#.utf8))
+        #expect(try FrameChannel(fd: stdoutPipe[0], maxLength: BrowserConfiguration.maxMessageLength).readFrame() == Data(#"{"error":"message-too-large"}"#.utf8))
         close(stdinPipe[0]); close(stdoutPipe[0])
-    }
-
-    @Test func serverReplacesStaleSocketButNotALiveOneOrAFile() throws {
-        let path = Self.tempSocketPath()
-        let dir = (path as NSString).deletingLastPathComponent
-        defer { try? FileManager.default.removeItem(atPath: dir) }
-        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-
-        // A socket file nobody listens on, as left by a crash.
-        let address = try SocketAddress(path)
-        let stale = socket(AF_UNIX, SOCK_STREAM, 0)
-        #expect(address.withSockaddr { bind(stale, $0, $1) } == 0)
-        close(stale)
-
-        let server = BrowserSocketServer(path: path) { $0 }
-        try server.start()
-        #expect(throws: BrowserSocketError.alreadyRunning) { try BrowserSocketServer(path: path) { $0 }.start() }
-        #expect(try BrowserSocketClient(path: path).exchange(Data("echo".utf8)) == Data("echo".utf8))
-        server.stop()
-
-        FileManager.default.createFile(atPath: path, contents: Data("keep".utf8))
-        #expect(throws: BrowserSocketError.pathOccupied) { try BrowserSocketServer(path: path) { $0 }.start() }
-        #expect(FileManager.default.contents(atPath: path) == Data("keep".utf8))
     }
 }
 
