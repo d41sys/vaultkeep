@@ -31,7 +31,7 @@ let package = Package(
         // Keychain/biometrics, AutoFill identity store, Credential Exchange, on-device AI, app session.
         .target(name: "VaultPlatform", dependencies: ["VaultCore", "VaultSync", "VaultBrowser", "LocalTransport"]),
         // SwiftUI screens and the app model shared by the iOS and macOS apps.
-        .target(name: "VaultKeepUI", dependencies: ["VaultPlatform"]),
+        .target(name: "VaultKeepUI", dependencies: ["VaultPlatform", "LocalTransport"]),
         // App and extension entry points. Xcode (project.yml) builds them into signed bundles; these SwiftPM
         // targets exist so `swift build` type-checks them on a Mac without Xcode. iOS-only files are `#if os(iOS)`.
         .executableTarget(name: "VaultKeepMac", dependencies: ["VaultKeepUI"], path: "Apps/macOS",
@@ -40,13 +40,13 @@ let package = Package(
                 exclude: ["Info-iOS.plist", "Info-macOS.plist", "AutoFill-iOS.entitlements", "AutoFill-macOS.entitlements"]),
         // The `vaultkeep` command-line tool. No platform or UI modules.
         .executableTarget(name: "VaultCLI", dependencies: [
-            "VaultCore", .product(name: "ArgumentParser", package: "swift-argument-parser"),
+            "VaultCore", "LocalTransport", .product(name: "ArgumentParser", package: "swift-argument-parser"),
         ]),
         // Native messaging host Chrome launches; relays messages to the app's Unix socket.
         .executableTarget(name: "BrowserHost", dependencies: ["VaultBrowser"]),
         .testTarget(name: "LocalTransportTests", dependencies: ["LocalTransport"]),
         // Starts the built `vaultkeep`, so it depends on the executable.
-        .testTarget(name: "VaultCLITests", dependencies: ["VaultCLI", "VaultCore"]),
+        .testTarget(name: "VaultCLITests", dependencies: ["VaultCLI", "VaultCore", "VaultPlatform", "LocalTransport"]),
         .testTarget(name: "VaultCoreTests", dependencies: ["VaultCore"]),
         .testTarget(name: "VaultSyncTests", dependencies: ["VaultSync"]),
         .testTarget(name: "VaultBrowserTests", dependencies: ["VaultBrowser", "LocalTransport"]),
