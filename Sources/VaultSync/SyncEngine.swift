@@ -20,6 +20,11 @@ public struct SyncState: Codable, Equatable, Sendable {
         watermarks[deviceID] = nil
     }
 
+    /// Forgets what was pulled from every device, so that the next syncs pull everything again.
+    public mutating func resetWatermarks() {
+        watermarks = [:]
+    }
+
     public func watermark(for deviceID: UUID) -> UInt64 { watermarks[deviceID] ?? 0 }
 
     /// Stores the peer's watermark from a completed sync. Ignored for a device unpaired in the meantime.

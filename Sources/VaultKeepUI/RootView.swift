@@ -3,7 +3,7 @@ import SwiftUI
 import VaultCore
 import VaultPlatform
 
-/// The app's whole window: onboarding, the lock screen, or the vault, depending on the session state.
+/// The app's whole window: onboarding, the lock screen, recovery, or the vault, depending on the session state.
 /// Nothing from the vault is part of the view tree while it is locked.
 public struct RootView: View {
     let model: AppModel
@@ -35,6 +35,7 @@ public struct RootView: View {
         case .noVault: OnboardingView(model: model)
         case .locked: UnlockView(model: model)
         case .unlocked: MainView(model: model)
+        case .recovery(let problem): RecoveryView(model: model, problem: problem)
         }
     }
 }

@@ -4,8 +4,8 @@ import VaultPlatform
 import AppKit
 #endif
 
-/// Says that changes are not on disk, until a save succeeds, and which ones an automatic lock dropped, until the user
-/// dismisses it. Empty while there is nothing to say.
+/// Says that changes are not on disk, until a save succeeds, and, until the user dismisses them, which ones an
+/// automatic lock dropped and that a damaged vault file was written over. Empty while there is nothing to say.
 struct SaveNotices: View {
     let model: AppModel
     /// Room around the notices, for a parent that has none of its own.
@@ -15,6 +15,7 @@ struct SaveNotices: View {
 
     var body: some View {
         let failure = model.session.failedSave, lost = model.session.lostChanges
+        let damaged = model.session.keptDamagedCopy
         VStack(spacing: VKSpace.xs) {
             if let failure {
                 VKNotice(title: "Your latest changes are not saved", message: UnsavedText.warning(failure),
@@ -24,16 +25,22 @@ struct SaveNotices: View {
                 VKNotice(title: "Some changes were lost", message: UnsavedText.lost(lost),
                          actionTitle: "Dismiss", isCompact: isCompact, action: model.session.dismissLostChanges)
             }
+            if let damaged {
+                VKNotice(title: "Your vault file was damaged",
+                         message: "VaultKeep wrote your open vault in its place. The damaged file is kept as “\(damaged)” in the Kept folder, next to the vault file.",
+                         actionTitle: "Dismiss", isCompact: isCompact, action: model.session.dismissKeptDamagedCopy)
+            }
         }
-        .padding(failure == nil && lost == nil ? 0 : inset)
+        .padding(failure == nil && lost == nil && damaged == nil ? 0 : inset)
         .animation(VKMotion.ui(reduceMotion: reduceMotion), value: failure == nil)
         .animation(VKMotion.ui(reduceMotion: reduceMotion), value: lost)
+        .animation(VKMotion.ui(reduceMotion: reduceMotion), value: damaged)
     }
 
     private func retry() {
         model.session.noteActivity()
         do {
-            try model.session.saveUnsavedChanges()
+            try model.session.saveBeforeClosing()
         } catch {
             // The notice stays on screen, with the time of this attempt.
             AccessibilityNotification.Announcement("Your changes could not be saved").post()
@@ -88,7 +95,7 @@ extension AppModel {
     /// Saves what is not on disk. If that fails, asks the user, and returns false if the app should stay open.
     public func confirmQuit() -> Bool {
         do {
-            try session.saveUnsavedChanges()
+            try session.saveBeforeClosing()
             return true
         } catch {
             return confirmsLoss(title: "Quit without saving?", action: "quit", button: "Quit Anyway")

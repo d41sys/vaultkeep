@@ -60,13 +60,13 @@ private func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations:
 
         var flipped = original
         flipped.records[0].box[20] ^= 0x01
-        #expect(throws: VaultError.wrongPasswordOrCorrupted) {
+        #expect(throws: VaultError.damaged) {
             try UnlockedVault.open(JSONEncoder().encode(flipped), password: "pw")
         }
 
         var swapped = original
         (swapped.records[0].box, swapped.records[1].box) = (original.records[1].box, original.records[0].box)
-        #expect(throws: VaultError.wrongPasswordOrCorrupted) {
+        #expect(throws: VaultError.damaged) {
             try UnlockedVault.open(JSONEncoder().encode(swapped), password: "pw")
         }
     }
@@ -186,7 +186,7 @@ private func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations:
         var file = try JSONSerialization.jsonObject(with: b.serialized()) as! [String: Any]
         file["passwordKey"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(replayed))
         let tampered = try JSONSerialization.data(withJSONObject: file)
-        #expect(throws: VaultError.wrongPasswordOrCorrupted) { try UnlockedVault.open(tampered, vaultKey: b.vaultKeyData) }
+        #expect(throws: VaultError.damaged) { try UnlockedVault.open(tampered, vaultKey: b.vaultKeyData) }
     }
 
     @Test func kdfParametersBeyondTheLimitsAreRefusedBeforeRunning() {
@@ -289,7 +289,7 @@ private func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations:
         v.add(CredentialDraft(title: "two"))
         try store.save(v, now: t0.addingTimeInterval(120)) // within 15 min: no new backup
         #expect(try store.backups().count == 1)
-        #expect(try store.newestBackupDate() == t0.addingTimeInterval(60))
+        #expect(try store.datedBackups().map(\.date) == [t0.addingTimeInterval(60)])
 
         v.add(CredentialDraft(title: "three"))
         try store.save(v, now: t0.addingTimeInterval(60 + 15 * 60))

@@ -1,0 +1,227 @@
+#if os(macOS)
+import AppKit
+#endif
+import SwiftUI
+import VaultCore
+import VaultPlatform
+
+/// Shown instead of the lock screen when only a backup can bring the vault back. It offers no way to create or join a
+/// vault.
+struct RecoveryView: View {
+    let model: AppModel
+    let problem: VaultSession.Recovery
+
+    var body: some View {
+        ZStack {
+            #if os(macOS)
+            Color(nsColor: .windowBackgroundColor).ignoresSafeArea()
+            #endif
+            VStack(spacing: VKSpace.lg) {
+                VaultShieldEmblem(symbol: "exclamationmark.shield.fill", size: 60)
+                VStack(spacing: VKSpace.xs) {
+                    Text(problem == .damaged ? "Your vault file is damaged" : "Your vault file is missing")
+                        .font(.title2.bold())
+                    Text(problem == .damaged
+                         ? "VaultKeep keeps the damaged file. Open a backup to get your logins back."
+                         : "VaultKeep found backups of your vault. Open one to get your logins back.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                BackupRecoveryForm(model: model)
+            }
+            .vkCard(padding: VKSpace.xl, cornerRadius: VKRadius.lg, elevated: true)
+            .frame(maxWidth: VKLayout.onboardingCardWidth)
+            .padding(VKSpace.xl)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// `BackupRecoveryForm` on the lock screen, after a password did not open the vault.
+struct BackupRecoverySheet: View {
+    let model: AppModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            BackupRecoveryForm(model: model)
+                .padding(VKSpace.lg)
+                .navigationTitle("Open a Backup")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel", role: .cancel) { dismiss() }
+                    }
+                }
+        }
+        #if os(macOS)
+        .frame(width: VKLayout.backupSheetWidth)
+        #endif
+        .onDisappear { model.session.closeBackup() }
+    }
+}
+
+/// Opens a backup with its master password, shows what it holds, and replaces the vault with it once the user
+/// confirms.
+struct BackupRecoveryForm: View {
+    let model: AppModel
+    @State private var backups: [VaultStore.Backup]?
+    /// Nil stands for the newest backup that opens.
+    @State private var choice: VaultStore.Backup?
+    @State private var password = ""
+    @State private var isOpening = false
+    @State private var asksToReplace = false
+    @State private var errorMessage: String?
+    @FocusState private var passwordFocused: Bool
+
+    var body: some View {
+        VStack(spacing: VKSpace.sm) {
+            if let opened = model.session.openedBackup {
+                contents(of: opened)
+            } else if backups?.isEmpty == true {
+                noBackups
+            } else {
+                opener
+            }
+            if let errorMessage {
+                Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .task(id: model.session.revision) {
+            do {
+                backups = try model.session.store.datedBackups()
+            } catch {
+                errorMessage = ErrorText.message(for: error)
+            }
+        }
+    }
+
+    private var opener: some View {
+        VStack(spacing: VKSpace.sm) {
+            Picker("Backup", selection: $choice) {
+                Text("Newest that opens").tag(VaultStore.Backup?.none)
+                ForEach(backups ?? []) { backup in
+                    Text(backup.title).tag(Optional(backup))
+                }
+            }
+            SecureField("Master password of the backup", text: $password)
+                .textContentType(.password)
+                .textFieldStyle(.roundedBorder)
+                .focused($passwordFocused)
+                .onSubmit(open)
+                .disabled(isOpening)
+            Button(action: open) {
+                HStack(spacing: VKSpace.xs) {
+                    if isOpening { ProgressView().controlSize(.small) }
+                    Text(isOpening ? "Opening…" : "Open Backup")
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(password.isEmpty || isOpening)
+        }
+        .onAppear { passwordFocused = true }
+        .onChange(of: password) { model.session.noteActivity() }
+    }
+
+    private var noBackups: some View {
+        VStack(spacing: VKSpace.sm) {
+            Text("There is no backup to open. If you have an older copy, for example in Time Machine, put it in place of “\(model.session.store.vaultURL.lastPathComponent)” in the vault folder.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            #if os(macOS)
+            Button("Show in Finder") {
+                NSWorkspace.shared.activateFileViewerSelecting([model.session.store.vaultURL])
+            }
+            #endif
+        }
+    }
+
+    private func contents(of opened: VaultSession.OpenedBackup) -> some View {
+        VStack(spacing: VKSpace.sm) {
+            VStack(spacing: VKSpace.xxs) {
+                Text("Backup from \(opened.date.backupTitle)")
+                    .font(.headline)
+                Text(currentFile(opened))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .multilineTextAlignment(.center)
+            if opened.logins.isEmpty {
+                Text("This backup has no logins.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } else {
+                List(opened.logins) { LoginSummary(login: $0) }
+                    .frame(height: VKLayout.recoveryListHeight)
+                    .clipShape(RoundedRectangle(cornerRadius: VKRadius.sm))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: VKRadius.sm)
+                            .strokeBorder(VKSurface.hairline, lineWidth: 1)
+                    }
+            }
+            HStack(spacing: VKSpace.xs) {
+                Button("Back") {
+                    errorMessage = nil
+                    model.session.closeBackup()
+                }
+                Button("Replace Vault…") { asksToReplace = true }
+                    .buttonStyle(.borderedProminent)
+            }
+            .controlSize(.large)
+        }
+        .alert("Replace your vault with this backup?", isPresented: $asksToReplace) {
+            Button("Cancel", role: .cancel) {}
+            Button("Replace Vault", role: .destructive, action: replace)
+        } message: {
+            Text("Backup from \(opened.date.backupTitle), with \(opened.logins.count == 1 ? "1 login" : "\(opened.logins.count) logins").\n"
+                 + "\(currentFile(opened))\n"
+                 + (opened.currentFileDate == nil ? "" : "The current file is kept as a copy."))
+        }
+    }
+
+    private func currentFile(_ opened: VaultSession.OpenedBackup) -> String {
+        opened.currentFileDate.map { "Current vault file from \($0.backupTitle)." } ?? "There is no vault file now."
+    }
+
+    private func open() {
+        guard !password.isEmpty, !isOpening else { return }
+        isOpening = true
+        errorMessage = nil
+        let entered = password
+        Task {
+            defer { isOpening = false }
+            do {
+                try await model.session.openBackupToRecover(choice, password: entered)
+                password = ""
+            } catch VaultSession.SessionError.locked {
+                password = ""
+            } catch VaultError.damaged {
+                errorMessage = choice == nil ? "No backup could be read: they are damaged."
+                                             : "This backup is damaged. Choose another one."
+            } catch {
+                errorMessage = ErrorText.message(for: error)
+            }
+        }
+    }
+
+    private func replace() {
+        do {
+            try model.session.replaceVaultWithOpenedBackup()
+        } catch {
+            errorMessage = "Nothing was replaced. \(ErrorText.message(for: error))"
+        }
+    }
+}
+
+extension Date {
+    /// How the date of a backup or vault file is written.
+    var backupTitle: String { formatted(date: .abbreviated, time: .shortened) }
+}

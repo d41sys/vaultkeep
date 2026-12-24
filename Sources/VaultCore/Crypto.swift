@@ -6,7 +6,12 @@ public enum VaultError: Error, Equatable {
     case kdfFailed(code: Int32)
     /// The file asks for more memory, passes or threads than any VaultKeep version writes; it is damaged or forged.
     case unsupportedKDF
+    /// The password, or the key given, does not open the vault key. A damaged file can look the same.
     case wrongPasswordOrCorrupted
+    /// The file cannot be read as a vault, or the right key shows that its contents are not what was written.
+    case damaged
+    /// The file belongs to a different vault than the one that is open.
+    case otherVault
     case unsupportedFormat(Int)
     case unknownRecord(UUID)
 }

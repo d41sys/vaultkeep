@@ -318,6 +318,7 @@ struct UnlockView: View {
     @MainActor private static var didAutoPromptThisLaunch = false
     #endif
     @State private var errorMessage: String?
+    @State private var showsBackups = false
     @FocusState private var passwordFocused: Bool
 
     var body: some View {
@@ -367,6 +368,12 @@ struct UnlockView: View {
                         .controlSize(.large)
                         .disabled(isUnlocking)
                     }
+
+                    if model.session.offersBackup {
+                        Button("Open a Backup…") { showsBackups = true }
+                            .buttonStyle(.link)
+                            .disabled(isUnlocking)
+                    }
                 }
             }
             .padding(28)
@@ -399,6 +406,10 @@ struct UnlockView: View {
         }
         #endif
         .errorAlert($errorMessage)
+        .sheet(isPresented: $showsBackups) {
+            BackupRecoverySheet(model: model)
+                .privacyCover()
+        }
     }
 
     private func autoPrompt() {
