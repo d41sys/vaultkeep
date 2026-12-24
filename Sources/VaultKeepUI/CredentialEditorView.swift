@@ -128,7 +128,7 @@ struct CredentialEditorView: View {
                                 .plainTextEntry()
                             if !totpSecret.isEmpty {
                                 if let totp = TOTP(totpSecret) {
-                                    TOTPCodeView(totp: totp)
+                                    TOTPCodeView(totp: totp) { model.copy($0) }
                                         .padding(VKSpace.sm - 2)
                                         .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.sm))
                                 } else {
@@ -244,7 +244,7 @@ struct CredentialEditorView: View {
                         .plainTextEntry()
                     if !totpSecret.isEmpty {
                         if let totp = TOTP(totpSecret) {
-                            TOTPCodeView(totp: totp)
+                            TOTPCodeView(totp: totp) { model.copy($0) }
                         } else {
                             Label("Not a valid secret key or otpauth:// link.", systemImage: "exclamationmark.triangle")
                                 .foregroundStyle(.orange)
@@ -349,7 +349,6 @@ struct PasswordGeneratorView: View {
                 Section {
                     Text(generated.isEmpty ? " " : generated)
                         .font(.title3.monospaced())
-                        .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.vertical, 4)
                     if let problem {

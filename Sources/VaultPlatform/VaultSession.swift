@@ -186,6 +186,7 @@ public final class VaultSession {
     fileprivate func systemWillSuspendOrSleep() { lock() }
     fileprivate func appDidEnterBackground() { if locksOnBackground { lock() } }
     fileprivate func appDidBecomeActive() { lockIfIdle() }
+    fileprivate func appWillTerminate() { clipboard.clearIfUnchanged() }
 
     // MARK: Mutations
 
@@ -363,6 +364,7 @@ private final class NotificationObservers: @unchecked Sendable {
             $0.systemWillSuspendOrSleep()
         }
         observe(NotificationCenter.default, NSApplication.didBecomeActiveNotification) { $0.appDidBecomeActive() }
+        observe(NotificationCenter.default, NSApplication.willTerminateNotification) { $0.appWillTerminate() }
         #endif
     }
 

@@ -389,7 +389,6 @@ struct PairingContent: View {
         Section("Or enter the code by hand") {
             Text(invite.encoded)
                 .font(.caption.monospaced())
-                .textSelection(.enabled)
                 .padding(.vertical, 2)
             Button {
                 model.copy(invite.encoded)

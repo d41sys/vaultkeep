@@ -371,7 +371,8 @@ struct StrengthMeter: View {
     }
 }
 
-/// A secret that shows as dots until revealed.
+/// A secret that shows as dots until revealed. Not selectable: ⌘C on selected text would bypass `AppModel.copy`, so
+/// the secret would reach other devices and never be cleared. The same goes for every other secret shown as text.
 struct SecretText: View {
     let value: String
     let revealed: Bool
@@ -379,7 +380,6 @@ struct SecretText: View {
     var body: some View {
         Text(revealed ? value : String(repeating: "•", count: min(max(value.count, 8), 16)))
             .font(.body.monospaced())
-            .textSelection(.enabled)
             .lineLimit(revealed ? nil : 1)
     }
 }
@@ -522,7 +522,7 @@ struct CustomFieldsEditor: View {
 /// The current code of a TOTP secret, refreshed every second, with the seconds left.
 struct TOTPCodeView: View {
     let totp: TOTP
-    var onCopy: ((String) -> Void)?
+    let onCopy: (String) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.vkAccent) private var accent
 
@@ -539,7 +539,6 @@ struct TOTPCodeView: View {
                     .tracking(0.8)
                     .contentTransition(.numericText())
                     .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: code)
-                    .textSelection(.enabled)
                 Spacer()
                 ZStack {
                     Circle()
@@ -556,9 +555,7 @@ struct TOTPCodeView: View {
                 }
                 .frame(width: 32, height: 32)
                 .accessibilityLabel("\(remaining) seconds left")
-                if let onCopy {
-                    CopyFeedbackButton(label: "code") { onCopy(code) }
-                }
+                CopyFeedbackButton(label: "code") { onCopy(code) }
             }
         }
     }

@@ -1,0 +1,95 @@
+import AppKit
+import Testing
+import VaultPlatform
+
+/// Copies go to a pasteboard of the test's own, so the tests never touch what the developer has copied.
+@MainActor
+@Suite final class ClipboardTests {
+    let folder = TemporaryVaultFolder()
+    let pasteboard = NSPasteboard(name: NSPasteboard.Name("VaultPlatformTests-\(UUID().uuidString)"))
+
+    isolated deinit { pasteboard.releaseGlobally() }
+
+    private var copied: String? { pasteboard.string(forType: .string) }
+
+    private func copyInAnotherApp(_ string: String) {
+        pasteboard.clearContents()
+        pasteboard.setString(string, forType: .string)
+    }
+
+    private func session() -> VaultSession {
+        VaultSession(store: folder.store, biometrics: InMemoryBiometricKeys(),
+                     clipboard: ClipboardService(pasteboard: pasteboard), publishesAutoFillIdentities: false)
+    }
+
+    private func quit() {
+        NotificationCenter.default.post(name: NSApplication.willTerminateNotification, object: nil)
+    }
+
+    // MARK: Copying
+
+    @Test func aCopiedSecretIsMarkedForClipboardManagers() {
+        ClipboardService(pasteboard: pasteboard).copy("secret")
+
+        #expect(copied == "secret")
+        // The names clipboard managers look for, from nspasteboard.org.
+        let types = pasteboard.types?.map(\.rawValue) ?? []
+        #expect(types.contains("org.nspasteboard.ConcealedType"))
+        #expect(types.contains("org.nspasteboard.TransientType"))
+    }
+
+    // MARK: Quitting
+
+    @Test func quittingClearsACopiedSecret() {
+        let session = session()
+        session.clipboard.copy("secret")
+
+        quit()
+
+        #expect(copied == nil)
+    }
+
+    @Test func quittingLeavesWhatTheUserCopiedLater() {
+        let session = session()
+        session.clipboard.copy("secret")
+        copyInAnotherApp("shopping list")
+
+        quit()
+
+        #expect(copied == "shopping list")
+    }
+
+    // MARK: Timed clearing
+
+    @Test func aCopiedSecretIsClearedAfterAWhile() async throws {
+        let clipboard = ClipboardService(clearAfter: .milliseconds(50), pasteboard: pasteboard)
+        clipboard.copy("secret")
+        #expect(copied == "secret")
+
+        let deadline = ContinuousClock.now + .seconds(10)
+        while copied != nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+
+        #expect(copied == nil)
+    }
+
+    @Test func timedClearingLeavesWhatTheUserCopiedLater() async throws {
+        let clipboard = ClipboardService(clearAfter: .milliseconds(50), pasteboard: pasteboard)
+        clipboard.copy("secret")
+        copyInAnotherApp("shopping list")
+
+        try await Task.sleep(for: .milliseconds(300))
+
+        #expect(copied == "shopping list")
+    }
+
+    @Test func aNewCopyRestartsTheClearing() async throws {
+        let clipboard = ClipboardService(clearAfter: .milliseconds(50), pasteboard: pasteboard)
+        clipboard.copy("first")
+        clipboard.clearAfter = .seconds(60)
+        clipboard.copy("second")
+
+        try await Task.sleep(for: .milliseconds(300))
+
+        #expect(copied == "second")
+    }
+}
