@@ -4,6 +4,7 @@ import VaultCore
 import VaultPlatform
 import VaultSync
 #if os(macOS)
+import LocalTransport
 import VaultBrowser
 #endif
 #if canImport(UIKit)
@@ -49,6 +50,7 @@ public final class AppModel {
     public let theme: VKThemeStore
     #if os(macOS)
     public let browser: BrowserCoordinator
+    public let commands: CommandCoordinator
     /// Command triggers observed by the active macOS main window (so ⌘N, ⌘F, ⇧⌘P work reliably from the menu bar).
     public var newLoginRequestCount = 0
     public var focusSearchRequestCount = 0
@@ -98,6 +100,9 @@ public final class AppModel {
         #if os(macOS)
         browser = BrowserCoordinator(session: session, keychainAccessGroup: configuration.keychainAccessGroup,
                                      onChange: { [weak sync] in sync?.vaultDidChange() })
+        commands = CommandCoordinator(session: session, socketPath: SocketLocation.serverPath(
+            CommandProtocol.socketFileName, override: CommandProtocol.socketPathEnvironmentKey,
+            appGroupID: configuration.appGroup))
         #endif
         if let seconds = UserDefaults.standard.object(forKey: Self.autoLockKey) as? Int {
             autoLockInterval = seconds > 0 ? .seconds(seconds) : nil
@@ -115,6 +120,7 @@ public final class AppModel {
         sync.start()
         #if os(macOS)
         browser.start(socketPath: BrowserConfiguration.defaultSocketPath(appGroupID: configuration.appGroup))
+        commands.start()
         #endif
     }
 

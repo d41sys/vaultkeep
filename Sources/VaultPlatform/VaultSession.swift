@@ -1,6 +1,6 @@
 import Foundation
+import LocalTransport
 import Observation
-import Security
 import VaultCore
 #if canImport(UIKit)
 import UIKit
@@ -401,25 +401,13 @@ public final class VaultSession {
     /// `<App Group container>/Vault` when the process is entitled to `appGroup`, so the app and its AutoFill
     /// extension share one file; otherwise `<Application Support>/VaultKeep` (unsigned development builds).
     public nonisolated static func vaultDirectory(appGroup: String?) -> URL {
-        if let appGroup, isEntitled(toAppGroup: appGroup),
+        if let appGroup, SocketLocation.isEntitled(toAppGroup: appGroup),
            let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) {
             return container.appending(path: "Vault", directoryHint: .isDirectory)
         }
         return URL.applicationSupportDirectory.appending(path: "VaultKeep", directoryHint: .isDirectory)
     }
 
-    /// iOS returns no container without the entitlement. macOS returns a path regardless, so the entitlement is
-    /// read from the code signature.
-    private nonisolated static func isEntitled(toAppGroup group: String) -> Bool {
-        #if os(macOS)
-        guard let task = SecTaskCreateFromSelf(nil),
-              let groups = SecTaskCopyValueForEntitlement(task, "com.apple.security.application-groups" as CFString, nil)
-        else { return false }
-        return (groups as? [String])?.contains(group) ?? false
-        #else
-        return true
-        #endif
-    }
 }
 
 /// Registers the system notifications that lock or re-check the session, and unregisters them when released.

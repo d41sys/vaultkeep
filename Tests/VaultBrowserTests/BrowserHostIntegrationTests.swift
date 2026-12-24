@@ -12,12 +12,12 @@ private let packageRoot = URL(filePath: #filePath).deletingLastPathComponent().d
 @Suite struct UnsignedSocketPathTests {
     @Test func appAndHostAgreeWithoutTheAppGroupEntitlement() {
         // The test runner is ad-hoc signed, like the dev bundle: no app group.
-        #expect(!BrowserConfiguration.isEntitled(toAppGroup: BrowserConfiguration.appGroupID))
+        #expect(!SocketLocation.isEntitled(toAppGroup: SocketLocation.appGroupID))
         let app = BrowserConfiguration.defaultSocketPath(environment: [:])
-        #expect(app == BrowserConfiguration.developmentSocketPath)
+        #expect(app == SocketLocation.developmentPath(BrowserConfiguration.socketFileName))
         #expect(app.hasSuffix("/Library/Application Support/VaultKeep/browser.sock"))
         #expect(BrowserConfiguration.hostSocketPaths(environment: [:]) ==
-                [BrowserConfiguration.developmentSocketPath, BrowserConfiguration.groupSocketPath()])
+                [SocketLocation.developmentPath(BrowserConfiguration.socketFileName), SocketLocation.groupPath(BrowserConfiguration.socketFileName)])
         // Fits in sockaddr_un.sun_path.
         #expect((try? SocketAddress(app)) != nil)
     }
@@ -249,7 +249,7 @@ private final class ChromeConnection: @unchecked Sendable {
                                      confirmSave: { _ in .decline })
         // What the unsigned app passes to BrowserCoordinator.start (AppModel.activate).
         let path = BrowserConfiguration.defaultSocketPath(environment: [:])
-        #expect(path == BrowserConfiguration.developmentSocketPath)
+        #expect(path == SocketLocation.developmentPath(BrowserConfiguration.socketFileName))
         let server = LocalSocketServer.browser(path: path) { await service.handle(message: $0) }
         try server.start()
         defer { server.stop() }
