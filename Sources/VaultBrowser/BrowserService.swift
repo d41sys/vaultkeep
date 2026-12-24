@@ -6,7 +6,8 @@ import VaultCore
 public protocol BrowserVaultProvider: AnyObject {
     /// The open vault, or nil while locked.
     var vault: UnlockedVault? { get }
-    /// Called after the service added or edited a credential; the app persists and syncs.
+    /// Called after the service added or edited a credential, and again when the browser repeats a login while the
+    /// vault has unsaved changes; the app persists and syncs.
     func vaultDidChange() throws
 }
 
@@ -96,8 +97,7 @@ public final class BrowserService {
         } else {
             response = .failure(.badRequest)
         }
-        // A response holds only optional strings, which always encode.
-        return try! JSONEncoder.browser.encode(response)
+        return response.encoded()
     }
 
     public func handle(_ request: BrowserRequest) async -> BrowserResponse {
