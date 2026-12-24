@@ -74,7 +74,6 @@ extension AppModel {
         do {
             try session.lockAfterSaving()
         } catch {
-            session.noteActivity()
             #if os(macOS)
             if confirmsLoss(title: "Lock without saving?", action: "lock", button: "Lock Anyway") {
                 session.lockDiscardingChanges()
@@ -92,7 +91,6 @@ extension AppModel {
             try session.saveUnsavedChanges()
             return true
         } catch {
-            session.noteActivity()
             return confirmsLoss(title: "Quit without saving?", action: "quit", button: "Quit Anyway")
         }
     }
@@ -107,6 +105,9 @@ extension AppModel {
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: button).hasDestructiveAction = true
         NSApp.activate()
+        // The user is here: the idle lock must not come just after they chose to keep the changes.
+        session.noteActivity()
+        defer { session.noteActivity() }
         return alert.runModal() == .alertSecondButtonReturn
     }
     #endif
@@ -120,7 +121,7 @@ struct UnsavedLockAlert: ViewModifier {
     func body(content: Content) -> some View {
         content.alert("Lock without saving?", isPresented: $model.asksBeforeLocking,
                       presenting: model.session.failedSave) { _ in
-            Button("Cancel", role: .cancel) {}
+            Button("Cancel", role: .cancel, action: model.session.noteActivity)
             Button("Lock Anyway", role: .destructive, action: model.session.lockDiscardingChanges)
         } message: { failure in
             Text(UnsavedText.question(failure, before: "lock"))

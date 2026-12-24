@@ -102,7 +102,7 @@ func interrupt(_ unlock: @MainActor () async throws -> Void,
 @Suite struct BrowserSaveTests {
     let folder = TemporaryVaultFolder()
 
-    /// The user is in Chrome then, so the app has to come forward with its warning, each time.
+    /// The user is in Chrome then, so the app has to come forward with its warning: for each login, not for each try.
     @Test func everyLoginThatCouldNotBeSavedIsCounted() async throws {
         try folder.saveExampleVault()
         let session = folder.session()
@@ -112,6 +112,7 @@ func interrupt(_ unlock: @MainActor () async throws -> Void,
 
         for count in 1...2 {
             session.vault?.add(CredentialDraft(title: "From Chrome \(count)"))
+            #expect(throws: (any Error).self) { try browser.vaultDidChange() }
             #expect(throws: (any Error).self) { try browser.vaultDidChange() }
             #expect(browser.failedSaveCount == count)
         }

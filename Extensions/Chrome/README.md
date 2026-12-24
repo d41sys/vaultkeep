@@ -64,8 +64,10 @@ Socket path resolution:
   `~/Library/Group Containers/group.dev.vaultkeep/browser.sock`.
 - Unsigned development builds cannot access the App Group container, so they listen on
   `~/Library/Application Support/VaultKeep/browser.sock` (where they also store the vault).
-- `vaultkeep-browser-host` uses `$VAULTKEEP_BROWSER_SOCKET` if set; otherwise it tries the development socket and then
-  the group container socket, connecting to whichever is accepting connections.
+- `vaultkeep-browser-host` tries the development socket and then the group container socket, connecting to
+  whichever is accepting connections.
+- Debug builds of the app and the host use `$VAULTKEEP_BROWSER_SOCKET` instead if it is set, and the host also takes
+  `--socket <path>`. Release builds accept no other path.
 
 ## Connect
 
@@ -100,6 +102,13 @@ on plain `http`. The extension does not fill into frames from another origin.
 ## Tests
 
 ```sh
-for f in $(find . -name '*.js'); do node --check "$f"; done
+for f in *.js lib/*.js; do
+  # Modules are read as such: Node 22 accepts a broken module in `--check file`.
+  if [ "$f" = popup.js ] || grep -qE '^(import|export) ' "$f"; then
+    node --input-type=module --check < "$f"
+  else
+    node --check "$f"
+  fi
+done
 node --test tests/*.test.js
 ```

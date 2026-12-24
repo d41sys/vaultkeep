@@ -359,6 +359,32 @@ private func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations:
         #expect(vault.hasUnsavedChanges)
     }
 
+    /// A peer may know the higher number, so it has to reach the file even if the file has the same contents.
+    @Test func aRecordNumberedAboveTheFilesIsUnsaved() throws {
+        let store = tempStore()
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        let app = try UnlockedVault.create(password: "p", kdf: fastKDF())
+        let login = app.add(CredentialDraft(title: "Login"))
+        try store.save(app)
+        let older = try store.load()
+        for name in ["a", "b", "c"] { try app.update(login.id, to: CredentialDraft(title: "Login", username: name)) }
+        try store.save(app)
+        let known = app.sequence
+
+        // The older file is put back, and another process goes on from there.
+        Thread.sleep(forTimeInterval: 0.01) // so that its changes are the later ones
+        let other = try UnlockedVault.open(older, password: "p")
+        try other.update(login.id, to: CredentialDraft(title: "Login", username: "d"))
+        let second = other.add(CredentialDraft(title: "Second"))
+        for i in 0..<10 { try other.update(second.id, to: CredentialDraft(title: "Second", username: "\(i)")) }
+        try app.absorb(other.serialized())
+
+        #expect(app.credentials == other.credentials)
+        #expect(app.sequence == other.sequence)
+        #expect(app.changes(since: known).contains { $0.id == login.id })
+        #expect(app.hasUnsavedChanges)
+    }
+
     @Test func takingOverTheFilesChangesLeavesNothingUnsaved() throws {
         let store = tempStore()
         defer { try? FileManager.default.removeItem(at: store.directory) }
