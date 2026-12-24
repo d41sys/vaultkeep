@@ -1,0 +1,65 @@
+# VaultKeep
+
+A local-first password manager. One person's logins live in one encrypted file per device, and nothing is sent to a server.
+
+## Language
+
+### Vault
+
+**Vault**:
+The complete encrypted collection of one person's **Logins**. Paired devices each hold a replica of the same Vault.
+_Avoid_: Database, store, keychain
+
+**Login**:
+One saved account in the **Vault**: title, websites, username, password, one-time-code secret, notes and custom fields.
+_Avoid_: Item, entry, record, credential (in user-facing text)
+
+**Secret Field**:
+A field of a **Login** whose value grants access: the password, the one-time-code secret, and every custom field marked secret.
+_Avoid_: Sensitive field, hidden field
+
+**Master Password**:
+The password that opens the **Vault**. Only the Mac or iPhone app, and the CLI in **Direct Mode**, ever ask for it.
+_Avoid_: Passphrase, PIN
+
+**Locked / Unlocked**:
+Whether the running app currently holds the decrypted **Vault**. Closing a window does not lock.
+_Avoid_: Signed in, open
+
+**Backup**:
+An earlier encrypted copy of the **Vault** that the app keeps automatically. It opens with the **Master Password** in force when it was made.
+_Avoid_: Snapshot, export
+
+### Access from other programs
+
+**Browser Client**:
+One browser session whose extension the user approved. It can only ask for **Logins** saved for the site it is on.
+_Avoid_: Extension key, association
+
+**Terminal Session**:
+The group of processes started from one terminal tab, window or pane, as the operating system reports it. A program started in a session of its own is a different Terminal Session.
+_Avoid_: Shell, tty, CLI client
+
+**Grant**:
+The user's approval for one **Terminal Session** to read and write **Logins** through the running app. It ends on idle, on age, on lock, on revocation, when command-line access is turned off and when the app quits. Approval of a single command is not a Grant.
+_Avoid_: Token, pairing, login session
+
+### Command line
+
+**App Mode**:
+The CLI's normal way of working: it asks the running, **Unlocked** app and needs a **Grant**.
+_Avoid_: Relay mode, connected mode
+
+**Direct Mode**:
+The CLI opens one **Vault** or **Backup** file that the user names, with the **Master Password**, without the app. It never writes.
+_Avoid_: Offline mode, headless mode
+
+### Release
+
+**Supported**:
+A surface that v0.1.0 tests before release and accepts bug reports for.
+_Avoid_: Stable, official
+
+**Experimental**:
+A surface whose code is in the repository and compiles, but that a release does not test end to end or promise to work.
+_Avoid_: Beta, preview
