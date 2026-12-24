@@ -27,6 +27,8 @@ public final class BrowserCoordinator: BrowserVaultProvider {
     public private(set) var pendingSave: PendingSave?
     public private(set) var clients: [BrowserClient] = []
     public private(set) var serverError: String?
+    /// Counts logins from the browser that could not be saved, so the UI can show the app and its warning.
+    public private(set) var failedSaveCount = 0
 
     @ObservationIgnored private let session: VaultSession
     @ObservationIgnored private let onChange: @MainActor () -> Void
@@ -61,7 +63,12 @@ public final class BrowserCoordinator: BrowserVaultProvider {
     public var vault: UnlockedVault? { session.vault }
 
     public func vaultDidChange() throws {
-        try session.save()
+        do {
+            try session.save()
+        } catch {
+            failedSaveCount += 1
+            throw error
+        }
         onChange()
     }
 
