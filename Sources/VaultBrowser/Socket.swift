@@ -5,7 +5,7 @@ import LocalTransport
 extension LocalSocketServer {
     public static func browser(path: String, handler: @escaping @Sendable (Data) async -> Data) -> LocalSocketServer {
         LocalSocketServer(path: path, maxMessageLength: BrowserConfiguration.maxMessageLength,
-                          tooLargeReply: NativeMessagingRelay.errorMessage(.messageTooLarge), handler: handler)
+                          tooLargeReply: NativeMessagingRelay.errorMessage(.messageTooLarge)) { message, _ in await handler(message) }
     }
 }
 

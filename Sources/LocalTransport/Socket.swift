@@ -16,11 +16,16 @@ public enum LocalSocketError: Error, Equatable, Sendable {
 /// Owner-only unix stream socket the app listens on. Each connection carries framed requests, answered in order.
 /// Only processes running as the same user may connect (file mode 0600, verified again with `getpeereid`).
 /// What the messages mean is the caller's business.
+///
+/// A client keeps the connection open, both directions, until it has its reply: closing it cancels the handler.
 public final class LocalSocketServer: Sendable {
-    public typealias Handler = @Sendable (Data) async -> Data
+    /// `peer` is the process that last used the other end of the connection, read once the whole message has arrived.
+    public typealias Handler = @Sendable (_ message: Data, _ peer: pid_t) async -> Data
     public static let maxConnections = 16
     /// Idle connections are closed after this long without a request.
     public static let idleTimeout: TimeInterval = 30
+    /// A client that takes none of a reply for this long is disconnected.
+    public static let writeTimeout: TimeInterval = 10
 
     public let path: String
     private let handler: Handler
@@ -34,12 +39,15 @@ public final class LocalSocketServer: Sendable {
 
     private let maxMessageLength: Int
     private let tooLargeReply: Data
+    private let writeTimeout: TimeInterval
 
     /// - Parameters:
     ///   - maxMessageLength: the longest request accepted and reply sent.
     ///   - tooLargeReply: what the client gets, in the caller's own format, when its request or the handler's
     ///     reply is over `maxMessageLength`.
-    public init(path: String, maxMessageLength: Int, tooLargeReply: Data, handler: @escaping Handler) {
+    public init(path: String, maxMessageLength: Int, tooLargeReply: Data,
+                writeTimeout: TimeInterval = LocalSocketServer.writeTimeout, handler: @escaping Handler) {
+        self.writeTimeout = writeTimeout
         self.path = path
         self.maxMessageLength = maxMessageLength
         self.tooLargeReply = tooLargeReply
@@ -126,8 +134,9 @@ public final class LocalSocketServer: Sendable {
             _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
             var on: Int32 = 1
             setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-            var timeout = timeval(tv_sec: Int(Self.idleTimeout), tv_usec: 0)
-            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+            setTimeout(fd, SO_RCVTIMEO, Self.idleTimeout)
+            // Without it a client that never reads holds its connection, and one of the threads, for good.
+            setTimeout(fd, SO_SNDTIMEO, writeTimeout)
             serve(FrameChannel(fd: fd, maxLength: maxMessageLength))
         }
     }
@@ -145,13 +154,20 @@ public final class LocalSocketServer: Sendable {
             } catch {
                 return finish(channel)
             }
+            // Gone already: nobody to say who it was, or to answer.
+            guard let peer = Self.peerProcess(channel.fd), let hangUps = Self.hangUpQueue(channel.fd) else {
+                return finish(channel)
+            }
+            let work = Task { [handler] in await handler(request, peer) }
+            let watcher = Self.watch(hangUps) { work.cancel() }
             Task { [self] in
-                let response = await handler(request)
+                let response = await work.value
+                watcher.cancel()
                 DispatchQueue.global(qos: .userInitiated).async { [self] in
                     do {
                         try channel.writeFrame(response)
                     } catch FramingError.tooLarge {
-                        try? channel.writeFrame(tooLargeReply)
+                        do { try channel.writeFrame(tooLargeReply) } catch { return finish(channel) }
                     } catch {
                         return finish(channel)
                     }
@@ -159,6 +175,38 @@ public final class LocalSocketServer: Sendable {
                 }
             }
         }
+    }
+
+    private static func peerProcess(_ fd: Int32) -> pid_t? {
+        var pid: pid_t = 0
+        var size = socklen_t(MemoryLayout<pid_t>.size)
+        guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0, pid > 0 else { return nil }
+        return pid
+    }
+
+    /// A kqueue that becomes readable when the client hangs up. A dispatch source on the socket itself cannot
+    /// tell that from a next request arriving early, and would fire without end while that stays unread.
+    private static func hangUpQueue(_ fd: Int32) -> Int32? {
+        let queue = kqueue()
+        guard queue >= 0 else { return nil }
+        // EV_CLEAR: reported once per change, not for as long as there are bytes to read.
+        var change = kevent(ident: UInt(fd), filter: Int16(EVFILT_READ), flags: UInt16(EV_ADD | EV_CLEAR),
+                            fflags: 0, data: 0, udata: nil)
+        guard kevent(queue, &change, 1, nil, 0, nil) == 0 else { close(queue); return nil }
+        return queue
+    }
+
+    /// Calls `onHangUp` when `queue` reports the end of the stream. Cancelling the source closes the queue.
+    private static func watch(_ queue: Int32, onHangUp: @escaping @Sendable () -> Void) -> any DispatchSourceRead {
+        let source = DispatchSource.makeReadSource(fileDescriptor: queue, queue: .global(qos: .userInitiated))
+        source.setEventHandler {
+            var event = kevent()
+            var now = timespec()
+            if kevent(queue, nil, 0, &event, 1, &now) == 1, event.flags & UInt16(EV_EOF) != 0 { onHangUp() }
+        }
+        source.setCancelHandler { close(queue) }
+        source.resume()
+        return source
     }
 
     private func finish(_ channel: FrameChannel) {
@@ -207,6 +255,11 @@ public struct LocalSocketClient: Sendable {
         }
         throw LocalSocketError.appNotRunning
     }
+}
+
+private func setTimeout(_ fd: Int32, _ option: Int32, _ seconds: TimeInterval) {
+    var value = timeval(tv_sec: Int(seconds), tv_usec: suseconds_t(seconds.truncatingRemainder(dividingBy: 1) * 1_000_000))
+    setsockopt(fd, SOL_SOCKET, option, &value, socklen_t(MemoryLayout<timeval>.size))
 }
 
 struct SocketAddress {
