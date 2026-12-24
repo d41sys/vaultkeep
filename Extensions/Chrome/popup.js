@@ -9,8 +9,21 @@ const MESSAGES = {
   'unsupported-page': 'VaultKeep works on http and https pages only.',
   'no-fields': 'No login fields found on this page.',
   'save-failed': 'VaultKeep could not save the password, so none was generated.',
+  'busy': 'Answer the prompt that is open in VaultKeep first, then connect.',
   'copy-failed': 'VaultKeep could not put it on the clipboard. Copy it in the app.',
   'not-found': 'That login is no longer saved for this site.',
+};
+
+const UNSAVED_REASONS = {
+  // For these the app never compared it with the vault, so it may be saved already.
+  'locked': 'Not checked: VaultKeep was locked.',
+  'not-associated': 'Not checked: this browser was not connected.',
+  'unknown-client': 'Not checked: this browser was not connected.',
+  'busy': 'Another VaultKeep prompt was open.',
+  'app-not-running': 'Not checked: VaultKeep was not running.',
+  'host-not-installed': 'The browser helper was not installed.',
+  'save-failed': 'VaultKeep could not write it to disk.',
+  'interrupted': 'No answer came back from VaultKeep.',
 };
 
 const $ = (id) => document.getElementById(id);
@@ -96,6 +109,35 @@ function render() {
   }
 }
 
+/** Submitted logins that could not be saved. Shown whatever state the app is in. */
+async function showUnsaved() {
+  const entries = await ask({ type: 'unsaved-list' });
+  $('unsaved').hidden = !entries.length;
+  $('unsaved-list').replaceChildren(...entries.map(({ id, host, username, reason }) => {
+    const li = document.createElement('li');
+    const text = document.createElement('div');
+    const title = document.createElement('div');
+    title.className = 'title';
+    title.textContent = host;
+    title.title = host;
+    const user = document.createElement('div');
+    user.className = 'user';
+    user.textContent = username;
+    user.title = username;
+    const why = document.createElement('div');
+    why.className = 'reason';
+    why.textContent = UNSAVED_REASONS[reason] ?? 'VaultKeep could not save it.';
+    text.append(title, ...(username ? [user] : []), why);
+    const dismiss = button('Dismiss', async () => {
+      await ask({ type: 'unsaved-dismiss', id });
+      await showUnsaved();
+    });
+    dismiss.setAttribute('aria-label', `Dismiss ${username} ${host}`);
+    li.append(text, dismiss);
+    return li;
+  }));
+}
+
 async function load() {
   $('message').hidden = true;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -145,4 +187,5 @@ $('generate').addEventListener('click', async () => {
   }
 });
 
+showUnsaved().catch((e) => say(e.message));
 load();

@@ -464,7 +464,7 @@ struct SavePrompt: View {
         self.onCopy = onCopy
         self.answer = answer
         _draft = State(initialValue: request.draft)
-        _updateTarget = State(initialValue: request.duplicates.first?.id)
+        _updateTarget = State(initialValue: request.preselected)
     }
 
     var body: some View {
@@ -497,6 +497,9 @@ struct SavePrompt: View {
             if !request.duplicates.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Picker("Or update", selection: $updateTarget) {
+                        if request.preselected == nil {
+                            Text("Choose a login").tag(UUID?.none)
+                        }
                         ForEach(request.duplicates) { credential in
                             Text(credential.username.value.isEmpty ? credential.displayTitle
                                                                    : "\(credential.displayTitle) · \(credential.username.value)")
@@ -516,11 +519,11 @@ struct SavePrompt: View {
                 if let updateTarget, !request.duplicates.isEmpty {
                     Button("Update") { answer(.update(updateTarget, username: draft.username, password: draft.password)) }
                 }
+                // No default button: a page decides when this window appears, and a Return already on its way must
+                // not save anything.
                 Button("Save as new") {
                     reportingErrors(to: $errorMessage) { answer(.save(try draft.cleaned())) }
                 }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
             }
         }
         .padding(22)

@@ -40,6 +40,15 @@ public struct BrowserSaveRequest: Sendable {
     public var draft: CredentialDraft
     /// Existing logins this one would duplicate; offer to update one of them instead.
     public var duplicates: [Credential]
+
+    /// The login the prompt may offer to update without being asked: the only one it would duplicate, saved for
+    /// the page's own host. Any other choice is the user's to make.
+    public var preselected: UUID? {
+        guard duplicates.count == 1, let host = URLMatcher.site(url)?.host,
+              duplicates[0].urls.value.contains(where: { URLMatcher.site($0)?.host == host })
+        else { return nil }
+        return duplicates[0].id
+    }
 }
 
 public enum BrowserSaveDecision: Equatable, Sendable {
@@ -70,6 +79,7 @@ public final class BrowserService {
     /// clientID -> nonce -> request timestamp, kept until the timestamp is too old to pass the freshness check.
     private var seenNonces: [String: [String: Int64]] = [:]
     private var associationPending = false
+    private var savePending = false
 
     /// - Parameters:
     ///   - clients: previously approved clients, as last passed to `clientsDidChange`.
@@ -165,6 +175,8 @@ public final class BrowserService {
                            key: Data) async throws(BrowserErrorCode) -> BrowserResult.Associate {
         if clients.contains(where: { $0.id == clientID && $0.key == key }) { return .init(clientID: clientID) }
         guard !associationPending else { throw .denied }
+        // Its window would cover the save prompt, and closing it would answer both.
+        guard !savePending else { throw .busy }
         associationPending = true
         defer { associationPending = false }
         guard await approveAssociation(BrowserAssociationRequest(clientID: clientID, name: p.name)) else { throw .denied }
@@ -232,10 +244,14 @@ public final class BrowserService {
         if let same = duplicates.first(where: { $0.password.value == p.password }) {
             // An earlier save may have failed and left this login only in memory.
             if vault.hasUnsavedChanges {
-                do { try provider.vaultDidChange() } catch { throw .saveFailed }
+                do { try provider.vaultDidChange() } catch { throw .unsavedChanges }
             }
             return .init(result: .unchanged, id: same.id)
         }
+        // A connect prompt hides this one, and closing that window would decline a save nobody saw.
+        guard !savePending && !associationPending else { throw .busy }
+        savePending = true
+        defer { savePending = false }
         let decision = await confirmSave(BrowserSaveRequest(url: p.url, draft: draft, duplicates: duplicates))
         // The user may have locked the vault while the prompt was up.
         guard let vault = provider.vault else { throw .locked }

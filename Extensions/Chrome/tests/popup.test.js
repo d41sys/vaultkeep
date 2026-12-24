@@ -32,6 +32,7 @@ async function openPopup(replies) {
   const written = [];
   const login = { id: 'id-1', title: 'Example', username: 'alice', hasTOTP: true };
   Object.assign(replies, {
+    'unsaved-list': { ok: true, result: [] },
     status: { ok: true, result: { associated: true, state: 'unlocked' } },
     'popup-list': { ok: true, result: { url: 'https://example.com/', logins: [login] } },
   });
@@ -78,7 +79,7 @@ test('copying goes through the app, and the popup writes nothing to the clipboar
   await popup.click('generate');
   assert.equal(toast.textContent, 'New password copied');
 
-  assert.deepEqual(popup.sent.slice(2), [
+  assert.deepEqual(popup.sent.slice(3), [
     { type: 'popup-copy', tabId: 7, id: 'id-1', field: 'username' },
     { type: 'popup-copy', tabId: 7, id: 'id-1', field: 'password' },
     { type: 'popup-copy', tabId: 7, id: 'id-1', field: 'totp' },

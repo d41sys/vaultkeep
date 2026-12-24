@@ -52,8 +52,7 @@ public final class BrowserCoordinator: BrowserVaultProvider {
                 return await withCheckedContinuation { self.pendingAssociation = .init(request: request, reply: $0) }
             },
             confirmSave: { [weak self] request in
-                // One prompt at a time; a second submission while one is open is declined, never left hanging.
-                guard let self, self.pendingSave == nil else { return .decline }
+                guard let self else { return .decline }
                 return await withCheckedContinuation { self.pendingSave = .init(request: request, reply: $0) }
             },
             clientsDidChange: { [weak self] clients in self?.persist(clients) })

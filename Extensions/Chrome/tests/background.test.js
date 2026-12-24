@@ -19,6 +19,7 @@ function fakeApp() {
   const keys = new Map();
   const seen = [];
   const payloads = [];
+  const app = { keys, seen, payloads, respond, save: async () => ({ result: 'saved' }) };
   async function respond(request) {
     seen.push(request.action);
     const payload = JSON.parse(request.payload);
@@ -30,12 +31,15 @@ function fakeApp() {
     const expected = await signRequest(key, request.action, request.clientID, payload,
       { nonce: request.nonce, timestamp: request.timestamp });
     if (expected.mac !== request.mac) return { error: 'bad-mac' };
-    const result = JSON.stringify(request.action === 'associate' ? { clientID: request.clientID } : { state: 'unlocked' });
+    let answer = request.action === 'associate' ? { clientID: request.clientID } : { state: 'unlocked' };
+    if (request.action === 'save-login') answer = await app.save(payload);
+    if (answer.error) return answer;
+    const result = JSON.stringify(answer);
     const k = await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
     const mac = await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(canonicalResponse(request.nonce, result)));
     return { payload: result, mac: bytesToBase64(new Uint8Array(mac)) };
   }
-  return { keys, seen, payloads, respond };
+  return app;
 }
 
 let launches = 0;
@@ -54,6 +58,11 @@ async function startWorker(chrome) {
 function browser(app, local = area(), session = area()) {
   return {
     storage: { local, session },
+    action: {
+      badge: '',
+      async setBadgeText({ text }) { this.badge = text; },
+      async setBadgeBackgroundColor() {},
+    },
     runtime: { id: 'ext', onInstalled: { addListener() {} }, sendNativeMessage: (_host, request) => app.respond(request) },
   };
 }
@@ -116,6 +125,118 @@ test('before the app approved this session, pages get unknown-client and nothing
   assert.deepEqual(app.seen, []);
 });
 
+const page = (url = 'https://shop.example/signup') => ({ id: 'ext', tab: { id: 1, url }, frameId: 0, url });
+const save = (password = 'hunter2-secret', username = 'alice') => ({ type: 'save', username, password });
+
+async function connected() {
+  const app = fakeApp();
+  const session = area();
+  const chrome = browser(app, area(), session);
+  const send = await startWorker(chrome);
+  await send({ type: 'associate' });
+  const unsaved = async () => (await send({ type: 'unsaved-list' })).result.map(({ host, username, reason }) => ({ host, username, reason }));
+  return { app, chrome, session, send, unsaved };
+}
+
+test('a login that was not saved is remembered without its password and shown as a badge', async () => {
+  const { app, chrome, session, send, unsaved } = await connected();
+  app.save = async () => ({ error: 'locked' });
+  await send(save(), page());
+
+  assert.deepEqual(await unsaved(), [{ host: 'shop.example', username: 'alice', reason: 'locked' }]);
+  assert.equal(chrome.action.badge, '1');
+  assert.ok(!JSON.stringify(session.data.unsaved).includes('hunter2'));
+
+  // The worker is stopped and started again: still remembered.
+  const restarted = await startWorker(chrome);
+  assert.equal((await restarted({ type: 'unsaved-list' })).result.length, 1);
+});
+
+test('a later save of the same login, or "Not now", clears it', async () => {
+  for (const result of ['saved', 'updated', 'unchanged', 'declined']) {
+    const { app, chrome, send, unsaved } = await connected();
+    app.save = async () => ({ error: 'save-failed' });
+    await send(save(), page());
+    app.save = async () => ({ result });
+    await send(save(), page('https://shop.example/login'));
+    assert.deepEqual(await unsaved(), [], result);
+    assert.equal(chrome.action.badge, '');
+  }
+});
+
+test('"Not now" is not a failure, another open prompt is', async () => {
+  const { app, send, unsaved } = await connected();
+  app.save = async () => ({ result: 'declined' });
+  await send(save(), page());
+  assert.deepEqual(await unsaved(), []);
+  app.save = async () => ({ error: 'busy' });
+  await send(save(), page());
+  assert.deepEqual(await unsaved(), [{ host: 'shop.example', username: 'alice', reason: 'busy' }]);
+});
+
+test('a login VaultKeep already has is not named as lost', async () => {
+  const { app, send, unsaved } = await connected();
+  app.save = async () => ({ error: 'unsaved-changes' });
+  await send(save(), page());
+  assert.deepEqual(await unsaved(), []);
+  // One that was reported before stays until it is on disk.
+  app.save = async () => ({ error: 'save-failed' });
+  await send(save(), page());
+  app.save = async () => ({ error: 'unsaved-changes' });
+  await send(save(), page());
+  assert.deepEqual(await unsaved(), [{ host: 'shop.example', username: 'alice', reason: 'save-failed' }]);
+});
+
+test('a browser that is not connected remembers the login, and Dismiss forgets it', async () => {
+  const app = fakeApp();
+  const chrome = browser(app);
+  const send = await startWorker(chrome);
+  await send(save(), page());
+  const [entry] = (await send({ type: 'unsaved-list' })).result;
+  assert.equal(entry.reason, 'not-associated');
+  await send({ type: 'unsaved-dismiss', id: entry.id });
+  assert.deepEqual((await send({ type: 'unsaved-list' })).result, []);
+  assert.equal(chrome.action.badge, '');
+});
+
+test('the same login sent again while its prompt is open is one offer', async () => {
+  const { app, send, unsaved } = await connected();
+  const prompts = [];
+  app.save = () => new Promise((answer) => prompts.push(answer));
+  const first = send(save(), page());
+  const second = send(save(), page('https://shop.example/signup?error=1'));
+  while (!prompts.length) await new Promise((r) => setTimeout(r, 1));
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(prompts.length, 1);
+  assert.deepEqual(await unsaved(), [], 'an open prompt is not a failure');
+  prompts[0]({ result: 'saved' });
+  assert.equal((await first).result.result, 'saved');
+  assert.equal((await second).result.result, 'saved');
+  assert.deepEqual(await unsaved(), []);
+});
+
+test('a login whose answer was lost with a stopped worker is remembered', async () => {
+  const { app, chrome, send } = await connected();
+  app.save = () => new Promise(() => {});
+  send(save(), page());
+  while (!app.seen.includes('save-login')) await new Promise((r) => setTimeout(r, 1));
+
+  const restarted = await startWorker(chrome);
+  const list = (await restarted({ type: 'unsaved-list' })).result;
+  assert.deepEqual(list.map((e) => e.reason), ['interrupted']);
+  assert.equal(chrome.action.badge, '1');
+});
+
+test('a page cannot read or dismiss the list of unsaved logins', async () => {
+  const { chrome } = await connected();
+  let listener;
+  chrome.runtime.onMessage = { addListener: (l) => { listener = l; } };
+  globalThis.chrome = chrome;
+  await import(`../background.js?launch=${++launches}`);
+  assert.equal(listener({ type: 'unsaved-list' }, page(), () => {}), false);
+  assert.equal(listener({ type: 'unsaved-dismiss', id: 'x' }, page(), () => {}), false);
+});
+
 test('the popup copies through the app, for the address of its tab, and has it copy a new password', async () => {
   const app = fakeApp();
   const chrome = browser(app);
@@ -155,4 +276,24 @@ test('copying while the app cannot be reached answers with an error', async () =
 
   assert.deepEqual(await send({ type: 'popup-copy', tabId: 1, id: 'id-1', field: 'password' }),
     { ok: false, error: 'app-not-running' });
+});
+
+test('a username field showing the password is not remembered', async () => {
+  const { app, session, send, unsaved } = await connected();
+  app.save = async () => ({ error: 'locked' });
+  await send(save('hunter2-secret', 'hunter2-secret'), page());
+  assert.deepEqual(await unsaved(), [{ host: 'shop.example', username: '', reason: 'locked' }]);
+  assert.ok(!JSON.stringify(session.data.unsaved).includes('hunter2'));
+});
+
+test('a huge username is cut, and a list that cannot be written does not stop saving', async () => {
+  const { app, session, send, unsaved } = await connected();
+  app.save = async () => ({ error: 'message-too-large' });
+  await send(save('pw', 'a'.repeat(1_000_000)), page());
+  assert.ok(JSON.stringify(session.data.unsaved).length < 1000);
+  assert.equal((await unsaved())[0].username.length, 200);
+
+  session.set = async () => { throw new Error('QUOTA_BYTES quota exceeded'); };
+  app.save = async () => ({ result: 'saved' });
+  assert.deepEqual(await send(save(), page()), { ok: true, result: { result: 'saved' } });
 });

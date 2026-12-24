@@ -100,7 +100,11 @@ extension ID shown in `chrome://extensions` (`chrome-extension://jnpmkdcgfenmdid
   or current one-time code, and fill the page. VaultKeep does the copying, so a copy is cleared and kept on this Mac
   like one made in the app; the popup never writes to the clipboard.
 - When you submit a form with a password VaultKeep does not have, the app asks whether to save it or update an
-  existing login.
+  existing login. It asks only after you click or press Enter; a page that submits a form by itself does not count.
+- If a submitted login is not saved (the app is closed or locked, the browser is not connected, another VaultKeep prompt
+  is open or the vault cannot be written), the toolbar button shows a count and the popup lists the site, the
+  username and why. The password is not kept, and the list is gone
+  when you quit the browser or reload the extension. Choosing **Not now** in the app is not listed.
 
 Logins fill only on the site they were saved for and its subdomains. A login saved for an `https` address never fills
 on plain `http`. The extension does not fill into frames from another origin.
