@@ -36,7 +36,7 @@ public final class UnlockedVault {
     public private(set) var generatedPasswords: [GeneratedPassword] = []
     /// Whether the vault file is behind this copy: a record, its change number, the password wrapping or the generated
     /// passwords changed since this vault was opened, last saved by `VaultStore` or last merged with the file, and the
-    /// file does not have that.
+    /// file does not have that. Also true once the file turned out not to hold this vault, or could not be read.
     public private(set) var hasUnsavedChanges: Bool
 
     private init(vaultID: UUID, key: SymmetricKey, passwordKey: Versioned<PasswordWrappedKey>,
@@ -197,15 +197,13 @@ public final class UnlockedVault {
             throw VaultError.damaged
         }
         guard file.format <= VaultFile.currentFormat else { throw VaultError.unsupportedFormat(file.format) }
-        guard file.format == VaultFile.currentFormat,
-              file.sequence <= highestCount, (file.clock.last?.millis ?? 0) <= highestCount,
-              file.records.allSatisfy({ $0.sequence <= highestCount })
-        else { throw VaultError.damaged }
+        guard file.format == VaultFile.currentFormat else { throw VaultError.damaged }
         return file
     }
 
-    /// The change counter and the clock are in clear and nothing vouches for them. No vault gets this far, and counting
-    /// on from the highest number there is would stop the app.
+    /// The change counters and the clock are in clear and nothing vouches for them. No vault gets this far, and counting
+    /// on from the highest number there is would stop the app. Higher ones are not taken over, but are no reason to
+    /// refuse the logins.
     private static let highestCount = UInt64.max / 2
 
     /// `key` is known to be right, or the caller has checked it, so anything that does not verify is damage.
@@ -225,11 +223,23 @@ public final class UnlockedVault {
         } catch {
             throw VaultError.damaged
         }
+        // No login may be numbered above the counter: a change to it would then get a lower number.
+        let sequence = max(file.sequence, sequences.values.max() ?? 0)
+        let isClockUsable = (file.clock.last?.millis ?? 0) <= highestCount
         let vault = UnlockedVault(vaultID: file.vaultID, key: key, passwordKey: file.passwordKey,
-                                  clock: HybridClock(continuing: file.clock),
-                                  records: records, recordSequence: sequences, sequence: file.sequence,
+                                  clock: isClockUsable ? HybridClock(continuing: file.clock) : HybridClock(),
+                                  records: records, recordSequence: sequences, sequence: sequence,
                                   hasUnsavedChanges: false)
         vault.generatedPasswords = generated
+        if !isClockUsable {
+            vault.clock.observe(file.passwordKey.stamp)
+            for record in records.values { vault.clock.observe(record.lastModified) }
+            for entry in generated { vault.clock.observe(entry.stamp) }
+        }
+        if sequence > highestCount {
+            vault.sequence = 0
+            vault.renumber(above: UInt64(max(Date().timeIntervalSince1970, 0) * 1000))
+        }
         return vault
     }
 
@@ -239,7 +249,7 @@ public final class UnlockedVault {
         hasUnsavedChanges = false
     }
 
-    /// There is no vault file, so nothing this vault holds is on disk.
+    /// There is no vault file, or none that can be read: what this vault holds may be nowhere on disk.
     func markUnsaved() { hasUnsavedChanges = true }
 
     /// For a vault opened from a backup that is about to replace the vault file `current`: goes on from its change
@@ -248,7 +258,7 @@ public final class UnlockedVault {
     /// taking over what can still be read, and `unsupportedFormat` if a newer version wrote it.
     func succeed(_ current: Data) throws {
         let file = try Self.decodeFile(current)
-        sequence = max(sequence, file.sequence)
+        if file.sequence <= Self.highestCount { sequence = max(sequence, file.sequence) }
         // Opens only if it is this vault's.
         if let box = file.generated, let kept = try? GeneratedBox.open(box, vaultID: vaultID, key: key) {
             generatedPasswords = GeneratedPassword.newest(generatedPasswords + kept)
@@ -257,7 +267,7 @@ public final class UnlockedVault {
         guard try isOwn(file) else { return }
         // Nothing vouches for the clock in a damaged file, and one far ahead would never come back.
         _ = try Self.open(file, key: key)
-        if let last = file.clock.last { clock.observe(last) }
+        if let last = file.clock.last, last.millis <= Self.highestCount { clock.observe(last) }
     }
 
     /// Numbers every record anew, above `floor` and above this vault's own counter, so that every device that pulled
@@ -371,6 +381,11 @@ public final class UnlockedVault {
     /// Peers remember the last value they pulled and ask only for newer changes, which also relays
     /// changes this device received from a third device.
     public private(set) var sequence: UInt64
+
+    /// When the newest change to a login or the master password was made, on whichever device.
+    public var lastChange: Date {
+        records.values.reduce(passwordKey.stamp) { max($0, $1.lastModified) }.date
+    }
 
     /// Records (including tombstones) changed locally after `sequence`; pass 0 for everything.
     public func changes(since sequence: UInt64) -> [Credential] {

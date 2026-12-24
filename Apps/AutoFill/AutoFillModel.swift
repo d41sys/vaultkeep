@@ -133,7 +133,8 @@ final class AutoFillModel {
     private func message(for error: any Error) -> String {
         switch error {
         case VaultError.wrongPasswordOrCorrupted: "Wrong master password, or the file is damaged."
-        case VaultError.damaged: "The vault file is damaged. Open the VaultKeep app to recover it."
+        case VaultError.damaged, VaultError.unsupportedKDF:
+            "The vault file is damaged. Open the VaultKeep app to recover it."
         case VaultSession.SessionError.noVault: "There is no vault yet. Create one in the VaultKeep app."
         case VaultSession.SessionError.locked: "The vault was locked. Unlock it again."
         default: "Couldn't unlock the vault: \(error.localizedDescription)"

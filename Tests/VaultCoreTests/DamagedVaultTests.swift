@@ -6,7 +6,7 @@ import Testing
 /// Ways a vault file goes bad while the password stays right.
 enum Damage: CaseIterable {
     case junk, empty, cutShort, aChangedLogin, aChangedKeyCheck, aChangedPasswordTag, aChangedGeneratedList
-    case aChangedVaultID, formatZero, theHighestCounter
+    case aChangedVaultID, formatZero
 
     func apply(to data: Data) throws -> Data {
         var file = try JSONDecoder().decode(VaultFile.self, from: data)
@@ -19,7 +19,6 @@ enum Damage: CaseIterable {
         case .aChangedPasswordTag: file.passwordKey.value.tag[0] ^= 1
         case .aChangedVaultID: file.vaultID = UUID()
         case .formatZero: file.format = 0
-        case .theHighestCounter: file.sequence = .max
         // Not sealed with the vault's key.
         case .aChangedGeneratedList: file.generated = Data(repeating: 1, count: 40)
         }
@@ -127,6 +126,38 @@ class TemporaryStoreTests {
         #expect(try kept() == [damaged])
         #expect(reported == damaged)
         #expect(try backups() == before)
+    }
+
+    enum Place: CaseIterable { case file, record, clock }
+
+    /// Nothing vouches for the counters and the clock: a high one must neither stop the app nor cost a login, at the
+    /// limit neither.
+    @Test(arguments: [UInt64.max, UInt64.max / 2 + 1, UInt64.max / 2], Place.allCases)
+    func aFileWithTheHighestCountersStaysUsable(count: UInt64, place: Place) throws {
+        let open = try savedVault()
+        var file = try JSONDecoder().decode(VaultFile.self, from: store.load())
+        switch place {
+        case .file: file.sequence = count
+        case .record: file.records[0].sequence = count
+        case .clock: file.clock.observe(Stamp(millis: count, counter: .max, node: UUID()))
+        }
+        let crafted = try JSONEncoder.canonical.encode(file)
+        try crafted.write(to: store.vaultURL)
+
+        let direct = try UnlockedVault.open(crafted, password: password)
+        direct.add(CredentialDraft(title: "Added at once"))
+        #expect(direct.credentials.count == 3)
+        open.add(CredentialDraft(title: "In the open vault"))
+        try store.save(open)
+        for i in 0..<3 {
+            let vault = try UnlockedVault.open(store.load(), password: password)
+            vault.add(CredentialDraft(title: "Reopened \(i)"))
+            try store.save(vault)
+            #expect(vault.changes(since: vault.sequence).isEmpty, "no login is numbered above the vault's counter")
+        }
+
+        #expect(try titles(store.load()) == ["In the open vault", "One", "Reopened 0", "Reopened 1", "Reopened 2", "Two"])
+        #expect(try kept() == [])
     }
 
     @Test func theKeptCopyIsNeverPruned() throws {
@@ -388,23 +419,29 @@ class TemporaryStoreTests {
     }
 
     /// Nothing vouches for the numbers in clear, and counting on from the highest there is would stop the app.
-    @Test(arguments: [true, false]) func theHighestNumbersInTheReplacedFileDoNotStopTheApp(inClock: Bool) throws {
+    @Test(arguments: [
+        (.max, 0, 0), (.max / 2, 0, 0), (1, 4_000_000_000_000, .max), (1, .max, .max), (1, .max / 2, .max),
+    ] as [(UInt64, UInt64, UInt32)]) func theHighestNumbersInTheReplacedFileDoNotStopTheApp(count: UInt64, millis: UInt64, counter: UInt32) throws {
         let (current, backup) = try fileAndOpenedBackup()
         var file = try JSONDecoder().decode(VaultFile.self, from: current)
-        if inClock {
-            var clock = HybridClock()
-            clock.observe(Stamp(millis: 4_000_000_000_000, counter: .max, node: UUID()))
-            file.clock = clock
-        } else {
-            file.sequence = .max
-        }
-        try JSONEncoder.canonical.encode(file).write(to: store.vaultURL)
+        var clock = HybridClock()
+        clock.observe(Stamp(millis: millis, counter: counter, node: UUID()))
+        file.clock = clock
+        file.sequence = count
+        let crafted = try JSONEncoder.canonical.encode(file)
+        try crafted.write(to: store.vaultURL)
 
         try store.replaceVault(with: backup)
-        backup.add(CredentialDraft(title: "Later"))
+        backup.add(CredentialDraft(title: "At once"))
         try store.save(backup)
+        for i in 0..<3 {
+            let vault = try UnlockedVault.open(store.load(), password: password)
+            vault.add(CredentialDraft(title: "Later \(i)"))
+            try store.save(vault)
+        }
 
-        #expect(try titles(store.load()) == ["Later", "Old"])
+        #expect(try titles(store.load()) == ["At once", "Later 0", "Later 1", "Later 2", "Old"])
+        #expect(try kept() == ["replaced": crafted])
     }
 
     /// They are only in the vault file: no other device has them.

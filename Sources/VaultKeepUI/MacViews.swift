@@ -92,7 +92,7 @@ public struct QuickSearchView: View {
             case .noVault:
                 openApp("Set up VaultKeep to start saving passwords.", symbol: "lock.shield.fill")
             case .recovery:
-                openApp("Your vault file needs recovery from a backup.", symbol: "exclamationmark.shield.fill")
+                openApp("Your vault file needs recovery.", symbol: "exclamationmark.shield.fill")
             }
             if let errorMessage {
                 Text(errorMessage)

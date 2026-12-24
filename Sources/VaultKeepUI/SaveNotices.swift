@@ -18,11 +18,13 @@ struct SaveNotices: View {
         let damaged = model.session.keptDamagedCopy
         VStack(spacing: VKSpace.xs) {
             if let failure {
-                VKNotice(title: "Your latest changes are not saved", message: UnsavedText.warning(failure),
+                VKNotice(title: failure.savedUntil == nil ? "Your vault is not saved" : "Your latest changes are not saved",
+                         message: UnsavedText.warning(failure),
                          actionTitle: "Try Again", isCompact: isCompact, action: retry)
             }
             if let lost {
-                VKNotice(title: "Some changes were lost", message: UnsavedText.lost(lost),
+                VKNotice(title: lost.since == nil ? "Your vault was lost" : "Some changes were lost",
+                         message: UnsavedText.lost(lost),
                          actionTitle: "Dismiss", isCompact: isCompact, action: model.session.dismissLostChanges)
             }
             if let damaged {
@@ -56,7 +58,8 @@ enum UnsavedText {
     }
 
     static func lost(_ lost: VaultSession.LostChanges) -> String {
-        "\(atRisk(lost.since)) could not be saved. They were lost when the vault locked at \(time(lost.until))."
+        "\(lost.since.map { "Changes since \(time($0))" } ?? "The logins in this vault") could not be saved. "
+            + "They were lost when the vault locked at \(time(lost.until))."
     }
 
     static func question(_ failure: VaultSession.FailedSave, before action: String) -> String {

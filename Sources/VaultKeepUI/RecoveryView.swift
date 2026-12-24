@@ -34,7 +34,7 @@ struct RecoveryView: View {
     }
 }
 
-/// `BackupRecoveryForm` on the lock screen, after a password did not open the vault.
+/// `BackupRecoveryForm` on the lock screen, after the vault file could not be opened.
 struct BackupRecoverySheet: View {
     let model: AppModel
     @Environment(\.dismiss) private var dismiss
@@ -53,7 +53,6 @@ struct BackupRecoverySheet: View {
         #if os(macOS)
         .frame(width: VKLayout.backupSheetWidth)
         #endif
-        .onDisappear { model.session.closeBackup() }
     }
 }
 
@@ -86,16 +85,19 @@ struct BackupRecoveryForm: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .onChange(of: errorMessage) { _, message in
-            if let message { AccessibilityNotification.Announcement(message).post() }
-        }
+        .onDisappear { model.session.closeBackup() }
         .task(id: model.session.revision) {
             do {
                 backups = try model.session.store.datedBackups()
             } catch {
-                errorMessage = ErrorText.message(for: error)
+                report(ErrorText.message(for: error))
             }
         }
+    }
+
+    private func report(_ message: String) {
+        errorMessage = message
+        AccessibilityNotification.Announcement(message).post()
     }
 
     private var hasNoBackups: Bool { backups?.isEmpty == true }
@@ -214,12 +216,12 @@ struct BackupRecoveryForm: View {
                 password = ""
             } catch VaultSession.SessionError.locked {
                 password = ""
-            } catch where choice == nil && error as? VaultError != .wrongPasswordOrCorrupted {
-                errorMessage = "None of the backups could be opened. Choose one to see what is wrong with it."
+            } catch let error as VaultError where choice == nil && error != .wrongPasswordOrCorrupted {
+                report("None of the backups could be opened. Choose one to see what is wrong with it.")
             } catch VaultError.damaged, VaultError.unsupportedKDF {
-                errorMessage = "This backup is damaged. Choose another one."
+                report("This backup is damaged. Choose another one.")
             } catch {
-                errorMessage = ErrorText.message(for: error)
+                report(ErrorText.message(for: error))
             }
         }
     }
@@ -228,8 +230,10 @@ struct BackupRecoveryForm: View {
         errorMessage = nil
         do {
             try model.session.replaceVaultWithOpenedBackup()
+        } catch VaultSession.SessionError.fileChanged where model.session.openedBackup != nil {
+            report("Nothing was replaced. The vault file changed meanwhile. Check its date and confirm again.")
         } catch {
-            errorMessage = "Nothing was replaced. \(ErrorText.message(for: error))"
+            report("Nothing was replaced. \(ErrorText.message(for: error))")
         }
     }
 }

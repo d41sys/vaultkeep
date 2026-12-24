@@ -55,7 +55,7 @@ public struct VaultStore: Sendable {
     public func save(_ vault: UnlockedVault, adding generated: (password: String, site: String)? = nil,
                      now: Date = Date(), keptDamaged: (URL) -> Void = { _ in }) throws -> Set<UUID> {
         // Said before anything can fail, so that a caller knows these changes are at risk.
-        if !exists { vault.markUnsaved() }
+        if !FileManager.default.isReadableFile(atPath: vaultURL.path(percentEncoded: false)) { vault.markUnsaved() }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return try withExclusiveLock {
             var absorbed = Set<UUID>()
@@ -63,7 +63,7 @@ public struct VaultStore: Sendable {
             if exists {
                 let previous: Data
                 do { previous = try load() } catch {
-                    // Nobody can tell what is still in it.
+                    // Readable by its permissions, but not in fact.
                     vault.markUnsaved()
                     throw error
                 }
@@ -217,8 +217,7 @@ public struct VaultStore: Sendable {
         return (try? file.readToEnd()) == ending
     }
 
-    /// When the newest backup of the vault `vaultID` was made.
-    public func newestBackupDate(of vaultID: UUID) throws -> Date? {
+    private func newestBackupDate(of vaultID: UUID) throws -> Date? {
         try backups().first { Self.isBackup($0, of: vaultID) }.flatMap(Self.date(ofBackup:))
     }
 

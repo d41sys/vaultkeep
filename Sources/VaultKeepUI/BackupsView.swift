@@ -15,7 +15,7 @@ struct BackupsForm: View {
     private var hint: String {
         switch model.session.state {
         case .unlocked: "Open a backup to copy lost logins back. Nothing in your vault is replaced."
-        case .recovery: "Your vault needs recovery. Open a backup in the VaultKeep window."
+        case .recovery: "Your vault needs recovery. The VaultKeep window shows how."
         case .locked, .noVault: "Unlock VaultKeep to open a backup."
         }
     }

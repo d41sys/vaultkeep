@@ -223,7 +223,7 @@ extension TemporaryVaultFolder {
         file.keyCheck[file.keyCheck.count - 1] ^= 1
         try JSONEncoder.canonical.encode(file).write(to: folder.store.vaultURL)
 
-        await #expect(throws: BiometricError.keyInvalidated) { try await session.unlockWithBiometrics(reason: "Test") }
+        await #expect(throws: BiometricError.keyDoesNotFit) { try await session.unlockWithBiometrics(reason: "Test") }
         #expect(session.isLocked)
         await #expect(throws: VaultError.damaged) {
             try await session.unlock(password: TemporaryVaultFolder.password)
@@ -327,13 +327,32 @@ extension TemporaryVaultFolder {
         #expect(session.openedBackup == nil)
     }
 
-    @Test func aLockWhileABackupIsOpeningWins() async throws {
+    /// The screen said "damaged", but by now the file is a good one.
+    @Test func aFilePutRightWhileABackupIsOpeningIsNotOfferedForReplacement() async throws {
+        try folder.saveExampleVaultWithBackup()
+        let good = try folder.store.load()
+        try folder.damage(.junk)
+        let session = folder.session()
+        #expect(session.recovery == .damaged)
+        try good.write(to: folder.store.vaultURL)
+
+        await #expect(throws: VaultSession.SessionError.fileChanged) {
+            try await session.openBackupToRecover(nil, password: TemporaryVaultFolder.password)
+        }
+
+        #expect(session.openedBackup == nil)
+        #expect(session.isLocked)
+    }
+
+    /// Otherwise the backup would be open behind the lock screen, for anyone to look at.
+    @Test(arguments: [true, false])
+    func lockingOrClosingWhileABackupIsOpeningWins(byLocking: Bool) async throws {
         try folder.saveExampleVaultWithBackup()
         let session = folder.session()
 
         let result = await interrupt({
             try await session.openBackupToRecover(nil, password: TemporaryVaultFolder.password)
-        }, with: { session.lock() })
+        }, with: { byLocking ? session.lock() : session.closeBackup() })
 
         #expect(throws: VaultSession.SessionError.locked) { try result.get() }
         #expect(session.openedBackup == nil)
@@ -443,13 +462,15 @@ extension TemporaryVaultFolder {
         #expect(session.lostChanges != nil)
     }
 
-    enum Gone: CaseIterable { case damaged, missing, anotherVaults, unreadable }
+    enum Gone: CaseIterable { case damaged, missing, anotherVaults, unreadable, unreadableWithItsLock }
 
     /// What was saved long ago is then lost as well, unless a backup has it.
     @Test(arguments: Gone.allCases, [true, false])
     func ifTheFileNoLongerHoldsTheVaultTheWarningCountsFromTheNewestBackup(_ gone: Gone, hasBackup: Bool) async throws {
         let session = try await unlockedSession()
-        let backupDate = try #require(try folder.store.datedBackups().first).date
+        let backup = try #require(try folder.store.datedBackups().first)
+        let lastSaved = try UnlockedVault.open(Data(contentsOf: backup.url), password: TemporaryVaultFolder.password)
+            .credentials.first?.lastModified.date
         if !hasBackup { try FileManager.default.removeItem(at: folder.store.backupsURL) }
         switch gone {
         case .damaged: try folder.damage(.junk)
@@ -458,15 +479,20 @@ extension TemporaryVaultFolder {
             try UnlockedVault.create(password: "other", kdf: TemporaryVaultFolder.kdf).serialized()
                 .write(to: folder.store.vaultURL)
         case .unreadable: try folder.makeVaultFileUnreadable()
+        case .unreadableWithItsLock:
+            try folder.makeVaultFileUnreadable()
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0],
+                ofItemAtPath: folder.store.directory.appending(path: "vault.lock").path(percentEncoded: false))
         }
         try folder.setWritable(false)
 
         #expect(throws: (any Error).self) { try session.lockAfterSaving() }
 
-        #expect(try #require(session.failedSave).savedUntil == (hasBackup ? backupDate : nil))
+        #expect(try #require(session.failedSave).savedUntil == (hasBackup ? lastSaved : nil))
         session.lock()
         #expect(session.vault == nil)
-        #expect(try #require(session.lostChanges).since == (hasBackup ? backupDate : nil))
+        #expect(try #require(session.lostChanges).since == (hasBackup ? lastSaved : nil))
     }
 
     /// The file on disk was exchanged for another vault's: what is in memory is then nowhere else.

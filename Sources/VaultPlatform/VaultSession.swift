@@ -59,8 +59,8 @@ public final class VaultSession {
     public struct FailedSave {
         /// When the first of these changes failed to save.
         public let since: Date
-        /// Everything newer than this is only in memory: `since`, or, if the file no longer holds this vault, the date of
-        /// the vault's newest backup. Nil if there is none.
+        /// Everything newer than this is only in memory: `since`, or, if the file no longer holds this vault, the time of
+        /// the last change that the vault's newest backup has. Nil if there is no backup.
         public let savedUntil: Date?
         public let lastTried: Date
         public let error: any Error
@@ -103,6 +103,8 @@ public final class VaultSession {
     private static let damagedFileKey = "VaultKeepDamagedFile"
     /// A backup opened with no vault open, to look at until the user confirms replacing the vault file with it.
     public internal(set) var openedBackup: OpenedBackup?
+    /// Raised to make a backup that is still opening come to nothing, like `lockCount` for unlocking.
+    @ObservationIgnored var backupRequest = 0
     /// Runs before the vault file is replaced with a backup: what was synced from other devices has to be asked for
     /// again.
     @ObservationIgnored var willReplaceVaultFile: (() -> Void)?
@@ -193,8 +195,7 @@ public final class VaultSession {
     }
 
     /// Shows the biometric prompt with `reason`. On `BiometricError.keyInvalidated` the stored key is gone or
-    /// the enrollment changed: `isBiometricUnlockEnabled` turns false and the user must unlock with the password. It is
-    /// also thrown for a stored key that does not fit the file: the password shows what is wrong.
+    /// the enrollment changed: `isBiometricUnlockEnabled` turns false and the user must unlock with the password.
     /// Throws `SessionError.locked` if `lock()` was called meanwhile, also while the prompt was showing.
     public func unlockWithBiometrics(reason: String) async throws {
         let lockCountAtStart = lockCount
@@ -217,7 +218,7 @@ public final class VaultSession {
             noteDamaged(data)
             throw VaultError.damaged
         } catch VaultError.wrongPasswordOrCorrupted {
-            throw BiometricError.keyInvalidated
+            throw BiometricError.keyDoesNotFit
         }
         guard finishUnlock(vault, lockCountAtStart: lockCountAtStart) else { throw SessionError.locked }
     }
@@ -238,7 +239,7 @@ public final class VaultSession {
     /// be asked before `lockDiscardingChanges()`.
     public func lockAfterSaving() throws {
         try ensureSaved()
-        lock()
+        _ = endSession(saving: false)
     }
 
     /// Like `lock()`, once the user agreed to lose what cannot be saved: does not report it again.
@@ -247,14 +248,14 @@ public final class VaultSession {
     }
 
     /// Returns what could not be saved.
-    private func endSession() -> FailedSave? {
+    private func endSession(saving: Bool = true) -> FailedSave? {
         lockCount += 1
         autoLockTask?.cancel()
         autoLockTask = nil
         clipboard.clearIfUnchanged()
-        openedBackup = nil
+        closeBackup()
         guard case .unlocked = state else { return nil }
-        try? ensureSaved()
+        if saving { try? ensureSaved() }
         let failure = failedSave
         failedSave = nil
         // Not simply locked: the file may be one that could not be put right.
@@ -361,9 +362,9 @@ public final class VaultSession {
             if failedSave?.sequence != vault.sequence { revision += 1 }
             if vault.hasUnsavedChanges {
                 let now = Date(), since = failedSave?.since ?? now
-                failedSave = FailedSave(since: since,
-                                        savedUntil: fileHolds(vault) ? since : try? store.newestBackupDate(of: vault.vaultID),
-                                        lastTried: now, error: error, sequence: vault.sequence)
+                let savedUntil = fileHolds(vault) ? since : lastChangeInBackups(of: vault).map { min($0, since) }
+                failedSave = FailedSave(since: since, savedUntil: savedUntil, lastTried: now, error: error,
+                                        sequence: vault.sequence)
             } else {
                 failedSave = nil
             }
@@ -385,6 +386,16 @@ public final class VaultSession {
         } catch {
             return false
         }
+    }
+
+    /// The date of a backup is that of the copy, which can lack changes made before it.
+    private func lastChangeInBackups(of vault: UnlockedVault) -> Date? {
+        for backup in (try? store.datedBackups()) ?? [] {
+            if let data = try? Data(contentsOf: backup.url), let copy = try? vault.openCopy(data) {
+                return copy.lastChange
+            }
+        }
+        return nil
     }
 
     /// Does nothing if everything is on disk, as far as this session knows. If it throws, `failedSave` says what is at
@@ -418,7 +429,7 @@ public final class VaultSession {
             case (.recovery(let shown), .recovery(let problem)) where shown == problem: break
             case (_, let now):
                 state = now
-                openedBackup = nil
+                closeBackup()
             }
             let enabled = (try? storedVaultID()).map(biometrics.hasKey(for:)) ?? false
             if enabled != isBiometricUnlockEnabled { isBiometricUnlockEnabled = enabled }
@@ -516,7 +527,7 @@ public final class VaultSession {
         }
         // Two screens can be unlocking at once. The vault already in use may hold changes that are not on disk.
         if self.vault == nil { state = .unlocked(vault) }
-        openedBackup = nil
+        closeBackup()
         offersBackup = false
         revision += 1
         isBiometricUnlockEnabled = biometrics.hasKey(for: vault.vaultID)

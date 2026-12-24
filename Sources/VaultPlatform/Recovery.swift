@@ -3,7 +3,7 @@ import VaultCore
 
 /// Recovery: opening a backup when there is no vault in memory, and replacing the vault file with it.
 extension VaultSession {
-    /// A backup opened with no vault open. Nothing in it can change.
+    /// A backup opened with no vault open. Its logins cannot change.
     public struct OpenedBackup {
         /// When the backup was made.
         public let date: Date
@@ -30,26 +30,34 @@ extension VaultSession {
     }
 
     /// Opens `backup` with its master password, or with nil the newest backup that opens with it, for
-    /// `openedBackup`. Key derivation runs off the main actor. Throws `SessionError.locked` if `lock()` was called
-    /// meanwhile.
+    /// `openedBackup`. Key derivation runs off the main actor. Throws `SessionError.locked` if `lock()` or
+    /// `closeBackup()` was called meanwhile, and `SessionError.fileChanged` if the vault file turns out to be in another
+    /// state than the session showed.
     public func openBackupToRecover(_ backup: VaultStore.Backup?, password: String) async throws {
         guard vault == nil else { throw SessionError.vaultExists }
-        let lockCountAtStart = lockCount
+        backupRequest += 1
+        let request = backupRequest, lockCountAtStart = lockCount
         let backups = try backup.map { [$0] } ?? store.datedBackups()
         let (found, opened) = try await Self.openFirst(of: backups, password: password)
-        guard lockCount == lockCountAtStart, vault == nil else { throw SessionError.locked }
+        guard lockCount == lockCountAtStart, backupRequest == request, vault == nil else { throw SessionError.locked }
+        // A file put right meanwhile must not be replaced as a damaged one.
+        try? reloadFromDisk()
+        guard backupRequest == request else { throw SessionError.fileChanged }
         openedBackup = OpenedBackup(date: found.date, vault: opened, store: store)
         noteActivity()
         scheduleAutoLock()
     }
 
+    /// Also makes sure that a backup that is still opening does not end up open.
     public func closeBackup() {
+        backupRequest += 1
         openedBackup = nil
     }
 
     /// Replaces the vault file with `openedBackup`, once the user confirmed it, and unlocks it. The current file is
     /// kept; if it cannot be, this throws and nothing changes. Throws `SessionError.fileChanged` if the file is not the
-    /// one the user was shown the date of; `openedBackup` then has the date to confirm.
+    /// one the user was shown the date of; `openedBackup` then has the date to confirm, or is nil if the file's state
+    /// changed as well.
     public func replaceVaultWithOpenedBackup() throws {
         guard let openedBackup, vault == nil else { throw SessionError.locked }
         noteActivity()
