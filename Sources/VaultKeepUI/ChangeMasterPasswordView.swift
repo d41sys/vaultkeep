@@ -157,14 +157,24 @@ struct ChangeMasterPasswordView: View {
 
     private var limits: some View {
         Section("What a new password does not protect") {
-            Label("The encryption key stays the same. Anyone with the old password and an older copy of the vault file can still open your current vault.",
+            limit("The encryption key stays the same. Anyone with the old password and an older copy of the vault file can still open your current vault.",
                   systemImage: "key")
-            Label("Paired devices get the new password when they next sync. Until then they open with the old one.",
+            limit("Paired devices get the new password when they next sync. Until then they open with the old one.",
                   systemImage: "arrow.triangle.2.circlepath")
-            Label("Copies elsewhere, such as in Time Machine, stay and open with the old password.",
+            limit("Copies elsewhere, such as in Time Machine, stay and open with the old password.",
                   systemImage: "externaldrive")
         }
         .foregroundStyle(.secondary)
+    }
+
+    /// The symbols differ in width; the same column for all of them lines the texts up.
+    private func limit(_ text: LocalizedStringKey, systemImage: String) -> some View {
+        Label {
+            Text(text)
+        } icon: {
+            Image(systemName: systemImage)
+                .frame(width: VKSpace.lg)
+        }
     }
 
     private func warning(_ message: String) -> some View {
