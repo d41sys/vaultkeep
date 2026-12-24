@@ -16,13 +16,21 @@ struct BackupsForm: View {
         #if os(macOS)
         // A short list sizes the window like the other tabs; a long one scrolls.
         let isShort = backups.count <= 6
-        form
+        content
             .scrollDisabled(isShort)
             .frame(width: VKLayout.settingsWidth, height: isShort ? nil : VKLayout.settingsListHeight)
             .fixedSize(horizontal: false, vertical: isShort)
         #else
-        form.navigationTitle("Backups")
+        content.navigationTitle("Backups")
         #endif
+    }
+
+    private var content: some View {
+        VStack(spacing: 0) {
+            // Settings has no other place that says a copied login is not on disk yet.
+            SaveNotices(model: model, inset: VKSpace.lg, isCompact: true)
+            form
+        }
     }
 
     private var form: some View {
@@ -93,7 +101,7 @@ struct BackupsForm: View {
         } catch let error as VaultSession.SessionError {
             errorMessage = ErrorText.message(for: error)
         } catch {
-            errorMessage = "The logins are in VaultKeep but could not be saved. \(ErrorText.message(for: error))"
+            // The logins are in the vault, and the notice above the list says they are not saved.
         }
     }
 }
@@ -107,14 +115,17 @@ private struct OpenBackup: Identifiable {
 
 /// The logins of an opened backup, the lost ones first, and which of them the vault still has.
 private struct BackupContents {
-    let logins: [Credential]
-    let stillInVault: Set<UUID>
+    private(set) var logins: [Credential]
+    private(set) var stillInVault: Set<UUID> = []
 
     init(_ backup: UnlockedVault, comparedTo vault: UnlockedVault?) {
-        let all = backup.credentials
-        let present = vault?.stillHas(all) ?? []
-        logins = all.filter { !present.contains($0.id) } + all.filter { present.contains($0.id) }
-        stillInVault = present
+        logins = backup.credentials
+        compare(to: vault)
+        logins = logins.filter { !stillInVault.contains($0.id) } + logins.filter { stillInVault.contains($0.id) }
+    }
+
+    mutating func compare(to vault: UnlockedVault?) {
+        stillInVault = vault?.stillHas(logins) ?? []
     }
 }
 
@@ -172,6 +183,10 @@ private struct BackupSheet: View {
                     }
                 }
             }
+        }
+        // The main window, Chrome or sync can change the vault meanwhile. Rows keep their places.
+        .onChange(of: model.session.revision) {
+            contents?.compare(to: model.session.vault)
         }
         .onChange(of: selected) { model.session.noteActivity() }
         .onChange(of: password) { model.session.noteActivity() }
