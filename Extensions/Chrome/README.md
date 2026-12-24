@@ -16,7 +16,8 @@ stable ID `jnpmkdcgfenmdidiklfjlnjbaleolopf` regardless of which folder you load
 sh scripts/dev-bundle.sh [path/to/VaultKeep.app]
 ```
 
-   Without an argument this writes `.build/VaultKeep.app`. With `HOST_ONLY=1` it only refreshes
+   Without an argument this writes `.build/VaultKeep.app`. Registering fails for a bundle in a temporary folder, in
+   the Trash or on a read-only volume. With `HOST_ONLY=1` it only refreshes
    `Contents/Helpers/vaultkeep-browser-host` and the registration, leaving an existing bundle's app binary and
    `Info.plist` untouched. It installs
    `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.vaultkeep.browser.json` (and the same file
@@ -82,7 +83,8 @@ browser profile, so a program that reads your profile folder cannot use it to as
 unsigned development build, the app cannot persist approved browser keys to the data-protection Keychain (which
 requires signing entitlements), so approvals last in memory until VaultKeep quits.
 
-If the popup says the helper is not installed, check that `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.vaultkeep.browser.json`
+If the popup says the helper is not installed, click **Connect Chrome** in VaultKeep's Settings, Browser tab. If it
+still says so, check that `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.vaultkeep.browser.json`
 exists, its `"path"` points to an existing `vaultkeep-browser-host` binary, and `"allowed_origins"` includes the
 extension ID shown in `chrome://extensions` (`chrome-extension://jnpmkdcgfenmdidiklfjlnjbaleolopf/`).
 
