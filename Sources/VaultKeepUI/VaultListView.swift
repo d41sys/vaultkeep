@@ -12,6 +12,7 @@ struct MainView: View {
         case allLogins
         case favorites
         case paste
+        case generated
         case devices
         case tag(String)
     }
@@ -62,6 +63,8 @@ struct MainView: View {
                 Section("Tools") {
                     sidebarRow("Paste & Parse", systemImage: "text.bubble.fill")
                         .tag(SidebarItem.paste)
+                    sidebarRow("Generated Passwords", systemImage: "wand.and.stars")
+                        .tag(SidebarItem.generated)
                     sidebarRow("Devices & Sync", systemImage: "laptopcomputer.and.iphone",
                                count: model.sync.pairedDevices.isEmpty ? nil : model.sync.pairedDevices.count)
                         .tag(SidebarItem.devices)
@@ -89,6 +92,8 @@ struct MainView: View {
                     macVaultWorkspace(filterTitle: tag, filter: .tag(tag))
                 case .paste:
                     PasteChatView(model: model)
+                case .generated:
+                    GeneratedPasswordsView(model: model)
                 case .devices:
                     DevicesView(model: model)
                 }
@@ -110,7 +115,7 @@ struct MainView: View {
             editor = .new
         }
         .onChange(of: model.focusSearchRequestCount) {
-            if sidebarSelection == .paste || sidebarSelection == .devices {
+            if sidebarSelection == .paste || sidebarSelection == .generated || sidebarSelection == .devices {
                 sidebarSelection = .allLogins
             }
             searchFocused = true
@@ -135,7 +140,7 @@ struct MainView: View {
                 case .new:
                     CredentialEditorView(model: model, existing: nil) { id in
                         selectedCredentialID = id
-                        if sidebarSelection == .paste || sidebarSelection == .devices {
+                        if sidebarSelection == .paste || sidebarSelection == .generated || sidebarSelection == .devices {
                             sidebarSelection = .allLogins
                         }
                     }
