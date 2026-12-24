@@ -26,6 +26,7 @@ cd "$ROOT"
 VERSION=$(sh scripts/check-version.sh)
 BUILD=$(sed -n 's/^ *CURRENT_PROJECT_VERSION: "\(.*\)"$/\1/p' project.yml)
 MINIMUM_MACOS=$(sed -n 's/^ *macOS: "\(.*\)"$/\1/p' project.yml)
+[ -n "$BUILD" ] && [ -n "$MINIMUM_MACOS" ] || { echo "no build number or macOS version in project.yml" >&2; exit 1; }
 
 for product in VaultKeepMac vaultkeep vaultkeep-browser-host; do
   swift build -c release --product "$product"
@@ -40,6 +41,9 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources"
 cp "$BIN/VaultKeepMac" "$APP/Contents/MacOS/VaultKeep"
 cp "$BIN/vaultkeep" "$BIN/vaultkeep-browser-host" "$APP/Contents/Helpers/"
 cp LICENSE NOTICE "$APP/Contents/Resources/"
+# Where NOTICE says it is.
+mkdir -p "$APP/Contents/Resources/Sources/CArgon2"
+cp Sources/CArgon2/LICENSE "$APP/Contents/Resources/Sources/CArgon2/"
 
 # The Info.plist of the Xcode build, with its build settings filled in. Without the app group and keychain group
 # keys: an ad-hoc signature grants neither, and the app falls back to its defaults.
@@ -71,6 +75,7 @@ built=$("$APP/Contents/Helpers/vaultkeep" --version)
 APP_ZIP="VaultKeep-$VERSION-macos-$(lipo -archs "$APP/Contents/MacOS/VaultKeep").zip"
 ditto -c -k --norsrc --noextattr --keepParent "$APP" "$OUT/$APP_ZIP"
 (cd Extensions/Chrome && zip -q -r -X "$OUT/$EXTENSION_ZIP" . -x 'tests/*' README.md '.*' '*/.*')
+zip -q -j -X "$OUT/$EXTENSION_ZIP" LICENSE
 (cd "$OUT" && shasum -a 256 "$APP_ZIP" "$EXTENSION_ZIP" > SHA256SUMS)
 
 echo "release $VERSION in $OUT"
