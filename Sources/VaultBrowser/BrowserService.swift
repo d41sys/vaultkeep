@@ -96,8 +96,7 @@ public final class BrowserService {
         } else {
             response = .failure(.badRequest)
         }
-        // A response holds only optional strings, which always encode.
-        return try! JSONEncoder.browser.encode(response)
+        return response.encoded()
     }
 
     public func handle(_ request: BrowserRequest) async -> BrowserResponse {

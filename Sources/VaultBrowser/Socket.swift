@@ -5,7 +5,7 @@ import LocalTransport
 extension LocalSocketServer {
     public static func browser(path: String, handler: @escaping @Sendable (Data) async -> Data) -> LocalSocketServer {
         LocalSocketServer(path: path, maxMessageLength: BrowserConfiguration.maxMessageLength,
-                          tooLargeReply: NativeMessagingRelay.errorMessage(.messageTooLarge)) { message, _ in await handler(message) }
+                          tooLargeReply: BrowserResponse.failure(.messageTooLarge).encoded()) { message, _ in await handler(message) }
     }
 }
 
@@ -31,7 +31,7 @@ public enum NativeMessagingRelay {
                 message = m
             } catch FramingError.tooLarge {
                 // The rest of the oversized frame is still in the pipe, so the stream cannot continue.
-                try? reply.writeFrame(errorMessage(.messageTooLarge))
+                try? reply.writeFrame(BrowserResponse.failure(.messageTooLarge).encoded())
                 return 1
             } catch {
                 return 1
@@ -40,15 +40,11 @@ public enum NativeMessagingRelay {
             do {
                 response = try client.exchange(message)
             } catch FramingError.tooLarge {
-                response = errorMessage(.messageTooLarge)
+                response = BrowserResponse.failure(.messageTooLarge).encoded()
             } catch {
-                response = errorMessage(.appNotRunning)
+                response = BrowserResponse.failure(.appNotRunning).encoded()
             }
             do { try reply.writeFrame(response) } catch { return 1 }
         }
-    }
-
-    static func errorMessage(_ code: BrowserErrorCode) -> Data {
-        try! JSONEncoder.browser.encode(BrowserResponse.failure(code))
     }
 }

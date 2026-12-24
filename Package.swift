@@ -38,7 +38,7 @@ let package = Package(
         .testTarget(name: "LocalTransportTests", dependencies: ["LocalTransport"]),
         .testTarget(name: "VaultCoreTests", dependencies: ["VaultCore"]),
         .testTarget(name: "VaultSyncTests", dependencies: ["VaultSync"]),
-        .testTarget(name: "VaultBrowserTests", dependencies: ["VaultBrowser"]),
+        .testTarget(name: "VaultBrowserTests", dependencies: ["VaultBrowser", "LocalTransport"]),
         .testTarget(name: "VaultPlatformTests", dependencies: ["VaultPlatform"]),
     ]
 )

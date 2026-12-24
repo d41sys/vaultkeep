@@ -52,7 +52,7 @@ private func echoServer(_ path: String) -> LocalSocketServer {
 // MARK: Socket
 
 @Suite struct SocketTests {
-    @Test func serverReplacesStaleSocketButNotALiveOneOrAFile() throws {
+    @Test func serverReplacesStaleSocketButNotALiveOneOrAFile() async throws {
         let path = tempSocketPath()
         let dir = (path as NSString).deletingLastPathComponent
         defer { try? FileManager.default.removeItem(atPath: dir) }
@@ -67,7 +67,7 @@ private func echoServer(_ path: String) -> LocalSocketServer {
         let server = echoServer(path)
         try server.start()
         #expect(throws: LocalSocketError.alreadyRunning) { try echoServer(path).start() }
-        #expect(try LocalSocketClient(paths: [path], maxMessageLength: limit).exchange(Data("echo".utf8)) == Data("echo".utf8))
+        #expect(try await exchange(path, Data("echo".utf8)) == Data("echo".utf8))
         server.stop()
 
         FileManager.default.createFile(atPath: path, contents: Data("keep".utf8))
@@ -108,11 +108,14 @@ private func echoServer(_ path: String) -> LocalSocketServer {
         defer { try? input.fileHandleForWriting.close(); child.waitUntilExit() }
         try input.fileHandleForWriting.write(contentsOf: frame.dropFirst(6))
 
-        let reply = try FrameChannel(fd: fd, maxLength: limit).readFrame()
+        let reply = try await readFrame(fd)
         #expect(reply == Data("hello \(child.processIdentifier)".utf8))
     }
 
-    @Test(.timeLimit(.minutes(1))) func aClientThatDisconnectsCancelsItsHandler() async throws {
+    enum Ending: CaseIterable { case clientDisconnects, serverStops }
+
+    @Test(.timeLimit(.minutes(1)), arguments: Ending.allCases)
+    func theHandlerIsCancelledWhenTheConnectionEnds(_ ending: Ending) async throws {
         let path = tempSocketPath()
         defer { removeDirectory(of: path) }
         let (events, event) = AsyncStream.makeStream(of: String.self)
@@ -125,30 +128,14 @@ private func echoServer(_ path: String) -> LocalSocketServer {
         try server.start()
         defer { server.stop() }
         let fd = try connectRaw(path)
+        defer { if ending != .clientDisconnects { close(fd) } }
         send(fd, try MessageFraming.encode(Data("prompt".utf8), maxLength: limit))
         var seen = events.makeAsyncIterator()
         #expect(await seen.next() == "started")
-        close(fd)
-        #expect(await seen.next() == "cancelled")
-    }
-
-    @Test(.timeLimit(.minutes(1))) func stoppingTheServerCancelsRunningHandlers() async throws {
-        let path = tempSocketPath()
-        defer { removeDirectory(of: path) }
-        let (events, event) = AsyncStream.makeStream(of: String.self)
-        let server = LocalSocketServer(path: path, maxMessageLength: limit, tooLargeReply: Data()) { message, _ in
-            event.yield("started")
-            do { try await Task.sleep(for: .seconds(20)) } catch { event.yield("cancelled"); return message }
-            event.yield("ran to the end")
-            return message
+        switch ending {
+        case .clientDisconnects: close(fd)
+        case .serverStops: server.stop()
         }
-        try server.start()
-        let fd = try connectRaw(path)
-        defer { close(fd) }
-        send(fd, try MessageFraming.encode(Data("prompt".utf8), maxLength: limit))
-        var seen = events.makeAsyncIterator()
-        #expect(await seen.next() == "started")
-        server.stop()
         #expect(await seen.next() == "cancelled")
     }
 
@@ -165,9 +152,8 @@ private func echoServer(_ path: String) -> LocalSocketServer {
         defer { close(fd) }
         send(fd, try MessageFraming.encode(Data("one".utf8), maxLength: limit)
              + MessageFraming.encode(Data("two".utf8), maxLength: limit))
-        let channel = FrameChannel(fd: fd, maxLength: limit)
-        #expect(try channel.readFrame() == Data("one".utf8))
-        #expect(try channel.readFrame() == Data("two".utf8))
+        #expect(try await readFrame(fd) == Data("one".utf8))
+        #expect(try await readFrame(fd) == Data("two".utf8))
     }
 
     @Test(.timeLimit(.minutes(1))) func clientsThatNeverReadDoNotKeepOthersOut() async throws {
@@ -209,9 +195,8 @@ private func echoServer(_ path: String) -> LocalSocketServer {
         }
         try server.start()
         defer { server.stop() }
-        let client = LocalSocketClient(paths: [path], maxMessageLength: 64)
         for request in [Data("short".utf8), Data("far too long".utf8)] {
-            let reply = try await Task.detached { try client.exchange(request) }.value
+            let reply = try await exchange(path, request, maxMessageLength: 64)
             #expect(reply == Data("too big".utf8))
         }
     }
@@ -221,9 +206,19 @@ private func removeDirectory(of path: String) {
     try? FileManager.default.removeItem(atPath: (path as NSString).deletingLastPathComponent)
 }
 
-/// `LocalSocketClient.exchange` blocks, so it must not run on the threads the handler needs.
-private func exchange(_ path: String, _ message: Data) async throws -> Data {
-    try await Task.detached { try LocalSocketClient(paths: [path], maxMessageLength: limit).exchange(message) }.value
+/// Socket reads block, so they must not run on the threads the server's handlers need.
+private func blocking<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+    try await withCheckedThrowingContinuation { continuation in
+        DispatchQueue.global().async { continuation.resume(with: Result { try work() }) }
+    }
+}
+
+private func exchange(_ path: String, _ message: Data, maxMessageLength: Int = limit) async throws -> Data {
+    try await blocking { try LocalSocketClient(paths: [path], maxMessageLength: maxMessageLength).exchange(message) }
+}
+
+private func readFrame(_ fd: Int32) async throws -> Data? {
+    try await blocking { try FrameChannel(fd: fd, maxLength: limit).readFrame() }
 }
 
 private func connectRaw(_ path: String) throws -> Int32 {

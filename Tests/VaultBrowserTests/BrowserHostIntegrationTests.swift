@@ -75,7 +75,7 @@ private final class ChromeConnection: @unchecked Sendable {
     /// so it must find the app's socket by itself.
     init(host: URL, socketPath: String?, useSocketFlag: Bool = false) throws {
         process.executableURL = host
-        // Chrome passes the caller's origin as the only argument; --socket is accepted for CLI/test use.
+        // Chrome passes the caller's origin as the only argument; a debug build also accepts --socket.
         process.arguments = ["chrome-extension://\(NativeHostManifest.developmentExtensionID)/"]
             + (useSocketFlag ? ["--socket", socketPath!] : [])
         var environment = ProcessInfo.processInfo.environment

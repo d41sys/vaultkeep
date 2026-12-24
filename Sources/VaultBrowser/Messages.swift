@@ -170,6 +170,12 @@ public struct BrowserResponse: Codable, Equatable, Sendable {
         BrowserResponse(payload: nil, mac: nil, error: error)
     }
 
+    /// The bytes sent on the wire.
+    func encoded() -> Data {
+        // A response holds only optional strings, which always encode.
+        try! JSONEncoder.browser.encode(self)
+    }
+
     static func success(_ result: some Encodable, nonce: String, key: Data) -> BrowserResponse {
         // Result types hold only strings, numbers and bools, which always encode.
         let text = String(decoding: try! JSONEncoder.browser.encode(result), as: UTF8.self)
