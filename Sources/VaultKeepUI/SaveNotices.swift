@@ -32,16 +32,20 @@ struct SaveNotices: View {
 
     private func retry() {
         model.session.noteActivity()
-        // A failure stays on screen, with the time of this attempt.
-        try? model.session.saveUnsavedChanges()
+        do {
+            try model.session.saveUnsavedChanges()
+        } catch {
+            // The notice stays on screen, with the time of this attempt.
+            AccessibilityNotification.Announcement("Your changes could not be saved").post()
+        }
     }
 }
 
 /// The wording of the notices and of the questions before a lock or quit that loses changes.
 enum UnsavedText {
     static func warning(_ failure: VaultSession.FailedSave) -> String {
-        "\(ErrorText.message(for: failure.error)) Changes since \(time(failure.since)) are lost if VaultKeep quits before "
-            + "they are saved. Last tried at \(failure.lastTried.formatted(date: .omitted, time: .standard))."
+        "\(ErrorText.message(for: failure.error)) Changes since \(time(failure.since)) are lost if VaultKeep locks or quits "
+            + "before they are saved. Last tried at \(failure.lastTried.formatted(date: .omitted, time: .standard))."
     }
 
     static func lost(_ lost: VaultSession.LostChanges) -> String {
@@ -70,6 +74,7 @@ extension AppModel {
         do {
             try session.lockAfterSaving()
         } catch {
+            session.noteActivity()
             #if os(macOS)
             if confirmsLoss(title: "Lock without saving?", action: "lock", button: "Lock Anyway") {
                 session.lockDiscardingChanges()
@@ -87,6 +92,7 @@ extension AppModel {
             try session.saveUnsavedChanges()
             return true
         } catch {
+            session.noteActivity()
             return confirmsLoss(title: "Quit without saving?", action: "quit", button: "Quit Anyway")
         }
     }

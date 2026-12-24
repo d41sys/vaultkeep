@@ -85,6 +85,32 @@ import VaultPlatform
         #expect(session.lostChanges == nil)
     }
 
+    @Test func theWarningGoesAwayWhenAnotherProcessReplacedTheChange() async throws {
+        try folder.saveExampleVault()
+        let session = folder.session()
+        try await session.unlock(password: TemporaryVaultFolder.password)
+        let example = try #require(session.vault?.credentials.first)
+        try folder.setWritable(false)
+        var draft = CredentialDraft(example)
+        draft.username = "from the app"
+        try session.update(example.id, to: draft)
+        #expect(session.failedSave != nil)
+
+        try folder.setWritable(true)
+        let other = try UnlockedVault.open(folder.store.load(), password: TemporaryVaultFolder.password)
+        for name in ["first", "second"] {
+            draft.username = name
+            try other.update(example.id, to: draft)
+        }
+        try folder.store.save(other)
+        try session.reloadFromDisk()
+
+        #expect(session.vault?.credentials.map(\.username.value) == ["second"])
+        #expect(session.failedSave == nil)
+        session.lock()
+        #expect(session.lostChanges == nil)
+    }
+
     // MARK: Locking
 
     @Test(arguments: Lock.allCases) func everyLockTriesToSaveAgain(_ lock: Lock) async throws {
