@@ -109,6 +109,13 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
         deleted = .init(value: false, stamp: s)
     }
 
+    /// A new record with the values and password history of `source`.
+    init(id: UUID, copying source: Credential, stamp: Stamp) {
+        self.init(id: id, draft: CredentialDraft(source), stamp: stamp)
+        password = source.password
+        passwordHistory = source.passwordHistory
+    }
+
     public var lastModified: Stamp {
         [title.stamp, urls.stamp, username.stamp, password.stamp, notes.stamp, totpSecret.stamp,
          customFields.stamp, tags.stamp, favorite.stamp, deleted.stamp].max()!

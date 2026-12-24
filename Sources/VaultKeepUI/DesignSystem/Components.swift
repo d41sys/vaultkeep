@@ -244,9 +244,10 @@ struct VKSectionHeader: View {
 
 struct TagPill: View {
     let text: String
+    var systemImage = "tag.fill"
 
     var body: some View {
-        Label(text, systemImage: "tag.fill")
+        Label(text, systemImage: systemImage)
             .font(.caption.weight(.medium))
             .foregroundStyle(.secondary)
             .padding(.horizontal, VKSpace.sm - 2)
