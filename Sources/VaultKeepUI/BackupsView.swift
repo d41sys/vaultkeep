@@ -12,6 +12,14 @@ struct BackupsForm: View {
 
     private var isUnlocked: Bool { model.session.vault != nil }
 
+    private var hint: String {
+        switch model.session.state {
+        case .unlocked: "Open a backup to copy lost logins back. Nothing in your vault is replaced."
+        case .recovery: "Your vault needs recovery. Open a backup in the VaultKeep window."
+        case .locked, .noVault: "Unlock VaultKeep to open a backup."
+        }
+    }
+
     var body: some View {
         #if os(macOS)
         // A short list sizes the window like the other tabs; a long one scrolls.
@@ -70,8 +78,7 @@ struct BackupsForm: View {
             Label("Backups", systemImage: "clock.arrow.circlepath")
         } footer: {
             VStack(alignment: .leading, spacing: VKSpace.xxs) {
-                Text(isUnlocked ? "Open a backup to copy lost logins back. Nothing in your vault is replaced."
-                                : "Unlock VaultKeep to open a backup.")
+                Text(hint)
                 if let copiedMessage {
                     Label(copiedMessage, systemImage: "checkmark.circle.fill")
                         .foregroundStyle(.green)

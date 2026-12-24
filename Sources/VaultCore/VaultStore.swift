@@ -19,7 +19,8 @@ import Foundation
 /// with a backup. A file that cannot be read is never copied into Backups, and one a newer version wrote is never
 /// overwritten.
 public struct VaultStore: Sendable {
-    /// One of the earlier copies in Backups. It is a vault file like any other.
+    /// An earlier copy the user can go back to: one in Backups, or a replaced file in Kept. It is a vault file like any
+    /// other.
     public struct Backup: Identifiable, Hashable, Sendable {
         public let url: URL
         /// When the copy was made.
@@ -60,7 +61,12 @@ public struct VaultStore: Sendable {
             var absorbed = Set<UUID>()
             var damagedCopy: URL?
             if exists {
-                let previous = try load()
+                let previous: Data
+                do { previous = try load() } catch {
+                    // Nobody can tell what is still in it.
+                    vault.markUnsaved()
+                    throw error
+                }
                 do {
                     absorbed = try vault.absorb(previous)
                     if try newestBackupDate(of: vault.vaultID).map({ now.timeIntervalSince($0) >= backupInterval }) ?? true {
@@ -83,13 +89,17 @@ public struct VaultStore: Sendable {
     /// into Kept; if that fails, nothing is replaced. Its generated passwords stay (`UnlockedVault.succeed`). The file
     /// is written atomically.
     ///
-    /// `currentIsDamaged` says what only the current file's own master password could show. `beforeWriting` runs once the copy is made.
+    /// `currentIsDamaged` says what only the current file's own master password could show. `checkCurrent` gets the
+    /// file that is about to be replaced, or nil if there is none, and can throw to leave everything as it is.
+    /// `beforeWriting` runs once the copy is made.
     public func replaceVault(with vault: UnlockedVault, currentIsDamaged: Bool = false, now: Date = Date(),
-                             beforeWriting: () throws -> Void = {}) throws {
+                             beforeWriting: () throws -> Void = {},
+                             checkCurrent: (Data?) throws -> Void = { _ in }) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try withExclusiveLock {
-            if exists {
-                let current = try load()
+            let current = exists ? try load() : nil
+            try checkCurrent(current)
+            if let current {
                 var kind: Kept = currentIsDamaged ? .damaged : .replaced
                 do {
                     try vault.succeed(current)
@@ -207,7 +217,8 @@ public struct VaultStore: Sendable {
         return (try? file.readToEnd()) == ending
     }
 
-    private func newestBackupDate(of vaultID: UUID) throws -> Date? {
+    /// When the newest backup of the vault `vaultID` was made.
+    public func newestBackupDate(of vaultID: UUID) throws -> Date? {
         try backups().first { Self.isBackup($0, of: vaultID) }.flatMap(Self.date(ofBackup:))
     }
 

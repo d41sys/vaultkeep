@@ -192,6 +192,15 @@ private func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations:
     @Test func kdfParametersBeyondTheLimitsAreRefusedBeforeRunning() {
         let huge = KDFParams(memoryKiB: .max, iterations: .max, parallelism: 1, salt: randomBytes(16))
         #expect(throws: VaultError.unsupportedKDF) { try huge.deriveKey(password: "p") }
+        // One changed bit makes 0 of the usual 4.
+        let changes: [(inout KDFParams) -> Void] = [
+            { $0.iterations = 0 }, { $0.parallelism = 0 }, { $0.memoryKiB = 31 }, { $0.salt = Data(count: 7) },
+        ]
+        for change in changes {
+            var small = KDFParams.standard()
+            change(&small)
+            #expect(throws: VaultError.unsupportedKDF) { try small.deriveKey(password: "p") }
+        }
     }
 
     @Test func clockStaysMonotonicWhenWallClockGoesBack() {

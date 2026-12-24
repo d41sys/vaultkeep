@@ -4,7 +4,8 @@ import Foundation
 
 public enum VaultError: Error, Equatable {
     case kdfFailed(code: Int32)
-    /// The file asks for more memory, passes or threads than any VaultKeep version writes; it is damaged or forged.
+    /// The file asks for more or less memory, passes, threads or salt than any VaultKeep version writes; it is damaged
+    /// or forged.
     case unsupportedKDF
     /// The password, or the key given, does not open the vault key. A damaged file can look the same.
     case wrongPasswordOrCorrupted
@@ -39,7 +40,10 @@ public struct KDFParams: Codable, Equatable, Sendable {
 
     public func deriveKey(password: String) throws -> SymmetricKey {
         guard memoryKiB <= Self.maxMemoryKiB, iterations <= Self.maxIterations, parallelism <= Self.maxParallelism,
-              salt.count <= Self.maxSaltBytes else { throw VaultError.unsupportedKDF }
+              salt.count <= Self.maxSaltBytes,
+              // What Argon2 itself needs at least.
+              iterations >= 1, parallelism >= 1, memoryKiB >= 8 * parallelism, salt.count >= 8
+        else { throw VaultError.unsupportedKDF }
         var out = [UInt8](repeating: 0, count: 32)
         // NFC first: Mac and iPhone keyboards may emit composed or decomposed forms of the same
         // accented text (e.g. Vietnamese), which would otherwise derive different keys.

@@ -86,6 +86,9 @@ struct BackupRecoveryForm: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .onChange(of: errorMessage) { _, message in
+            if let message { AccessibilityNotification.Announcement(message).post() }
+        }
         .task(id: model.session.revision) {
             do {
                 backups = try model.session.store.datedBackups()
@@ -169,12 +172,10 @@ struct BackupRecoveryForm: View {
                     .foregroundStyle(.secondary)
             } else {
                 List(opened.logins) { LoginSummary(login: $0) }
+                    .scrollContentBackground(.hidden)
                     .frame(height: VKLayout.recoveryListHeight)
-                    .clipShape(RoundedRectangle(cornerRadius: VKRadius.sm))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: VKRadius.sm)
-                            .strokeBorder(VKSurface.hairline, lineWidth: 1)
-                    }
+                    .background(VKSurface.subtle)
+                    .clipShape(RoundedRectangle(cornerRadius: VKRadius.concentric(outer: VKRadius.lg, inset: VKSpace.xl)))
             }
             HStack(spacing: VKSpace.xs) {
                 Button("Back") {
@@ -213,9 +214,10 @@ struct BackupRecoveryForm: View {
                 password = ""
             } catch VaultSession.SessionError.locked {
                 password = ""
-            } catch VaultError.damaged {
-                errorMessage = choice == nil ? "No backup could be read: they are damaged."
-                                             : "This backup is damaged. Choose another one."
+            } catch where choice == nil && error as? VaultError != .wrongPasswordOrCorrupted {
+                errorMessage = "None of the backups could be opened. Choose one to see what is wrong with it."
+            } catch VaultError.damaged, VaultError.unsupportedKDF {
+                errorMessage = "This backup is damaged. Choose another one."
             } catch {
                 errorMessage = ErrorText.message(for: error)
             }
@@ -223,6 +225,7 @@ struct BackupRecoveryForm: View {
     }
 
     private func replace() {
+        errorMessage = nil
         do {
             try model.session.replaceVaultWithOpenedBackup()
         } catch {

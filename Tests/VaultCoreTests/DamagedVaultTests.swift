@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import Synchronization
 import Testing
@@ -7,6 +6,7 @@ import Testing
 /// Ways a vault file goes bad while the password stays right.
 enum Damage: CaseIterable {
     case junk, empty, cutShort, aChangedLogin, aChangedKeyCheck, aChangedPasswordTag, aChangedGeneratedList
+    case aChangedVaultID, formatZero, theHighestCounter
 
     func apply(to data: Data) throws -> Data {
         var file = try JSONDecoder().decode(VaultFile.self, from: data)
@@ -17,6 +17,9 @@ enum Damage: CaseIterable {
         case .aChangedLogin: file.records[0].box[file.records[0].box.count - 1] ^= 1
         case .aChangedKeyCheck: file.keyCheck[file.keyCheck.count - 1] ^= 1
         case .aChangedPasswordTag: file.passwordKey.value.tag[0] ^= 1
+        case .aChangedVaultID: file.vaultID = UUID()
+        case .formatZero: file.format = 0
+        case .theHighestCounter: file.sequence = .max
         // Not sealed with the vault's key.
         case .aChangedGeneratedList: file.generated = Data(repeating: 1, count: 40)
         }
@@ -71,8 +74,8 @@ private let newerFile = Data(#"{"format":2,"whatever":true}"#.utf8)
     }
 }
 
-/// What happens to the vault file while the vault is open.
-@Suite final class SavingOverABadFileTests {
+/// A vault folder of its own for each test.
+class TemporaryStoreTests {
     var store = VaultStore(directory: FileManager.default.temporaryDirectory
         .appending(path: "DamagedVaultTests-\(UUID().uuidString)", directoryHint: .isDirectory))
 
@@ -81,17 +84,21 @@ private let newerFile = Data(#"{"format":2,"whatever":true}"#.utf8)
         try? FileManager.default.removeItem(at: store.directory)
     }
 
-    private func setWritable(_ writable: Bool) throws {
+    func setWritable(_ writable: Bool) throws {
         try FileManager.default.setAttributes([.posixPermissions: writable ? 0o700 : 0o500],
                                               ofItemAtPath: store.directory.path(percentEncoded: false))
     }
 
-    private func kept() throws -> [Data] {
+    func keptFiles() throws -> [URL] {
         let folder = store.directory.appending(path: "Kept")
         guard FileManager.default.fileExists(atPath: folder.path(percentEncoded: false)) else { return [] }
         return try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }.map { try Data(contentsOf: $0) }
     }
+}
+
+/// What happens to the vault file while the vault is open.
+@Suite final class SavingOverABadFileTests: TemporaryStoreTests {
+    private func kept() throws -> [Data] { try keptFiles().map { try Data(contentsOf: $0) } }
 
     private func backups() throws -> [Data] {
         try store.backups().map { try Data(contentsOf: $0) }
@@ -248,25 +255,9 @@ private let newerFile = Data(#"{"format":2,"whatever":true}"#.utf8)
 }
 
 /// Replacing the vault file with a backup.
-@Suite final class ReplacingTheVaultTests {
-    var store = VaultStore(directory: FileManager.default.temporaryDirectory
-        .appending(path: "ReplaceVaultTests-\(UUID().uuidString)", directoryHint: .isDirectory))
-
-    deinit {
-        try? setWritable(true)
-        try? FileManager.default.removeItem(at: store.directory)
-    }
-
-    private func setWritable(_ writable: Bool) throws {
-        try FileManager.default.setAttributes([.posixPermissions: writable ? 0o700 : 0o500],
-                                              ofItemAtPath: store.directory.path(percentEncoded: false))
-    }
-
+@Suite final class ReplacingTheVaultTests: TemporaryStoreTests {
     private func kept() throws -> [String: Data] {
-        let folder = store.directory.appending(path: "Kept")
-        guard FileManager.default.fileExists(atPath: folder.path(percentEncoded: false)) else { return [:] }
-        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-        return try Dictionary(uniqueKeysWithValues: files.map {
+        try Dictionary(uniqueKeysWithValues: keptFiles().map {
             (String($0.lastPathComponent.prefix { $0 != "-" }), try Data(contentsOf: $0))
         })
     }
@@ -396,8 +387,28 @@ private let newerFile = Data(#"{"format":2,"whatever":true}"#.utf8)
         #expect(restored.sequence == floor + 1)
     }
 
+    /// Nothing vouches for the numbers in clear, and counting on from the highest there is would stop the app.
+    @Test(arguments: [true, false]) func theHighestNumbersInTheReplacedFileDoNotStopTheApp(inClock: Bool) throws {
+        let (current, backup) = try fileAndOpenedBackup()
+        var file = try JSONDecoder().decode(VaultFile.self, from: current)
+        if inClock {
+            var clock = HybridClock()
+            clock.observe(Stamp(millis: 4_000_000_000_000, counter: .max, node: UUID()))
+            file.clock = clock
+        } else {
+            file.sequence = .max
+        }
+        try JSONEncoder.canonical.encode(file).write(to: store.vaultURL)
+
+        try store.replaceVault(with: backup)
+        backup.add(CredentialDraft(title: "Later"))
+        try store.save(backup)
+
+        #expect(try titles(store.load()) == ["Later", "Old"])
+    }
+
     /// They are only in the vault file: no other device has them.
-    @Test(arguments: [nil, Damage.aChangedLogin]) func generatedPasswordsOfBothFilesStay(_ damage: Damage?) throws {
+    @Test(arguments: [nil, Damage.aChangedLogin, .aChangedVaultID]) func generatedPasswordsOfBothFilesStay(_ damage: Damage?) throws {
         let vault = try makeVault("One")
         try store.save(vault, adding: ("in both", ""))
         let made = try #require(try store.makeBackup(of: vault))

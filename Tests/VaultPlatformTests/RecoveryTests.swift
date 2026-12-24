@@ -1,24 +1,25 @@
-import CryptoKit
 import Foundation
 import Testing
 @testable import VaultCore
 import VaultPlatform
 
-/// Damage to a vault file: the first two show without the password, the last only with it.
+/// Damage to a vault file, some of which shows only with the password or in the open vault.
 enum FileDamage: CaseIterable {
-    case junk, cutShort, aChangedLogin
+    case junk, cutShort, formatZero, aChangedLogin, aChangedVaultID, impossibleKeySettings
 
-    static let withoutPassword: [FileDamage] = [.junk, .cutShort]
+    static let withoutPassword: [FileDamage] = [.junk, .cutShort, .formatZero]
 
     func apply(to data: Data) throws -> Data {
+        var file = try JSONDecoder().decode(VaultFile.self, from: data)
         switch self {
         case .junk: return Data("not a vault".utf8)
         case .cutShort: return data.prefix(data.count / 2)
-        case .aChangedLogin:
-            var file = try JSONDecoder().decode(VaultFile.self, from: data)
-            file.records[0].box[file.records[0].box.count - 1] ^= 1
-            return try JSONEncoder().encode(file)
+        case .formatZero: file.format = 0
+        case .aChangedLogin: file.records[0].box[file.records[0].box.count - 1] ^= 1
+        case .aChangedVaultID: file.vaultID = UUID()
+        case .impossibleKeySettings: file.passwordKey.value.kdf.iterations = 0
         }
+        return try JSONEncoder.canonical.encode(file)
     }
 }
 
@@ -50,6 +51,12 @@ extension TemporaryVaultFolder {
 
     func damage(_ damage: FileDamage) throws {
         try damage.apply(to: store.load()).write(to: store.vaultURL)
+    }
+
+    /// The file is there, but reading it fails.
+    func makeVaultFileUnreadable() throws {
+        try FileManager.default.setAttributes([.posixPermissions: 0],
+                                              ofItemAtPath: store.vaultURL.path(percentEncoded: false))
     }
 
     func removeVaultFile() throws {
@@ -180,7 +187,70 @@ extension TemporaryVaultFolder {
         #expect(session.hasNoVault)
     }
 
-    enum Start: CaseIterable { case junk, aChangedLogin, missing, wrongPassword }
+    @Test func unlockingAfterTheFileWasRemovedLeadsToRecovery() async throws {
+        try folder.saveExampleVaultWithBackup()
+        let session = folder.session()
+        try folder.removeVaultFile()
+
+        await #expect(throws: VaultSession.SessionError.needsRecovery) {
+            try await session.unlock(password: TemporaryVaultFolder.password)
+        }
+
+        #expect(session.recovery == .missing)
+    }
+
+    @Test func aFileThatCannotBeReadOffersABackup() async throws {
+        try folder.saveExampleVaultWithBackup()
+        try folder.makeVaultFileUnreadable()
+        let session = folder.session()
+
+        await #expect(throws: (any Error).self) {
+            try await session.unlock(password: TemporaryVaultFolder.password)
+        }
+
+        #expect(session.isLocked)
+        #expect(session.offersBackup)
+    }
+
+    /// Nobody typed a password, so none can be wrong: the user is asked for it, and it shows the damage.
+    @Test func aStoredKeyThatDoesNotFitTheFileAsksForThePassword() async throws {
+        try folder.saveExampleVaultWithBackup()
+        let session = folder.session()
+        try await session.unlock(password: TemporaryVaultFolder.password)
+        try session.enableBiometrics()
+        session.lock()
+        var file = try JSONDecoder().decode(VaultFile.self, from: folder.store.load())
+        file.keyCheck[file.keyCheck.count - 1] ^= 1
+        try JSONEncoder.canonical.encode(file).write(to: folder.store.vaultURL)
+
+        await #expect(throws: BiometricError.keyInvalidated) { try await session.unlockWithBiometrics(reason: "Test") }
+        #expect(session.isLocked)
+        await #expect(throws: VaultError.damaged) {
+            try await session.unlock(password: TemporaryVaultFolder.password)
+        }
+        #expect(session.recovery == .damaged)
+    }
+
+    /// The user agreed to replace the file whose date was shown, not one that was saved since.
+    @Test func aFileThatChangedWhileTheBackupWasOpenIsNotReplacedUnseen() async throws {
+        try folder.saveExampleVaultWithBackup()
+        let session = folder.session()
+        try await session.openBackupToRecover(nil, password: TemporaryVaultFolder.password)
+        let shown = session.openedBackup?.currentFileDate
+        let other = try UnlockedVault.open(folder.store.load(), password: TemporaryVaultFolder.password)
+        other.add(CredentialDraft(title: "Saved meanwhile"))
+        try folder.store.save(other)
+
+        #expect(throws: VaultSession.SessionError.fileChanged) { try session.replaceVaultWithOpenedBackup() }
+
+        #expect(try folder.titlesOnDisk().contains("Saved meanwhile"))
+        #expect(try folder.keptFiles == [])
+        #expect(try #require(session.openedBackup?.currentFileDate) != shown)
+        try session.replaceVaultWithOpenedBackup()
+        #expect(try folder.titlesOnDisk() == ["Example"])
+    }
+
+    enum Start: CaseIterable { case junk, aChangedLogin, missing, wrongPassword, impossibleKeySettings }
 
     @Test(arguments: Start.allCases)
     func aBackupIsOnlyReadUntilTheUserConfirmsAndThenBecomesTheVault(_ start: Start) async throws {
@@ -189,14 +259,16 @@ extension TemporaryVaultFolder {
         case .junk: try folder.damage(.junk)
         case .aChangedLogin: try folder.damage(.aChangedLogin)
         case .missing: try folder.removeVaultFile()
+        case .impossibleKeySettings: try folder.damage(.impossibleKeySettings)
         case .wrongPassword: break
         }
         let session = folder.session()
-        if start == .aChangedLogin || start == .wrongPassword {
+        if [.aChangedLogin, .wrongPassword, .impossibleKeySettings].contains(start) {
             await #expect(throws: (any Error).self) {
                 try await session.unlock(password: start == .wrongPassword ? "wrong" : TemporaryVaultFolder.password)
             }
         }
+        #expect(session.recovery != nil || session.offersBackup, "the user is led to a backup")
         let current = folder.store.exists ? try folder.store.load() : nil
         let backup = try #require(try folder.store.datedBackups().first)
 
@@ -289,7 +361,7 @@ extension TemporaryVaultFolder {
         case .userLock: try session.lockAfterSaving()
         case .confirmedLock: session.lockDiscardingChanges()
         case .comingForward: try session.reloadFromDisk()
-        case .quitting: try session.saveBeforeClosing()
+        case .quitting: try session.ensureSaved()
         case .saving: try session.save()
         }
     }
@@ -345,7 +417,7 @@ extension TemporaryVaultFolder {
         try FileManager.default.removeItem(at: folder.store.directory.appending(path: "vault.lock"))
         try folder.setWritable(false)
 
-        #expect(throws: (any Error).self) { try session.saveBeforeClosing() }
+        #expect(throws: (any Error).self) { try session.ensureSaved() }
         #expect(throws: (any Error).self) { try session.lockAfterSaving() }
 
         #expect(session.vault != nil)
@@ -369,6 +441,32 @@ extension TemporaryVaultFolder {
         #expect(session.recovery == expected)
         #expect(folder.session().recovery == expected)
         #expect(session.lostChanges != nil)
+    }
+
+    enum Gone: CaseIterable { case damaged, missing, anotherVaults, unreadable }
+
+    /// What was saved long ago is then lost as well, unless a backup has it.
+    @Test(arguments: Gone.allCases, [true, false])
+    func ifTheFileNoLongerHoldsTheVaultTheWarningCountsFromTheNewestBackup(_ gone: Gone, hasBackup: Bool) async throws {
+        let session = try await unlockedSession()
+        let backupDate = try #require(try folder.store.datedBackups().first).date
+        if !hasBackup { try FileManager.default.removeItem(at: folder.store.backupsURL) }
+        switch gone {
+        case .damaged: try folder.damage(.junk)
+        case .missing: try folder.removeVaultFile()
+        case .anotherVaults:
+            try UnlockedVault.create(password: "other", kdf: TemporaryVaultFolder.kdf).serialized()
+                .write(to: folder.store.vaultURL)
+        case .unreadable: try folder.makeVaultFileUnreadable()
+        }
+        try folder.setWritable(false)
+
+        #expect(throws: (any Error).self) { try session.lockAfterSaving() }
+
+        #expect(try #require(session.failedSave).savedUntil == (hasBackup ? backupDate : nil))
+        session.lock()
+        #expect(session.vault == nil)
+        #expect(try #require(session.lostChanges).since == (hasBackup ? backupDate : nil))
     }
 
     /// The file on disk was exchanged for another vault's: what is in memory is then nowhere else.

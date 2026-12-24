@@ -49,12 +49,19 @@ public final class VaultSession {
         case locked
         case noVault
         case vaultExists
+        /// The vault file is gone, but there are backups.
+        case needsRecovery
+        /// The vault file is no longer the one the user agreed to replace.
+        case fileChanged
     }
 
     /// Changes that are only in memory because they could not be written.
     public struct FailedSave {
         /// When the first of these changes failed to save.
         public let since: Date
+        /// Everything newer than this is only in memory: `since`, or, if the file no longer holds this vault, the date of
+        /// the vault's newest backup. Nil if there is none.
+        public let savedUntil: Date?
         public let lastTried: Date
         public let error: any Error
         /// The vault's change counter at the last attempt.
@@ -63,7 +70,8 @@ public final class VaultSession {
 
     /// Changes that were dropped because the vault locked while it could not be saved.
     public struct LostChanges: Codable, Equatable, Sendable {
-        public let since: Date
+        /// Nil if nothing of the vault was left on disk.
+        public let since: Date?
         public let until: Date
     }
 
@@ -88,7 +96,7 @@ public final class VaultSession {
         didSet { defaults.set(keptDamagedCopy, forKey: Self.keptDamagedCopyKey) }
     }
     private static let keptDamagedCopyKey = "VaultKeepKeptDamagedCopy"
-    /// Whether a password failed to open the vault and there are backups: the lock screen then offers to open one.
+    /// Whether the vault file could not be opened and there are backups: the lock screen then offers to open one.
     public private(set) var offersBackup = false
     /// The digest of the file the right password or the open vault last showed to be damaged, so that it is still known
     /// once the vault is locked or the app restarted.
@@ -178,41 +186,38 @@ public final class VaultSession {
             noteDamaged(data)
             throw VaultError.damaged
         } catch let error as VaultError where error == .wrongPasswordOrCorrupted || error == .unsupportedKDF {
-            offersBackup = self.vault == nil && (try? store.datedBackups())?.isEmpty == false
+            offerBackup()
             throw error
         }
         guard finishUnlock(vault, lockCountAtStart: lockCountAtStart) else { throw SessionError.locked }
     }
 
     /// Shows the biometric prompt with `reason`. On `BiometricError.keyInvalidated` the stored key is gone or
-    /// the enrollment changed: `isBiometricUnlockEnabled` turns false and the user must unlock with the password.
+    /// the enrollment changed: `isBiometricUnlockEnabled` turns false and the user must unlock with the password. It is
+    /// also thrown for a stored key that does not fit the file: the password shows what is wrong.
     /// Throws `SessionError.locked` if `lock()` was called meanwhile, also while the prompt was showing.
     public func unlockWithBiometrics(reason: String) async throws {
         let lockCountAtStart = lockCount
         let data = try loadVaultData()
-        let id: UUID
-        do {
-            id = try UnlockedVault.vaultID(in: data)
-        } catch VaultError.damaged {
-            noteDamaged(data)
-            throw VaultError.damaged
-        }
-        let key: Data
-        do {
-            key = try await biometrics.load(for: id, reason: reason)
-        } catch {
-            if error == .keyInvalidated {
-                try? biometrics.delete(for: id)
-                isBiometricUnlockEnabled = false
-            }
-            throw error
-        }
         let vault: UnlockedVault
         do {
+            let id = try UnlockedVault.vaultID(in: data)
+            let key: Data
+            do {
+                key = try await biometrics.load(for: id, reason: reason)
+            } catch {
+                if error == .keyInvalidated {
+                    try? biometrics.delete(for: id)
+                    isBiometricUnlockEnabled = false
+                }
+                throw error
+            }
             vault = try await Self.open(data, vaultKey: key)
         } catch VaultError.damaged {
             noteDamaged(data)
             throw VaultError.damaged
+        } catch VaultError.wrongPasswordOrCorrupted {
+            throw BiometricError.keyInvalidated
         }
         guard finishUnlock(vault, lockCountAtStart: lockCountAtStart) else { throw SessionError.locked }
     }
@@ -222,13 +227,17 @@ public final class VaultSession {
     /// still running end locked.
     public func lock() {
         guard let failure = endSession() else { return }
-        lostChanges = LostChanges(since: min(failure.since, lostChanges?.since ?? failure.since), until: .now)
+        var since = failure.savedUntil
+        if let earlier = lostChanges {
+            since = if let a = since, let b = earlier.since { min(a, b) } else { nil }
+        }
+        lostChanges = LostChanges(since: since, until: .now)
     }
 
     /// The lock a user asks for. If unsaved changes cannot be saved, throws and stays unlocked, so that the user can
     /// be asked before `lockDiscardingChanges()`.
     public func lockAfterSaving() throws {
-        try saveBeforeClosing()
+        try ensureSaved()
         lock()
     }
 
@@ -245,7 +254,7 @@ public final class VaultSession {
         clipboard.clearIfUnchanged()
         openedBackup = nil
         guard case .unlocked = state else { return nil }
-        try? saveBeforeClosing()
+        try? ensureSaved()
         let failure = failedSave
         failedSave = nil
         // Not simply locked: the file may be one that could not be put right.
@@ -350,9 +359,14 @@ public final class VaultSession {
         } catch {
             // Show a change that is only in memory, but do not count retries: sync tries again on every revision.
             if failedSave?.sequence != vault.sequence { revision += 1 }
-            let now = Date()
-            failedSave = vault.hasUnsavedChanges
-                ? FailedSave(since: failedSave?.since ?? now, lastTried: now, error: error, sequence: vault.sequence) : nil
+            if vault.hasUnsavedChanges {
+                let now = Date(), since = failedSave?.since ?? now
+                failedSave = FailedSave(since: since,
+                                        savedUntil: fileHolds(vault) ? since : try? store.newestBackupDate(of: vault.vaultID),
+                                        lastTried: now, error: error, sequence: vault.sequence)
+            } else {
+                failedSave = nil
+            }
             throw error
         }
         failedSave = nil
@@ -360,7 +374,21 @@ public final class VaultSession {
         publishAutoFill(vault)
     }
 
-    /// Does nothing if everything is on disk. If it throws, `failedSave` says what is at risk.
+    /// Whether what was saved of `vault` earlier is still in the vault file.
+    private func fileHolds(_ vault: UnlockedVault) -> Bool {
+        guard let data = try? store.load() else { return false }
+        do {
+            return try vault.openCopy(data) != nil
+        } catch VaultError.unsupportedFormat(_) {
+            // A newer version took the vault over.
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// Does nothing if everything is on disk, as far as this session knows. If it throws, `failedSave` says what is at
+    /// risk.
     public func saveUnsavedChanges() throws {
         guard let vault, vault.hasUnsavedChanges else { return }
         do {
@@ -371,10 +399,10 @@ public final class VaultSession {
         }
     }
 
-    /// `saveUnsavedChanges` for when the vault is about to leave memory: a file that another program damaged or
-    /// removed meanwhile is written again first, as only the open vault can do that.
-    public func saveBeforeClosing() throws {
-        // A file that cannot be read for another reason must not keep the changes from being saved.
+    /// `saveUnsavedChanges`, but looks at the file first: one that another program damaged or removed is written again,
+    /// which only the open vault can do. For when the vault is about to leave memory, and for another try.
+    public func ensureSaved() throws {
+        // If this fails, `failedSave` says so, or a newer version wrote the file.
         try? reloadFromDisk()
         try saveUnsavedChanges()
     }
@@ -396,8 +424,9 @@ public final class VaultSession {
             if enabled != isBiometricUnlockEnabled { isBiometricUnlockEnabled = enabled }
             return
         }
-        guard store.exists else { return try save() }
-        let data = try store.load(), generated = vault.generatedPasswords
+        // Missing, or there but unreadable: saving puts the one right and notes the other in `failedSave`.
+        guard let data = try? store.load() else { return try save() }
+        let generated = vault.generatedPasswords
         let changed: Set<UUID>
         do {
             changed = try vault.absorb(data)
@@ -429,7 +458,7 @@ public final class VaultSession {
         }
         // A file that cannot be read now is not known to be damaged: unlocking says what is wrong with it.
         guard let data = try? store.load() else { return .locked }
-        if defaults.data(forKey: damagedFileKey) == Data(SHA256.hash(data: data)) { return .recovery(.damaged) }
+        if defaults.data(forKey: damagedFileKey) == digest(data) { return .recovery(.damaged) }
         do {
             _ = try UnlockedVault.vaultID(in: data)
         } catch VaultError.damaged {
@@ -450,16 +479,28 @@ public final class VaultSession {
     }
 
     private func rememberDamaged(_ data: Data) {
-        defaults.set(Data(SHA256.hash(data: data)), forKey: Self.damagedFileKey)
+        defaults.set(Self.digest(data), forKey: Self.damagedFileKey)
+    }
+
+    nonisolated static func digest(_ data: Data) -> Data { Data(SHA256.hash(data: data)) }
+
+    private func offerBackup() {
+        offersBackup = vault == nil && (try? store.datedBackups())?.isEmpty == false
     }
 
     private func loadVaultData() throws -> Data {
         guard store.exists else {
             // Removed since this session last looked: with backups, the lock screen gives way to recovery.
             try? reloadFromDisk()
+            if case .recovery = state { throw SessionError.needsRecovery }
             throw SessionError.noVault
         }
-        return try store.load()
+        do {
+            return try store.load()
+        } catch {
+            offerBackup()
+            throw error
+        }
     }
 
     private func storedVaultID() throws -> UUID {

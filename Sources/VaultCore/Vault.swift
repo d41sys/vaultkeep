@@ -121,7 +121,15 @@ public final class UnlockedVault {
     /// readable vault file.
     public func openCopy(_ data: Data) throws -> UnlockedVault? {
         let file = try Self.decodeFile(data)
-        return file.vaultID == vaultID ? try Self.open(file, key: key) : nil
+        return try isOwn(file) ? try Self.open(file, key: key) : nil
+    }
+
+    /// Whether `file` is of this vault. Throws `damaged` if it is, but under a changed id.
+    private func isOwn(_ file: VaultFile) throws -> Bool {
+        if file.vaultID == vaultID { return true }
+        // Only this vault's key makes a check that fits this vault's id.
+        if (try? KeyCheck.verify(file.keyCheck, vaultID: vaultID, key: key)) != nil { throw VaultError.damaged }
+        return false
     }
 
     /// The vault id is stored in clear in the file header, so it is known while locked.
@@ -145,7 +153,7 @@ public final class UnlockedVault {
         let file: VaultFile, other: UnlockedVault
         do {
             file = try Self.decodeFile(data)
-            guard file.vaultID == vaultID else { throw VaultError.otherVault }
+            guard try isOwn(file) else { throw VaultError.otherVault }
             other = try Self.open(file, key: key)
         } catch let error as VaultError where error == .damaged || error == .otherVault {
             // Such a file holds nothing of this vault.
@@ -183,14 +191,22 @@ public final class UnlockedVault {
         let file: VaultFile
         do { file = try JSONDecoder().decode(VaultFile.self, from: data) } catch {
             if let format = try? JSONDecoder().decode(Header.self, from: data).format,
-               format != VaultFile.currentFormat {
+               format > VaultFile.currentFormat {
                 throw VaultError.unsupportedFormat(format)
             }
             throw VaultError.damaged
         }
-        guard file.format == VaultFile.currentFormat else { throw VaultError.unsupportedFormat(file.format) }
+        guard file.format <= VaultFile.currentFormat else { throw VaultError.unsupportedFormat(file.format) }
+        guard file.format == VaultFile.currentFormat,
+              file.sequence <= highestCount, (file.clock.last?.millis ?? 0) <= highestCount,
+              file.records.allSatisfy({ $0.sequence <= highestCount })
+        else { throw VaultError.damaged }
         return file
     }
+
+    /// The change counter and the clock are in clear and nothing vouches for them. No vault gets this far, and counting
+    /// on from the highest number there is would stop the app.
+    private static let highestCount = UInt64.max / 2
 
     /// `key` is known to be right, or the caller has checked it, so anything that does not verify is damage.
     private static func open(_ file: VaultFile, key: SymmetricKey) throws -> UnlockedVault {
@@ -233,11 +249,12 @@ public final class UnlockedVault {
     func succeed(_ current: Data) throws {
         let file = try Self.decodeFile(current)
         sequence = max(sequence, file.sequence)
-        guard file.vaultID == vaultID else { return }
+        // Opens only if it is this vault's.
         if let box = file.generated, let kept = try? GeneratedBox.open(box, vaultID: vaultID, key: key) {
             generatedPasswords = GeneratedPassword.newest(generatedPasswords + kept)
             for entry in kept { clock.observe(entry.stamp) }
         }
+        guard try isOwn(file) else { return }
         // Nothing vouches for the clock in a damaged file, and one far ahead would never come back.
         _ = try Self.open(file, key: key)
         if let last = file.clock.last { clock.observe(last) }

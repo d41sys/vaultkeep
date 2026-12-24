@@ -34,7 +34,8 @@ public struct HybridClock: Codable, Sendable {
     public mutating func now(wallMillis: UInt64 = UInt64(Date().timeIntervalSince1970 * 1000)) -> Stamp {
         let stamp: Stamp
         if let last, last.millis >= wallMillis {
-            stamp = Stamp(millis: last.millis, counter: last.counter + 1, node: node)
+            stamp = last.counter == .max ? Stamp(millis: last.millis + 1, counter: 0, node: node)
+                                         : Stamp(millis: last.millis, counter: last.counter + 1, node: node)
         } else {
             stamp = Stamp(millis: wallMillis, counter: 0, node: node)
         }

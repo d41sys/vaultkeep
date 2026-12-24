@@ -40,7 +40,7 @@ struct SaveNotices: View {
     private func retry() {
         model.session.noteActivity()
         do {
-            try model.session.saveBeforeClosing()
+            try model.session.ensureSaved()
         } catch {
             // The notice stays on screen, with the time of this attempt.
             AccessibilityNotification.Announcement("Your changes could not be saved").post()
@@ -51,16 +51,20 @@ struct SaveNotices: View {
 /// The wording of the notices and of the questions before a lock or quit that loses changes.
 enum UnsavedText {
     static func warning(_ failure: VaultSession.FailedSave) -> String {
-        "\(ErrorText.message(for: failure.error)) Changes since \(time(failure.since)) are lost if VaultKeep locks or quits "
+        "\(ErrorText.message(for: failure.error)) \(atRisk(failure.savedUntil)) are lost if VaultKeep locks or quits "
             + "before they are saved. Last tried at \(failure.lastTried.formatted(date: .omitted, time: .standard))."
     }
 
     static func lost(_ lost: VaultSession.LostChanges) -> String {
-        "Changes since \(time(lost.since)) could not be saved. They were lost when the vault locked at \(time(lost.until))."
+        "\(atRisk(lost.since)) could not be saved. They were lost when the vault locked at \(time(lost.until))."
     }
 
     static func question(_ failure: VaultSession.FailedSave, before action: String) -> String {
-        "\(ErrorText.message(for: failure.error)) If you \(action) now, your changes since \(time(failure.since)) are lost."
+        "\(ErrorText.message(for: failure.error)) \(atRisk(failure.savedUntil)) are lost if you \(action) now."
+    }
+
+    private static func atRisk(_ since: Date?) -> String {
+        since.map { "Changes since \(time($0))" } ?? "All logins in this vault"
     }
 
     private static func time(_ date: Date) -> String {
@@ -95,7 +99,7 @@ extension AppModel {
     /// Saves what is not on disk. If that fails, asks the user, and returns false if the app should stay open.
     public func confirmQuit() -> Bool {
         do {
-            try session.saveBeforeClosing()
+            try session.ensureSaved()
             return true
         } catch {
             return confirmsLoss(title: "Quit without saving?", action: "quit", button: "Quit Anyway")
