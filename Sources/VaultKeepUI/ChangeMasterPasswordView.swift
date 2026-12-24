@@ -139,7 +139,7 @@ struct ChangeMasterPasswordView: View {
                 Text(deletedCount == 1 ? "Deleted 1 old backup and made a new one."
                                        : "Deleted \(deletedCount) old backups and made a new one.")
             } else if oldCopies != nil {
-                Text("No backup opens with an earlier password.")
+                Text("VaultKeep found no backup that opens with an earlier password. A backup it cannot read stays.")
             }
             if let kept = oldCopies?.kept, !kept.isEmpty {
                 Text("VaultKeep never deletes what is in its Kept folder. Vault files you replaced with a backup still open with an earlier password, and damaged ones may.")
@@ -207,7 +207,7 @@ struct ChangeMasterPasswordView: View {
     }
 
     private func deleteOldBackups() {
-        guard let count = oldCopies?.backups.count else { return }
+        guard let before = oldCopies?.backups else { return }
         isWorking = true
         errorMessage = nil
         Task {
@@ -215,11 +215,15 @@ struct ChangeMasterPasswordView: View {
             do {
                 try await model.session.deleteOldBackups(password: password)
                 listOldCopies()
-                deletedCount = count
+                deletedCount = before.count
             } catch {
                 // Some may be gone already.
                 listOldCopies()
-                fail("Not all old backups could be deleted. \(ErrorText.message(for: error))")
+                // The password set here no longer opens the vault file: it was replaced elsewhere.
+                let cause = error as? VaultError == .wrongPasswordOrCorrupted ? VaultError.passwordChanged : error
+                let outcome = oldCopies?.backups == before ? "No old backup was deleted."
+                                                           : "Not all old backups could be deleted."
+                fail("\(outcome) \(ErrorText.message(for: cause))")
             }
         }
     }

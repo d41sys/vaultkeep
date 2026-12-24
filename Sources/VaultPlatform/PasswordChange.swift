@@ -28,7 +28,13 @@ extension VaultSession {
         try ensureSaved()
         guard let vault else { throw SessionError.locked }
         guard let backup = try store.makeBackup(of: vault, pruning: false) else { throw CocoaError(.fileNoSuchFile) }
-        try await Self.prove(backup, opensWith: password)
+        do {
+            try await Self.prove(backup, opensWith: password)
+        } catch {
+            // Only a copy of the vault file, and one too many for the next pruning.
+            try? FileManager.default.removeItem(at: backup.url)
+            throw error
+        }
         guard lockCount == lockCountAtStart else { throw SessionError.locked }
         try store.deleteBackups(of: vault, provenBy: backup)
         noteActivity()

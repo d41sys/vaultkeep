@@ -195,6 +195,29 @@ import VaultPlatform
             try await session.deleteOldBackups(password: "not the password")
         }
 
-        #expect(try Set(folder.store.backups()).isSuperset(of: before))
+        // Nor is the unproven one left behind, to push out an old one later.
+        #expect(try folder.store.backups() == before)
+    }
+
+    @Test func aLockWhileTheNewBackupIsProvenKeepsTheOldOnes() async throws {
+        let (session, backup) = try await sessionWithAnOldBackup()
+
+        let result = await interrupt({ try await session.deleteOldBackups(password: Self.new) },
+                                     with: { session.lock() })
+
+        #expect(throws: VaultSession.SessionError.locked) { try result.get() }
+        #expect(FileManager.default.fileExists(atPath: backup.url.path))
+    }
+
+    /// The proof is of no use once the password is another one, also if it was set in between.
+    @Test func noBackupIsDeletedOnAProofUnderAReplacedPassword() async throws {
+        let (session, backup) = try await sessionWithAnOldBackup()
+        let vault = try #require(session.vault)
+        let proof = try #require(try folder.store.makeBackup(of: vault))
+        try vault.changePassword(to: "third one", kdf: TemporaryVaultFolder.kdf)
+        try folder.store.save(vault)
+
+        #expect(throws: VaultError.passwordChanged) { try folder.store.deleteBackups(of: vault, provenBy: proof) }
+        #expect(FileManager.default.fileExists(atPath: backup.url.path))
     }
 }

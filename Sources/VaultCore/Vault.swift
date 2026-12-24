@@ -138,9 +138,16 @@ public final class UnlockedVault {
         return false
     }
 
-    /// The wrapping of the vault key in a file, which is stored in clear.
+    /// The wrapping of the vault key in a file, which is stored in clear, without reading the records. Throws for a
+    /// file of another format, which may mean something else by it.
     static func passwordKey(in data: Data) throws -> Versioned<PasswordWrappedKey> {
-        try decodeFile(data).passwordKey
+        struct Header: Decodable {
+            var format: Int
+            var passwordKey: Versioned<PasswordWrappedKey>
+        }
+        let header = try JSONDecoder().decode(Header.self, from: data)
+        guard header.format == VaultFile.currentFormat else { throw VaultError.unsupportedFormat(header.format) }
+        return header.passwordKey
     }
 
     /// The vault id is stored in clear in the file header, so it is known while locked.
