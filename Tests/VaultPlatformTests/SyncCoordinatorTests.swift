@@ -85,6 +85,19 @@ private final class MemoryChannel: SyncChannel {
     }
 }
 
+/// The other device's end of a link that breaks before a message goes out, once `isBroken` holds.
+private struct BreakingChannel: SyncChannel {
+    let base: MemoryChannel
+    let isBroken: @MainActor @Sendable () -> Bool
+
+    func send(_ data: Data) async throws {
+        guard await !isBroken() else { throw SyncError.channelClosed }
+        try await base.send(data)
+    }
+
+    func receive() async throws -> Data { try await base.receive() }
+}
+
 /// App settings of its own, removed when the test ends. They live in the temporary folder: a suite with a plain name
 /// leaves an empty file in ~/Library/Preferences even after its domain is removed.
 private final class TemporaryDefaults {
@@ -327,6 +340,55 @@ private final class TemporaryDefaults {
         try await Task.sleep(for: .milliseconds(100))
 
         #expect(sync.pairingStatus == .joining(inviterName: "Other Mac"))
+    }
+
+    @Test func turningSyncOffAndOnDuringASyncLosesNothing() async throws {
+        try folder.saveExampleVault()
+        let session = folder.session()
+        try await session.unlock(password: TemporaryVaultFolder.password)
+        let sync = coordinator(session)
+        sync.isEnabled = true
+        try sync.beginHosting()
+        guard case .hosting(let invite) = sync.pairingStatus else { Issue.record("no code"); return }
+        let hasReceived = { @MainActor in session.vault?.credentials.contains { $0.title.value == "From peer" } ?? false }
+
+        // The user turns sync off once the login from the other device is merged. That device's acknowledgement
+        // never arrives.
+        let peer = DeviceInfo(id: UUID(), name: "Other Mac")
+        let first = network.connect(peer, for: .hostPairing) { _ in
+            await MainActor.run { if hasReceived() { sync.isEnabled = false } }
+        }
+        let pairing = try await Pairing.join(invite, as: peer, currentVaultID: nil, over: first)
+        let peerVault = UnlockedVault.join(pairing.identity)
+        peerVault.add(CredentialDraft(title: "From peer", username: "bob", password: "secret"))
+        let breaking = BreakingChannel(base: first) { !peerVault.credentials.filter { $0.title.value == "Example" }.isEmpty }
+        await #expect(throws: SyncError.channelClosed) {
+            try await runPeer(peer, peerVault, pairedWith: pairing.device, over: breaking)
+        }
+        await settle { !sync.isEnabled }
+        #expect(!sync.isEnabled)
+
+        sync.isEnabled = true
+        let peerInitiates = peer.id.uuidString < pairing.device.id.uuidString
+        let second = network.connect(peer, for: .sync(initiates: !peerInitiates))
+        try await runPeer(peer, peerVault, pairedWith: pairing.device, over: second)
+        await settle { sync.peers[peer.id]?.lastSync != nil }
+        #expect(sync.peers[peer.id]?.lastSync != nil)
+        session.lock()
+        try await session.unlock(password: TemporaryVaultFolder.password)
+
+        #expect(session.vault?.credentials.map(\.title.value) == ["Example", "From peer"])
+    }
+
+    /// One sync on the other device, as its app runs it.
+    private func runPeer(_ peer: DeviceInfo, _ vault: UnlockedVault, pairedWith device: PairedDevice,
+                         over channel: any SyncChannel) async throws {
+        let secure = peer.id.uuidString < device.id.uuidString
+            ? try await SecureSession.initiate(over: channel, as: peer.id, to: device)
+            : try await SecureSession.accept(over: channel, as: peer.id, pairedDevices: [device.id: device])
+        var state = SyncState()
+        state.add(device)
+        _ = try await SyncEngine.sync(vault, over: secure, state: state) {}
     }
 
     /// Lets the coordinator's own tasks run until `condition` holds, for at most 10 seconds.

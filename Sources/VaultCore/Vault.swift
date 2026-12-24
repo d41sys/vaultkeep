@@ -29,11 +29,16 @@ public final class UnlockedVault {
     private var clock: HybridClock
     private var records: [UUID: Credential]
     private var recordSequence: [UUID: UInt64]
+    /// Whether the vault file is behind this copy: a record, its change number or the password wrapping changed
+    /// since this vault was opened from a file or last saved by `VaultStore`.
+    public private(set) var hasUnsavedChanges: Bool
 
     private init(vaultID: UUID, key: SymmetricKey, passwordKey: Versioned<PasswordWrappedKey>,
-                 clock: HybridClock, records: [UUID: Credential], recordSequence: [UUID: UInt64], sequence: UInt64) {
+                 clock: HybridClock, records: [UUID: Credential], recordSequence: [UUID: UInt64], sequence: UInt64,
+                 hasUnsavedChanges: Bool) {
         self.vaultID = vaultID; self.key = key; self.passwordKey = passwordKey
         self.clock = clock; self.records = records; self.recordSequence = recordSequence; self.sequence = sequence
+        self.hasUnsavedChanges = hasUnsavedChanges
     }
 
     // MARK: Lifecycle
@@ -46,7 +51,7 @@ public final class UnlockedVault {
         let wrapped = Versioned(value: try PasswordWrappedKey.wrap(key, password: password, kdf: kdf,
                                                                    vaultID: vaultID, stamp: stamp), stamp: stamp)
         return UnlockedVault(vaultID: vaultID, key: key, passwordKey: wrapped, clock: clock,
-                             records: [:], recordSequence: [:], sequence: 0)
+                             records: [:], recordSequence: [:], sequence: 0, hasUnsavedChanges: true)
     }
 
     /// An empty replica of a paired device's vault, with this device's own clock node. Records arrive by sync.
@@ -55,7 +60,7 @@ public final class UnlockedVault {
         clock.observe(identity.passwordKey.stamp)
         return UnlockedVault(vaultID: identity.vaultID, key: SymmetricKey(data: identity.vaultKey),
                              passwordKey: identity.passwordKey, clock: clock,
-                             records: [:], recordSequence: [:], sequence: 0)
+                             records: [:], recordSequence: [:], sequence: 0, hasUnsavedChanges: true)
     }
 
     public var identity: VaultIdentity {
@@ -82,7 +87,8 @@ public final class UnlockedVault {
     ///
     /// Afterwards the change counter continues from the higher of the two copies, and every record whose content
     /// differs from the other copy is renumbered above it, so a peer that already pulled up to the other copy's
-    /// counter still receives this process's unsaved changes.
+    /// counter still receives this process's unsaved changes. A record that is the same in both keeps the higher of
+    /// its two numbers, so a peer that already pulled up to this copy's counter still receives the other process's.
     @discardableResult
     public func absorb(_ data: Data) throws -> Set<UUID> {
         let file = try Self.decodeFile(data)
@@ -93,7 +99,7 @@ public final class UnlockedVault {
         sequence = max(sequence, other.sequence)
         for (id, credential) in records {
             if other.records[id] == credential, let s = other.recordSequence[id] {
-                recordSequence[id] = s
+                recordSequence[id] = max(s, recordSequence[id] ?? 0)
             } else {
                 store(credential)
             }
@@ -121,8 +127,12 @@ public final class UnlockedVault {
         }
         return UnlockedVault(vaultID: file.vaultID, key: key, passwordKey: file.passwordKey,
                              clock: HybridClock(continuing: file.clock),
-                             records: records, recordSequence: sequences, sequence: file.sequence)
+                             records: records, recordSequence: sequences, sequence: file.sequence,
+                             hasUnsavedChanges: false)
     }
+
+    /// Called by `VaultStore` once `serialized()` is on disk.
+    func markSaved() { hasUnsavedChanges = false }
 
     public func serialized() throws -> Data {
         let sealed = try records.values.sorted { $0.id.uuidString < $1.id.uuidString }
@@ -141,6 +151,7 @@ public final class UnlockedVault {
         let stamp = clock.now()
         passwordKey = Versioned(value: try .wrap(key, password: newPassword, kdf: kdf, vaultID: vaultID, stamp: stamp),
                                 stamp: stamp)
+        hasUnsavedChanges = true
     }
 
     /// Adopts a newer master-password wrapping from a peer or another copy of the file. Returns true if it
@@ -150,8 +161,10 @@ public final class UnlockedVault {
         guard remote.value.isAuthentic(vaultKey: key, vaultID: vaultID, stamp: remote.stamp) else { return false }
         clock.observe(remote.stamp)
         let merged = passwordKey.merged(with: remote)
-        defer { passwordKey = merged }
-        return merged != passwordKey
+        guard merged != passwordKey else { return false }
+        passwordKey = merged
+        hasUnsavedChanges = true
+        return true
     }
 
     // MARK: Credentials
@@ -190,6 +203,7 @@ public final class UnlockedVault {
         records[c.id] = c
         sequence += 1
         recordSequence[c.id] = sequence
+        hasUnsavedChanges = true
     }
 
     // MARK: Sync

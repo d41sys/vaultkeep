@@ -45,12 +45,16 @@ public struct SyncSummary: Equatable, Sendable {
 ///
 /// Wire exchange (each side sends, in order): `hello` {device, vault, sequence I last pulled from you};
 /// the record batches of `changes(since:)` that the peer asked for; `end` {record count, passwordKey, sequence};
-/// after merging, `ack` {the sequence the peer may resume from}. A vault id mismatch aborts on both sides.
+/// after merging and saving, `ack` {the sequence the peer may resume from}. A vault id mismatch aborts on both sides.
 ///
 /// `ack` is the post-merge sequence when nothing else touched the vault during the sync, because records merged
 /// from the peer equal what the peer computes from our batch (merge is commutative), so echoing them back is
 /// pointless. If the vault changed in between (a user edit, another sync) it is the pre-sync sequence, so those
-/// changes still reach the peer next time.
+/// changes still reach the peer next time. It is fixed before the save, which can itself pick up changes another
+/// process wrote to the file: the peer was not sent those.
+///
+/// The save comes before the `ack` and before the caller can record the peer's watermark. A device that quits right
+/// after either of them therefore still has what it received, and never reuses a sequence number the peer was told.
 ///
 /// Concurrency: `UnlockedVault` is not Sendable, so `sync` runs on the caller's actor (`isolation` defaults to
 /// `#isolation`, e.g. the MainActor that owns the vault). Vault reads and the merge happen synchronously on that
@@ -74,9 +78,13 @@ public enum SyncEngine {
     static let controlTag: UInt8 = 0
     static let recordsTag: UInt8 = 1
 
+    /// `save` writes the vault to disk. It is called whenever the vault has unsaved changes after merging, also if
+    /// this sync brought nothing new: an earlier one may have been interrupted, or its save may have failed. If it
+    /// throws, the sync ends without an acknowledgement.
     public static func sync(_ vault: UnlockedVault, over session: SecureSession, state: SyncState,
                             batchSize: Int = defaultBatchSize,
-                            isolation: isolated (any Actor)? = #isolation) async throws -> SyncSummary {
+                            isolation: isolated (any Actor)? = #isolation,
+                            save: () throws -> Void) async throws -> SyncSummary {
         let peer = session.peerDeviceID
         try await session.send(encode(.hello(device: session.localDeviceID, vault: vault.vaultID,
                                              pulled: state.watermark(for: peer))))
@@ -119,6 +127,7 @@ public enum SyncEngine {
         let changed = vault.merge(received)
         let passwordChanged = vault.mergePasswordKey(peerPasswordKey)
         let resumeFrom = beforeMerge == sentSequence ? vault.sequence : sentSequence
+        if vault.hasUnsavedChanges { try save() }
         try await session.send(encode(.ack(sequence: resumeFrom)))
         switch try await receiveControl(from: session) {
         case let .ack(peerWatermark):

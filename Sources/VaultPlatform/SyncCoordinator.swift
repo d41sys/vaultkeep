@@ -344,13 +344,12 @@ public final class SyncCoordinator {
     private func syncOnce(_ vault: UnlockedVault, over secure: SecureSession, with peer: UUID, token: UUID) async throws {
         links[peer]?.isSyncing = true
         defer { if links[peer]?.token == token { links[peer]?.isSyncing = false } }
-        let summary = try await SyncEngine.sync(vault, over: secure, state: state)
-        // The peer may have answered long after this call started. If the vault locked, or was unlocked again as
-        // a new object, what was merged is gone with the old one. Keeping the old watermark makes the peer send
-        // it again.
-        guard session.vault === vault else { return }
-        // Written to disk before the watermark moves, so a failed save cannot lose what the peer sent.
-        if !summary.changedIDs.isEmpty || summary.passwordChanged { try session.save() }
+        let summary = try await SyncEngine.sync(vault, over: secure, state: state) {
+            // The peer may have answered long after this call started: the vault may have locked, or been unlocked
+            // again as a new object.
+            guard session.vault === vault else { throw CancellationError() }
+            try session.save()
+        }
         let before = state
         state.record(summary)
         if state != before { persist() }

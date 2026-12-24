@@ -45,6 +45,7 @@ public struct VaultStore: Sendable {
                 }
             }
             try write(try vault.serialized(), to: vaultURL)
+            vault.markSaved()
             return absorbed
         }
     }

@@ -34,6 +34,31 @@ private final class MemoryChannel: SyncChannel {
     func hangUp() { peer.withLock { $0 }?.inbox.close() }
 }
 
+/// A link that breaks at a chosen moment: a check that throws ends the send or receive that was about to start.
+private struct BreakingChannel: SyncChannel {
+    let base: MemoryChannel
+    var beforeSend: @Sendable () async throws -> Void = {}
+    var beforeReceive: @Sendable () async throws -> Void = {}
+
+    func send(_ data: Data) async throws {
+        try await beforeSend()
+        try await base.send(data)
+    }
+
+    func receive() async throws -> Data {
+        try await beforeReceive()
+        return try await base.receive()
+    }
+}
+
+/// A vault folder of its own, removed when the test ends.
+private final class TemporaryStore: Sendable {
+    let store = VaultStore(directory: FileManager.default.temporaryDirectory
+        .appending(path: "VaultSyncTests-\(UUID().uuidString)", directoryHint: .isDirectory))
+
+    deinit { try? FileManager.default.removeItem(at: store.directory) }
+}
+
 /// Runs both sides concurrently, each on its own end of a fresh link.
 private func run<A: Sendable, B: Sendable>(
     _ a: @escaping @Sendable (MemoryChannel) async throws -> A,
@@ -62,14 +87,18 @@ private func failure<T>(_ result: Result<T, Error>) -> SyncError? {
     return nil
 }
 
-/// A device: its vault lives on this actor, the way an app keeps it on the MainActor.
+/// A device: its vault lives on this actor, the way an app keeps it on the MainActor. With a `disk` it also saves
+/// like the app: after every change, and when a sync asks for it.
 private actor Device {
     let info: DeviceInfo
+    private let disk: TemporaryStore?
+    private(set) var savesDuringSync = 0
     private(set) var vault: UnlockedVault?
     private(set) var state = SyncState()
 
-    init(_ name: String, password: String? = "pw") throws {
+    init(_ name: String, password: String? = "pw", disk: TemporaryStore? = nil) throws {
         info = DeviceInfo(id: UUID(), name: name)
+        self.disk = disk
         vault = try password.map { try UnlockedVault.create(password: $0, kdf: fastKDF()) }
     }
 
@@ -78,8 +107,12 @@ private actor Device {
 
     @discardableResult
     func add(_ title: String, password: String = "secret") -> UUID {
-        vault!.add(CredentialDraft(title: title, urls: ["https://\(title).example"], username: "me", password: password)).id
+        defer { try! disk?.store.save(vault!) }
+        return vault!.add(CredentialDraft(title: title, urls: ["https://\(title).example"], username: "me", password: password)).id
     }
+
+    /// The app quits and starts again: only what is on disk survives.
+    func restart() throws { vault = try UnlockedVault.open(disk!.store.load(), password: "pw") }
 
     func edit(_ id: UUID, _ change: @Sendable (inout CredentialDraft) -> Void) throws {
         var draft = CredentialDraft(vault![id]!)
@@ -108,16 +141,26 @@ private actor Device {
     func join(_ scanned: String, over channel: any SyncChannel, now: Date = Date()) async throws -> PairedDevice {
         let result = try await Pairing.join(PairingInvite(scanned: scanned), as: info, currentVaultID: vault?.vaultID,
                                             over: channel, now: now)
-        if vault == nil { vault = UnlockedVault.join(result.identity) }
+        if vault == nil {
+            vault = UnlockedVault.join(result.identity)
+            try disk?.store.save(vault!)
+        }
         state.add(result.device)
         return result.device
     }
 
-    func sync(with peer: UUID, over channel: any SyncChannel, batchSize: Int = SyncEngine.defaultBatchSize) async throws -> SyncSummary {
+    func sync(with peer: UUID, over channel: any SyncChannel, batchSize: Int = SyncEngine.defaultBatchSize,
+              beforeSave: (VaultStore) throws -> Void = { _ in }) async throws -> SyncSummary {
         let session = info.id.uuidString < peer.uuidString
             ? try await SecureSession.initiate(over: channel, as: info.id, to: state.pairedDevices[peer]!)
             : try await SecureSession.accept(over: channel, as: info.id, pairedDevices: state.pairedDevices)
-        let summary = try await SyncEngine.sync(vault!, over: session, state: state, batchSize: batchSize)
+        let vault = vault!
+        let summary = try await SyncEngine.sync(vault, over: session, state: state, batchSize: batchSize) {
+            savesDuringSync += 1
+            guard let store = disk?.store else { return }
+            try beforeSave(store)
+            try store.save(vault)
+        }
         state.record(summary)
         return summary
     }
@@ -420,6 +463,95 @@ private func sync(_ a: Device, _ b: Device, batchSize: Int = SyncEngine.defaultB
         let state = await phone.state
         #expect(state.watermark(for: mac.info.id) > 0)
         #expect(try JSONDecoder().decode(SyncState.self, from: JSONEncoder().encode(state)) == state)
+    }
+}
+
+@Suite struct InterruptedSyncTests {
+    private let mac: Device
+    private let phone: Device
+
+    init() async throws {
+        mac = try Device("Mac")
+        phone = try Device("iPhone", password: nil, disk: TemporaryStore())
+        for title in ["a", "b", "c"] { await mac.add(title) }
+        try await pair(host: mac, joiner: phone)
+    }
+
+    /// One sync in which something goes wrong on the phone. Returns how it ended on each device.
+    private func interruptedSync(
+        breaking channel: @escaping @Sendable (MemoryChannel) -> BreakingChannel = { BreakingChannel(base: $0) },
+        beforeSave: @escaping @Sendable (VaultStore) throws -> Void = { _ in }
+    ) async -> (mac: Result<SyncSummary, Error>, phone: Result<SyncSummary, Error>) {
+        let (mac, phone) = (mac, phone)
+        return await run({ try await mac.sync(with: phone.info.id, over: $0) },
+                         { try await phone.sync(with: mac.info.id, over: channel($0), beforeSave: beforeSave) })
+    }
+
+    /// Throws once the phone has merged what the Mac sent.
+    private var failAfterMerge: @Sendable () async throws -> Void {
+        { [phone] in if await !phone.titles().isEmpty { throw SyncError.channelClosed } }
+    }
+
+    @Test func aDropAfterTheLastBatchLosesNothing() async throws {
+        let failAfterMerge = failAfterMerge
+        let (_, onPhone) = await interruptedSync(breaking: { BreakingChannel(base: $0, beforeSend: failAfterMerge) })
+        #expect(failure(onPhone) == .channelClosed)
+
+        // The next sync brings nothing the phone does not already have in memory.
+        try await sync(mac, phone)
+        try await phone.restart()
+
+        #expect(await phone.titles() == ["a", "b", "c"])
+    }
+
+    @Test func quittingRightAfterAcknowledgingLosesNothing() async throws {
+        let failAfterMerge = failAfterMerge
+        let (onMac, onPhone) = await interruptedSync(breaking: { BreakingChannel(base: $0, beforeReceive: failAfterMerge) })
+        #expect(failure(onPhone) == .channelClosed)
+        _ = try onMac.get() // the Mac has the phone's acknowledgement
+
+        try await phone.restart()
+        #expect(await phone.titles() == ["a", "b", "c"])
+        await phone.add("d")
+        try await sync(mac, phone)
+
+        #expect(await mac.titles() == ["a", "b", "c", "d"])
+        #expect(await converged(mac, phone))
+    }
+
+    @Test func aLoginAnotherProcessSavedBetweenMergeAndSaveReachesThePeer() async throws {
+        let (onMac, onPhone) = await interruptedSync(beforeSave: { store in
+            let autoFill = try UnlockedVault.open(store.load(), password: "pw")
+            autoFill.add(CredentialDraft(title: "from AutoFill"))
+            try store.save(autoFill)
+        })
+        _ = try (onMac.get(), onPhone.get())
+
+        try await sync(mac, phone)
+
+        #expect(await mac.titles() == ["a", "b", "c", "from AutoFill"])
+        #expect(await converged(mac, phone))
+    }
+
+    @Test func aFailedSaveIsNotAcknowledgedAndIsTriedAgain() async throws {
+        let (onMac, onPhone) = await interruptedSync(beforeSave: { _ in throw CocoaError(.fileWriteOutOfSpace) })
+        #expect(throws: CocoaError.self) { try onPhone.get() }
+        #expect(failure(onMac) == .channelClosed)
+
+        try await sync(mac, phone)
+        try await phone.restart()
+
+        #expect(await phone.titles() == ["a", "b", "c"])
+    }
+
+    /// Connected devices sync every few seconds, so a sync without news must not rewrite the vault file.
+    @Test func aSyncWithoutNewsDoesNotSave() async throws {
+        try await sync(mac, phone)
+        let before = await phone.savesDuringSync
+
+        try await sync(mac, phone)
+
+        #expect(await phone.savesDuringSync == before)
     }
 }
 

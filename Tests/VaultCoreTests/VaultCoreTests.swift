@@ -323,6 +323,27 @@ private func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations:
                 "the extension's edit must be numbered above everything the peer already pulled")
     }
 
+    @Test func aChangeByAnotherProcessIsStillOfferedToAPeerThatIsAhead() throws {
+        let store = tempStore()
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        let app = try UnlockedVault.create(password: "p", kdf: fastKDF())
+        try store.save(app)
+        let ext = try UnlockedVault.open(store.load(), password: "p")
+        let fromExtension = ext.add(CredentialDraft(title: "From extension"))
+        try store.save(ext)
+
+        // Meanwhile the app received several changes from a phone, which now holds everything up to the app's counter.
+        let phone = UnlockedVault.join(app.identity)
+        for i in 0..<3 { phone.add(CredentialDraft(title: "From phone \(i)")) }
+        app.merge(phone.changes(since: 0))
+        let phoneWatermark = app.sequence
+        try store.save(app)
+
+        #expect(app.changes(since: phoneWatermark).map(\.id).contains(fromExtension.id))
+        let reopened = try UnlockedVault.open(store.load(), password: "p")
+        #expect(reopened.changes(since: phoneWatermark).map(\.id).contains(fromExtension.id))
+    }
+
     @Test func prunesToLimit() throws {
         var store = tempStore()
         store.backupLimit = 2
