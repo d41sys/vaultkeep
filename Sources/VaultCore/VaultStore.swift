@@ -13,7 +13,7 @@ import Foundation
 ///
 /// Every save writes atomically. Before overwriting, the previous file is copied into Backups if the newest
 /// backup is older than `backupInterval`, keeping the newest `backupLimit` of this vault; backups of another vault
-/// stay. Backups are the same encrypted format, so they open with the same password.
+/// stay. Backups are the same encrypted format and open with the password in force when they were made.
 ///
 /// What is in Kept is never removed: a vault file that was damaged when it was overwritten, and one that was replaced
 /// with a backup. A file that cannot be read is never copied into Backups, and one a newer version wrote is never
@@ -166,12 +166,15 @@ public struct VaultStore: Sendable {
         }
     }
 
-    /// The copies that do not hold `vault`'s wrapping of the vault key, so that an earlier master password may open
-    /// them: this vault's files in Backups, which `deleteBackups` deletes, and any file in Kept, which nothing deletes.
+    /// The copies an earlier master password may open: this vault's files in Backups that hold another wrapping of the
+    /// vault key than `vault`, which `deleteBackups` deletes, and the files in Kept not seen to hold this one, which
+    /// nothing deletes. A backup that cannot be read, e.g. one a newer version wrote, is in neither.
     public func copiesUnderOtherPasswords(than vault: UnlockedVault) throws -> (backups: [URL], kept: [URL]) {
         let current = vault.passwordKey.value
-        return (try backups().filter { Self.isBackup($0, of: vault.vaultID) && !Self.holds(current, $0) },
-                try vaultFiles(in: keptURL).filter { !Self.holds(current, $0) })
+        return (try backups().filter {
+                    Self.isBackup($0, of: vault.vaultID) && Self.wrapping(in: $0).map { $0 != current } == true
+                },
+                try vaultFiles(in: keptURL).filter { Self.wrapping(in: $0) != current })
     }
 
     /// Deletes the backups of `vault` that `copiesUnderOtherPasswords` lists. `proof` is a backup the caller opened
@@ -180,7 +183,7 @@ public struct VaultStore: Sendable {
     public func deleteBackups(of vault: UnlockedVault, provenBy proof: Backup) throws {
         try withExclusiveLock {
             let current = vault.passwordKey.value
-            guard Self.holds(current, proof.url), Self.holds(current, vaultURL) else {
+            guard Self.wrapping(in: proof.url) == current, Self.wrapping(in: vaultURL) == current else {
                 throw VaultError.passwordChanged
             }
             for url in try copiesUnderOtherPasswords(than: vault).backups {
@@ -189,9 +192,9 @@ public struct VaultStore: Sendable {
         }
     }
 
-    /// Whether the file at `url` says it holds this wrapping of the vault key. One that cannot be read does not.
-    private static func holds(_ wrapping: PasswordWrappedKey, _ url: URL) -> Bool {
-        (try? UnlockedVault.passwordKey(in: Data(contentsOf: url)))?.value == wrapping
+    /// The wrapping of the vault key the file at `url` says it holds; nil if it cannot be read.
+    private static func wrapping(in url: URL) -> PasswordWrappedKey? {
+        (try? UnlockedVault.passwordKey(in: Data(contentsOf: url)))?.value
     }
 
     /// Writes `data` as a new backup of the vault `vaultID` and prunes that vault's oldest others. Call with the lock

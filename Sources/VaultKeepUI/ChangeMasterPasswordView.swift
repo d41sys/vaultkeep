@@ -89,15 +89,19 @@ struct ChangeMasterPasswordView: View {
 
     private var fields: some View {
         Section {
-            SecureField("Current password", text: $current)
-                .textContentType(.password)
-                .focused($currentFocused)
-                .onAppear { currentFocused = true }
-            SecureField("New password", text: $password)
-                .textContentType(.newPassword)
-            SecureField("Confirm new password", text: $confirmation)
-                .textContentType(.newPassword)
-                .onSubmit(change)
+            // What is typed while the change runs would not be the password that gets set.
+            Group {
+                SecureField("Current password", text: $current)
+                    .textContentType(.password)
+                    .focused($currentFocused)
+                    .onAppear { currentFocused = true }
+                SecureField("New password", text: $password)
+                    .textContentType(.newPassword)
+                SecureField("Confirm new password", text: $confirmation)
+                    .textContentType(.newPassword)
+                    .onSubmit(change)
+            }
+            .disabled(isWorking)
             if !password.isEmpty {
                 StrengthMeter(password: password)
             }
@@ -215,7 +219,7 @@ struct ChangeMasterPasswordView: View {
             } catch {
                 // Some may be gone already.
                 listOldCopies()
-                fail("The old backups could not be deleted. \(ErrorText.message(for: error))")
+                fail("Not all old backups could be deleted. \(ErrorText.message(for: error))")
             }
         }
     }

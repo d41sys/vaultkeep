@@ -55,6 +55,9 @@ import VaultPlatform
 
     @Test func ifSavingFailsTheOldPasswordStaysAlsoForLaterSaves() async throws {
         let session = try await unlockedSession()
+        // With a recent backup the save makes none, and fails only at the vault file.
+        let vault = try #require(session.vault)
+        _ = try folder.store.makeBackup(of: vault)
         try folder.setWritable(false)
 
         await #expect(throws: (any Error).self) { try await change(session) }
@@ -150,14 +153,35 @@ import VaultPlatform
     @Test func noOldBackupIsDeletedIfTheNewOneCannotBeMade() async throws {
         let (session, backup) = try await sessionWithAnOldBackup()
         let before = try folder.store.backups()
-        let path = folder.store.vaultURL.path(percentEncoded: false)
-        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: path)
-        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path) }
+        // No file can be added to the folder, but those in it could still be deleted.
+        try setACL("+a", on: folder.store.backupsURL)
+        defer { try? setACL("-a", on: folder.store.backupsURL) }
 
         await #expect(throws: (any Error).self) { try await session.deleteOldBackups(password: Self.new) }
 
         #expect(try folder.store.backups() == before)
         #expect(FileManager.default.fileExists(atPath: backup.url.path))
+    }
+
+    private func setACL(_ change: String, on folder: URL) throws {
+        let chmod = try Process.run(URL(filePath: "/bin/chmod"),
+                                    arguments: [change, "everyone deny add_file", folder.path(percentEncoded: false)])
+        chmod.waitUntilExit()
+        #expect(chmod.terminationStatus == 0)
+    }
+
+    /// Nothing shows which password a newer version's file opens with.
+    @Test func aBackupFromANewerVersionStays() async throws {
+        let (session, backup) = try await sessionWithAnOldBackup()
+        let newer = folder.store.backupsURL.appending(path: "vault-20000101T000000.000Z.vaultkeep")
+        try String(decoding: Data(contentsOf: backup.url), as: UTF8.self)
+            .replacing("\"format\":1", with: "\"format\":2")
+            .write(to: newer, atomically: true, encoding: .utf8)
+
+        try await session.deleteOldBackups(password: Self.new)
+
+        #expect(FileManager.default.fileExists(atPath: newer.path))
+        #expect(!FileManager.default.fileExists(atPath: backup.url.path))
     }
 
     /// Also with as many backups as are ever kept, where one more usually pushes the oldest out.
