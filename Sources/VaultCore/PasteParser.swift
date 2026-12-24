@@ -50,15 +50,10 @@ public enum PasteParser {
 
         var isLogin: Bool { !draft.username.isEmpty || !draft.password.isEmpty }
 
-        /// Whose block it is, to compare: what a login says itself, but in a block without one the title is only a line
-        /// near the link, so what the link says counts more.
+        /// Whose block it is, to compare. The title may be just a line near the link, so what the link says counts more.
         private var names: (site: String, account: String) {
-            // A name from a link may start with a space ("GitHub:%20alice").
-            func first(_ names: String?...) -> String {
-                names.lazy.map { ($0 ?? "").trimmingCharacters(in: .whitespaces).lowercased() }.first { !$0.isEmpty } ?? ""
-            }
-            return (isLogin ? first(draft.title, refusedLink?.issuer) : first(refusedLink?.issuer, draft.title),
-                    first(draft.username, refusedLink?.account))
+            let account = draft.username.isEmpty ? refusedLink?.account ?? "" : draft.username
+            return ((refusedLink?.issuer ?? draft.title).lowercased(), account.lowercased())
         }
 
         /// Whether this block holds no login but a secret of another account than `other`, as far as a refused link in
@@ -72,9 +67,9 @@ public enum PasteParser {
         }
 
         /// The draft, with the names from its refused link where the paste gives none. Not if a secret that works took
-        /// the link's place: that one may be of another account.
+        /// the link's place, or the paste names another user: the link may be of another account.
         var named: CredentialDraft {
-            guard let refusedLink, !isLogin, TOTP(draft.totpSecret) == nil else { return draft }
+            guard let refusedLink, TOTP(draft.totpSecret) == nil, draft.username.isEmpty else { return draft }
             var d = draft
             if d.title.isEmpty { d.title = refusedLink.issuer ?? "" }
             d.username = refusedLink.account ?? ""
@@ -138,14 +133,17 @@ public enum PasteParser {
 
         // Unlabeled lines, in paste order "<site>\n<user>\n<password>": the last word is the password,
         // an email (or else the word before the password) is the username, a short first line is the title.
+        // With a refused link that names the account, no other line has to be the username, and a single word next to it
+        // is a heading ("AWS") rather than a password.
         var free = leftovers
-        if d.password.isEmpty, !d.username.isEmpty || free.count >= 2,
-           let last = free.last, looksLikeToken(last), !isEmail(last) {
+        let linkNamesAccount = refusedLink?.account != nil
+        if d.password.isEmpty, let last = free.last, looksLikeToken(last), !isEmail(last),
+           !d.username.isEmpty || free.count >= 2 || (linkNamesAccount && !last.allSatisfy(\.isLetter)) {
             d.password = free.removeLast()
         }
         if d.username.isEmpty {
             if let i = free.firstIndex(where: isEmail) { d.username = free.remove(at: i) }
-            else if !d.password.isEmpty, let last = free.last, looksLikeToken(last) { d.username = free.removeLast() }
+            else if !linkNamesAccount, !d.password.isEmpty, let last = free.last, looksLikeToken(last) { d.username = free.removeLast() }
         }
         if d.title.isEmpty, let first = free.first, first.count <= 40 { d.title = free.removeFirst() }
         d.notes = free.joined(separator: "\n")
@@ -235,11 +233,15 @@ public enum PasteParser {
     private static func otpauth(_ line: String) -> LinkNames? {
         // Also a link TOTP refuses: it belongs in the one-time-code field, where the user is told it cannot be used.
         guard TOTP.isOTPAuthLink(line), let comps = URLComponents(string: line) else { return nil }
+        // The names may have spaces around them ("GitHub:%20alice").
+        func name(_ s: String?) -> String? {
+            s.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
+        }
         let label = String(comps.path.dropFirst())
         let parts = label.split(separator: ":", maxSplits: 1).map(String.init)
         let issuer = comps.queryItems?.first(where: { $0.name.lowercased() == "issuer" })?.value
             ?? (parts.count == 2 ? parts[0] : nil)
-        return (issuer, parts.last.flatMap { $0.isEmpty ? nil : $0 })
+        return (name(issuer), name(parts.last))
     }
 
     private static let commonTLDs: Set<String> = [

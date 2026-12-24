@@ -40,7 +40,8 @@ public enum SmartPasteParser {
             let secrets = [rule.totpSecret] + rule.customFields.filter(\.isSecret).map(\.value)
             let missing = secrets.filter { !$0.isEmpty && !kept.contains(plain($0)) }
             guard let first = missing.first else { return nil }
-            return CredentialDraft(username: rule.username, totpSecret: first,
+            // The username may come from the link in the one-time-code field, not from the others.
+            return CredentialDraft(username: first == rule.totpSecret ? rule.username : "", totpSecret: first,
                                    customFields: rule.customFields.filter { $0.value != first && missing.contains($0.value) })
         }
     }

@@ -24,7 +24,7 @@ import VaultCore
 
     @Test func onlyTheSecretTheModelLeftOutIsAdded() {
         let other = CustomField(name: "Unused", value: link, isSecret: true)
-        let rules = [CredentialDraft(title: "GitHub", totpSecret: "JBSWY3DPEHPK3PXP", customFields: [other])]
+        let rules = [CredentialDraft(title: "GitHub", username: "alice", totpSecret: "JBSWY3DPEHPK3PXP", customFields: [other])]
         let model = [CredentialDraft(username: "alice", totpSecret: "JBSWY3DPEHPK3PXP")]
 
         #expect(SmartPasteParser.keepingSecrets(of: rules, in: model) == model + [CredentialDraft(totpSecret: link)])

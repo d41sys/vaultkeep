@@ -163,6 +163,17 @@ import Testing
         }
     }
 
+    /// The link tells the account, so the lines beside it are the site and the password, as with a link that works.
+    @Test func linesBesideARefusedLinkAreNotTakenForItsUsername() {
+        let link = "otpauth://totp/GitHub:%20alice?secret=\(Self.seed)&algorithm=MD5"
+        for text in ["GitHub\nhunter2\n\(link)", "hunter2\n\(link)", "\(link)\nhunter2"] {
+            #expect(PasteParser.parse(text)
+                == [CredentialDraft(title: "GitHub", username: "alice", password: "hunter2", totpSecret: link)])
+        }
+        #expect(PasteParser.parse("Codes\n\(link)") == [CredentialDraft(title: "Codes", username: "alice", totpSecret: link)])
+        #expect(PasteParser.parse("Codes\n\n\(link)") == [CredentialDraft(title: "Codes", username: "alice", totpSecret: link)])
+    }
+
     /// Every paste of up to four of these lines.
     @Test func noArrangementOfLinesLosesOrShowsASecret() {
         let usable = "otpauth://totp/GitHub:alice?secret=JBSWY3DPEHPK3PXP", key = "MFRGGZDFMZTWQ2LK"
