@@ -135,10 +135,12 @@ jobs:
              Safari unpacks ZIPs by itself unless "Open safe files after downloading" is off; the check needs the ZIPs.
           2. Unzip the app and move `VaultKeep.app` to Applications.
           3. Open it once. macOS refuses; then choose Open Anyway in System Settings, under Privacy & Security.
-          4. Chrome: unzip the extension, turn on Developer mode at `chrome://extensions`, choose Load unpacked,
-             then connect it under Settings, Browser, in VaultKeep.
+          4. Chrome: unzip the extension, turn on Developer mode at `chrome://extensions` and choose Load unpacked.
+             In VaultKeep, unlock the vault and choose Connect Chrome under Settings, Browser. Then choose
+             Connect to VaultKeep in the extension's popup and approve it in the app.
           5. Command line: `sudo mkdir -p /usr/local/bin`, then
              `sudo ln -s /Applications/VaultKeep.app/Contents/Helpers/vaultkeep /usr/local/bin/vaultkeep`
+             Then turn on Command-line access in VaultKeep's Settings, under Command Line.
           EOF
           # `gh release create` would add a second draft for a tag that has one, as after a rerun.
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
