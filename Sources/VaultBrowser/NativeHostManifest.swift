@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import LocalTransport
 
 /// The JSON file that tells a Chromium-based browser where `vaultkeep-browser-host` lives and which extensions
 /// may launch it.
@@ -69,7 +70,7 @@ public struct NativeHostManifest: Codable, Equatable, Sendable {
     }
 
     public static var applicationSupportDirectory: URL {
-        BrowserConfiguration.userHomeDirectory.appending(path: "Library/Application Support", directoryHint: .isDirectory)
+        SocketLocation.userHomeDirectory.appending(path: "Library/Application Support", directoryHint: .isDirectory)
     }
 
     public static func manifestURL(for browser: Browser, applicationSupport: URL = applicationSupportDirectory) -> URL {
