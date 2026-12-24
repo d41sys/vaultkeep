@@ -1,11 +1,12 @@
 #if os(macOS)
 import Foundation
+import LocalTransport
 import Observation
 import Security
 import VaultBrowser
 import VaultCore
 
-/// Mac only: serves the Chrome extension through `BrowserSocketServer` and turns its association and save
+/// Mac only: serves the Chrome extension through a `LocalSocketServer` and turns its association and save
 /// requests into prompts the UI answers (`pendingAssociation`, `pendingSave`). Approved extension keys are
 /// kept in the Keychain.
 @MainActor
@@ -32,7 +33,7 @@ public final class BrowserCoordinator: BrowserVaultProvider {
     @ObservationIgnored private let onChange: @MainActor () -> Void
     @ObservationIgnored private let clientStore: KeychainValue<[BrowserClient]>
     @ObservationIgnored private var service: BrowserService!
-    @ObservationIgnored private var server: BrowserSocketServer?
+    @ObservationIgnored private var server: LocalSocketServer?
 
     /// - Parameter onChange: called after a browser save changed the vault (e.g. to wake sync).
     public init(session: VaultSession, keychainAccessGroup: String?, onChange: @escaping @MainActor () -> Void) {
@@ -70,7 +71,7 @@ public final class BrowserCoordinator: BrowserVaultProvider {
     public func start(socketPath: String = BrowserConfiguration.defaultSocketPath()) {
         guard server == nil else { return }
         let service = service!
-        let server = BrowserSocketServer(path: socketPath) { await service.handle(message: $0) }
+        let server = LocalSocketServer.browser(path: socketPath) { await service.handle(message: $0) }
         do {
             try server.start()
             self.server = server

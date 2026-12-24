@@ -9,8 +9,13 @@ public enum BrowserConfiguration {
     /// App group whose container holds the socket. The app and the host must both be entitled to it.
     public static let appGroupID = "group.dev.vaultkeep"
     public static let socketFileName = "browser.sock"
-    /// Overrides the socket path for the host and the app (development builds, tests).
+    /// Chrome refuses host messages over 1 MiB, so both directions of the browser socket are capped there.
+    public static let maxMessageLength = 1 << 20
+    #if DEBUG
+    /// Overrides the socket path for the host and the app. Debug builds only, for development and tests: in a
+    /// release build, whoever sets the environment must not choose where logins are sent.
     public static let socketPathEnvironmentKey = "VAULTKEEP_BROWSER_SOCKET"
+    #endif
 
     /// `~/Library/Group Containers/<appGroupID>/browser.sock`, under the user's real home even inside the sandbox.
     /// Only a process signed with the app group may create this directory: macOS refuses `mkdir` there (EPERM)
@@ -25,21 +30,25 @@ public enum BrowserConfiguration {
         userHomeDirectory.appending(path: "Library/Application Support/VaultKeep/\(socketFileName)").path(percentEncoded: false)
     }
 
-    /// The path the app listens on: `$VAULTKEEP_BROWSER_SOCKET` if set, else the app group container when this
+    /// The path the app listens on: `$VAULTKEEP_BROWSER_SOCKET` if set in a debug build, else the app group container when this
     /// process is signed with `appGroupID`, else `developmentSocketPath`.
     public static func defaultSocketPath(appGroupID: String = appGroupID,
                                          environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
+        #if DEBUG
         if let path = environment[socketPathEnvironmentKey], !path.isEmpty { return path }
+        #endif
         return isEntitled(toAppGroup: appGroupID) ? groupSocketPath(appGroupID: appGroupID) : developmentSocketPath
     }
 
     /// Paths the native host tries, in order. The host has no app group of its own (the signed build embeds it
     /// unentitled) and cannot tell which kind of app is running, so it tries the development socket, then the
-    /// group one; `BrowserSocketClient` uses the first that accepts a connection. A stale development socket
+    /// group one; `LocalSocketClient` uses the first that accepts a connection. A stale development socket
     /// left by a crash refuses connections and is skipped.
     public static func hostSocketPaths(appGroupID: String = appGroupID,
                                        environment: [String: String] = ProcessInfo.processInfo.environment) -> [String] {
+        #if DEBUG
         if let path = environment[socketPathEnvironmentKey], !path.isEmpty { return [path] }
+        #endif
         return [developmentSocketPath, groupSocketPath(appGroupID: appGroupID)]
     }
 
@@ -159,6 +168,12 @@ public struct BrowserResponse: Codable, Equatable, Sendable {
 
     public static func failure(_ error: BrowserErrorCode) -> BrowserResponse {
         BrowserResponse(payload: nil, mac: nil, error: error)
+    }
+
+    /// The bytes sent on the wire.
+    func encoded() -> Data {
+        // A response holds only optional strings, which always encode.
+        try! JSONEncoder.browser.encode(self)
     }
 
     static func success(_ result: some Encodable, nonce: String, key: Data) -> BrowserResponse {
