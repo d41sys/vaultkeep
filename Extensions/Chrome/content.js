@@ -69,9 +69,11 @@
     return style.visibility !== 'hidden' && style.display !== 'none';
   }
 
+  const typeOf = F.passwordMemory();
+
   function describe(el) {
     return {
-      type: el.type,
+      type: typeOf(el),
       name: el.name,
       id: el.id,
       autocomplete: el.getAttribute('autocomplete') || '',

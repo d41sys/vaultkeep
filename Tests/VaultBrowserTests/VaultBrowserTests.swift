@@ -330,6 +330,24 @@ func login(_ title: String, _ urls: [String], user: String = "alice", password: 
         #expect(prompts == 0)
     }
 
+    /// The connect window would cover the save prompt, and closing it would answer both.
+    @Test func connectingAnotherBrowserWhileASavePromptIsOpenIsBusy() async throws {
+        var reply: CheckedContinuation<BrowserSaveDecision, Never>?
+        let h = try Harness { _ in await withCheckedContinuation { reply = $0 } }
+        let save = Task {
+            try await h.send(.saveLogin, BrowserPayload.SaveLogin(url: "https://a.com", username: "u", password: "1"),
+                             as: BrowserResult.SaveLogin.self)
+        }
+        while reply == nil { await Task.yield() }
+        let key = Data(repeating: 9, count: 32)
+        let connect = try BrowserRequest.signed(
+            .associate, clientID: "client-002", key: key,
+            payload: BrowserPayload.Associate(key: key.base64EncodedString(), name: "b"), date: h.now)
+        #expect(await h.service.handle(connect).error == .busy)
+        reply?.resume(returning: .decline)
+        _ = try await save.value
+    }
+
     /// The prompt preselects a login to update only when there is no doubt which one.
     @Test(arguments: [
         ([["https://mail.com/in"]], true),

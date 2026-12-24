@@ -9,6 +9,7 @@ const MESSAGES = {
   'unsupported-page': 'VaultKeep works on http and https pages only.',
   'no-fields': 'No login fields found on this page.',
   'save-failed': 'VaultKeep could not save the password, so none was generated.',
+  'busy': 'Answer the prompt that is open in VaultKeep first, then connect.',
   'copy-failed': 'VaultKeep could not put it on the clipboard. Copy it in the app.',
   'not-found': 'That login is no longer saved for this site.',
 };
@@ -18,7 +19,7 @@ const UNSAVED_REASONS = {
   'locked': 'Not checked: VaultKeep was locked.',
   'not-associated': 'Not checked: this browser was not connected.',
   'unknown-client': 'Not checked: this browser was not connected.',
-  'busy': 'Another save prompt was open.',
+  'busy': 'Another VaultKeep prompt was open.',
   'app-not-running': 'Not checked: VaultKeep was not running.',
   'host-not-installed': 'The browser helper was not installed.',
   'save-failed': 'VaultKeep could not write it to disk.',

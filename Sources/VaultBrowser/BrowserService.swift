@@ -175,6 +175,8 @@ public final class BrowserService {
                            key: Data) async throws(BrowserErrorCode) -> BrowserResult.Associate {
         if clients.contains(where: { $0.id == clientID && $0.key == key }) { return .init(clientID: clientID) }
         guard !associationPending else { throw .denied }
+        // Its window would cover the save prompt, and closing it would answer both.
+        guard !savePending else { throw .busy }
         associationPending = true
         defer { associationPending = false }
         guard await approveAssociation(BrowserAssociationRequest(clientID: clientID, name: p.name)) else { throw .denied }

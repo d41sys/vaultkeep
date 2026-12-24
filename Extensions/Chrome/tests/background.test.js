@@ -277,3 +277,23 @@ test('copying while the app cannot be reached answers with an error', async () =
   assert.deepEqual(await send({ type: 'popup-copy', tabId: 1, id: 'id-1', field: 'password' }),
     { ok: false, error: 'app-not-running' });
 });
+
+test('a username field showing the password is not remembered', async () => {
+  const { app, session, send, unsaved } = await connected();
+  app.save = async () => ({ error: 'locked' });
+  await send(save('hunter2-secret', 'hunter2-secret'), page());
+  assert.deepEqual(await unsaved(), [{ host: 'shop.example', username: '', reason: 'locked' }]);
+  assert.ok(!JSON.stringify(session.data.unsaved).includes('hunter2'));
+});
+
+test('a huge username is cut, and a list that cannot be written does not stop saving', async () => {
+  const { app, session, send, unsaved } = await connected();
+  app.save = async () => ({ error: 'message-too-large' });
+  await send(save('pw', 'a'.repeat(1_000_000)), page());
+  assert.ok(JSON.stringify(session.data.unsaved).length < 1000);
+  assert.equal((await unsaved())[0].username.length, 200);
+
+  session.set = async () => { throw new Error('QUOTA_BYTES quota exceeded'); };
+  app.save = async () => ({ result: 'saved' });
+  assert.deepEqual(await send(save(), page()), { ok: true, result: { result: 'saved' } });
+});

@@ -6,6 +6,8 @@
 /** Results after which there is nothing left to tell: it is in the vault, or the user said "Not now". */
 const SETTLED = new Set(['saved', 'updated', 'unchanged', 'declined']);
 const LIMIT = 20;
+/** A page chooses the username, and storage has a quota. */
+const MAX_LENGTH = 200;
 
 export function unsavedLogins({ storage, showCount, now = Date.now }) {
   let queue = Promise.resolve();
@@ -18,14 +20,16 @@ export function unsavedLogins({ storage, showCount, now = Date.now }) {
       await showCount(entries.filter((e) => e.reason).length);
     });
     queue = done.catch(() => {});
-    return done;
+    // The list is only a notice: failing to write it must not stop a login from being saved.
+    return queue;
   }
 
   return {
     /** A login is being sent to the app. Returns the id to report its outcome with. */
     async started(host, username) {
       const id = crypto.randomUUID();
-      await change((entries) => [...entries, { id, host, username, at: now() }]);
+      const entry = { id, host: host.slice(0, MAX_LENGTH), username: username.slice(0, MAX_LENGTH), at: now() };
+      await change((entries) => [...entries, entry]);
       return id;
     },
 

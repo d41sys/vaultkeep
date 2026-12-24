@@ -51,7 +51,7 @@ public enum BrowserErrorCode: String, Codable, Error, Sendable {
     case saveFailed = "save-failed"
     /// A repeated login the vault already has, while other changes cannot be written.
     case unsavedChanges = "unsaved-changes"
-    /// Another save prompt is open, so the user was not asked about this login.
+    /// Another prompt is open, so the user was not asked about this request.
     case busy
     case copyFailed = "copy-failed"
 }

@@ -121,7 +121,8 @@ const saving = new Map();
 
 async function saveLogin(url, username, password) {
   const host = new URL(url).host;
-  const id = await unsaved.started(host, username);
+  // A page can put the password where the username is expected, and the list must never hold it.
+  const id = await unsaved.started(host, username === password ? '' : username);
   try {
     const result = (await isAssociated())
       ? await call('save-login', { url, username, password })
