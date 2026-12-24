@@ -116,7 +116,7 @@ public struct SettingsView: View {
                 }
             }
             LabeledContent("Vault state") {
-                Button("Lock Vault") { model.session.lock() }
+                Button("Lock Vault", action: model.lockVault)
                     .disabled(!isUnlocked)
             }
         } header: {

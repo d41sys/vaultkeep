@@ -30,6 +30,59 @@ extension View {
     }
 }
 
+// MARK: - Warning Surface and Notice
+
+extension View {
+    /// The amber surface for something the user should act on.
+    func vkWarningSurface() -> some View {
+        padding(VKSpace.sm)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(VKSurface.warningFill, in: RoundedRectangle(cornerRadius: VKRadius.row))
+            .overlay {
+                RoundedRectangle(cornerRadius: VKRadius.row)
+                    .strokeBorder(VKSurface.warningBorder, lineWidth: 1)
+            }
+    }
+}
+
+/// A warning that stays until its cause is gone or the user acts on it.
+struct VKNotice: View {
+    let title: String
+    let message: String
+    let actionTitle: String
+    /// Puts the action below the text, for narrow places.
+    var isCompact = false
+    let action: () -> Void
+
+    var body: some View {
+        let layout = isCompact ? AnyLayout(VStackLayout(alignment: .leading, spacing: VKSpace.sm))
+                               : AnyLayout(HStackLayout(spacing: VKSpace.sm))
+        HStack(alignment: .firstTextBaseline, spacing: VKSpace.xs) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+                .accessibilityHidden(true)
+            layout {
+                VStack(alignment: .leading, spacing: VKSpace.xxs) {
+                    Text(title)
+                        .font(.headline)
+                    Text(message)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+                Button(actionTitle, action: action)
+                    .buttonStyle(.bordered)
+                    .fixedSize()
+            }
+        }
+        .vkWarningSurface()
+        .transition(.opacity)
+        .onAppear { AccessibilityNotification.Announcement(title).post() }
+    }
+}
+
 // MARK: - Hover Surface
 
 struct VKHoverFillModifier: ViewModifier {

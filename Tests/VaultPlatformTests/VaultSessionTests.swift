@@ -13,8 +13,18 @@ final class TemporaryVaultFolder {
 
     let store = VaultStore(directory: FileManager.default.temporaryDirectory
         .appending(path: "VaultPlatformTests-\(UUID().uuidString)", directoryHint: .isDirectory))
+    private let settings = TemporaryDefaults()
 
-    deinit { try? FileManager.default.removeItem(at: store.directory) }
+    deinit {
+        try? setWritable(true)
+        try? FileManager.default.removeItem(at: store.directory)
+    }
+
+    /// While the folder cannot be written, the vault opens but every save fails.
+    func setWritable(_ writable: Bool) throws {
+        try FileManager.default.setAttributes([.posixPermissions: writable ? 0o700 : 0o500],
+                                              ofItemAtPath: store.directory.path(percentEncoded: false))
+    }
 
     /// Puts a vault with one login, "Example", in the folder.
     func saveExampleVault() throws {
@@ -28,8 +38,21 @@ final class TemporaryVaultFolder {
     func session(biometrics: InMemoryBiometricKeys = InMemoryBiometricKeys(),
                  clipboard: ClipboardService = ClipboardService(),
                  observesSystemEvents: Bool = false) -> VaultSession {
-        VaultSession(store: store, biometrics: biometrics, clipboard: clipboard, publishesAutoFillIdentities: false,
-                     observesSystemEvents: observesSystemEvents)
+        VaultSession(store: store, biometrics: biometrics, clipboard: clipboard, defaults: settings.defaults,
+                     publishesAutoFillIdentities: false, observesSystemEvents: observesSystemEvents)
+    }
+}
+
+/// App settings of its own, removed when the test ends. They live in the temporary folder: a suite with a plain name
+/// leaves an empty file in ~/Library/Preferences even after its domain is removed.
+final class TemporaryDefaults {
+    private let path = FileManager.default.temporaryDirectory.appending(path: "VaultPlatformTests-\(UUID().uuidString)").path
+    let defaults: UserDefaults
+
+    init() { defaults = UserDefaults(suiteName: path)! }
+    deinit {
+        defaults.removePersistentDomain(forName: path)
+        try? FileManager.default.removeItem(atPath: path + ".plist")
     }
 }
 

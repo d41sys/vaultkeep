@@ -154,13 +154,7 @@ struct DraftCard: View {
                         .buttonStyle(.bordered)
                 }
             }
-            .padding(VKSpace.sm)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(VKSurface.warningFill, in: RoundedRectangle(cornerRadius: VKRadius.row))
-            .overlay {
-                RoundedRectangle(cornerRadius: VKRadius.row)
-                    .strokeBorder(VKSurface.warningBorder, lineWidth: 1)
-            }
+            .vkWarningSurface()
         }
     }
 

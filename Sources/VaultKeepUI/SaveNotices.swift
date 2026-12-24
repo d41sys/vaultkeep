@@ -1,0 +1,124 @@
+import SwiftUI
+import VaultPlatform
+#if os(macOS)
+import AppKit
+#endif
+
+/// Says that changes are not on disk, until a save succeeds, and which ones an automatic lock dropped, until the user
+/// dismisses it. Empty while there is nothing to say.
+struct SaveNotices: View {
+    let model: AppModel
+    /// Room around the notices, for a parent that has none of its own.
+    var inset: CGFloat = 0
+    var isCompact = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let failure = model.session.failedSave, lost = model.session.lostChanges
+        VStack(spacing: VKSpace.xs) {
+            if let failure {
+                VKNotice(title: "Your latest changes are not saved", message: UnsavedText.warning(failure),
+                         actionTitle: "Try Again", isCompact: isCompact, action: retry)
+            }
+            if let lost {
+                VKNotice(title: "Some changes were lost", message: UnsavedText.lost(lost),
+                         actionTitle: "Dismiss", isCompact: isCompact, action: model.session.dismissLostChanges)
+            }
+        }
+        .padding(failure == nil && lost == nil ? 0 : inset)
+        .animation(VKMotion.ui(reduceMotion: reduceMotion), value: failure == nil)
+        .animation(VKMotion.ui(reduceMotion: reduceMotion), value: lost)
+    }
+
+    private func retry() {
+        model.session.noteActivity()
+        // A failure stays on screen, with the time of this attempt.
+        try? model.session.saveUnsavedChanges()
+    }
+}
+
+/// The wording of the notices and of the questions before a lock or quit that loses changes.
+enum UnsavedText {
+    static func warning(_ failure: VaultSession.FailedSave) -> String {
+        "\(ErrorText.message(for: failure.error)) Changes since \(time(failure.since)) are lost if VaultKeep quits before "
+            + "they are saved. Last tried at \(failure.lastTried.formatted(date: .omitted, time: .standard))."
+    }
+
+    static func lost(_ lost: VaultSession.LostChanges) -> String {
+        "Changes since \(time(lost.since)) could not be saved. They were lost when the vault locked at \(time(lost.until))."
+    }
+
+    static func question(_ failure: VaultSession.FailedSave, before action: String) -> String {
+        "\(ErrorText.message(for: failure.error)) If you \(action) now, your changes since \(time(failure.since)) are lost."
+    }
+
+    private static func time(_ date: Date) -> String {
+        date.formatted(date: Calendar.current.isDateInToday(date) ? .omitted : .abbreviated, time: .shortened)
+    }
+}
+
+// MARK: Locking and quitting
+
+extension AppModel {
+    /// Whether the menu bar icon should point at `SaveNotices`.
+    public var hasSaveNotice: Bool {
+        session.failedSave != nil || session.lostChanges != nil
+    }
+
+    /// Every lock the user asks for. Asks first if it would lose changes.
+    public func lockVault() {
+        do {
+            try session.lockAfterSaving()
+        } catch {
+            #if os(macOS)
+            if confirmsLoss(title: "Lock without saving?", action: "lock", button: "Lock Anyway") {
+                session.lockDiscardingChanges()
+            }
+            #else
+            asksBeforeLocking = true
+            #endif
+        }
+    }
+
+    #if os(macOS)
+    /// Saves what is not on disk. If that fails, asks the user, and returns false if the app should stay open.
+    public func confirmQuit() -> Bool {
+        do {
+            try session.saveUnsavedChanges()
+            return true
+        } catch {
+            return confirmsLoss(title: "Quit without saving?", action: "quit", button: "Quit Anyway")
+        }
+    }
+
+    /// An app-wide alert, because locking and quitting also work from the menu bar, without a window.
+    private func confirmsLoss(title: String, action: String, button: String) -> Bool {
+        guard let failure = session.failedSave else { return true }
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = title
+        alert.informativeText = UnsavedText.question(failure, before: action)
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: button).hasDestructiveAction = true
+        NSApp.activate()
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+    #endif
+}
+
+#if os(iOS)
+/// Asks before `AppModel.lockVault()` loses changes.
+struct UnsavedLockAlert: ViewModifier {
+    @Bindable var model: AppModel
+
+    func body(content: Content) -> some View {
+        content.alert("Lock without saving?", isPresented: $model.asksBeforeLocking,
+                      presenting: model.session.failedSave) { _ in
+            Button("Cancel", role: .cancel) {}
+            Button("Lock Anyway", role: .destructive, action: model.session.lockDiscardingChanges)
+        } message: { failure in
+            Text(UnsavedText.question(failure, before: "lock"))
+        }
+    }
+}
+#endif

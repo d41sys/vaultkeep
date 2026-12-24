@@ -29,8 +29,8 @@ public final class UnlockedVault {
     private var clock: HybridClock
     private var records: [UUID: Credential]
     private var recordSequence: [UUID: UInt64]
-    /// Whether the vault file is behind this copy: a record, its change number or the password wrapping changed
-    /// since this vault was opened from a file or last saved by `VaultStore`.
+    /// Whether the vault file is behind this copy: a record, its change number or the password wrapping changed since
+    /// this vault was opened, last saved by `VaultStore` or last merged with the file, and the file does not have that.
     public private(set) var hasUnsavedChanges: Bool
 
     private init(vaultID: UUID, key: SymmetricKey, passwordKey: Versioned<PasswordWrappedKey>,
@@ -97,14 +97,19 @@ public final class UnlockedVault {
         guard file.vaultID == vaultID else { throw VaultError.wrongPasswordOrCorrupted }
         let other = try Self.open(file, key: key)
         mergePasswordKey(other.passwordKey)
-        let changed = merge(Array(other.records.values))
+        // In the order the other copy numbered them: taking over only its changes then gives none a higher number.
+        let changed = merge(other.records.values.sorted {
+            other.recordSequence[$0.id, default: 0] < other.recordSequence[$1.id, default: 0]
+        })
+        // Everything in the other copy is merged by now, so any difference, also in a number, means that this copy is
+        // ahead.
+        hasUnsavedChanges = passwordKey != other.passwordKey || sequence > other.sequence
         sequence = max(sequence, other.sequence)
         for (id, credential) in records {
             let own = recordSequence[id] ?? 0
             if other.records[id] == credential, let s = other.recordSequence[id] {
-                recordSequence[id] = max(s, own)
+                if own > s { hasUnsavedChanges = true } else { recordSequence[id] = s }
             } else {
-                // Everything in the other copy is merged by now, so a difference means that this copy is ahead.
                 hasUnsavedChanges = true
                 if own <= other.sequence { store(credential) }
             }
