@@ -495,6 +495,44 @@ extension TemporaryVaultFolder {
         #expect(try #require(session.lostChanges).since == (hasBackup ? lastSaved : nil))
     }
 
+    /// A device whose clock was ahead dates its changes in the future, which says nothing about what a backup has.
+    @Test func aChangeFromTheFutureDoesNotShortenTheWarning() async throws {
+        try folder.saveExampleVault()
+        let vault = try UnlockedVault.open(folder.store.load(), password: TemporaryVaultFolder.password)
+        var login = try #require(vault.credentials.first)
+        login.username = Versioned(value: "x", stamp: Stamp(millis: 4_000_000_000_000, counter: 0, node: UUID()))
+        vault.merge([login])
+        try folder.store.save(vault)
+        let backup = try #require(try folder.store.makeBackup(of: vault))
+        let session = folder.session()
+        try await session.unlock(password: TemporaryVaultFolder.password)
+        try folder.removeVaultFile()
+        try folder.setWritable(false)
+
+        #expect(throws: (any Error).self) { try session.ensureSaved() }
+
+        #expect(try #require(session.failedSave).savedUntil == backup.date)
+    }
+
+    /// Sync tries to save again on every revision.
+    @Test func retryingOverAFileWithACounterNoVaultReachesIsNotAChange() async throws {
+        let session = try await unlockedSession()
+        var file = try JSONDecoder().decode(VaultFile.self, from: folder.store.load())
+        file.sequence = .max
+        try JSONEncoder.canonical.encode(file).write(to: folder.store.vaultURL)
+        try folder.setWritable(false)
+        try session.add(CredentialDraft(title: "Unsaved"))
+        #expect(session.failedSave != nil)
+        let revision = session.revision
+
+        for _ in 0..<3 {
+            try await Task.sleep(for: .milliseconds(5))
+            #expect(throws: (any Error).self) { try session.save() }
+        }
+
+        #expect(session.revision == revision)
+    }
+
     /// The file on disk was exchanged for another vault's: what is in memory is then nowhere else.
     @Test func anotherVaultsFileIsLeftAloneAndLockingWarnsFirst() async throws {
         let session = try await unlockedSession()

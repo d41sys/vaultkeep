@@ -388,11 +388,12 @@ public final class VaultSession {
         }
     }
 
-    /// The date of a backup is that of the copy, which can lack changes made before it.
+    /// The date of a backup is that of the copy, which can lack changes made before it. The change in turn can be dated
+    /// in the future, by a device whose clock was ahead.
     private func lastChangeInBackups(of vault: UnlockedVault) -> Date? {
         for backup in (try? store.datedBackups()) ?? [] {
             if let data = try? Data(contentsOf: backup.url), let copy = try? vault.openCopy(data) {
-                return copy.lastChange
+                return min(copy.lastChange, backup.date)
             }
         }
         return nil

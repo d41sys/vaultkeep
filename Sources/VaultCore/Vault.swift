@@ -238,7 +238,8 @@ public final class UnlockedVault {
         }
         if sequence > highestCount {
             vault.sequence = 0
-            vault.renumber(above: UInt64(max(Date().timeIntervalSince1970, 0) * 1000))
+            // The same numbers each time the file is opened, so that reading it again does not look like a change.
+            vault.renumber(above: vault.newestStamp.millis)
         }
         return vault
     }
@@ -274,7 +275,7 @@ public final class UnlockedVault {
     /// changes up to a number at or below those receives all of them again.
     func renumber(above floor: UInt64) {
         var next = max(floor, sequence)
-        for (id, _) in recordSequence.sorted(by: { $0.value < $1.value }) {
+        for (id, _) in recordSequence.sorted(by: { ($0.value, $0.key.uuidString) < ($1.value, $1.key.uuidString) }) {
             next += 1
             recordSequence[id] = next
         }
@@ -383,9 +384,9 @@ public final class UnlockedVault {
     public private(set) var sequence: UInt64
 
     /// When the newest change to a login or the master password was made, on whichever device.
-    public var lastChange: Date {
-        records.values.reduce(passwordKey.stamp) { max($0, $1.lastModified) }.date
-    }
+    public var lastChange: Date { newestStamp.date }
+
+    private var newestStamp: Stamp { records.values.reduce(passwordKey.stamp) { max($0, $1.lastModified) } }
 
     /// Records (including tombstones) changed locally after `sequence`; pass 0 for everything.
     public func changes(since sequence: UInt64) -> [Credential] {
