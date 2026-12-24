@@ -3,6 +3,8 @@
 #
 #   sh scripts/dev-bundle.sh [path/to/VaultKeep.app]      default: .build/VaultKeep.app
 #
+# Registering fails for a bundle in a temporary folder, in the Trash or on a read-only volume.
+#
 # Layout:
 #   Contents/MacOS/VaultKeepMac                 the app
 #   Contents/Helpers/vaultkeep-browser-host     the native host Chrome launches

@@ -113,8 +113,7 @@ public final class BrowserCoordinator: BrowserVaultProvider {
 
     /// Writes the native messaging host manifests for `extensionIDs`, pointing at the host embedded in the app.
     public func installNativeHost(extensionIDs: [String]) throws -> [URL] {
-        let host = Bundle.main.bundleURL.appending(path: "Contents/Helpers/vaultkeep-browser-host")
-        return try NativeHostManifest(hostPath: host.path(percentEncoded: false), extensionIDs: extensionIDs).install()
+        try NativeHostManifest.register(appBundle: Bundle.main.bundleURL, extensionIDs: extensionIDs)
     }
 
     private func persist(_ clients: [BrowserClient]) {
