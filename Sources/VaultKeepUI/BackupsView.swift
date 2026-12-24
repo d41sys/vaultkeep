@@ -36,7 +36,7 @@ struct BackupsForm: View {
                 if !isUnlocked { (opening, copiedMessage) = (nil, nil) }
             }
             .sheet(item: $opening) { opening in
-                BackupSheet(model: model, backup: opening.backup, vault: opening.vault, onCopy: copy)
+                BackupSheet(model: model, backup: opening.backup, contents: opening.contents, onCopy: copy)
                     .privacyCover()
             }
             .errorAlert($errorMessage)
@@ -75,8 +75,11 @@ struct BackupsForm: View {
     private func open(_ backup: VaultStore.Backup) {
         copiedMessage = nil
         do {
-            opening = OpenBackup(backup: backup, vault: try model.session.openBackup(backup))
-        } catch VaultError.wrongPasswordOrCorrupted {
+            let opened = try model.session.openBackup(backup)
+            opening = OpenBackup(backup: backup, contents: opened.map {
+                BackupContents($0, comparedTo: model.session.vault)
+            })
+        } catch VaultError.wrongPasswordOrCorrupted, VaultError.unsupportedKDF {
             errorMessage = "This backup is damaged and cannot be opened. Your vault was not changed."
         } catch {
             errorMessage = ErrorText.message(for: error)
@@ -95,11 +98,24 @@ struct BackupsForm: View {
     }
 }
 
-/// A backup picked from the list; `vault` is nil while it still needs its password.
+/// A backup picked from the list; `contents` is nil while it still needs its password.
 private struct OpenBackup: Identifiable {
     let backup: VaultStore.Backup
-    let vault: UnlockedVault?
+    let contents: BackupContents?
     var id: URL { backup.id }
+}
+
+/// The logins of an opened backup, the lost ones first, and which of them the vault still has.
+private struct BackupContents {
+    let logins: [Credential]
+    let stillInVault: Set<UUID>
+
+    init(_ backup: UnlockedVault, comparedTo vault: UnlockedVault?) {
+        let all = backup.credentials
+        let present = vault?.stillHas(all) ?? []
+        logins = all.filter { !present.contains($0.id) } + all.filter { present.contains($0.id) }
+        stillInVault = present
+    }
 }
 
 private extension VaultStore.Backup {
@@ -113,38 +129,27 @@ private struct BackupSheet: View {
     let onCopy: ([Credential]) -> Void
     @Environment(\.dismiss) private var dismiss
 
-    /// The logins of the opened backup, lost ones first; nil while it needs its password.
-    @State private var logins: [Credential]?
-    @State private var stillInVault: Set<UUID> = []
+    /// Nil while the backup needs its password.
+    @State private var contents: BackupContents?
     @State private var selected: Set<UUID> = []
     @State private var password = ""
     @State private var isOpening = false
     @State private var passwordError: String?
     @FocusState private var passwordFocused: Bool
 
-    init(model: AppModel, backup: VaultStore.Backup, vault: UnlockedVault?, onCopy: @escaping ([Credential]) -> Void) {
+    init(model: AppModel, backup: VaultStore.Backup, contents: BackupContents?,
+         onCopy: @escaping ([Credential]) -> Void) {
         self.model = model
         self.backup = backup
         self.onCopy = onCopy
-        if let vault {
-            let (logins, stillInVault) = Self.contents(of: vault, comparedTo: model.session.vault)
-            _logins = State(initialValue: logins)
-            _stillInVault = State(initialValue: stillInVault)
-        }
-    }
-
-    private static func contents(of backup: UnlockedVault, comparedTo vault: UnlockedVault?)
-        -> ([Credential], Set<UUID>) {
-        let logins = backup.credentials
-        let present = vault?.stillHas(logins) ?? []
-        return (logins.filter { !present.contains($0.id) } + logins.filter { present.contains($0.id) }, present)
+        _contents = State(initialValue: contents)
     }
 
     var body: some View {
         NavigationStack {
             Group {
-                if let logins {
-                    list(logins)
+                if let contents {
+                    list(contents)
                 } else {
                     passwordForm
                 }
@@ -155,7 +160,7 @@ private struct BackupSheet: View {
                     Button("Cancel", role: .cancel) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    if let logins {
+                    if let logins = contents?.logins {
                         Button(selected.count > 1 ? "Copy \(selected.count) Logins" : "Copy Login") {
                             onCopy(logins.filter { selected.contains($0.id) })
                             dismiss()
@@ -171,7 +176,7 @@ private struct BackupSheet: View {
         .onChange(of: selected) { model.session.noteActivity() }
         .onChange(of: password) { model.session.noteActivity() }
         #if os(macOS)
-        .frame(width: VKLayout.backupSheetWidth, height: logins == nil ? nil : VKLayout.backupSheetHeight)
+        .frame(width: VKLayout.backupSheetWidth, height: contents == nil ? nil : VKLayout.backupSheetHeight)
         #endif
     }
 
@@ -197,21 +202,21 @@ private struct BackupSheet: View {
     }
 
     @ViewBuilder
-    private func list(_ logins: [Credential]) -> some View {
-        if logins.isEmpty {
+    private func list(_ contents: BackupContents) -> some View {
+        if contents.logins.isEmpty {
             ContentUnavailableView("No Logins", systemImage: "tray", description: Text("This backup is empty."))
         } else {
-            List(logins) { login in
+            List(contents.logins) { login in
                 Toggle(isOn: Binding(
                     get: { selected.contains(login.id) },
                     set: { if $0 { selected.insert(login.id) } else { selected.remove(login.id) } })) {
-                    row(login)
+                    row(login, isStillInVault: contents.stillInVault.contains(login.id))
                 }
             }
         }
     }
 
-    private func row(_ login: Credential) -> some View {
+    private func row(_ login: Credential, isStillInVault: Bool) -> some View {
         let site = login.urls.value.lazy.compactMap { URLMatcher.site($0)?.host }.first
         let detail = [login.username.value, site ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
         return HStack(spacing: VKSpace.xs) {
@@ -225,8 +230,10 @@ private struct BackupSheet: View {
             }
             .lineLimit(1)
             Spacer(minLength: VKSpace.xs)
-            if stillInVault.contains(login.id) {
-                TagPill(text: "In your vault", systemImage: "checkmark")
+            if isStillInVault {
+                // Under another id it may be a second account, so say no more than that it looks like one.
+                TagPill(text: model.session.vault?[login.id] == nil ? "Similar in your vault" : "In your vault",
+                        systemImage: "checkmark")
             }
         }
         .padding(.vertical, VKSpace.xxs)
@@ -240,9 +247,9 @@ private struct BackupSheet: View {
             defer { isOpening = false }
             do {
                 let opened = try await model.session.openBackup(backup, password: password)
-                (logins, stillInVault) = Self.contents(of: opened, comparedTo: model.session.vault)
+                contents = BackupContents(opened, comparedTo: model.session.vault)
                 password = ""
-            } catch VaultError.wrongPasswordOrCorrupted {
+            } catch VaultError.wrongPasswordOrCorrupted, VaultError.unsupportedKDF {
                 passwordError = "Wrong master password, or the backup is damaged."
             } catch {
                 passwordError = ErrorText.message(for: error)

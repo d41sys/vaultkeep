@@ -65,14 +65,15 @@ extension UnlockedVault {
         Self.duplicates(of: draft, among: credentials)
     }
 
-    /// Ids of the logins in `others`, e.g. from a backup, that this vault still has: the same record, or one that
-    /// adding it would duplicate.
+    /// Ids of the logins in `others`, e.g. from a backup, that this vault still has: the same record, one with the
+    /// same values, or one that adding it would duplicate.
     public func stillHas(_ others: [Credential]) -> Set<UUID> {
         let byUser = Dictionary(grouping: credentials) { $0.username.value.lowercased() }
         return Set(others.filter { other in
-            self[other.id] != nil
-                || !Self.duplicates(of: CredentialDraft(other),
-                                    among: byUser[other.username.value.lowercased()] ?? []).isEmpty
+            if self[other.id] != nil { return true }
+            let draft = CredentialDraft(other), candidates = byUser[other.username.value.lowercased()] ?? []
+            return candidates.contains { CredentialDraft($0) == draft }
+                || !Self.duplicates(of: draft, among: candidates).isEmpty
         }.map(\.id))
     }
 

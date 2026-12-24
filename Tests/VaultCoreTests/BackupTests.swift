@@ -52,6 +52,21 @@ import Testing
             == [second.url.lastPathComponent, first.url.lastPathComponent])
     }
 
+    /// The clock can be set back, so that the backups already there look newer than the one being made.
+    @Test func theBackupJustMadeIsNeverPrunedAway() throws {
+        var store = store
+        store.backupLimit = 2
+        let vault = try makeVault()
+        try store.save(vault)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        for hour in [2.0, 3.0] { _ = try store.makeBackup(now: now.addingTimeInterval(hour * 3600)) }
+
+        let made = try #require(try store.makeBackup(now: now))
+
+        let left = try store.datedBackups().map(\.url.lastPathComponent)
+        #expect(left.count == 2 && left.contains(made.url.lastPathComponent))
+    }
+
     @Test func theOpenVaultOpensItsOwnBackupsWithoutAPasswordAlsoAfterAPasswordChange() throws {
         let vault = try makeVault()
         vault.add(CredentialDraft(title: "One"))
@@ -88,7 +103,9 @@ import Testing
         var changed = draft
         changed.password = "second"
         try old.update(id, to: changed)
-        let source = try #require(old[id])
+        var source = try #require(old[id])
+        // Set by a device whose clock runs ahead.
+        source.password.stamp.millis += 1_000_000_000
         let vault = try makeVault()
 
         let copy = vault.add(copying: source)
@@ -97,11 +114,13 @@ import Testing
         #expect(CredentialDraft(copy) == changed)
         #expect(copy.passwordHistory == source.passwordHistory && copy.passwordHistory.map(\.password) == ["first"])
 
-        // A later change sorts after what was copied, so the history stays in order.
-        var third = changed
-        third.password = "third"
-        try vault.update(copy.id, to: third)
-        #expect(vault[copy.id]?.passwordHistory.map(\.password) == ["second", "first"])
+        // Later changes sort after what was copied, so the history stays in order.
+        for password in ["third", "fourth"] {
+            var next = changed
+            next.password = password
+            try vault.update(copy.id, to: next)
+        }
+        #expect(vault[copy.id]?.passwordHistory.map(\.password) == ["third", "second", "first"])
     }
 
     @Test func loginsTheVaultStillHasAreToldFromLostOnes() throws {
@@ -116,5 +135,18 @@ import Testing
         try vault.delete(lost.id)
 
         #expect(vault.stillHas(backup.credentials) == [renamed.id, readded.id])
+    }
+
+    /// With neither a website nor a title, only the values can tell.
+    @Test func aCopiedBackLoginIsToldFromALostOne() throws {
+        let vault = try makeVault()
+        let bare = vault.add(CredentialDraft(username: "alice", password: "p"))
+        let backup = try #require(try vault.openCopy(vault.serialized()))
+        try vault.delete(bare.id)
+        #expect(vault.stillHas(backup.credentials).isEmpty)
+
+        vault.add(copying: try #require(backup[bare.id]))
+
+        #expect(vault.stillHas(backup.credentials) == [bare.id])
     }
 }

@@ -92,7 +92,7 @@ public struct VaultStore: Sendable {
         return try withExclusiveLock { try addBackup(load(), now: now) }
     }
 
-    /// Writes `data` as a new backup and prunes the oldest. Call with the lock held.
+    /// Writes `data` as a new backup and prunes the oldest of the others. Call with the lock held.
     @discardableResult
     private func addBackup(_ data: Data, now: Date) throws -> Backup {
         try FileManager.default.createDirectory(at: backupsURL, withIntermediateDirectories: true)
@@ -103,7 +103,7 @@ public struct VaultStore: Sendable {
             date += 0.001
         } while FileManager.default.fileExists(atPath: url.path(percentEncoded: false))
         try write(data, to: url)
-        try pruneBackups()
+        try pruneBackups(keeping: url.lastPathComponent)
         return Backup(url: url, date: Self.date(ofBackup: url) ?? now)
     }
 
@@ -111,8 +111,10 @@ public struct VaultStore: Sendable {
         stampFormatter.date(from: String(url.deletingPathExtension().lastPathComponent.dropFirst("vault-".count)))
     }
 
-    private func pruneBackups() throws {
-        for old in try backups().dropFirst(backupLimit) { try FileManager.default.removeItem(at: old) }
+    /// `new` stays even if its name sorts last, which happens after the clock was set back.
+    private func pruneBackups(keeping new: String) throws {
+        let others = try backups().filter { $0.lastPathComponent != new }
+        for old in others.dropFirst(max(backupLimit - 1, 0)) { try FileManager.default.removeItem(at: old) }
     }
 
     func newestBackupDate() throws -> Date? {
