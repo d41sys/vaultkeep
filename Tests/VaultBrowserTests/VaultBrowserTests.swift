@@ -355,6 +355,24 @@ final class ConnectAttempt {
         #expect(Array(h.provider.vault!.credentials[0].password.value.utf8) == Array("cafe\u{301}".utf8))
     }
 
+    @Test func saveLoginOffersToUpdateALoginStoredWithSpacesInItsUsername() async throws {
+        var seen: [BrowserSaveRequest] = []
+        let h = try Harness([login("Mail", ["https://mail.com"], user: "bob ", password: "old")]) { req in
+            seen.append(req)
+            return .update(req.duplicates[0].id, username: req.draft.username, password: req.draft.password)
+        }
+        let same = try await h.send(.saveLogin, BrowserPayload.SaveLogin(url: "https://mail.com", username: "bob ", password: "old"),
+                                    as: BrowserResult.SaveLogin.self)
+        #expect(same.result == .unchanged && seen.isEmpty)
+
+        let result = try await h.send(.saveLogin, BrowserPayload.SaveLogin(url: "https://mail.com", username: "bob ",
+                                                                          password: "new"), as: BrowserResult.SaveLogin.self)
+
+        #expect(result.result == .updated)
+        #expect(h.provider.vault!.credentials.map(\.username.value) == ["bob "])
+        #expect(h.provider.vault!.credentials.map(\.password.value) == ["new"])
+    }
+
     /// After a failed save the login is in memory. Sending it again must not report it as saved already.
     @Test func sendingALoginAgainAfterAFailedSaveSavesIt() async throws {
         let h = try Harness { .save($0.draft) }

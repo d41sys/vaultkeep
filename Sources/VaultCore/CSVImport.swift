@@ -167,6 +167,10 @@ public struct ImportPreview: Sendable {
         /// skipped.
         public fileprivate(set) var canUpdate = true
         public var id: Int { number }
+        /// Whether an update keeps the saved one-time code and adds the row's as a secret field.
+        public var setsCodeAside: Bool {
+            differences.contains(.totp) && !existing.totpSecret.value.isEmpty
+        }
 
         public var choices: [ConflictChoice] { ConflictChoice.allCases.filter { canUpdate || $0 != .update } }
 
@@ -208,6 +212,7 @@ public struct ImportPreview: Sendable {
         added.map(\.number) == other.added.map(\.number) && alreadySaved == other.alreadySaved
             && conflicts.elementsEqual(other.conflicts) {
                 $0.number == $1.number && $0.existing.id == $1.existing.id && $0.canUpdate == $1.canUpdate
+                    && $0.setsCodeAside == $1.setsCodeAside
             }
     }
 }
@@ -255,9 +260,7 @@ extension CSVImport {
         }
         for index in preview.conflicts.indices {
             let conflict = preview.conflicts[index]
-            // An update never replaces a saved one-time-code secret, so it could not make the file's the code.
-            let replacesCode = conflict.differences.contains(.totp) && !conflict.existing.totpSecret.value.isEmpty
-            preview.conflicts[index].canUpdate = !conflict.differences.contains(.title) && !replacesCode
+            preview.conflicts[index].canUpdate = !conflict.differences.contains(.title)
                 && kept.insert(conflict.existing.id).inserted
         }
         return preview
@@ -278,9 +281,11 @@ private extension CredentialDraft {
         if !row.username.isEmpty, !row.username.utf8.elementsEqual(username.utf8) { fields.append(.username) }
         // By bytes: Swift takes two spellings of an accented letter for the same, a website does not.
         if !row.password.isEmpty, !row.password.utf8.elementsEqual(password.utf8) { fields.append(.password) }
-        // The same secret can be written in several ways.
-        if !row.totpSecret.isEmpty, !row.totpSecret.utf8.elementsEqual(totpSecret.utf8),
-           TOTP(row.totpSecret).map({ $0 != TOTP(totpSecret) }) ?? true { fields.append(.totp) }
+        // An update that kept the saved code added the row's as a secret field.
+        if !row.totpSecret.isEmpty, !row.totpSecret.isSameCode(as: totpSecret),
+           totpSecret.isEmpty || !holdsSetAside(row.totpSecret) {
+            fields.append(.totp)
+        }
         if !notes.holdsNotes(row.notes) { fields.append(.notes) }
         if !row.customFields.allSatisfy(holds) { fields.append(.customFields) }
         return fields
@@ -334,7 +339,7 @@ private struct DuplicateIndex {
     private var byName: [String: [Credential]] = [:]
 
     mutating func insert(_ login: Credential) {
-        let user = login.username.value.lowercased()
+        let user = login.username.value.usernameKey
         var names: Set<String> = [login.title.value.lowercased()]
         let hosts = Set(login.urls.value.compactMap { URLMatcher.site($0)?.host })
         var domains: Set<String> = []
@@ -349,7 +354,7 @@ private struct DuplicateIndex {
     }
 
     func candidates(for draft: CredentialDraft) -> [Credential] {
-        let user = draft.username.lowercased()
+        let user = draft.username.usernameKey
         let hosts = draft.urls.compactMap { URLMatcher.site($0)?.host }
         var found: [UUID: Credential] = [:]
         if hosts.isEmpty {

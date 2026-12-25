@@ -214,6 +214,11 @@ struct ImportPreviewList: View {
                 Text(conflict.canUpdate ? "Different \(differs)" : "Different \(differs) · can only be added: \(reason(conflict))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                if conflict.canUpdate, conflict.setsCodeAside {
+                    Text("Update keeps the saved code and adds the file’s as a secret field")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             .lineLimit(2)
             .truncationMode(.middle)
@@ -224,9 +229,6 @@ struct ImportPreviewList: View {
 extension ImportPreviewList {
     private func reason(_ conflict: ImportPreview.Conflict) -> String {
         if conflict.differences.contains(.title) { return "an update keeps the saved title" }
-        if conflict.differences.contains(.totp), !conflict.existing.totpSecret.value.isEmpty {
-            return "an update would not change the saved one-time code"
-        }
         return "the file has more for this login"
     }
 }

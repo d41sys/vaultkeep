@@ -413,6 +413,79 @@ import Testing
     }
 }
 
+/// What is stored keeps its spaces, as a website gets the bytes. It is still the same account.
+@Suite struct UsernameWithSpacesTests {
+    private func vault(urls: [String] = ["https://mail.com"], title: String = "Mail") throws -> (UnlockedVault, Credential) {
+        let vault = try UnlockedVault.create(password: "pw", kdf: fastKDF())
+        return (vault, vault.add(CredentialDraft(title: title, urls: urls, username: "Bob ", password: "old")))
+    }
+
+    @Test(arguments: ["Bob ", "bob", " BOB"])
+    func aLoginStoredWithSpacesIsFoundAsADuplicate(username: String) throws {
+        let (vault, login) = try vault()
+        let draft = CredentialDraft(urls: ["https://mail.com"], username: username, password: "new")
+
+        #expect(vault.duplicates(of: draft).map(\.id) == [login.id])
+        #expect(vault.newLogins(among: [draft]).isEmpty)
+        #expect(vault[login.id]?.username.value == "Bob ")
+    }
+
+    @Test func twoDraftsThatDifferInSpacesAreOneNewLogin() throws {
+        let (vault, _) = try vault()
+        let drafts = ["carol", "carol "].map { CredentialDraft(urls: ["https://mail.com"], username: $0, password: "pw") }
+
+        #expect(vault.newLogins(among: drafts) == [0])
+    }
+
+    /// Without a title or a website only the values tell it.
+    @Test func aBareLoginStoredWithSpacesIsFoundByItsValues() throws {
+        let (vault, login) = try vault(urls: [], title: "")
+
+        for username in ["Bob ", "bob"] {
+            let draft = CredentialDraft(username: username, password: "old")
+            #expect(vault.duplicates(of: draft).map(\.id) == [login.id])
+            #expect(vault.newLogins(among: [draft]).isEmpty)
+        }
+        #expect(vault.duplicates(of: CredentialDraft(username: "bob", password: "other")).isEmpty)
+    }
+
+    @Test func twoBareDraftsThatDifferInCaseAndSpacesAreOneNewLogin() throws {
+        let (vault, _) = try vault()
+        let drafts = ["Carol", "carol "].map { CredentialDraft(username: $0, password: "pw") }
+
+        #expect(vault.newLogins(among: drafts) == [0])
+    }
+
+    @Test func aBackupOfALoginStoredWithSpacesIsStillHad() throws {
+        let (vault, _) = try vault()
+        let other = try UnlockedVault.create(password: "pw", kdf: fastKDF())
+        other.add(CredentialDraft(title: "Mail", urls: ["https://mail.com"], username: "bob", password: "old"))
+
+        #expect(vault.stillHas(other.credentials) == Set(other.credentials.map(\.id)))
+    }
+
+    @Test func aLoginStoredWithSpacesIsNamedByItsUsername() throws {
+        let (vault, login) = try vault()
+
+        #expect(try vault.credentials.login(LoginName("Mail", username: "bob")).id == login.id)
+    }
+
+    @Test func updatingFromPastedTextDoesNotTrimTheStoredUsername() throws {
+        let (_, login) = try vault()
+
+        #expect(CredentialDraft(username: "Bob", password: "new").pasted(over: login).username == "Bob ")
+        #expect(CredentialDraft(username: "robert", password: "new").pasted(over: login).username == "robert")
+    }
+
+    @Test func anImportedRowConflictsWithALoginStoredWithSpaces() throws {
+        let (vault, login) = try vault()
+        let preview = try CSVImport(Data("name,url,username,password,note\nMail,https://mail.com,bob,new,\n".utf8))
+            .preview(against: vault.credentials)
+
+        #expect(preview.conflicts.map(\.existing.id) == [login.id])
+    }
+}
+
 @Suite struct TextSearchTests {
     private func login() throws -> Credential {
         let vault = try UnlockedVault.create(password: "pw", kdf: fastKDF())
