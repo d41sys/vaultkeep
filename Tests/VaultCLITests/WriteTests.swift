@@ -113,12 +113,15 @@ private func run(_ app: RunningApp, _ arguments: [String], input: String) async 
         #expect(try everything(in: app) == before)
     }
 
-    @Test(arguments: [["--title", "Bank", "--username", "ANN", "--url", "bank.example.com"],
-                      ["--title", "Mail", "--username", "ann@example.com"]])
-    func aLoginThatIsAlreadySavedStopsAddUnlessAllowed(options: [String]) async throws {
+    /// The last two have no website: the title then stands for it.
+    @Test(arguments: [(["--title", "Bank", "--username", "ANN", "--url", "bank.example.com"], "Bank"),
+                      (["--title", "Mail", "--username", "ann@example.com"], "Mail"),
+                      (["--title", "bank", "--username", "ann"], "Bank"),
+                      (["--title", "www.bank.example.com", "--username", "ann"], "Bank")])
+    func aLoginThatIsAlreadySavedStopsAddUnlessAllowed(options: [String], title: String) async throws {
         let app = try await appWithSampleLogins()
         let before = try everything(in: app)
-        let existing = try #require(before.first { $0.title.value == options[1] })
+        let existing = try #require(before.first { $0.title.value == title })
 
         let refused = try await app.vaultkeep(["add", "--generate"] + options)
 
