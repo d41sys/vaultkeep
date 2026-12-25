@@ -160,6 +160,13 @@ import Testing
             == [CredentialDraft(title: "GitHub", username: "alice", password: "pw", totpSecret: link)])
     }
 
+    @Test func aLinkThatCannotBeReadIsStillASecret() {
+        let link = "otpauth://totp:alice?secret=\(Self.seed)"
+        #expect(PasteParser.parse("user: alice\npass: pw\n\(link)")
+            == [CredentialDraft(username: "alice", password: "pw", totpSecret: link)])
+        #expect(PasteParser.parse("user: alice\n\(link)") == [CredentialDraft(username: "alice", totpSecret: link)])
+    }
+
     @Test func aLinkFromTheSourceOfAWebPageKeepsItsParameters() throws {
         let link = "otpauth://totp/me?secret=\(Self.seed)&algorithm=SHA256&digits=8&issuer=GitHub"
         let escaped = link.replacingOccurrences(of: "&", with: "&amp;")

@@ -5,7 +5,8 @@ import FoundationModels
 #endif
 
 /// Turns pasted text into login drafts: the rule-based `PasteParser` first, then Apple's on-device language model
-/// when the rules find no username or password and the model is available (Apple Intelligence on, iOS / macOS 26).
+/// when the rules find no username or password, only words they cannot place, and the model is available (Apple
+/// Intelligence on, iOS / macOS 26).
 ///
 /// `SystemLanguageModel` always runs on device; nothing pasted leaves the device. Model output is untrusted (the
 /// paste may contain instructions aimed at the model), so username, password, TOTP and notes are kept only if they
@@ -37,7 +38,8 @@ public enum SmartPasteParser {
     /// and period it would give wrong codes.
     static func keepingSecrets(of ruleDrafts: [CredentialDraft], in drafts: [CredentialDraft]) -> [CredentialDraft] {
         func plain(_ secret: String) -> String { secret.filter { !$0.isWhitespace } }
-        let ruleSecrets = ruleDrafts.flatMap { [$0.totpSecret] + $0.customFields.filter(\.isSecret).map(\.value) }
+        func secrets(of rule: CredentialDraft) -> [String] { [rule.totpSecret] + rule.customFields.filter(\.isSecret).map(\.value) }
+        let ruleSecrets = ruleDrafts.flatMap(secrets)
         let drafts = drafts.map { draft in
             let secret = plain(draft.totpSecret)
             guard !secret.isEmpty, !ruleSecrets.contains(where: { plain($0) == secret }),
@@ -49,8 +51,7 @@ public enum SmartPasteParser {
         }
         let kept = Set(drafts.map { plain($0.totpSecret) })
         return drafts + ruleDrafts.compactMap { rule in
-            let secrets = [rule.totpSecret] + rule.customFields.filter(\.isSecret).map(\.value)
-            let missing = secrets.filter { !$0.isEmpty && !kept.contains(plain($0)) }
+            let missing = secrets(of: rule).filter { !$0.isEmpty && !kept.contains(plain($0)) }
             guard let first = missing.first else { return nil }
             // The username may come from the link in the one-time-code field, not from the others.
             return CredentialDraft(username: first == rule.totpSecret ? rule.username : "", totpSecret: first,

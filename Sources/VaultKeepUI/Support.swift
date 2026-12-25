@@ -32,7 +32,7 @@ enum ErrorText {
             switch error {
             case .empty: return "Enter at least a title, a username or a password."
             case .invalidTOTP:
-                return "VaultKeep cannot make codes from this one-time code secret. It needs a base32 key, or an otpauth://totp link using SHA1, SHA256 or SHA512 with 6 to 10 digits."
+                return "VaultKeep cannot make codes from this one-time code secret. It needs a base32 key, or an otpauth://totp link using SHA1, SHA256 or SHA512 with 6 to 10 digits and a period in whole seconds."
             }
         case let error as VaultError:
             switch error {

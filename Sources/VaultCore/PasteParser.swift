@@ -233,7 +233,8 @@ public enum PasteParser {
 
     private static func otpauth(_ line: String) -> LinkNames? {
         // Also a link TOTP refuses: it belongs in the one-time-code field, where the user is told it cannot be used.
-        guard TOTP.isOTPAuthLink(line), let comps = TOTP.components(ofLink: line) else { return nil }
+        guard TOTP.isOTPAuthLink(line) else { return nil }
+        guard let comps = TOTP.components(ofLink: line) else { return (nil, nil) }
         // The names may have spaces around them ("GitHub:%20alice").
         func name(_ s: String?) -> String? {
             s.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
