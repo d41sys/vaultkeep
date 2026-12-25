@@ -30,36 +30,40 @@ struct SecretOptions: ParsableArguments {
     }
 
     /// Puts what was asked for into `changes`. With `askPassword` and no other source of one, it is typed.
-    func read(into changes: inout LoginChanges, askPassword: Bool, noTerminal: String) throws {
+    func read(into changes: inout LoginChanges, askPassword: Bool) throws {
         // Standard input first: if it fails, nobody has typed a password in vain.
         if totpStdin {
             // Not shown if it is typed.
             let secret = try SecretInput.read("One-time-code secret: ", fromStandardInput: true,
-                                              what: "one-time-code secret")
-            // Spaces alone would be trimmed to nothing, which removes the secret.
-            guard !secret.allSatisfy(\.isWhitespace) else {
+                                              what: "one-time-code secret", noTerminal: "Pipe it to the command.")
+            // Trimmed to nothing, it would remove the secret.
+            guard !isBlank(secret) else {
                 throw ValidationError("There is no one-time-code secret on standard input.")
             }
             changes.totpSecret = secret
         }
         // Notes are not a secret field, and may have more lines than a prompt takes.
-        if notesStdin { changes.notes = try SecretInput.standardInput("note") }
+        if notesStdin { changes.notes = try SecretInput.standardInput("note", capacity: 1 << 20) }
         if generate {
             changes.password = try generator.generate()
-        } else if passwordStdin {
-            changes.password = try SecretInput.read("Password: ", fromStandardInput: true, noTerminal: noTerminal)
-            guard changes.password?.isEmpty == false else {
-                throw ValidationError("No password was typed. Nothing was changed.")
-            }
-        } else if askPassword {
-            changes.password = try SecretInput.newPassword(noTerminal: noTerminal)
+        } else if passwordStdin, isatty(STDIN_FILENO) == 0 {
+            changes.password = try SecretInput.standardInput("password")
+        } else if passwordStdin || askPassword {
+            // Also `--password-stdin` at a terminal: what is typed there is asked for twice.
+            changes.password = try SecretInput.newPassword(
+                noTerminal: "Pass it with --password-stdin, or use --generate.")
         }
     }
 }
 
+/// Whether saving would trim `text` to nothing.
+private func isBlank(_ text: String) -> Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
 /// Says which login was written, without anything secret.
 private func report(_ response: CommandResponse) throws {
     guard case .saved(let id, let changed) = response else { throw AppConnection.unexpectedAnswer() }
+    // A reader that left must not end the program before it says that the login is saved.
+    signal(SIGPIPE, SIG_IGN)
     do {
         try Output.write(id.uuidString)
     } catch {
@@ -101,13 +105,12 @@ struct Add: ParsableCommand {
     var allowDuplicate = false
 
     func validate() throws {
-        if title.allSatisfy(\.isWhitespace) { throw ValidationError("--title is empty.") }
+        if isBlank(title) { throw ValidationError("--title is empty.") }
     }
 
     func run() throws {
         var changes = LoginChanges(title: title, username: username, urls: url, tags: tag)
-        try secrets.read(into: &changes, askPassword: true,
-                         noTerminal: "Pass it with --password-stdin, or use --generate.")
+        try secrets.read(into: &changes, askPassword: true)
         try report(try AppConnection.send(.add(changes, allowDuplicate: allowDuplicate)))
     }
 }
@@ -144,7 +147,7 @@ struct Edit: ParsableCommand {
     var clearTotp = false
 
     func validate() throws {
-        if newTitle?.allSatisfy(\.isWhitespace) == true {
+        if let newTitle, isBlank(newTitle) {
             throw ValidationError("--new-title is empty: a title cannot be cleared.")
         }
         if passwordPrompt, secrets.generate || secrets.passwordStdin {
@@ -166,8 +169,7 @@ struct Edit: ParsableCommand {
         var changes = LoginChanges(
             title: newTitle, username: newUsername, urls: url.isEmpty ? nil : url, tags: tag.isEmpty ? nil : tag,
             notes: clearNotes ? "" : nil, totpSecret: clearTotp ? "" : nil)
-        try secrets.read(into: &changes, askPassword: passwordPrompt,
-                         noTerminal: "Pass it with --password-stdin, or use --generate.")
+        try secrets.read(into: &changes, askPassword: passwordPrompt)
         try report(try AppConnection.send(.edit(target.name, changes)))
     }
 }

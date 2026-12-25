@@ -41,6 +41,10 @@ func vaultkeep(_ arguments: [String], input: Data = Data(), socket: String = "/n
     case .terminal: process.standardOutput = terminal?.program
     // Every write to it fails.
     case .unwritable: process.standardOutput = try FileHandle(forReadingFrom: stdin)
+    case .closedPipe:
+        let pipe = Pipe()
+        try pipe.fileHandleForReading.close()
+        process.standardOutput = pipe.fileHandleForWriting
     }
     process.standardError = try FileHandle(forWritingTo: stderr)
 
@@ -62,7 +66,8 @@ func vaultkeep(_ arguments: [String], input: Data = Data(), socket: String = "/n
                      exitCode: process.terminationStatus)
 }
 
-enum StandardOutput: Sendable { case file, terminal, unwritable }
+/// `closedPipe` is a pipe whose reader has left, which ends a program with a signal unless it ignores it.
+enum StandardOutput: Sendable { case file, terminal, unwritable, closedPipe }
 
 /// A pseudo-terminal that passes on the bytes unchanged. It is read while the program writes: it holds only a little,
 /// and a program waits for room.

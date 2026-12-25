@@ -64,10 +64,12 @@ private func run(_ app: RunningApp, _ arguments: [String], input: String) async 
         #expect(!result.errorText.contains(value))
     }
 
-    @Test func addAsksForThePasswordTwiceWithoutShowingIt() async throws {
+    /// At a terminal `--password-stdin` is typing too, where a mistake must not be saved either.
+    @Test(arguments: [[], ["--password-stdin"]])
+    func addAsksForThePasswordTwiceWithoutShowingIt(options: [String]) async throws {
         let app = try await appWithSampleLogins()
 
-        let command = try DetachedVaultkeep(["add", "--title", "Shop"], terminal: true, socket: app.socket)
+        let command = try DetachedVaultkeep(["add", "--title", "Shop"] + options, terminal: true, socket: app.socket)
         try await command.wait(until: "Password: ")
         #expect(!command.echoes)
         command.type("typed-secret\n")
@@ -79,6 +81,16 @@ private func run(_ app: RunningApp, _ arguments: [String], input: String) async 
         #expect(try login("Shop", in: app).password.value == "typed-secret")
         #expect(!command.screenText.contains("typed-secret"))
         #expect(!end.output.contains("typed-secret"))
+    }
+
+    @Test func longNotesAreSaved() async throws {
+        let app = try await appWithSampleLogins()
+        let notes = String(repeating: "a note\n", count: 20_000)
+
+        let result = try await run(app, ["add", "--title", "Shop", "--generate", "--notes-stdin"], input: notes)
+
+        #expect(result.exitCode == 0)
+        #expect(try login("Shop", in: app).notes.value == String(notes.dropLast()))
     }
 
     @Test(arguments: [("typed-secret\n", "typed-secrot\n"), ("\n", "\n")])
@@ -139,6 +151,8 @@ private func run(_ app: RunningApp, _ arguments: [String], input: String) async 
 
     @Test(arguments: [
         ["--generate"], ["--title", "", "--generate"], ["--title", "  ", "--username", "me", "--generate"],
+        // A zero-width space, which saving trims away.
+        ["--title", "\u{200B}", "--username", "me", "--generate"],
         ["--title", "Shop", "--password", "hunter3"], ["--title", "Shop", "--totp", "JBSWY3DPEHPK3PXP"],
         ["--title", "Shop", "--notes", "x"], ["--title", "Shop", "hunter3"],
         ["--title", "Shop", "--generate", "--password-stdin"], ["--title", "Shop", "--password-stdin", "--totp-stdin"],
@@ -258,7 +272,8 @@ private func run(_ app: RunningApp, _ arguments: [String], input: String) async 
     }
 
     /// Spaces alone would be trimmed to nothing, which would remove the secret.
-    @Test(arguments: ["  \n", "not a secret!\n", "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&algorithm=MD5"])
+    @Test(arguments: ["  \n", "\u{200B}\n", "not a secret!\n",
+                      "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&algorithm=MD5"])
     func anUnusableOneTimeCodeSecretIsWrongUsage(input: String) async throws {
         let app = try await appWithSampleLogins()
         let before = try everything(in: app)
@@ -275,7 +290,8 @@ private func run(_ app: RunningApp, _ arguments: [String], input: String) async 
     }
 
     @Test(arguments: [
-        [], ["--new-title", ""], ["--new-title", " "], ["--title", "x"], ["--password", "hunter3"],
+        [], ["--new-title", ""], ["--new-title", " "], ["--new-title", "\u{200B}"], ["--title", "x"],
+        ["--password", "hunter3"],
         ["--generate", "--password-stdin"], ["--generate", "--password-prompt"],
         ["--password-prompt", "--password-stdin"], ["--password-stdin", "--notes-stdin"],
         ["--totp-stdin", "--clear-totp"], ["--notes-stdin", "--clear-notes"], ["--length", "20"],
@@ -437,10 +453,11 @@ private func run(_ app: RunningApp, _ arguments: [String], input: String) async 
         #expect(after.notes.value == "written in the app")
     }
 
-    @Test func anIdentifierThatCannotBeWrittenIsNotReadAsNotSaved() async throws {
+    @Test(arguments: [StandardOutput.unwritable, .closedPipe])
+    func anIdentifierThatCannotBeWrittenIsNotReadAsNotSaved(output: StandardOutput) async throws {
         let app = try await appWithSampleLogins()
 
-        let result = try await app.vaultkeep(["add", "--title", "Shop", "--generate"], standardOutput: .unwritable)
+        let result = try await app.vaultkeep(["add", "--title", "Shop", "--generate"], standardOutput: output)
 
         #expect(result.exitCode == 1)
         #expect(result.errorText.contains("The login is saved"))

@@ -13,14 +13,14 @@ enum SecretInput {
     static func read(_ prompt: String, fromStandardInput: Bool, what: String = "password",
                      noTerminal: String = "Pass it with --password-stdin.") throws -> String {
         if fromStandardInput, isatty(STDIN_FILENO) == 0 { return try standardInput(what) }
-        return try ask(prompt, noTerminal: noTerminal)
+        return try ask(prompt, what: what, noTerminal: noTerminal)
     }
 
     /// Asked for twice on the terminal, so that a mistyped password is not saved.
     static func newPassword(noTerminal: String) throws -> String {
-        let password = try ask("Password: ", noTerminal: noTerminal)
+        let password = try ask("Password: ", what: "password", noTerminal: noTerminal)
         guard !password.isEmpty else { throw ValidationError("No password was typed. Nothing was changed.") }
-        guard try ask("Password again: ", noTerminal: noTerminal) == password else {
+        guard try ask("Password again: ", what: "password", noTerminal: noTerminal) == password else {
             throw ValidationError("The two passwords differ. Nothing was changed.")
         }
         return password
@@ -28,7 +28,7 @@ enum SecretInput {
 
     /// All of standard input, without one trailing newline. Empty input is wrong usage: most likely a command before
     /// this one in a pipe failed.
-    static func standardInput(_ what: String) throws -> String {
+    static func standardInput(_ what: String, capacity: Int = capacity) throws -> String {
         try withBuffer(capacity, what) { buffer in
             var length = 0
             while length < buffer.count {
@@ -49,11 +49,11 @@ enum SecretInput {
 
     /// Asked for on the terminal, which does not show it. The system restores the terminal also when a signal ends or
     /// stops the program at the prompt.
-    private static func ask(_ prompt: String, noTerminal: String) throws -> String {
+    private static func ask(_ prompt: String, what: String, noTerminal: String) throws -> String {
         // A terminal takes at most 1024 bytes in one line.
-        try withBuffer(1100, "password") { buffer in
+        try withBuffer(1100, what) { buffer in
             guard readpassphrase(prompt, buffer.baseAddress, buffer.count, RPP_ECHO_OFF | RPP_REQUIRE_TTY) != nil
-            else { throw ValidationError("There is no terminal to ask for the password on. \(noTerminal)") }
+            else { throw ValidationError("There is no terminal to ask for the \(what) on. \(noTerminal)") }
             return strlen(buffer.baseAddress!)
         }
     }
