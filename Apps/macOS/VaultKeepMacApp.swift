@@ -8,6 +8,9 @@ struct VaultKeepMacApp: App {
     @State private var model: AppModel
 
     init() {
+        // The system keeps the title bar of a window it reopens in full screen pinned over the header. Without its
+        // saved state the app opens as a normal window; `restorationBehavior(.disabled)` would open none.
+        UserDefaults.standard.register(defaults: ["ApplePersistenceIgnoreState": true])
         let model = AppModel()
         // Starts the browser socket, and sync if it is on, right away: Chrome and the menu bar item work without a
         // window.

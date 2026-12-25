@@ -20,7 +20,7 @@ The Mac app follows a launcher: one window, one search field that keeps the keyb
 
 | File | Purpose |
 |---|---|
-| `WindowChrome.swift` | Mac: `.vkWindowChrome()` (one frosted surface under a hidden title bar), `.vkBelowHeader()` for everything that scrolls, `VKHeader`, `VKPageHeader` (back button, Esc). In full screen the window has no toolbar and the header starts at the edge |
+| `WindowChrome.swift` | Mac: `.vkWindowChrome()` (one frosted surface under a hidden title bar), `.vkBelowHeader()` for everything that scrolls, `VKHeader`, `VKPageHeader` (back button, Esc). In full screen the window has no toolbar and the header starts at the edge. The app ignores the system's saved windows and never opens in full screen, where the title bar would stay over the header |
 | `SelectableRows.swift` | Mac: `VKSelectableRows`, `VKSelectableList`, `.vkMovesSelection` (arrow keys while a text field has the keyboard) |
 | `VKAction.swift` | `VKAction`: one value that feeds the action bar, the action panel and the context menu |
 | `ActionBar.swift` | Mac: `VKActionBar` along the bottom of every page and custom sheet, `VKStatusSwitcher` for “Copied password” and, with `isFailure`, “Could not copy” |
