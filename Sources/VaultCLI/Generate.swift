@@ -48,6 +48,6 @@ struct Generate: ParsableCommand {
     @OptionGroup var options: GeneratorOptions
 
     func run() throws {
-        print(try options.generate())
+        try Output.write(try options.generate())
     }
 }

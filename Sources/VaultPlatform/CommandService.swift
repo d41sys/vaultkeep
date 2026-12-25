@@ -431,7 +431,8 @@ public final class CommandService {
         switch session.state {
         case .unlocked: return
         case .noVault: throw .noVault
-        case .locked, .recovery: throw .vaultLocked
+        case .locked: throw .vaultLocked
+        case .recovery: throw .needsRecovery
         }
     }
 

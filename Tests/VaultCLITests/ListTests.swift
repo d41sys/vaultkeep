@@ -302,7 +302,7 @@ private let secrets = ["hunter2-secret", "note-secret", "JBSWY3DPEHPK3PXP", "pin
     }
 
     @Test(arguments: [["list"], ["list", "--json"], ["status", "--json"],
-                      ["get", "Bank", "--field", "password"]])
+                      ["get", "Bank", "--field", "password"], ["generate"]])
     func outputThatCannotBeWrittenIsAFailure(arguments: [String]) async throws {
         let app = try await appWithLogins()
         app.user = .allows
