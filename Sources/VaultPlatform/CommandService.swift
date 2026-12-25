@@ -42,6 +42,29 @@ public struct ApprovalRequest: Equatable, Sendable {
         "Copy the \(words(field)) of \(naming(name)) to the clipboard"
     }
 
+    static func adding(_ draft: CredentialDraft) throws(CommandError) -> String {
+        var action = "Add the login \(quoted(draft.title))"
+        if !draft.username.isEmpty { action += " with the username \(quoted(draft.username))" }
+        // Where Chrome will offer the login.
+        if !draft.urls.isEmpty { action += ", for the websites \(try websites(draft.urls))" }
+        return action
+    }
+
+    static func editing(_ changes: LoginChanges, of name: LoginName) throws(CommandError) -> String {
+        let given: [LoginField?] = [
+            changes.title.map { _ in .title }, changes.username.map { _ in .username },
+            changes.password.map { _ in .password }, changes.urls.map { _ in .urls },
+            changes.tags.map { _ in .tags }, changes.notes.map { _ in .notes },
+            changes.totpSecret.map { _ in .totpSecret },
+        ]
+        let fields = given.compactMap { $0 }.map(words).formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))
+        var action = "Change the \(fields) of \(naming(name))"
+        // Where Chrome will offer the login from now on.
+        let urls = (changes.urls ?? []).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if !urls.isEmpty { action += ". New websites: \(try websites(urls))" }
+        return action
+    }
+
     private static func words(_ field: LoginField) -> String {
         switch field {
         case .title: "title"
@@ -62,11 +85,31 @@ public struct ApprovalRequest: Equatable, Sendable {
         return words
     }
 
+    /// Every address Chrome can offer the login on, as it compares them, so that no text can push one out of view.
+    /// Refuses what would not leave the rest of the prompt on screen.
+    private static func websites(_ urls: [String]) throws(CommandError) -> String {
+        var origins: [String] = [], others = 0
+        for url in urls {
+            guard let origin = URLMatcher.site(url)?.origin else {
+                others += 1
+                continue
+            }
+            if !origins.contains(origin) { origins.append(origin) }
+            // Far more than fit; no need to compare the rest.
+            guard origins.count <= 100 else { throw .tooManyWebsites }
+        }
+        var parts = origins.map { quoted($0, limit: .max) }
+        if others > 0 { parts.append(others == 1 ? "1 address that is no website" : "\(others) addresses that are no websites") }
+        let shown = parts.joined(separator: ", ")
+        guard shown.unicodeScalars.count <= 1000 else { throw .tooManyWebsites }
+        return shown
+    }
+
     /// Words the caller chose: short enough to leave the rest of the prompt in view, and unable to close the quotes
     /// around them.
-    private static func quoted(_ text: String) -> String {
+    private static func quoted(_ text: String, limit: Int = 100) -> String {
         // Counted in scalars: one character can carry any number of combining marks.
-        var shown = String(String.UnicodeScalarView(text.unicodeScalars.prefix(100)))
+        var shown = String(String.UnicodeScalarView(text.unicodeScalars.prefix(limit)))
         if shown.unicodeScalars.count < text.unicodeScalars.count { shown += "…" }
         // By scalar, so that a mark combined with a quote does not hide it.
         shown = TerminalText.escaped(shown).unicodeScalars.reduce(into: "") { result, scalar in
@@ -256,11 +299,12 @@ public final class CommandService {
     }
 
     /// Returns if the caller may read the vault, after asking the user if need be.
-    private func authorize(_ action: String, from peer: LocalPeer) async throws(CommandError) {
+    private func authorize(_ action: @autoclosure () throws(CommandError) -> String, from peer: LocalPeer) async throws(CommandError) {
         // A locked vault is never a reason to ask for anything.
         try requireUnlocked()
         guard let caller = identify(peer) else { throw .unidentifiedCaller }
         if renewGrant(of: caller.session) { return }
+        let action = try action()
 
         // Only a terminal session of its own waits for the question that is open: what launchd started is not one
         // program, and each of those asks for itself.
@@ -416,6 +460,14 @@ public final class CommandService {
             case .copy(let name, let field):
                 try await authorize(ApprovalRequest.copying(field, of: titled(name)), from: peer)
                 return try copy(field, of: name)
+            case .add(let changes, let allowDuplicate):
+                // Before the user is asked: it needs nothing from the vault.
+                let draft = try changes.applied(to: CredentialDraft())
+                try await authorize(ApprovalRequest.adding(draft), from: peer)
+                return try add(draft, allowDuplicate: allowDuplicate)
+            case .edit(let name, let changes):
+                try await authorize(ApprovalRequest.editing(changes, of: titled(name)), from: peer)
+                return try edit(name, changes)
             }
         } catch let error as CommandError {
             return .failed(error)
@@ -444,6 +496,41 @@ public final class CommandService {
         let value = try vault.credentials.login(name).values(of: field).joined(separator: "\n")
         guard session.clipboard.copy(value) else { throw .copyFailed }
         return .copied
+    }
+
+    // Writes change the vault themselves and save it: the session's `add` and `update` count as use of the app. Nothing
+    // here waits, so no lock or other change comes between reading the vault and saving it.
+
+    private func add(_ draft: CredentialDraft, allowDuplicate: Bool) throws(CommandError) -> CommandResponse {
+        guard let vault = session.vault else { throw .vaultLocked }
+        let duplicates = allowDuplicate ? [] : vault.duplicates(of: draft)
+        guard duplicates.isEmpty else {
+            // The login may be one whose save failed: it must not pass for saved.
+            try save()
+            throw .duplicate(duplicates.map(CommandLogin.init))
+        }
+        let id = vault.add(draft).id
+        try save()
+        return .saved(id, changed: true)
+    }
+
+    private func edit(_ name: LoginName, _ changes: LoginChanges) throws(CommandError) -> CommandResponse {
+        guard let vault = session.vault else { throw .vaultLocked }
+        // Looked up only now: meanwhile it may have been changed or deleted.
+        let login = try vault.credentials.login(name)
+        let saved = CredentialDraft(login)
+        let draft = try changes.applied(to: saved)
+        if draft != saved {
+            // It cannot be gone: it was just found.
+            guard (try? vault.update(login.id, to: draft)) != nil else { throw .noSuchLogin }
+        }
+        // Also with nothing new: an earlier save of these values may have failed.
+        try save()
+        return .saved(login.id, changed: draft != saved)
+    }
+
+    private func save() throws(CommandError) {
+        do { try session.saveUnsavedChanges() } catch { throw .saveFailed }
     }
 
     private func status(for peer: LocalPeer) -> CommandStatus {
