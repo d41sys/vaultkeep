@@ -184,6 +184,16 @@ import Testing
         }
     }
 
+    /// The words must not become a part of the key.
+    @Test(arguments: ["old phone", "recovery 1111-2222 3333-4444"])
+    func aNoteThatStartsWithALinkStaysAsItIsWritten(words: String) {
+        for query in ["", "&issuer=GitHub", "&algorithm=MD5"] {
+            let note = "\(uri(query)) \(words)"
+            #expect(PasteParser.parse("user: alice\npass: pw\nnote: \(note)")
+                == [CredentialDraft(username: "alice", password: "pw", notes: note)])
+        }
+    }
+
     /// The link tells the account, so the lines beside it are the site and the password, as with a link that works.
     @Test func linesBesideARefusedLinkAreNotTakenForItsUsername() {
         let link = "otpauth://totp/GitHub:%20alice?secret=\(Self.seed)&algorithm=MD5"
@@ -191,6 +201,10 @@ import Testing
             #expect(PasteParser.parse(text)
                 == [CredentialDraft(title: "GitHub", username: "alice", password: "hunter2", totpSecret: link)])
         }
+        let unnamed = "otpauth://totp/?secret=\(Self.seed)&digits=5"
+        #expect(PasteParser.parse("\(unnamed)\nhunter2") == [CredentialDraft(password: "hunter2", totpSecret: unnamed)])
+        #expect(PasteParser.parse("AWS\n\(unnamed)") == [CredentialDraft(title: "AWS", totpSecret: unnamed)])
+        #expect(PasteParser.parse("note: \(uri(""))\nhunter2") == [CredentialDraft(password: "hunter2", totpSecret: uri(""))])
         #expect(PasteParser.parse("Codes\n\(link)") == [CredentialDraft(title: "Codes", username: "alice", totpSecret: link)])
         #expect(PasteParser.parse("Codes\n\n\(link)") == [CredentialDraft(title: "Codes", username: "alice", totpSecret: link)])
     }

@@ -101,6 +101,7 @@ public enum PasteParser {
         var d = CredentialDraft()
         var leftovers: [String] = []
         var refusedLink: LinkNames?
+        var linkBehindOtherLabel = false
 
         for line in lines {
             if let otp = otpauth(line) {
@@ -112,8 +113,9 @@ public enum PasteParser {
                 continue
             }
             if let (label, value) = labeled(line) {
-                // "link: otpauth://..." is a secret, not a website shown in clear.
-                let field = TOTP.isOTPAuthLink(value) ? .totp : label
+                // "link: otpauth://..." is a secret, not a website shown in clear. With words after it, it is a note.
+                let field = clearLinks(in: value) == [value] ? .totp : label
+                if field != label { linkBehindOtherLabel = true }
                 switch field {
                 case .username: if d.username.isEmpty { d.username = value }
                 case .password: if d.password.isEmpty { d.password = value }
@@ -142,12 +144,13 @@ public enum PasteParser {
 
         // Unlabeled lines, in paste order "<site>\n<user>\n<password>": the last word is the password,
         // an email (or else the word before the password) is the username, a short first line is the title.
-        // With a refused link that names the account, no other line has to be the username, and a single word next to it
-        // is a heading ("AWS") rather than a password.
+        // A single word next to a refused link, or to one that is no website or note as its label says, is a heading if
+        // it has only letters ("AWS"), or else the password. If a refused link names the account, no other line has to be
+        // the username.
         var free = leftovers
         let linkNamesAccount = refusedLink?.account != nil
         if d.password.isEmpty, let last = free.last, looksLikeToken(last), !isEmail(last),
-           !d.username.isEmpty || free.count >= 2 || (linkNamesAccount && !last.allSatisfy(\.isLetter)) {
+           !d.username.isEmpty || free.count >= 2 || ((refusedLink != nil || linkBehindOtherLabel) && !last.allSatisfy(\.isLetter)) {
             d.password = free.removeLast()
         }
         if d.username.isEmpty {
