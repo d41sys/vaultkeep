@@ -42,6 +42,10 @@ struct CommandLineSettings: View {
             Text("Lets the vaultkeep command in a terminal list your logins once you approve that terminal, and lock the vault. While this is off, nothing listens for it.")
         }
 
+        if let until = model.commands.pausedUntil {
+            CommandPauseSection(until: until) { model.commands.endPause() }
+        }
+
         CommandGrantsSection(model: model)
 
         Section {
@@ -75,12 +79,33 @@ private struct CommandGrantsSection: View {
         } footer: {
             Text("An approval ends after 10 minutes without use, and after 12 hours in any case.")
         }
-        // Time ends a grant without anything changing that the view would notice.
+        // Time ends a grant, or the pause, without anything changing that the view would notice.
         .task {
             while !Task.isCancelled {
-                model.commands.dropEndedGrants()
-                try? await Task.sleep(for: .seconds(5))
+                model.commands.dropExpired()
+                try? await Task.sleep(for: .seconds(1))
             }
+        }
+    }
+}
+
+/// Shown while no terminal can make the app ask.
+struct CommandPauseSection: View {
+    let until: Date
+    let end: () -> Void
+
+    var body: some View {
+        Section {
+            LabeledContent {
+                Button("End Pause", action: end)
+            } label: {
+                Text("Approval prompts are paused")
+                Text("Until \(until.formatted(date: .omitted, time: .standard))")
+            }
+        } header: {
+            Label("Paused", systemImage: "pause.circle")
+        } footer: {
+            Text("A request was refused or left unanswered, so VaultKeep does not ask again for a minute. Approved terminals keep working.")
         }
     }
 }

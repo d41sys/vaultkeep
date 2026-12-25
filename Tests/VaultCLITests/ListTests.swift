@@ -6,7 +6,7 @@ import VaultPlatform
 #if DEBUG
 /// The running app with access on, an unlocked vault and two logins.
 @MainActor
-private func appWithLogins(identifyingCommandAt command: String? = nil) async throws -> RunningApp {
+func appWithLogins(identifyingCommandAt command: String? = nil) async throws -> RunningApp {
     let app = try RunningApp(identifyingCommandAt: command)
     app.turnOnAccess()
     try await app.createVault()
@@ -54,6 +54,8 @@ private let secrets = ["hunter2-secret", "note-secret", "JBSWY3DPEHPK3PXP", "pin
         // The same leader ID, taken again by a later process.
         for other in [RunningApp.terminal(2000), RunningApp.terminal(1000, started: 2)] {
             app.caller = other
+            // Past the pause that the last refusal started.
+            app.wait(.seconds(60))
             #expect(try await app.vaultkeep("status").text.contains("Terminal approved: no"))
             let result = try await app.vaultkeep("list")
             #expect(result.exitCode == 12)
@@ -388,14 +390,17 @@ private let secrets = ["hunter2-secret", "note-secret", "JBSWY3DPEHPK3PXP", "pin
         #expect(request.action.hasPrefix("List your logins matching “x\\nApproved\\u{202E}yyy"))
         #expect(request.action.count < 160)
 
-        // One character, however long.
+        // One character, however long. Each prompt is asked past the pause that refusing the last one started.
+        app.wait(.seconds(60))
         _ = try await app.vaultkeep("list", "a" + String(repeating: "\u{301}", count: 5000))
         #expect(try #require(app.asked.last).action.unicodeScalars.count < 160)
 
+        app.wait(.seconds(60))
         _ = try await app.vaultkeep("list", "x” for the website “bank.com")
         #expect(app.asked.last?.action
             == "List your logins matching “x\\u{201D} for the website \\u{201C}bank.com”")
         // Look-alikes, and a quote with a mark combined into it.
+        app.wait(.seconds(60))
         _ = try await app.vaultkeep("list", "x❞❝\"”\u{FE0F}")
         #expect(app.asked.last?.action
             == "List your logins matching “x\\u{275E}\\u{275D}\\u{22}\\u{201D}\u{FE0F}”")

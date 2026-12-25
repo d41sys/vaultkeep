@@ -37,6 +37,10 @@ final class RunningApp {
     let system = StandInAuthentication()
     private var elapsed: Duration = .zero
     private let start = ContinuousClock.now
+    /// What sleeps until the clock is moved on.
+    private var sleepers: [(until: ContinuousClock.Instant, wake: AsyncStream<Void>.Continuation)] = []
+    /// How often the app asked who sent a request.
+    private(set) var lookups = 0
     private var userTask: Task<Void, Never>?
 
     static func terminal(_ leader: pid_t, started: Int = 1) -> CallerIdentity {
@@ -44,7 +48,30 @@ final class RunningApp {
                        program: "/bin/zsh", app: "/Applications/Utilities/Terminal.app")
     }
 
-    func wait(_ duration: Duration) { elapsed += duration }
+    private var now: ContinuousClock.Instant { start + elapsed }
+
+    /// Moves the clock on.
+    func wait(_ duration: Duration) {
+        elapsed += duration
+        for sleeper in sleepers where sleeper.until <= now { sleeper.wake.finish() }
+        sleepers.removeAll { $0.until <= now }
+    }
+
+    private func sleep(until deadline: ContinuousClock.Instant) async {
+        guard deadline > now else { return }
+        let (woken, wake) = AsyncStream.makeStream(of: Void.self)
+        sleepers.append((deadline, wake))
+        // Ends when woken, and when the task is cancelled.
+        for await _ in woken {}
+    }
+
+    /// Runs a command and returns once the app has seen it. While a prompt is open it then waits, or is refused.
+    func startCommand(_ arguments: String...) async throws -> Task<CLIResult, Error> {
+        let seen = lookups
+        let command = Task { try await self.vaultkeep(arguments) }
+        while lookups == seen { try await Task.sleep(for: .milliseconds(5)) }
+        return command
+    }
 
     /// The prompt that is up, once there is one.
     func prompt() async throws -> CommandCoordinator.PendingApproval {
@@ -59,9 +86,15 @@ final class RunningApp {
         let commands = CommandCoordinator(
             session: session, socketPath: socket, defaults: defaults, authentication: system.authentication,
             identify: { [weak self] peer in
-                if let realCommand { CallerIdentity.lookUp(peer, ownCommandPaths: [realCommand]) } else { self?.caller }
+                self?.lookups += 1
+                return if let realCommand {
+                    CallerIdentity.lookUp(peer, ownCommandPaths: [realCommand])
+                } else {
+                    self?.caller
+                }
             },
-            now: { [weak self] in self.map { $0.start + $0.elapsed } ?? .now })
+            now: { [weak self] in self?.now ?? .now },
+            sleep: { [weak self] in await self?.sleep(until: $0) })
         commands.start()
         return commands
     }
