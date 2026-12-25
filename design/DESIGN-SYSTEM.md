@@ -11,7 +11,7 @@ The Mac app follows a launcher: one window, one search field that keeps the keyb
 |---|---|
 | `Theme.swift` | `VKAccent` (default `system`, plus 7 curated accents), `VKThemeStore`, `.vkThemed(_:)`, `VKPalette`, and 4-state `Color.vkDynamic(...)` |
 | `Grid.swift` | `VKSpace` on a 4 pt grid: `xxs` (4), `xs` (8), `sm` (12), `md` (16), `lg` (20), `xl` (24), `xxl` (32), plus `hair` (2) between a line and its subtitle and `inset` (6) from a control to the edge of what holds it |
-| `Surfaces.swift` | `VKSurface` adaptive 4-state fills: `window`, `card`, `subtle`, `hover`, `hairline`, `shadow`, `warningFill`, `warningBorder` |
+| `Surfaces.swift` | `VKSurface` adaptive 4-state fills: `window`, `card`, `subtle`, `hover`, `hairline`, `shadow`, `warningFill`, `warningBorder`; and `VKTextColor` for status words: `success`, `caution`, `warning`, `danger` |
 | `Radius.swift` | `VKRadius` scale (`keyCap` 4, `xs` 6, `sm` 8, `field` 10, `md` 12, `lg` 18, `xl` 22) |
 | `Layout.swift` | `VKLayout` window, row, field, sheet and hit-area dimensions (`rowHeight` 36, `metadataRowHeight` 40, `headerHeight` 52, `macControlHitArea` 28) |
 | `Motion.swift` | `VKMotion` (`hover`, `quick`, `ui`, `numberRoll`) honoring `@Environment(\.accessibilityReduceMotion)` |
@@ -20,21 +20,21 @@ The Mac app follows a launcher: one window, one search field that keeps the keyb
 
 | File | Purpose |
 |---|---|
-| `WindowChrome.swift` | Mac: `.vkWindowChrome()` (one frosted surface under a hidden title bar), `.vkBelowHeader()` for everything that scrolls, `VKHeader`, `VKPageHeader` (back button, Esc) |
+| `WindowChrome.swift` | Mac: `.vkWindowChrome()` (one frosted surface under a hidden title bar), `.vkBelowHeader()` for everything that scrolls, `VKHeader`, `VKPageHeader` (back button, Esc). In full screen the window has no toolbar and the header starts at the edge |
 | `SelectableRows.swift` | Mac: `VKSelectableRows`, `VKSelectableList`, `.vkMovesSelection` (arrow keys while a text field has the keyboard) |
 | `VKAction.swift` | `VKAction`: one value that feeds the action bar, the action panel and the context menu |
 | `ActionBar.swift` | Mac: `VKActionBar` along the bottom of every page and custom sheet, `VKStatusSwitcher` for “Copied password” and, with `isFailure`, “Could not copy” |
 | `ActionPanel.swift` | Mac: `VKActionPanel`, every action for the selected login, opened with `⌘K` |
 | `KeyCaps.swift` | `KeyCaps`: a shortcut drawn as one cap per key |
-| `MetadataRow.swift` | `VKMetadataRow`, `VKRowDivider`: label at one end, value and its buttons at the other |
-| `Field.swift` | `.vkField()`: filled text field, with an optional button inside its trailing edge |
+| `MetadataRow.swift` | `VKMetadataRow`, `VKRowDivider`: label at one end, value and its buttons at the other; `.vkPageWidth()` keeps a page of them readable in a wide window |
+| `Field.swift` | `.vkField()`: filled text field, with an optional button inside its trailing edge; it scrolls into view when it gets the keyboard |
 | `Buttons.swift` | `.vkPrimary`, `.vkSecondary`, `VKButtonRow` (side by side, or stacked where the words do not fit), `VKBarButtonStyle`, `VKIconButton`, `RevealButton` |
 | `Components.swift` | `VKMessage` (empty states), `VKNotice`, `MonogramAvatar`, `VaultShieldEmblem`, `TagPill`, `ExperimentalPill`, `CopyFeedbackButton`, `.vkCard()`, `.vkHoverFill()` |
 
 ## Rules
 
 1. **One Window, No Sidebar (Mac):** The root is the search. Paste & Parse, Generated Passwords and Devices & Sync are tools: they are listed below the logins, open as a page over the whole window, and Esc goes back. Settings, and sheets that are a plain form, stay native (`Settings` `TabView`, `.formStyle(.grouped)`).
-2. **Adaptive Color & Accent:** Default accent is `system` (follows macOS System Settings). Custom colors declare 4 states (Light, Dark, High-Contrast Light, High-Contrast Dark) via `Color.vkDynamic`. Accent-colored text uses `accent.accentTextColor`; glyphs on accent fills use `accent.onAccentColor` (never fixed white). Light and Dark mode always follow the system.
+2. **Adaptive Color & Accent:** Default accent is `system` (follows macOS System Settings). Custom colors declare 4 states (Light, Dark, High-Contrast Light, High-Contrast Dark) via `Color.vkDynamic`. Accent-colored text uses `accent.accentTextColor`; glyphs on accent fills use `accent.onAccentColor` (never fixed white). Status words use `VKTextColor`, because the system green, orange, yellow and red are too light to read on a light window; symbols keep the system colors. Light and Dark mode always follow the system.
 3. **Typography:** Use macOS system text styles (Body 13 pt, Headline bold 13 pt, Callout 12 pt, Caption 10 pt minimum). Monospace only for passwords, TOTP codes, browser connect codes, client IDs and extension IDs. Use `.contentTransition(.numericText())` on live numbers (TOTP code and countdown).
 4. **Equal Gaps:** A box inside another is equally far from every edge it is near. In bars, rows and panels that distance is `VKSpace.inset`; a smaller box centered in a row takes the same gap at the end of the row.
 5. **Concentric Corners:** Outer radius = inner radius + gap: 6 pt icons in 12 pt rows in an 18 pt panel, 10 pt fields in a 22 pt card. One primary button per screen, or per card where each card is its own decision.
@@ -44,7 +44,7 @@ The Mac app follows a launcher: one window, one search field that keeps the keyb
 9. **Keyboard:** Everything works without the mouse. A screen that asks for one thing has the keyboard in that field as soon as it appears (`.focusedOnAppear`). Every action on a login has a shortcut, shown as key caps where the action is offered; tools open from the search with Return. A bare Return is never a menu bar shortcut, because it would swallow every Return typed in the window.
 10. **Menu Bar:** Every action on a login also lives in `.commands`. While an editor or the pairing sheet is open, nothing in the menu bar may close or replace it. The Login menu sends a `LoginCommand` to the main window and keeps the same items for every login.
 11. **Accessibility:** Every icon-only button has a title, a `.help("Verb phrase (Shortcut)")` and at least a `28 × 28 pt` hit area on macOS (`44 × 44 pt` on iOS); `VKIconButton` does this.
-12. **Lasting Warnings:** A problem that stays true (unsaved changes, lost changes) is a `VKNotice` with one action, shown until it is resolved or dismissed, never an alert. Ask with an alert only before the user does something that loses data.
+12. **Lasting Warnings:** A problem that stays true (unsaved changes, lost changes) is a `VKNotice` with one action, shown until it is resolved or dismissed, never an alert. Ask with an alert only before the user does something that loses data. A wrong master password is said next to its field.
 13. **MenuBarExtra Popover:** Never use an unbounded `ScrollView.frame(maxHeight:)` inside `MenuBarExtra(.window)` — render `≤ 6` rows in a direct `VStack` and `> 6` in a `ScrollView` with explicit `.frame(height: VKLayout.menuBarScrollHeight)`.
 
 ## Shortcuts (Mac)
