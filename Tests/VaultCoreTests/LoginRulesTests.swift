@@ -2,6 +2,49 @@ import Foundation
 import Testing
 @testable import VaultCore
 
+/// Labels are never searched for inside a web address (S9).
+@Suite struct PastedAddressTests {
+    @Test(arguments: [
+        "https://shop.example/login?id=42", "http://10.0.0.5:8443/ui?user=x&pass=y", "HTTPS://a.com/#id=1&email=me@x.com",
+        "https://a.com/;user=1", "https://kibana.example/app/discover#/?_a=(index:logs,user:bob,id:42)",
+    ])
+    func anAddressStaysWhole(address: String) {
+        let site = ["url: \(address)", "username: alice", "password: x"]
+        for separator in ["\n", " "] {
+            let drafts = PasteParser.parse(site.joined(separator: separator))
+            #expect(drafts.count == 1 && drafts.first?.username == "alice" && drafts.first?.password == "x", "\(drafts)")
+            #expect(drafts.first?.urls == [address])
+        }
+        #expect(PasteParser.parse("\(address) user: bob").map(\.username) == ["bob"])
+        #expect(PasteParser.parse("url: \(address)").isEmpty)
+    }
+
+    /// "https://a.com;user:me;pass:pw" is a list. Its password must not be shown as a part of the address.
+    @Test(arguments: [";", ",", "|"], [":", "="])
+    func aListWithoutSpacesIsRead(separator: String, equals: String) throws {
+        let fields = ["url\(equals)https://a.com/?q=1", "user\(equals)alice", "pass\(equals)hunter2"]
+        for order in [[0, 1, 2], [1, 0, 2], [2, 0, 1], [2, 1, 0], [0, 2, 1], [1, 2, 0]] {
+            let text = order.map { fields[$0] }.joined(separator: separator)
+            let draft = try #require(PasteParser.parse(text).first)
+            #expect(draft.username.hasPrefix("alice") && draft.password.hasPrefix("hunter2"), "\(text) → \(draft)")
+            #expect(draft.urls.count == 1 && draft.urls[0].hasPrefix("https://a.com/?q=1") && draft.urls[0].count <= 19, "\(draft.urls)")
+        }
+        for text in ["url\(equals)https://a.com/x\(separator)user\(equals)alice", "url\(equals) https://a.com/?q=1\(separator)user \(equals) alice"] {
+            #expect(PasteParser.parse(text).map(\.username) == ["alice"], "\(text)")
+        }
+    }
+
+    @Test(arguments: ["App", "Login", "Site", "Email"])
+    func aLabelWordInALinkIsNoLabel(name: String) {
+        let link = "otpauth://totp/\(name):alice?secret=JBSWY3DPEHPK3PXP&issuer=\(name)"
+        #expect(PasteParser.parse("2fa: \(link)") == [CredentialDraft(totpSecret: link)])
+        #expect(PasteParser.parse("GitHub 2fa: \(link) user: bob pass: pw")
+            == [CredentialDraft(title: "GitHub", username: "bob", password: "pw", totpSecret: link)])
+        let list = PasteParser.parse("user:bob;2fa:\(link);pass:pw")
+        #expect(list.first?.username == "bob;" && list.first?.password == "pw")
+    }
+}
+
 @Suite struct OneTimeCodeSecretTests {
     private static let seed = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ" // "12345678901234567890"
 

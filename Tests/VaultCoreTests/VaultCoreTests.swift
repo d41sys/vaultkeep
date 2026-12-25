@@ -273,11 +273,52 @@ func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations: 1, para
         let gh = v.add(CredentialDraft(title: "GitHub", urls: ["https://github.com"], username: "Me@x.com", password: "a"))
         #expect(v.duplicates(of: CredentialDraft(urls: ["https://gist.github.com"], username: "me@x.com")).map(\.id) == [gh.id])
         #expect(v.duplicates(of: CredentialDraft(urls: ["https://github.com"], username: "other")).isEmpty)
-        #expect(v.duplicates(of: CredentialDraft(title: "github", username: "me@x.com")).isEmpty, "no site and different shape")
+        for title in ["github", " GitHub", "github.com"] {
+            #expect(v.duplicates(of: CredentialDraft(title: title, username: "me@x.com")).map(\.id) == [gh.id], "\(title)")
+        }
+        #expect(v.duplicates(of: CredentialDraft(title: "github", username: "me@x.com ")).map(\.id) == [gh.id], "as it is saved")
+        for title in ["", "com", "git", "gist.github.com"] {
+            #expect(v.duplicates(of: CredentialDraft(title: title, username: "me@x.com")).isEmpty, "\(title)")
+        }
+        #expect(v.duplicates(of: CredentialDraft(title: "github", username: "other")).isEmpty)
+        #expect(v.duplicates(of: CredentialDraft(title: "GitHub", urls: ["https://example.com"], username: "me@x.com")).isEmpty)
+
+        let work = v.add(CredentialDraft(title: "Work", urls: ["https://www.accounts.google.co.uk/x"], username: "me@x.com"))
+        for title in ["work", "Google", "accounts", "accounts.google.co.uk"] {
+            #expect(v.duplicates(of: CredentialDraft(title: title, username: "me@x.com")).map(\.id) == [work.id], "\(title)")
+        }
+        #expect(v.duplicates(of: CredentialDraft(title: "uk", username: "me@x.com")).isEmpty)
 
         try v.learn(url: "https://github.enterprise.io/login", for: gh.id)
         try v.learn(url: "https://github.com/settings", for: gh.id) // already matches: no change
         #expect(v[gh.id]?.urls.value == ["https://github.com", "https://github.enterprise.io"])
+    }
+}
+
+@Suite struct NewLoginTests {
+    /// "Save all" saves these.
+    @Test func eachDraftIsComparedWithTheVaultAndTheDraftsBeforeIt() throws {
+        let v = try UnlockedVault.create(password: "p", kdf: fastKDF())
+        v.add(CredentialDraft(title: "GitHub", urls: ["https://github.com"], username: "me", password: "a"))
+        let drafts = [
+            CredentialDraft(title: "github", username: "me", password: "b"),                        // in the vault
+            CredentialDraft(title: "Shop", urls: ["https://shop.example"], username: "me"),
+            CredentialDraft(title: "Shop", urls: ["https://shop.example"], username: "me"),         // equal
+            CredentialDraft(title: "shop", username: "Me", password: "x"),                          // the one before, without its site
+            CredentialDraft(title: "Shop", username: "other"),
+            CredentialDraft(username: "anna", password: "1"),
+            CredentialDraft(username: "anna ", password: "1"),                                      // equal once cleaned up
+            CredentialDraft(username: "anna", password: "2"),
+            CredentialDraft(title: "Mail", username: "me", totpSecret: "not a secret!"),            // cannot be saved
+            CredentialDraft(title: "Mail", username: "me"),
+        ]
+        #expect(v.newLogins(among: drafts) == [1, 4, 5, 7, 9])
+        #expect(v.credentials.count == 1)
+
+        for i in v.newLogins(among: drafts) { v.add(try drafts[i].cleaned()) }
+        #expect(v.credentials.count == 6)
+        // Pressing it again saves nothing, also of the drafts that were left out.
+        #expect(v.newLogins(among: drafts).isEmpty)
     }
 }
 
