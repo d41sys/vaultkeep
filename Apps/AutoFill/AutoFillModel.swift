@@ -6,9 +6,9 @@ import VaultPlatform
 
 /// The extension's one vault session, shared by every view controller the system creates in this process.
 /// Reads the same Info.plist keys as the app's `AppConfiguration.fromBundle()` so both open one vault file and one
-/// biometric key. It never publishes AutoFill identities on save: the only writes here are learned URLs, and
-/// `AutoFillModel` republishes those itself before finishing the request, because a fire-and-forget publish can be
-/// cut off when the system suspends the extension.
+/// biometric key. It never publishes AutoFill identities on save: `AutoFillModel` republishes them itself after it
+/// writes (a learned URL, or a login the system captured), before finishing the request, because a fire-and-forget
+/// publish can be cut off when the system suspends the extension.
 @MainActor
 enum ExtensionSession {
     static let shared: VaultSession = {
@@ -262,7 +262,7 @@ final class AutoFillModel {
     }
 
     /// The login a save would update instead of adding: same username on an overlapping site, or without a
-    /// site, the same username and title.
+    /// site, the same username and a title or website host that names it (`UnlockedVault.duplicates`).
     func existingLogin(for draft: SavePasswordDraft) -> Credential? {
         session.vault?.duplicates(of: draft.credentialDraft).first
     }

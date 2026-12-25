@@ -344,6 +344,17 @@ final class ConnectAttempt {
         #expect(h.provider.vault!.credentials[0].password.value == "same" && h.provider.saves == 0)
     }
 
+    /// "é" as one character and as two compare equal as text, but a website gets the bytes.
+    @Test func aPasswordInAnotherUnicodeSpellingIsOfferedAsAChange() async throws {
+        let h = try Harness([login("Mail", ["https://mail.com"], password: "caf\u{E9}")]) { req in
+            .update(req.duplicates[0].id, username: req.draft.username, password: req.draft.password)
+        }
+        let result = try await h.send(.saveLogin, BrowserPayload.SaveLogin(url: "https://mail.com", username: "alice",
+                                                                          password: "cafe\u{301}"), as: BrowserResult.SaveLogin.self)
+        #expect(result.result == .updated)
+        #expect(Array(h.provider.vault!.credentials[0].password.value.utf8) == Array("cafe\u{301}".utf8))
+    }
+
     /// After a failed save the login is in memory. Sending it again must not report it as saved already.
     @Test func sendingALoginAgainAfterAFailedSaveSavesIt() async throws {
         let h = try Harness { .save($0.draft) }

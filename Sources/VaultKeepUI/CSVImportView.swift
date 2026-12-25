@@ -225,7 +225,7 @@ extension ImportPreviewList {
     private func reason(_ conflict: ImportPreview.Conflict) -> String {
         if conflict.differences.contains(.title) { return "an update keeps the saved title" }
         if conflict.differences.contains(.totp), !conflict.existing.totpSecret.value.isEmpty {
-            return "an update would replace the saved one-time code"
+            return "an update would not change the saved one-time code"
         }
         return "the file has more for this login"
     }
