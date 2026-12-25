@@ -43,6 +43,16 @@ extension CredentialDraft {
 }
 
 extension Credential {
+    /// By title, then username. The identifier settles the rest, or two processes could list the same logins in
+    /// different orders.
+    func precedes(_ other: Credential) -> Bool {
+        for (mine, theirs) in [(title.value, other.title.value), (username.value, other.username.value)] {
+            let order = mine.localizedStandardCompare(theirs)
+            if order != .orderedSame { return order == .orderedAscending }
+        }
+        return id.uuidString < other.id.uuidString
+    }
+
     /// Case-insensitive match on title, username, websites and tags. A blank query matches every login.
     public func matches(_ query: String) -> Bool {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)

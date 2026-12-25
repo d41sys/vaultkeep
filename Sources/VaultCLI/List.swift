@@ -6,9 +6,11 @@ struct List: ParsableCommand {
         abstract: "List logins, without their secret fields.",
         discussion: """
             Prints one login per line: title, username and website, set apart by tabs. Needs VaultKeep running and \
-            unlocked, with command-line access turned on. The first time in a terminal, VaultKeep asks you to \
-            approve it.
+            unlocked, with command-line access turned on, and asks you to approve a terminal the first time. With \
+            --vault it reads that file instead, with the master password.
             """)
+
+    @OptionGroup var source: SourceOptions
 
     @Argument(help: "Only logins with this text in their title, username, website or tags.")
     var text: String?
@@ -26,7 +28,7 @@ struct List: ParsableCommand {
     }
 
     func run() throws {
-        guard case .logins(let logins) = try AppConnection.send(.list(query: text, url: url))
+        guard case .logins(let logins) = try source.send(.list(query: text, url: url))
         else { throw AppConnection.unexpectedAnswer() }
         if json {
             try Output.json(["logins": logins])

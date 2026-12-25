@@ -403,16 +403,16 @@ public final class CommandService {
                 return lock()
             case .list(let query, let url):
                 try await authorize(ApprovalRequest.listing(query: query, url: url), from: peer)
-                return try list(query: query, url: url)
+                return try read(request)
             case .get(let name, let reveal):
                 try await authorize(ApprovalRequest.showing(titled(name), reveal: reveal), from: peer)
-                return .login(try login(name).details(reveal: reveal))
+                return try read(request)
             case .field(let name, let field):
                 try await authorize(ApprovalRequest.reading(field, of: titled(name)), from: peer)
-                return .values(try login(name).values(of: field))
+                return try read(request)
             case .totp(let name):
                 try await authorize(ApprovalRequest.reading(.totp, of: titled(name)), from: peer)
-                return .code(try login(name).currentCode())
+                return try read(request)
             case .copy(let name, let field):
                 try await authorize(ApprovalRequest.copying(field, of: titled(name)), from: peer)
                 return try copy(field, of: name)
@@ -432,24 +432,18 @@ public final class CommandService {
         return LoginName(login.title.value, username: login.username.value.isEmpty ? name.username : login.username.value)
     }
 
-    private func login(_ name: LoginName) throws(CommandError) -> Credential {
+    private func read(_ request: CommandRequest) throws(CommandError) -> CommandResponse {
         guard let vault = session.vault else { throw .vaultLocked }
-        return try vault.credentials.login(name)
+        return try vault.answer(request)
     }
 
     /// Not user activity, unlike a copy button: a script must not keep the vault open this way.
     private func copy(_ field: LoginField, of name: LoginName) throws(CommandError) -> CommandResponse {
+        guard let vault = session.vault else { throw .vaultLocked }
         // A list is copied as `get --field` prints it, one value per line.
-        let value = try login(name).values(of: field).joined(separator: "\n")
+        let value = try vault.credentials.login(name).values(of: field).joined(separator: "\n")
         guard session.clipboard.copy(value) else { throw .copyFailed }
         return .copied
-    }
-
-    private func list(query: String?, url: String?) throws(CommandError) -> CommandResponse {
-        guard let vault = session.vault else { throw .vaultLocked }
-        var logins = url.map { vault.credentials(matching: $0) } ?? vault.credentials
-        if let query { logins = logins.filter { $0.matches(query) } }
-        return .logins(logins.map(CommandLogin.init))
     }
 
     private func status(for peer: LocalPeer) -> CommandStatus {
