@@ -16,7 +16,7 @@ public final class CommandCoordinator {
         public let request: ApprovalRequest
         /// Allow was clicked, and the system is asking who did.
         public fileprivate(set) var isAuthenticating = false
-        fileprivate let reply: CheckedContinuation<Bool, Never>
+        fileprivate let reply: @MainActor (Bool) -> Void
     }
 
     /// Off until the user turns it on. Kept in `defaults`.
@@ -30,7 +30,7 @@ public final class CommandCoordinator {
     /// The terminal waiting for the user's answer.
     public private(set) var pendingApproval: PendingApproval?
 
-    @ObservationIgnored private var service: CommandService!
+    @ObservationIgnored private(set) var service: CommandService!
     @ObservationIgnored private let socketPath: String
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let authentication: DeviceOwnerAuthentication
@@ -42,13 +42,24 @@ public final class CommandCoordinator {
                 identify: @escaping @MainActor (LocalPeer) -> CallerIdentity? = {
                     CallerIdentity.lookUp($0, ownCommandPaths: CallerIdentity.ownCommandPaths)
                 },
-                now: @escaping @MainActor () -> ContinuousClock.Instant = { .now }) {
+                now: @escaping @MainActor () -> ContinuousClock.Instant = { .now },
+                sleep: @escaping @MainActor (ContinuousClock.Instant) async -> Void = {
+                    try? await Task.sleep(until: $0, clock: .continuous)
+                }) {
         self.socketPath = socketPath
         self.defaults = defaults
         self.authentication = authentication
         isAccessEnabled = defaults.bool(forKey: Self.accessKey)
-        service = CommandService(session: session, identify: identify,
-                                 approve: { [weak self] in await self?.ask($0) ?? false }, now: now)
+        service = CommandService(
+            session: session, identify: identify,
+            approve: { [weak self] request, answer in
+                guard let self else {
+                    answer(false)
+                    return {}
+                }
+                return ask(request, answer)
+            },
+            now: now, sleep: sleep)
     }
 
     /// Listens if access is on. Call again to retry after `serverError`.
@@ -79,7 +90,12 @@ public final class CommandCoordinator {
 
     public var grants: [CommandGrant] { service.activeGrants }
     public func revoke(_ id: CommandGrant.ID) { service.revoke(id) }
-    public func dropEndedGrants() { service.dropEndedGrants() }
+    public func dropExpired() { service.dropExpired() }
+
+    // MARK: Pause
+
+    public var pausedUntil: Date? { service.pausedUntil }
+    public func endPause() { service.endPause() }
 
     // MARK: Prompt
 
@@ -99,26 +115,25 @@ public final class CommandCoordinator {
         }
     }
 
-    private func ask(_ request: ApprovalRequest) async -> Bool {
-        // The service asks one question at a time, but a cancelled one may still be on its way out.
-        if let id = pendingApproval?.id { finish(id, allowed: false) }
+    private func ask(_ request: ApprovalRequest,
+                     _ answer: @escaping @MainActor (Bool) -> Void) -> @MainActor () -> Void {
         let id = UUID()
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { reply in
-                if Task.isCancelled { return reply.resume(returning: false) }
-                pendingApproval = PendingApproval(id: id, request: request, reply: reply)
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in self?.finish(id, allowed: false) }
-        }
+        pendingApproval = PendingApproval(id: id, request: request, reply: answer)
+        return { [weak self] in self?.dismiss(id) }
+    }
+
+    /// Takes the prompt down, and the system's dialog with it.
+    private func dismiss(_ id: PendingApproval.ID) {
+        guard pendingApproval?.id == id else { return }
+        authenticating?.cancel()
+        authenticating = nil
+        pendingApproval = nil
     }
 
     private func finish(_ id: PendingApproval.ID, allowed: Bool) {
         guard let pending = pendingApproval, pending.id == id else { return }
-        authenticating?.cancel()
-        authenticating = nil
-        pendingApproval = nil
-        pending.reply.resume(returning: allowed)
+        dismiss(id)
+        pending.reply(allowed)
     }
 }
 #endif

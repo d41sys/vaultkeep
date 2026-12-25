@@ -2,6 +2,7 @@
 import Foundation
 import LocalTransport
 import Observation
+import Synchronization
 import VaultCore
 
 /// What the user is asked to approve, worded for showing: control characters in it are escaped.
@@ -59,6 +60,60 @@ public struct CommandGrant: Identifiable, Sendable {
     fileprivate var lastUsed: ContinuousClock.Instant
 }
 
+/// The one prompt that is open, and the requests that wait for its answer.
+@MainActor
+private final class Prompt {
+    /// How it closed.
+    enum Outcome {
+        case allowed
+        /// The user refused, or the system did not authenticate them.
+        case refused
+        case timedOut
+        /// The last command that was waiting for it disconnected.
+        case abandoned
+        /// The app took it back: a lock, access turned off, or nothing left to approve.
+        case withdrawn
+    }
+
+    /// One request that waits.
+    final class Waiter: Sendable {
+        let peer: LocalPeer
+        /// Set at once when the client disconnects, so that an answer that comes in first does not count for it.
+        let isGone = Atomic<Bool>(false)
+        @MainActor private var outcome: Outcome?
+        @MainActor private var continuation: CheckedContinuation<Outcome, Never>?
+
+        init(_ peer: LocalPeer) { self.peer = peer }
+
+        @MainActor func result() async -> Outcome {
+            if let outcome { return outcome }
+            return await withCheckedContinuation { continuation = $0 }
+        }
+
+        @MainActor func finish(_ outcome: Outcome) {
+            guard self.outcome == nil else { return }
+            self.outcome = outcome
+            continuation?.resume(returning: outcome)
+            continuation = nil
+        }
+    }
+
+    let caller: CallerIdentity
+    let request: ApprovalRequest
+    let deadline: ContinuousClock.Instant
+    var waiters: [Waiter] = []
+    var timeout: Task<Void, Never>?
+    var dismiss: (@MainActor () -> Void)?
+
+    init(caller: CallerIdentity, request: ApprovalRequest, deadline: ContinuousClock.Instant) {
+        self.caller = caller
+        self.request = request
+        self.deadline = deadline
+    }
+
+    var isAbandoned: Bool { waiters.allSatisfy { $0.isGone.load(ordering: .acquiring) } }
+}
+
 /// Answers the requests of the `vaultkeep` tool. It has nothing in common with the service for the browser: no
 /// actions, clients or approvals.
 ///
@@ -71,22 +126,45 @@ public final class CommandService {
     public static let idleLimit: Duration = .seconds(10 * 60)
     /// And this long after the user approved, however much it is used.
     public static let ageLimit: Duration = .seconds(12 * 60 * 60)
+    /// A prompt closes by itself after this long.
+    public static let promptLimit: Duration = .seconds(60)
+    /// How long no prompt opens after one was refused or ignored.
+    public static let pauseLength: Duration = .seconds(60)
+    /// Two abandoned prompts closer together than this start a pause.
+    public static let abandonmentWindow: Duration = .seconds(60)
+    /// How many requests may wait for one prompt. Each holds a connection, and there must be some left for `lock`
+    /// and for approved sessions.
+    public static let maxWaiting = LocalSocketServer.maxConnections / 2
 
     @ObservationIgnored private let session: VaultSession
     @ObservationIgnored private let identify: @MainActor (LocalPeer) -> CallerIdentity?
-    /// Asks the user. Cancelling the task takes the prompt down.
-    @ObservationIgnored private let approve: @MainActor (ApprovalRequest) async -> Bool
+    /// Shows the question, and calls `answer` when the user has decided. Returns what takes it down again.
+    @ObservationIgnored private let approve: Approve
     @ObservationIgnored private let now: @MainActor () -> ContinuousClock.Instant
-    @ObservationIgnored private var prompt: Task<Bool, Never>?
+    /// Returns once the time has come, or when its task is cancelled.
+    @ObservationIgnored private let sleep: @MainActor (ContinuousClock.Instant) async -> Void
+    @ObservationIgnored private var prompt: Prompt?
+    /// Counts `endAllGrants()`, so that a request can tell that one happened while it waited.
+    @ObservationIgnored private var endings = 0
+    @ObservationIgnored private var lastAbandonment: ContinuousClock.Instant?
+    private var pause: (ends: ContinuousClock.Instant, date: Date)?
     private var grants: [CallerIdentity.Session: CommandGrant] = [:]
 
+    public typealias Approve = @MainActor (
+        _ request: ApprovalRequest, _ answer: @escaping @MainActor (Bool) -> Void
+    ) -> @MainActor () -> Void
+
     public init(session: VaultSession, identify: @escaping @MainActor (LocalPeer) -> CallerIdentity?,
-                approve: @escaping @MainActor (ApprovalRequest) async -> Bool,
-                now: @escaping @MainActor () -> ContinuousClock.Instant = { .now }) {
+                approve: @escaping Approve,
+                now: @escaping @MainActor () -> ContinuousClock.Instant = { .now },
+                sleep: @escaping @MainActor (ContinuousClock.Instant) async -> Void = {
+                    try? await Task.sleep(until: $0, clock: .continuous)
+                }) {
         self.session = session
         self.identify = identify
         self.approve = approve
         self.now = now
+        self.sleep = sleep
         session.didLock = { [weak self] in self?.endAllGrants() }
     }
 
@@ -102,11 +180,12 @@ public final class CommandService {
         return grants.values.filter { !Self.hasEnded($0, now) }.sorted { $0.approved < $1.approved }
     }
 
-    /// Forgets the grants that time has ended, so that what shows them updates.
-    public func dropEndedGrants() {
+    /// Forgets the grants and the pause that time has ended, so that what shows them updates.
+    public func dropExpired() {
         let now = now()
         let live = grants.filter { !Self.hasEnded($0.value, now) }
         if live.count != grants.count { grants = live }
+        if let pause, pause.ends <= now { self.pause = nil }
     }
 
     public func revoke(_ id: CommandGrant.ID) {
@@ -115,8 +194,29 @@ public final class CommandService {
 
     /// Ends every grant, and takes down the prompt, whose answer then grants nothing.
     public func endAllGrants() {
-        prompt?.cancel()
+        endings += 1
+        if let prompt { close(prompt, .withdrawn) }
         if !grants.isEmpty { grants = [:] }
+    }
+
+    // MARK: Pause
+
+    /// Until when no prompt opens, if that is so now.
+    public var pausedUntil: Date? {
+        guard let pause, pause.ends > now() else { return nil }
+        return pause.date
+    }
+
+    /// The user lets programs ask again.
+    public func endPause() {
+        pause = nil
+        lastAbandonment = nil
+    }
+
+    private func startPause() {
+        let length = Self.pauseLength
+        pause = (now().advanced(by: length), Date.now.addingTimeInterval(TimeInterval(length.components.seconds)))
+        lastAbandonment = nil
     }
 
     private static func hasEnded(_ grant: CommandGrant, _ now: ContinuousClock.Instant) -> Bool {
@@ -128,33 +228,127 @@ public final class CommandService {
         // A locked vault is never a reason to ask for anything.
         try requireUnlocked()
         guard let caller = identify(peer) else { throw .unidentifiedCaller }
-        if var grant = grants[caller.session], !Self.hasEnded(grant, now()) {
-            grant.lastUsed = now()
-            grants[caller.session] = grant
-            return
-        }
-        guard prompt == nil else { throw .approvalOpen }
+        if renewGrant(of: caller.session) { return }
 
-        let request = ApprovalRequest(caller, action: action)
-        let prompt = Task { [approve] in
+        // Only a terminal session of its own waits for the question that is open: what launchd started is not one
+        // program, and each of those asks for itself.
+        if let prompt, prompt.caller.session != caller.session || caller.session.isLaunchd
+            || prompt.waiters.count >= Self.maxWaiting { throw .approvalOpen }
+        if prompt == nil, pausedUntil != nil { throw .paused }
+        // Gone before it could be asked for.
+        if Task.isCancelled { throw .refused }
+
+        let waiter = Prompt.Waiter(peer)
+        let endingsBefore = endings
+        if let prompt {
+            prompt.waiters.append(waiter)
+        } else {
+            open(ApprovalRequest(caller, action: action), for: caller, with: waiter)
+        }
+        let outcome = await withTaskCancellationHandler {
             await peer.notify(CommandProtocol.encode(CommandResponse.waitingForApproval))
-            return await approve(request)
+            return await waiter.result()
+        } onCancel: {
+            waiter.isGone.store(true, ordering: .releasing)
+            Task { @MainActor [weak self] in self?.leave(waiter) }
         }
-        self.prompt = prompt
-        let allowed = await withTaskCancellationHandler { await prompt.value } onCancel: { prompt.cancel() }
-        self.prompt = nil
 
-        // Everything is read again: meanwhile the vault may have locked, access been turned off, or the caller or
-        // its session gone.
+        // Everything is read again: meanwhile the vault may have locked, access been turned off, the approval been
+        // revoked, or the caller or its session gone.
         try requireUnlocked()
-        guard allowed, !prompt.isCancelled, identify(peer)?.session == caller.session else { throw .refused }
-        session.noteActivity()
+        if outcome == .timedOut { throw .approvalTimedOut }
+        guard outcome == .allowed, endings == endingsBefore, identify(peer)?.session == caller.session
+        else { throw .refused }
         // Everything started from the Dock or Finder shares launchd's session, so an approval there is for this
-        // request only.
-        if caller.session.isLaunchd { return }
-        let instant = now()
-        grants[caller.session] = CommandGrant(program: request.program, app: request.app,
-                                              approved: instant, lastUsed: instant)
+        // request only, and there is no grant to read.
+        guard caller.session.isLaunchd || renewGrant(of: caller.session) else { throw .refused }
+    }
+
+    private func renewGrant(of session: CallerIdentity.Session) -> Bool {
+        let now = now()
+        guard let grant = grants[session], !Self.hasEnded(grant, now) else { return false }
+        grants[session]?.lastUsed = now
+        return true
+    }
+
+    // MARK: Prompt
+
+    /// How many requests wait for the prompt's answer.
+    var waiting: Int { prompt?.waiters.count ?? 0 }
+
+    private func open(_ request: ApprovalRequest, for caller: CallerIdentity, with waiter: Prompt.Waiter) {
+        let prompt = Prompt(caller: caller, request: request, deadline: now().advanced(by: Self.promptLimit))
+        prompt.waiters = [waiter]
+        self.prompt = prompt
+        prompt.dismiss = approve(request) { [weak self] allowed in self?.answered(prompt, allowed: allowed) }
+        prompt.timeout = Task { [weak self, sleep] in
+            await sleep(prompt.deadline)
+            if !Task.isCancelled { self?.close(prompt, .timedOut) }
+        }
+    }
+
+    /// The user's answer, which counts only if the prompt is still open for someone.
+    private func answered(_ prompt: Prompt, allowed: Bool) {
+        guard prompt === self.prompt else { return }
+        let outcome: Prompt.Outcome = if session.vault == nil {
+            .withdrawn
+        } else if prompt.isAbandoned {
+            .abandoned
+        } else if now() >= prompt.deadline {
+            .timedOut
+        } else if !allowed {
+            .refused
+        } else if prompt.waiters.contains(where: {
+            !$0.isGone.load(ordering: .acquiring) && identify($0.peer)?.session == prompt.caller.session
+        }) {
+            .allowed
+        } else {
+            .withdrawn
+        }
+        close(prompt, outcome)
+    }
+
+    private func leave(_ waiter: Prompt.Waiter) {
+        guard let prompt, prompt.waiters.contains(where: { $0 === waiter }) else { return }
+        if prompt.isAbandoned {
+            close(prompt, .abandoned)
+        } else {
+            // Its connection is not held for an answer nobody will read.
+            prompt.waiters.removeAll { $0 === waiter }
+            waiter.finish(.abandoned)
+        }
+    }
+
+    /// The one end of a prompt, whatever brought it about. Later answers, timeouts and disconnects find it gone.
+    private func close(_ prompt: Prompt, _ outcome: Prompt.Outcome) {
+        guard prompt === self.prompt else { return }
+        self.prompt = nil
+        prompt.timeout?.cancel()
+        prompt.dismiss?()
+
+        switch outcome {
+        case .allowed:
+            session.noteActivity()
+            // Made here, in the same turn as the answer, so that a lock that follows ends it.
+            if !prompt.caller.session.isLaunchd {
+                let instant = now()
+                grants[prompt.caller.session] = CommandGrant(
+                    program: prompt.request.program, app: prompt.request.app, approved: instant, lastUsed: instant)
+            }
+        case .refused, .timedOut:
+            startPause()
+        case .abandoned:
+            // Counted over all sessions: a program can start a new one for every attempt.
+            let now = now()
+            if let lastAbandonment, lastAbandonment.duration(to: now) < Self.abandonmentWindow {
+                startPause()
+            } else {
+                lastAbandonment = now
+            }
+        case .withdrawn:
+            break
+        }
+        for waiter in prompt.waiters { waiter.finish(outcome) }
     }
 
     private func requireUnlocked() throws(CommandError) {
