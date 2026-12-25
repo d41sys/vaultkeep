@@ -140,6 +140,45 @@ import VaultPlatform
         #expect(try titlesOnDisk() == ["Example", "New", "Two"])
     }
 
+    @Test func aSessionUnlockedAgainWhileTheImportIsSavedHasWhatWasImported() async throws {
+        let session = try await unlocked()
+        let importer = CSVImporter(session: session)
+        await importer.open(try file())
+        let held = try HeldVaultLock(folder.store.lockURL)
+        let importing = try await startImporting(importer)
+
+        session.lock()
+        try await session.unlock(password: TemporaryVaultFolder.password)
+        held.release()
+        await importing.value
+
+        #expect(session.vault?.credentials.map(\.title.value) == ["Example", "New"])
+        #expect(session.vault?.hasUnsavedChanges == false)
+    }
+
+    /// The unlock read the file before the import wrote it, and ends after.
+    @Test func anUnlockStillRunningWhenTheImportIsSavedEndsWithWhatWasImported() async throws {
+        try folder.saveExampleVault()
+        let keys = WaitingBiometricKeys()
+        let session = folder.session(biometrics: keys)
+        try await session.unlock(password: TemporaryVaultFolder.password)
+        try session.enableBiometrics()
+        let importer = CSVImporter(session: session)
+        await importer.open(try file())
+        let held = try HeldVaultLock(folder.store.lockURL)
+        let importing = try await startImporting(importer)
+        session.lock()
+        let unlocking = Task { try await session.unlockWithBiometrics(reason: "test") }
+        await keys.asked()
+
+        held.release()
+        await importing.value
+        keys.confirm()
+        try await unlocking.value
+
+        #expect(session.vault?.credentials.map(\.title.value) == ["Example", "New"])
+    }
+
     /// An import must not hold up the window while it is saved.
     @Test func theMainActorStaysFreeWhileTheImportIsSaved() async throws {
         let session = try await unlocked()
@@ -419,4 +458,24 @@ import VaultPlatform
         #expect(importer.assignment == ColumnAssignment())
         #expect(try titlesOnDisk() == ["Example"])
     }
+}
+
+/// A user who confirms the Touch ID prompt only when `confirm` says so.
+private final class WaitingBiometricKeys: BiometricKeyStoring {
+    private let keys = InMemoryBiometricKeys()
+    private let prompt = AsyncStream.makeStream(of: Void.self)
+    private let answer = AsyncStream.makeStream(of: Void.self)
+
+    func store(_ key: Data, for vaultID: UUID) { keys.store(key, for: vaultID) }
+    func hasKey(for vaultID: UUID) -> Bool { keys.hasKey(for: vaultID) }
+    func delete(for vaultID: UUID) { keys.delete(for: vaultID) }
+    func load(for vaultID: UUID, reason: String) async throws(BiometricError) -> Data {
+        prompt.continuation.yield()
+        for await _ in answer.stream { break }
+        return try await keys.load(for: vaultID, reason: reason)
+    }
+
+    /// Returns once the prompt is showing.
+    func asked() async { for await _ in prompt.stream { break } }
+    func confirm() { answer.continuation.yield() }
 }

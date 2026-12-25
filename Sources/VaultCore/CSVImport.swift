@@ -255,7 +255,7 @@ extension CSVImport {
         }
         for index in preview.conflicts.indices {
             let conflict = preview.conflicts[index]
-            // An update would replace a saved one-time-code secret, of which no history is kept.
+            // An update never replaces a saved one-time-code secret, so it could not make the file's the code.
             let replacesCode = conflict.differences.contains(.totp) && !conflict.existing.totpSecret.value.isEmpty
             preview.conflicts[index].canUpdate = !conflict.differences.contains(.title) && !replacesCode
                 && kept.insert(conflict.existing.id).inserted

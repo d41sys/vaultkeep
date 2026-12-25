@@ -62,9 +62,9 @@ move it. `vaultkeep-browser-host uninstall` removes the manifests.
 Socket path resolution:
 - Signed builds with the `group.dev.vaultkeep` entitlement listen on
   `~/Library/Group Containers/group.dev.vaultkeep/browser.sock`.
-- Unsigned development builds cannot access the App Group container, so they listen on
+- Builds that are not signed for it (development builds and the ad-hoc signed download) cannot access the App Group container, so they listen on
   `~/Library/Application Support/VaultKeep/browser.sock` (where they also store the vault).
-- `vaultkeep-browser-host` tries the development socket and then the group container socket, connecting to
+- `vaultkeep-browser-host` tries that socket and then the group container socket, connecting to
   whichever is accepting connections.
 - Debug builds of the app and the host use `$VAULTKEEP_BROWSER_SOCKET` instead if it is set, and the host also takes
   `--socket <path>`. Release builds accept no other path.
@@ -79,12 +79,12 @@ Socket path resolution:
    with Touch ID or your Mac password. If they differ, or you did not click Connect, click **Deny**. Closing either
    window refuses, and the request ends after a minute.
 
-You connect again each time the browser restarts, in an unsigned build also each time VaultKeep restarts, and after
-the extension is reloaded or updated. The key the extension signs its requests with is kept in memory only
+You connect again each time the browser restarts, in a build that is not signed also each time VaultKeep restarts, and
+after the extension is reloaded or updated. The key the extension signs its requests with is kept in memory only
 (`chrome.storage.session`) and never written to the browser profile, so a program that reads your profile folder
-cannot use it to ask VaultKeep for logins. In an unsigned development build, the app cannot persist approved browser
-keys to the data-protection Keychain (which requires signing entitlements), so approvals last in memory until
-VaultKeep quits.
+cannot use it to ask VaultKeep for logins. In a build without a keychain entitlement (development builds and the
+ad-hoc signed download), the app cannot persist approved browser keys to the data-protection Keychain (which requires
+signing entitlements), so approvals last in memory until VaultKeep quits.
 
 If the popup says Chrome is not set up for VaultKeep, click **Connect Chrome** in VaultKeep's Settings, Browser tab. If it
 still says so, check that `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.vaultkeep.browser.json`
