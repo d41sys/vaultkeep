@@ -28,6 +28,7 @@ extension KeyboardShortcut {
         let keyName = switch key {
         case .return: "↵"
         case .escape: "esc"
+        case .upArrow: "↑"
         case .downArrow: "↓"
         case .delete: "⌫"
         default: String(key.character).uppercased()

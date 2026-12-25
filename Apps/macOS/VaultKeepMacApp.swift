@@ -39,6 +39,11 @@ struct VaultKeepMacApp: App {
                 .keyboardShortcut("n", modifiers: .command)
             }
 
+            // In place of the system's item, which only says that there is no help.
+            CommandGroup(replacing: .help) {
+                Link("VaultKeep Help", destination: URL(string: "https://github.com/d41sys/vaultkeep#readme")!)
+            }
+
             CommandMenu("Vault") {
                 Button("Find Logins") {
                     model.requestFocusSearch()
@@ -69,6 +74,8 @@ struct VaultKeepMacApp: App {
         }
         .windowResizability(.contentSize)
         .defaultLaunchBehavior(.suppressed)
+        // Opens only when a browser asks: without a request it closes itself, so its menu item would do nothing.
+        .commandsRemoved()
 
         Window("Terminal Access", id: MacWindowID.commandApproval) {
             CommandApprovalView(model: model)
@@ -79,6 +86,7 @@ struct VaultKeepMacApp: App {
         .windowLevel(.floating)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
+        .commandsRemoved()
 
         Settings {
             SettingsView(model: model)

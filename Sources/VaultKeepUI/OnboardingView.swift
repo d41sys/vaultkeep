@@ -271,7 +271,7 @@ struct JoinVaultView: View {
     private var form: some View {
         Form {
             Section {
-                Text("On a device that already has your vault, open VaultKeep › Devices, turn on sync and choose Pair a new device. Scan or enter the code it shows. Afterwards this device opens with the same master password, and sync is on here too.")
+                Text("On a device that already has your vault, open Devices in VaultKeep, turn on sync and pair a new device. Scan or enter the code it shows. Afterwards this device opens with the same master password, and sync is on here too.")
                     .foregroundStyle(.secondary)
                 if !model.sync.keepsPairings { UnkeptPairingsNote() }
             } header: {
@@ -321,6 +321,7 @@ struct UnlockView: View {
                 }
             }
             .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
 
             VStack(spacing: VKSpace.xs) {
                 SecureField("Master password", text: $password)
@@ -392,7 +393,7 @@ struct UnlockView: View {
         #endif
         // The field loses the keyboard while it is disabled.
         .onChange(of: isUnlocking) { if !isUnlocking { passwordFocused = true } }
-        .errorAlert($errorMessage)
+        .onChange(of: password) { errorMessage = nil }
         .sheet(isPresented: $showsBackups) {
             BackupRecoverySheet(model: model)
                 .privacyCover()
@@ -412,6 +413,7 @@ struct UnlockView: View {
     private func unlockWithPassword() {
         guard !password.isEmpty, !isUnlocking else { return }
         isUnlocking = true
+        errorMessage = nil
         let entered = password
         Task {
             defer { isUnlocking = false }
@@ -422,14 +424,21 @@ struct UnlockView: View {
                 // Locked meanwhile: this screen already says so. Do not keep the password in the field.
                 password = ""
             } catch {
-                errorMessage = ErrorText.message(for: error)
+                report(error)
             }
         }
+    }
+
+    private func report(_ error: any Error) {
+        let message = ErrorText.message(for: error)
+        errorMessage = message
+        AccessibilityNotification.Announcement(message).post()
     }
 
     private func unlockWithBiometrics() {
         guard !isUnlocking else { return }
         isUnlocking = true
+        errorMessage = nil
         Task {
             defer { isUnlocking = false }
             do {
@@ -437,7 +446,7 @@ struct UnlockView: View {
             } catch BiometricError.cancelled, BiometricError.userFallback, VaultSession.SessionError.locked {
                 // Back to the password field.
             } catch {
-                errorMessage = ErrorText.message(for: error)
+                report(error)
             }
         }
     }
