@@ -106,7 +106,7 @@ import VaultPlatform
         init(_ url: URL) throws {
             descriptor = open(url.path(percentEncoded: false), O_RDWR | O_CREAT, 0o600)
             try #require(descriptor >= 0 && flock(descriptor, LOCK_EX) == 0)
-            DispatchQueue.global().asyncAfter(deadline: .now() + 20) { [descriptor] in _ = flock(descriptor, LOCK_UN) }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 45) { [descriptor] in _ = flock(descriptor, LOCK_UN) }
         }
 
         func release() { _ = flock(descriptor, LOCK_UN) }
