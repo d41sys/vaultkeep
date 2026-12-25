@@ -88,13 +88,21 @@ struct DraftCard: View {
                 .font(.callout.weight(.medium))
                 .foregroundStyle(.green)
         case .discarded:
-            HStack {
-                Label("Discarded", systemImage: "xmark.circle")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button("Undo") { item.outcome = nil }
-                    .buttonStyle(.vkSecondary)
+            let label = Label("Discarded", systemImage: "xmark.circle")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            let undo = Button("Undo") { item.outcome = nil }
+                .buttonStyle(.vkSecondary)
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    label
+                    Spacer()
+                    undo
+                }
+                VStack(alignment: .leading, spacing: VKSpace.xs) {
+                    label
+                    undo
+                }
             }
         }
     }
@@ -138,11 +146,11 @@ struct DraftCard: View {
 
         let duplicates = duplicates
         if duplicates.isEmpty {
-            HStack(spacing: VKSpace.xs) {
+            VKButtonRow { fillsWidth in
                 Button("Save", action: saveNew)
-                    .buttonStyle(.vkPrimary)
+                    .buttonStyle(.vk(isPrimary: true, fillsWidth: fillsWidth))
                 Button("Discard") { item.outcome = .discarded }
-                    .buttonStyle(.vkSecondary)
+                    .buttonStyle(.vk(isPrimary: false, fillsWidth: fillsWidth))
             }
             .padding(.top, VKSpace.hair)
         } else {
@@ -164,23 +172,16 @@ struct DraftCard: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
-                // Under each other where a phone is too narrow for the words.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: VKSpace.xs) { duplicateButtons(duplicates, fillsWidth: false) }
-                    VStack(spacing: VKSpace.xs) { duplicateButtons(duplicates, fillsWidth: true) }
+                VKButtonRow { fillsWidth in
+                    Button("Update existing") { update(duplicates) }
+                        .buttonStyle(.vk(isPrimary: true, fillsWidth: fillsWidth))
+                    Button("Save as new", action: saveNew)
+                        .buttonStyle(.vk(isPrimary: false, fillsWidth: fillsWidth))
+                    Button("Discard") { item.outcome = .discarded }
+                        .buttonStyle(.vk(isPrimary: false, fillsWidth: fillsWidth))
                 }
             }
         }
-    }
-
-    @ViewBuilder
-    private func duplicateButtons(_ duplicates: [Credential], fillsWidth: Bool) -> some View {
-        Button("Update existing") { update(duplicates) }
-            .buttonStyle(.vk(isPrimary: true, fillsWidth: fillsWidth))
-        Button("Save as new", action: saveNew)
-            .buttonStyle(.vk(isPrimary: false, fillsWidth: fillsWidth))
-        Button("Discard") { item.outcome = .discarded }
-            .buttonStyle(.vk(isPrimary: false, fillsWidth: fillsWidth))
     }
 
     private func label(for credential: Credential) -> String {
