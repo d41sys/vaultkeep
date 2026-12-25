@@ -113,7 +113,7 @@ vaultkeep copy "Example"
 
 ## Your data
 
-The vault is `~/Library/Application Support/VaultKeep/vault.vaultkeep`. Next to it, `Backups` holds up to 30 earlier copies, made when you save changes, at most one every 15 minutes. A backup opens with the master password you had when it was made. These copies are on the same disk, so they do not replace a backup of your Mac.
+The vault is `~/Library/Application Support/VaultKeep/vault.vaultkeep`. Next to it, `Backups` holds up to 30 earlier copies, made when you save changes, at most one every 15 minutes, and before every import. A backup opens with the master password you had when it was made. A `Kept` folder holds vault files you replaced with a backup and damaged ones; VaultKeep never deletes them. These copies are on the same disk, so they do not replace a backup of your Mac.
 
 To bring back a deleted login, open Settings, choose Backups, open a backup and copy the login back. If the vault file is damaged or missing, VaultKeep says so and offers to open a backup. You can also read a backup from the terminal; see [CLI.md](CLI.md#read-a-file-without-the-app).
 

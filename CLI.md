@@ -101,7 +101,7 @@ Field names: `title`, `username`, `password`, `urls`, `notes`, `tags`, `totp` (t
 vaultkeep totp "Example"
 ```
 
-Prints the code on standard output and the seconds it has left on standard error. Options: `--username`, `--json`. A login without a one-time-code secret fails with code 13.
+Prints the code on standard output and the seconds it has left on standard error. Options: `--username`, `--json`. A login without a one-time-code secret, or with one that cannot be used, fails with code 13.
 
 ## copy
 
@@ -208,15 +208,15 @@ vaultkeep list --json | jq -r '.logins[].title'
 | Code | Meaning |
 |---|---|
 | 0 | Done |
-| 1 | Failed: not saved, output or clipboard could not be written, the file is missing or unreadable, or the app and the command are different versions |
+| 1 | Failed: not saved, output or clipboard could not be written, the request or answer is too large, the file is missing or unreadable, or the app and the command are different versions |
 | 10 | VaultKeep is not running, or command-line access is off |
 | 11 | The vault is locked or needs recovery, or there is no vault yet |
 | 12 | Refused, the approval timed out, another approval is open, or prompts are paused |
-| 13 | No such login or field |
+| 13 | No such login or field, or a one-time-code secret that cannot be used |
 | 14 | The name matches more than one login or field |
 | 15 | The login already exists |
 | 16 | Wrong master password, or a damaged or unsupported file (`--vault`) |
-| 64 | Wrong usage |
+| 64 | Wrong usage, including a one-time-code secret that cannot be used as input, a login left without title, username and password, or too many websites to show |
 
 If `add` or `edit` cannot save to disk, the change stays in the app and the command exits with 1. See the app.
 

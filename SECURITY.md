@@ -17,7 +17,7 @@ Someone who gets the file can try to guess your master password on their own com
 - roughly when it last changed;
 - random identifiers, change counters and the Argon2id settings.
 
-Changing the master password does not change the vault key. Anyone who has the old password and an older copy of the file can still open the current vault. Backups and other copies, such as Time Machine, open with the password they were made with.
+Changing the master password does not change the vault key. Anyone who has the old password and an older copy of the file can still open the current vault. Backups and other copies, such as Time Machine, open with the password they were made with. Next to the vault, a `Kept` folder holds vault files you replaced with a backup and damaged ones. VaultKeep never deletes them, also not when it deletes old backups after a password change. Remove them yourself if the old password is known to someone else.
 
 ## What VaultKeep does not protect against
 

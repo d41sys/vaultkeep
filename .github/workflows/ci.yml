@@ -151,7 +151,8 @@ jobs:
              click Open Anyway.
           4. Chrome: unzip the extension, turn on Developer mode at `chrome://extensions` and choose Load unpacked.
              In VaultKeep, unlock the vault and choose Connect Chrome under Settings, Browser. Then choose
-             Connect to VaultKeep in the extension's popup and approve it in the app.
+             Connect to VaultKeep in the extension's popup. If the browser and the app show the same six digits, approve it
+             in the app; if not, deny it.
           5. Command line: `sudo mkdir -p /usr/local/bin`, then
              `sudo ln -s /Applications/VaultKeep.app/Contents/Helpers/vaultkeep /usr/local/bin/vaultkeep`
              Then turn on Command-line access in VaultKeep's Settings, under Command Line.
