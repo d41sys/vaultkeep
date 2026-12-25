@@ -13,14 +13,29 @@ public enum LocalSocketError: Error, Equatable, Sendable {
     case system(call: String, errno: Int32)
 }
 
+/// The process at the other end of a connection, as the system reports it once the whole message has arrived.
+public struct LocalPeer: Sendable {
+    /// The process that last used the other end.
+    public let pid: pid_t
+    /// Names that process and no later one with the same ID.
+    public let auditToken: audit_token_t
+    /// Sends a message ahead of the reply, for a client that expects one (`LocalSocketClient.exchange`).
+    public let notify: @Sendable (Data) -> Void
+
+    public init(pid: pid_t, auditToken: audit_token_t, notify: @escaping @Sendable (Data) -> Void = { _ in }) {
+        self.pid = pid
+        self.auditToken = auditToken
+        self.notify = notify
+    }
+}
+
 /// Owner-only unix stream socket the app listens on. Each connection carries framed requests, answered in order.
 /// Only processes running as the same user may connect (file mode 0600, verified again with `getpeereid`).
 /// What the messages mean is the caller's business.
 ///
 /// A client keeps the connection open, both directions, until it has its reply: closing it cancels the handler.
 public final class LocalSocketServer: Sendable {
-    /// `peer` is the process that last used the other end of the connection, read once the whole message has arrived.
-    public typealias Handler = @Sendable (_ message: Data, _ peer: pid_t) async -> Data
+    public typealias Handler = @Sendable (_ message: Data, _ peer: LocalPeer) async -> Data
     public static let maxConnections = 16
     /// Idle connections are closed after this long without a request.
     public static let idleTimeout: TimeInterval = 30
@@ -155,7 +170,7 @@ public final class LocalSocketServer: Sendable {
                 return finish(channel)
             }
             // Gone already: nobody to say who it was, or to answer.
-            guard let peer = Self.peerProcess(channel.fd), let hangUps = Self.hangUpQueue(channel.fd) else {
+            guard let peer = Self.peer(of: channel), let hangUps = Self.hangUpQueue(channel.fd) else {
                 return finish(channel)
             }
             let work = Task { [handler] in await handler(request, peer) }
@@ -177,11 +192,17 @@ public final class LocalSocketServer: Sendable {
         }
     }
 
-    private static func peerProcess(_ fd: Int32) -> pid_t? {
+    private static func peer(of channel: FrameChannel) -> LocalPeer? {
         var pid: pid_t = 0
         var size = socklen_t(MemoryLayout<pid_t>.size)
-        guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0, pid > 0 else { return nil }
-        return pid
+        guard getsockopt(channel.fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0, pid > 0 else { return nil }
+        var token = audit_token_t()
+        var tokenSize = socklen_t(MemoryLayout<audit_token_t>.size)
+        // The sixth word of an audit token is the process ID; it must be the same process.
+        guard getsockopt(channel.fd, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &tokenSize) == 0,
+              token.val.5 == UInt32(pid) else { return nil }
+        // Only the handler may call this, before it returns, so it never writes at the same time as the reply.
+        return LocalPeer(pid: pid, auditToken: token) { try? channel.writeFrame($0) }
     }
 
     /// A kqueue that becomes readable when the client hangs up. A dispatch source on the socket itself cannot
@@ -228,15 +249,18 @@ public struct LocalSocketClient: Sendable {
     }
 
     /// Sends one framed message and returns the app's reply. Waits as long as the app takes (approval prompts).
+    /// Messages for which `isInterim` is true came ahead of the reply and are not returned.
     /// Throws `LocalSocketError.appNotRunning` if nothing is listening or the app goes away mid-exchange.
-    public func exchange(_ message: Data) throws -> Data {
+    public func exchange(_ message: Data, isInterim: (Data) -> Bool = { _ in false }) throws -> Data {
         let fd = try connectFirst()
         defer { close(fd) }
         let channel = FrameChannel(fd: fd, maxLength: maxMessageLength)
         do {
             try channel.writeFrame(message)
-            guard let reply = try channel.readFrame() else { throw LocalSocketError.appNotRunning }
-            return reply
+            while let reply = try channel.readFrame() {
+                if !isInterim(reply) { return reply }
+            }
+            throw LocalSocketError.appNotRunning
         } catch let error as FramingError {
             if case .tooLarge = error { throw error }
             throw LocalSocketError.appNotRunning

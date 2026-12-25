@@ -79,7 +79,7 @@ private func echoServer(_ path: String) -> LocalSocketServer {
         let path = tempSocketPath()
         defer { removeDirectory(of: path) }
         let server = LocalSocketServer(path: path, maxMessageLength: limit, tooLargeReply: Data()) { _, peer in
-            Data(String(peer).utf8)
+            Data(String(peer.pid).utf8)
         }
         try server.start()
         defer { server.stop() }
@@ -91,7 +91,7 @@ private func echoServer(_ path: String) -> LocalSocketServer {
         let path = tempSocketPath()
         defer { removeDirectory(of: path) }
         let server = LocalSocketServer(path: path, maxMessageLength: limit, tooLargeReply: Data()) { message, peer in
-            message + Data(" \(peer)".utf8)
+            message + Data(" \(peer.pid)".utf8)
         }
         try server.start()
         defer { server.stop() }
