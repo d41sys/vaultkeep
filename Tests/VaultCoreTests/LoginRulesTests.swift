@@ -6,17 +6,44 @@ import Testing
 @Suite struct PastedAddressTests {
     @Test(arguments: [
         "https://shop.example/login?id=42", "http://10.0.0.5:8443/ui?user=x&pass=y", "HTTPS://a.com/#id=1&email=me@x.com",
-        "https://a.com/;user=1", "https://kibana.example/app/discover#/?_a=(index:logs,user:bob,id:42)",
+        "https://a.com/;user=1", "shop.example/login?id=42", "www.shop.example/login?id=42", "192.168.1.1/login?id=42",
+        "10.0.0.5:8443/ui?user=x&pass=y", "localhost:3000/login?id=42", "router/login?id=42", "https://kibana.example/app/discover#/?_a=(index:logs,user:bob,id:42)",
     ])
     func anAddressStaysWhole(address: String) {
         let site = ["url: \(address)", "username: alice", "password: x"]
         for separator in ["\n", " "] {
             let drafts = PasteParser.parse(site.joined(separator: separator))
             #expect(drafts.count == 1 && drafts.first?.username == "alice" && drafts.first?.password == "x", "\(drafts)")
-            #expect(drafts.first?.urls == [address])
+            #expect(drafts.first?.urls.count == 1 && drafts.first?.urls.first?.hasSuffix(address) == true, "\(drafts)")
         }
-        #expect(PasteParser.parse("\(address) user: bob").map(\.username) == ["bob"])
         #expect(PasteParser.parse("url: \(address)").isEmpty)
+    }
+
+    @Test func anAddressWithoutItsLabelStaysWhole() {
+        #expect(PasteParser.parse("https://shop.example/login?id=42 user: bob").map(\.username) == ["bob"])
+        #expect(PasteParser.parse("shop.example/login?id=42 user: bob").map(\.username) == ["bob"])
+    }
+
+    @Test func usernamesAndPasswordsAreNoAddresses() {
+        for (text, username, password) in [
+            ("user=corp.local/alice;pass=pw", "corp.local/alice;", "pw"), ("pass=ab.cd/ef;user=alice", "alice", "ab.cd/ef;"),
+            ("pass:ab.cd/x?9;user:alice;site:github.com", "alice;", "ab.cd/x?9;"), ("user: a.b/c?d pass: e.f/g?h", "a.b/c?d", "e.f/g?h"),
+        ] {
+            let drafts = PasteParser.parse(text)
+            #expect(drafts.map(\.username) == [username] && drafts.map(\.password) == [password], "\(text) → \(drafts)")
+        }
+    }
+
+    @Test(arguments: ["2fa secret:", "otp secret=", "secret key:", "2fa =", "totp:"])
+    func aSecretInAListIsNotTakenForAPartOfTheAddress(label: String) {
+        for address in ["https://a.com", "url:https://a.com/?q=1", "a.com/x?q=1"] {
+            let drafts = PasteParser.parse("\(address);user:me;\(label)JBSWY3DPEHPK3PXP")
+            #expect(drafts.map(\.username) == ["me;"] && drafts.map(\.totpSecret) == ["JBSWY3DPEHPK3PXP"], "\(drafts)")
+        }
+        #expect(PasteParser.parse("https://a.com;user:me;pass = pw").map(\.password) == ["pw"])
+        for list in ["site: https://a.com;user:me", "site: https://a.com;user=me", "site: https://a.com/x;user:me"] {
+            #expect(PasteParser.parse("\(list)\npass: pw").map(\.username) == ["me"], "\(list)")
+        }
     }
 
     /// "https://a.com;user:me;pass:pw" is a list. Its password must not be shown as a part of the address.

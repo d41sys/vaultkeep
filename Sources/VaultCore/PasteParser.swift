@@ -208,44 +208,61 @@ public enum PasteParser {
         return try! NSRegularExpression(pattern: "(?i)(?<![\\p{L}\\p{N}])(?:\(names.joined(separator: "|")))\\s*[:=]")
     }()
 
-    /// The labels of secrets, for which a list without spaces is told from the parameters of a web address.
-    private static let secretLabel: NSRegularExpression = {
-        let names = labels.filter { $0.0 == .password || $0.0 == .totp }.flatMap(\.1).sorted { $0.count > $1.count }
-        return try! NSRegularExpression(pattern: "(?i)[;,|](?:\(names.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")))\\s*[:=]")
-    }()
+    /// A web address or a one-time-code link, up to the next white space. Without "https://" an address has a dotted name
+    /// and a path or parameters, or it follows its label ("site: router/login?id=42").
+    private static let address = try! NSRegularExpression(
+        pattern: #"(?i)(?:(?:https?|otpauth)://|(?<![\p{L}\p{N}@.-])(?:www\.|(?:[\p{L}\p{N}-]+\.)+(?:\p{L}{2,}|\d+)(?::\d+)?[/?#]))\S*"#
+            + #"|(?<=(?<!\p{L})(?:url|website|site|link|domain|web)\s{0,3}[:=]\s{0,3})[^\s;,|?]+(?:\?\S*)?"#)
 
-    /// A web address or a one-time-code link, up to the next white space.
-    private static let address = try! NSRegularExpression(pattern: "(?i)(?:https?|otpauth)://\\S*")
-
-    /// The labels of a line. "?id=42" in a web address is a part of it, but in a list without spaces the address ends at
-    /// the next field ("https://a.com;user:me;pass:pw"). It is a list if
-    /// - a password or one-time-code label follows a separator there, or the label of the address does,
-    /// - the next label has a space beside it, or
-    /// - the label of the address has none ("site=https://a.com;user=me") and no parameters come before the next one.
-    ///
-    /// A one-time-code link ends at any label after a separator.
+    /// The labels of a line, without those in an address: "?id=42" is a part of it.
     private static func labelMatches(in line: String) -> [NSTextCheckingResult] {
         let ns = line as NSString
         var matches = inlineLabel.matches(in: line, range: NSRange(location: 0, length: ns.length))
-        func isAfterSeparator(_ match: NSTextCheckingResult) -> Bool {
-            match.range.location > 0 && [";", ",", "|"].contains(ns.substring(with: NSRange(location: match.range.location - 1, length: 1)))
-        }
         var from = 0
-        while !matches.isEmpty, let found = address.firstMatch(in: line, range: NSRange(location: from, length: ns.length - from))?.range {
-            let text = ns.substring(with: found)
-            from = NSMaxRange(found)
-            if let next = matches.first(where: { NSLocationInRange($0.range.location, found) && isAfterSeparator($0) }) {
-                let own = matches.last { NSMaxRange($0.range) <= found.location }
-                let before = ns.substring(with: NSRange(location: found.location, length: next.range.location - found.location))
-                let isList = TOTP.isOTPAuthLink(text) || own.map(isAfterSeparator) ?? false
-                    || secretLabel.firstMatch(in: line, options: .withTransparentBounds, range: found) != nil
-                    || NSMaxRange(next.range) >= NSMaxRange(found)
-                    || (own.map { NSMaxRange($0.range) } == found.location && !before.contains { $0 == "?" || $0 == "#" })
-                if isList { from = next.range.location }
+        while !matches.isEmpty, let found = address.firstMatch(
+            in: line, options: .withTransparentBounds, range: NSRange(location: from, length: ns.length - from))?.range {
+            let own = matches.last { NSMaxRange($0.range) <= found.location }?.range
+            let inside = matches.map(\.range).filter { NSLocationInRange($0.location, found) }
+            if let own, isCredentialValue(ns.substring(with: NSRange(location: own.location, length: found.location - own.location))),
+               !ns.substring(with: found).contains(#/^(?i)(?:https?|otpauth):/#) {
+                // "user=corp.local/alice" is no address.
+                from = inside.first?.location ?? NSMaxRange(found)
+                continue
             }
+            from = nextField(after: found, own: own, labels: inside, in: ns) ?? NSMaxRange(found)
             matches.removeAll { found.location <= $0.range.location && $0.range.location < from }
         }
         return matches
+    }
+
+    /// Whether the text, from a label up to an address, says that the address is a part of a username or a secret.
+    private static func isCredentialValue(_ text: String) -> Bool {
+        guard let (field, value) = labeled(text + "@"), !value.contains(where: { $0.isWhitespace || ";,|".contains($0) }) else { return false }
+        return field == .username || field == .password || field == .totp
+    }
+
+    /// In a list without spaces the address ends at the next field: "https://a.com;user:me;pass:pw". The parameters of an
+    /// address may look the same ("?q=(user:me,id:4)"), so it is a list only if
+    /// - a password or one-time-code label is among the fields, so that no secret is shown as a part of the address,
+    /// - the label of the address follows a separator itself, or the next label has a space beside it, or
+    /// - no path comes before the next field, or no parameters and it has a colon or the label of the address no space.
+    ///
+    /// A one-time-code link always ends there.
+    private static func nextField(after address: NSRange, own: NSRange?, labels: [NSRange], in line: NSString) -> Int? {
+        func isField(_ label: NSRange) -> Bool {
+            label.location > 0 && [";", ",", "|"].contains(line.substring(with: NSRange(location: label.location - 1, length: 1)))
+        }
+        let fields = labels.filter(isField)
+        guard let next = fields.first else { return nil }
+        let label = line.substring(with: next)
+        let before = line.substring(with: NSRange(location: address.location, length: next.location - address.location))
+        let hasSecret = fields.contains { [.password, .totp].contains(labeled(line.substring(with: $0) + "@")?.0) }
+        let hasParameters = before.contains { "?#".contains($0) }
+        let hasPath = before.replacing("://", with: "").contains("/")
+        let isList = TOTP.isOTPAuthLink(before) || hasSecret || own.map(isField) ?? false
+            || label.contains(where: \.isWhitespace) || NSMaxRange(next) >= NSMaxRange(address)
+            || (!hasParameters && (!hasPath || label.hasSuffix(":") || own.map(NSMaxRange) == address.location))
+        return isList ? next.location : nil
     }
 
     /// "GitHub user: me@x.com pass: s3cret url: github.com": two or more labeled fields on one line become one

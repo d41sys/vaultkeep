@@ -85,7 +85,9 @@ extension UnlockedVault {
         let byUser = Dictionary(grouping: credentials) { $0.username.value.lowercased() }
         return Set(others.filter { other in
             if self[other.id] != nil { return true }
-            let candidates = byUser[other.username.value.lowercased()] ?? []
+            var candidates = byUser[other.username.value.lowercased()] ?? []
+            // A login must not count as still here because a part of another one's website has its title.
+            if other.urls.value.isEmpty { candidates = candidates.filter(\.urls.value.isEmpty) }
             return !Self.duplicates(of: CredentialDraft(other), among: candidates).isEmpty
         }.map(\.id))
     }

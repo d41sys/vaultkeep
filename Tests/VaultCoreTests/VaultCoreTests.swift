@@ -283,6 +283,12 @@ func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations: 1, para
         #expect(v.duplicates(of: CredentialDraft(title: "github", username: "other")).isEmpty)
         #expect(v.duplicates(of: CredentialDraft(title: "GitHub", urls: ["https://example.com"], username: "me@x.com")).isEmpty)
 
+        // A login lost from the vault is not still there because of another one's website.
+        let other = try UnlockedVault.create(password: "p", kdf: fastKDF())
+        let lost = other.add(CredentialDraft(title: "GitHub", username: "me@x.com", password: "old"))
+        let same = other.add(CredentialDraft(urls: ["https://github.com"], username: "me@x.com", password: "old"))
+        #expect(v.stillHas([lost, same]) == [same.id])
+
         let work = v.add(CredentialDraft(title: "Work", urls: ["https://www.accounts.google.co.uk/x"], username: "me@x.com"))
         for title in ["work", "Google", "accounts", "accounts.google.co.uk"] {
             #expect(v.duplicates(of: CredentialDraft(title: title, username: "me@x.com")).map(\.id) == [work.id], "\(title)")
