@@ -21,17 +21,16 @@ struct VaultKeepMacApp: App {
             MainWindow(model: model)
                 .vkThemed(model.theme)
         }
-        .defaultSize(width: 1060, height: 680)
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(MacWindowSize.initial)
         .commands {
-            SidebarCommands()
-            ToolbarCommands()
-
+            // None of these is disabled while the vault is locked: SwiftUI does not refresh a closed menu, so the
+            // shortcut would stay blocked after unlocking. The model ignores them until then.
             CommandGroup(replacing: .newItem) {
                 Button("New Login") {
                     model.requestNewLogin()
                 }
                 .keyboardShortcut("n", modifiers: .command)
-                .disabled(model.session.vault == nil)
             }
 
             CommandMenu("Vault") {
@@ -39,13 +38,11 @@ struct VaultKeepMacApp: App {
                     model.requestFocusSearch()
                 }
                 .keyboardShortcut("f", modifiers: .command)
-                .disabled(model.session.vault == nil)
 
                 Button("Paste & Parse") {
                     model.requestOpenPaste()
                 }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
-                .disabled(model.session.vault == nil)
 
                 Divider()
 
@@ -53,9 +50,11 @@ struct VaultKeepMacApp: App {
                     model.lockVault()
                 }
                 .keyboardShortcut("l", modifiers: [.command, .control])
-                // Always enabled: while a vault is being unlocked or created there is no `vault` yet, and the user
-                // must be able to lock it then too.
+                // Works without a `vault` too: while one is being unlocked or created there is none yet, and the user
+                // must be able to lock it then.
             }
+
+            LoginCommands(model: model)
         }
 
         Window("Browser Request", id: MacWindowID.browserRequest) {
@@ -115,7 +114,7 @@ private struct MainWindow: View {
             .handlesCredentialExchange(model)
             .presentsBrowserRequests(model)
             .presentsCommandApprovals(model)
-            .frame(minWidth: 860, minHeight: 560)
+            .frame(minWidth: MacWindowSize.minimum.width, minHeight: MacWindowSize.minimum.height)
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { model.activate() }
             }

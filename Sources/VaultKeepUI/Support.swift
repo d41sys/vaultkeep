@@ -197,7 +197,7 @@ struct UnusableSecretLabel: View {
     var text = "VaultKeep cannot make codes from this secret or link."
 
     var body: some View {
-        Label(text, systemImage: "exclamationmark.triangle")
+        Label(text, systemImage: "exclamationmark.triangle.fill")
             .foregroundStyle(.orange)
     }
 }
@@ -210,6 +210,19 @@ extension Credential {
     }
 
     var totp: TOTP? { totpSecret.value.isEmpty ? nil : TOTP(totpSecret.value) }
+
+    func titleStarts(with query: String) -> Bool {
+        displayTitle.range(of: query, options: [.caseInsensitive, .anchored]) != nil
+    }
+}
+
+extension [Credential] {
+    /// The logins that match, those whose title starts with the query first.
+    func matching(_ query: String) -> [Credential] {
+        guard !query.isEmpty else { return self }
+        let matches = filter { $0.matches(query) }
+        return matches.filter { $0.titleStarts(with: query) } + matches.filter { !$0.titleStarts(with: query) }
+    }
 }
 
 extension CredentialDraft {
@@ -350,7 +363,7 @@ struct StrengthMeter: View {
 
     var body: some View {
         let strength = PasswordStrength(password)
-        HStack(spacing: 10) {
+        HStack(spacing: VKSpace.xs) {
             HStack(spacing: VKSpace.xxs) {
                 ForEach(1...4, id: \.self) { index in
                     Capsule()
@@ -390,50 +403,49 @@ struct RevealableField: View {
     @State private var revealed = false
 
     var body: some View {
-        HStack {
-            Group {
-                if revealed {
-                    SecretTextField(title: title, text: $text, onCopy: onCopy)
-                } else {
-                    SecureField(title, text: $text).plainTextEntry()
-                }
+        Group {
+            if revealed {
+                SecretTextField(title: title, text: $text, onCopy: onCopy)
+            } else {
+                SecureField(title, text: $text).plainTextEntry()
             }
-            Button {
-                revealed.toggle()
-            } label: {
-                Image(systemName: revealed ? "eye.slash" : "eye")
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel(revealed ? "Hide" : "Show")
         }
+        .vkField { RevealButton(label: title.lowercased(), isRevealed: $revealed) }
     }
 }
 
 // MARK: Collection editors
+
+/// Adds another entry to a list of fields.
+private struct AddEntryButton: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        #if os(macOS)
+        Button(title, systemImage: "plus", action: action)
+            .buttonStyle(.vkSecondary)
+        #else
+        Button(title, systemImage: "plus.circle", action: action)
+            .buttonStyle(.borderless)
+        #endif
+    }
+}
 
 struct URLListEditor: View {
     @Binding var urls: [String]
 
     var body: some View {
         ForEach(Array(urls.indices), id: \.self) { index in
-            HStack {
-                TextField("https://example.com", text: $urls.element(index, default: ""))
-                    .urlEntry()
-                Button(role: .destructive) {
-                    if urls.indices.contains(index) { urls.remove(at: index) }
-                } label: {
-                    Image(systemName: "minus.circle.fill")
+            TextField("https://example.com", text: $urls.element(index, default: ""))
+                .urlEntry()
+                .vkField {
+                    VKIconButton(title: "Remove website", systemImage: "minus.circle") {
+                        if urls.indices.contains(index) { urls.remove(at: index) }
+                    }
                 }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Remove website")
-            }
         }
-        Button {
-            urls.append("")
-        } label: {
-            Label("Add website", systemImage: "plus.circle")
-        }
-        .buttonStyle(.borderless)
+        AddEntryButton(title: "Add Website") { urls.append("") }
     }
 }
 
@@ -444,25 +456,24 @@ struct TagEditor: View {
     private var trimmed: String { newTag.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        ForEach(tags, id: \.self) { tag in
-            HStack {
-                Label(tag, systemImage: "tag")
-                Spacer()
-                Button(role: .destructive) {
-                    tags.removeAll { $0 == tag }
-                } label: {
-                    Image(systemName: "minus.circle.fill")
+        if !tags.isEmpty {
+            TagFlowLayout(spacing: VKSpace.xxs) {
+                ForEach(tags, id: \.self) { tag in
+                    Button { tags.removeAll { $0 == tag } } label: {
+                        TagPill(text: tag, systemImage: "xmark")
+                    }
+                    .buttonStyle(.plain)
+                    .help("Remove tag \(tag)")
+                    .accessibilityLabel("Remove tag \(tag)")
                 }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Remove tag \(tag)")
             }
         }
-        HStack {
-            TextField("New tag", text: $newTag)
-                .onSubmit(add)
-            Button("Add", action: add)
-                .disabled(trimmed.isEmpty)
-        }
+        TextField("New tag, then Return", text: $newTag)
+            .onSubmit(add)
+            .vkField {
+                VKIconButton(title: "Add tag", systemImage: "plus", action: add)
+                    .disabled(trimmed.isEmpty)
+            }
     }
 
     private func add() {
@@ -481,39 +492,31 @@ struct CustomFieldsEditor: View {
     var body: some View {
         ForEach(Array(fields.indices), id: \.self) { index in
             let field = $fields.element(index, default: CustomField(name: "", value: ""))
-            VStack(alignment: .leading) {
-                HStack {
+            VStack(alignment: .leading, spacing: VKSpace.xs) {
+                HStack(spacing: VKSpace.sm) {
                     TextField("Name", text: field.name)
+                        .vkField {
+                            VKIconButton(title: "Remove field", systemImage: "minus.circle") {
+                                if fields.indices.contains(index) { fields.remove(at: index) }
+                            }
+                        }
                     Toggle("Secret", isOn: field.isSecret)
                         .fixedSize()
-                    Button(role: .destructive) {
-                        if fields.indices.contains(index) { fields.remove(at: index) }
-                    } label: {
-                        Image(systemName: "minus.circle.fill")
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Remove field")
                 }
                 if field.wrappedValue.isSecret {
                     RevealableField(title: "Value", text: field.value, onCopy: onCopy)
                 } else {
-                    TextField("Value", text: field.value).plainTextEntry()
+                    TextField("Value", text: field.value).plainTextEntry().vkField()
                 }
             }
         }
-        Button {
-            fields.append(CustomField(name: "", value: ""))
-        } label: {
-            Label("Add field", systemImage: "plus.circle")
-        }
-        .buttonStyle(.borderless)
+        AddEntryButton(title: "Add Field") { fields.append(CustomField(name: "", value: "")) }
     }
 }
 
 /// The current code of a TOTP secret, refreshed every second, with the seconds left.
 struct TOTPCodeView: View {
     let totp: TOTP
-    let onCopy: (String) -> Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.vkAccent) private var accent
 
@@ -522,31 +525,33 @@ struct TOTPCodeView: View {
             let code = totp.code(at: context.date)
             let remaining = totp.remaining(at: context.date)
             let progress = max(0, min(1, Double(remaining) / Double(max(totp.period, 1))))
-            let ringColor: Color = remaining <= 5 ? .red : accent.swatchColor
+            let isEnding = remaining <= 5
 
-            HStack(spacing: VKSpace.sm) {
+            HStack(spacing: VKSpace.xs) {
                 Text(groupedCode(code))
-                    .font(.system(size: 24, weight: .semibold, design: .monospaced))
-                    .tracking(0.8)
+                    .font(.title3.monospaced().weight(.semibold))
                     .contentTransition(.numericText())
                     .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: code)
-                Spacer()
-                ZStack {
-                    Circle()
-                        .stroke(VKSurface.subtle, lineWidth: 3)
-                    Circle()
-                        .trim(from: 0, to: progress)
-                        .stroke(ringColor, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                        .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: remaining)
-                    Text("\(remaining)")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                HStack(spacing: VKSpace.xxs) {
+                    ZStack {
+                        Circle()
+                            .stroke(VKSurface.hover, lineWidth: 2.5)
+                        Circle()
+                            .trim(from: 0, to: progress)
+                            .stroke(isEnding ? .red : accent.swatchColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                            .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: remaining)
+                    }
+                    .frame(width: 14, height: 14)
+                    Text("\(remaining)s")
+                        .font(.callout.monospacedDigit())
                         .contentTransition(.numericText(countsDown: true))
-                        .foregroundStyle(remaining <= 5 ? Color.red : Color.secondary)
+                        .foregroundStyle(isEnding ? .red : .secondary)
+                        // Two digits' room, so that the code does not move at nine seconds.
+                        .frame(minWidth: VKSpace.xl, alignment: .trailing)
                 }
-                .frame(width: 32, height: 32)
+                .accessibilityElement()
                 .accessibilityLabel("\(remaining) seconds left")
-                CopyFeedbackButton(label: "code") { onCopy(code) }
             }
         }
     }

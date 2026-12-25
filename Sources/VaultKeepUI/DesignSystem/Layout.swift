@@ -2,24 +2,27 @@ import CoreGraphics
 
 /// Window, column, and modal dimension tokens.
 enum VKLayout {
-    static let windowDefaultWidth: CGFloat = 1060
-    static let windowDefaultHeight: CGFloat = 680
-    static let windowMinWidth: CGFloat = 860
-    static let windowMinHeight: CGFloat = 560
+    /// The strip beside the window buttons; AppKit centers them in it.
+    static let headerHeight: CGFloat = 52
+    static let windowButtonsWidth: CGFloat = 92
+    static let listWidth: CGFloat = 320
+    static let rowHeight: CGFloat = 36
+    static let rowIcon: CGFloat = 24
+    static let sectionTitleHeight: CGFloat = 28
+    static let metadataRowHeight: CGFloat = 40
+    #if os(macOS)
+    static let fieldHeight: CGFloat = 36
+    #else
+    static let fieldHeight: CGFloat = 44
+    #endif
+    static let formLabelWidth: CGFloat = 128
+    static let keyCap: CGFloat = 20
+    static let keyCapGap: CGFloat = 2
+    static let actionPanelWidth: CGFloat = 330
 
-    static let sidebarMin: CGFloat = 195
-    static let sidebarIdeal: CGFloat = 215
-    static let sidebarMax: CGFloat = 260
-
-    static let listMin: CGFloat = 240
-    static let listIdeal: CGFloat = 270
-    static let listMax: CGFloat = 320
-
-    static let detailMaxWidth: CGFloat = 680
-    static let workspaceMaxWidth: CGFloat = 760
-    static let onboardingCardWidth: CGFloat = 420
-    static let createVaultCardWidth: CGFloat = 460
-    static let lockCardWidth: CGFloat = 390
+    static let pageMaxWidth: CGFloat = 720
+    static let signInWidth: CGFloat = 340
+    static let onboardingWidth: CGFloat = 420
 
     static let settingsWidth: CGFloat = 520
     static let settingsListHeight: CGFloat = 440
@@ -29,12 +32,18 @@ enum VKLayout {
     static let passwordSheetWidth: CGFloat = 460
     static let promptWidth: CGFloat = 460
     static let menuBarWidth: CGFloat = 372
-    static let menuBarScrollHeight: CGFloat = 320
+    static let menuBarScrollHeight: CGFloat = 264
 
-    static let editorMinWidth: CGFloat = 520
-    static let editorIdealWidth: CGFloat = 560
-    static let editorMinHeight: CGFloat = 620
-    static let editorIdealHeight: CGFloat = 680
+    static let editorWidth: CGFloat = 580
+    /// Low enough to stay inside a window of `MacWindowSize.initial`.
+    static let editorHeight: CGFloat = 500
 
     static let macControlHitArea: CGFloat = 28
+    #if os(macOS)
+    static let iconButton = macControlHitArea
+    #else
+    static let iconButton: CGFloat = 44
+    #endif
+    /// `VKActionBar`: its line, and a control with the inset above and below.
+    static let actionBarHeight: CGFloat = 1 + macControlHitArea + 2 * VKSpace.inset
 }

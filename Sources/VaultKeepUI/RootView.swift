@@ -22,6 +22,9 @@ public struct RootView: View {
             content
             SaveNotices(model: model, inset: VKSpace.sm, isCompact: isNarrow)
         }
+        #if os(macOS)
+        .vkWindowChrome()
+        #endif
         .privacyCover()
         .errorAlert(Binding(get: { model.errorMessage }, set: { model.errorMessage = $0 }))
         #if os(iOS)
@@ -44,7 +47,7 @@ struct PrivacyCover: View {
     var body: some View {
         ZStack {
             Rectangle().fill(.background)
-            VStack(spacing: 12) {
+            VStack(spacing: VKSpace.sm) {
                 Image(systemName: "lock.shield.fill")
                     .font(.system(size: 64))
                     .foregroundStyle(.tint)
@@ -133,7 +136,7 @@ struct ImportReviewView: View {
 
     private func loaded(_ preview: CredentialExchangeImport.Preview) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: VKSpace.sm) {
                 Text("\(preview.candidates.count) items from \(preview.exporterDisplayName). Review each one, then save it.")
                     .foregroundStyle(.secondary)
                 if preview.skippedPasskeys > 0 {

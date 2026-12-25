@@ -34,8 +34,10 @@ private struct MacSecretTextField: NSViewRepresentable {
         let cell = SecretFieldCell(textCell: "")
         cell.isEditable = true
         cell.isSelectable = true
-        cell.isBezeled = true
-        cell.bezelStyle = .roundedBezel
+        // `vkField` draws the surface and the ring.
+        cell.isBordered = false
+        cell.drawsBackground = false
+        cell.focusRingType = .none
         cell.isScrollable = true
         cell.usesSingleLineMode = true
         cell.editor.onCopy = { [coordinator = context.coordinator] in coordinator.parent.onCopy($0) }
