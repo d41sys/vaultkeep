@@ -21,6 +21,8 @@ import VaultCore
         for text in ["My login is alice, codes: \(link)", "(\(link)), login alice", "\(link).", "\"\(link)\"\nalice"] {
             for part in [key, short, link] { #expect(SmartPasteParser.wholeSecret(part, in: text) == link, "\(text)") }
         }
+        let spaced = link.replacingOccurrences(of: "GitHub:", with: "Git Hub: ")
+        #expect(SmartPasteParser.wholeSecret(key, in: "login alice \(spaced) yes") == spaced)
         // The same key or link also stands alone in the paste.
         #expect(SmartPasteParser.wholeSecret(key, in: "2fa:\(key)\n\(link)") == key)
         #expect(SmartPasteParser.wholeSecret(short, in: "\(link)\n\(short)") == short)

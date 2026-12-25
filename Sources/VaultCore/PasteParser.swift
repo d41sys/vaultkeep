@@ -3,9 +3,10 @@ import Foundation
 /// Rule-based extraction of credentials from pasted text. Runs fully on device.
 /// The app shows every result for confirmation before saving; nothing here is saved automatically.
 public enum PasteParser {
-    /// The otpauth links in the text that surely end where they seem to: at a space, with only punctuation before it.
+    /// The otpauth links in the text that surely end where they seem to: at a space after the "?", with only punctuation
+    /// before it. The names before the "?" may have spaces.
     public static func clearLinks(in text: String) -> [String] {
-        let link = #/(?i)otpauth:\/\/[\w%\/:@.+~-]*\?(?:&amp;|:\/\/|[\w%&=?\/@.+~-])*[\w%=\/~-](?=[.,:;)\]}>"']*(?:\s|$))/#
+        let link = #/(?i)otpauth:\/\/[\w%\/:@.+~\ -]*\?(?:&amp;|:\/\/|[\w%&=?\/@.+~-])*[\w%=\/~-](?=[.,:;)\]}>"']*(?:\s|$))/#
         return text.matches(of: link).map { String($0.output) }
     }
 

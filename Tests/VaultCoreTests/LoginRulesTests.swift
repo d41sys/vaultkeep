@@ -270,6 +270,7 @@ import Testing
         func isUnread(_ text: String) -> Bool { PasteParser.parseNotingUnreadText(text).isUnread }
         #expect(isUnread("My mail login is carol and the password is hunter2\n\n\(links)"))
         #expect(!isUnread(links))
+        #expect(!isUnread("otpauth://totp/My Site:alice?secret=\(Self.seed)&algorithm=MD5"))
         #expect(!isUnread("user: carol\npass: hunter2\nnote: old\n\n\(links)"))
         #expect(!isUnread("a:b\nc:d"))
         // The rules place all of these words, but in the wrong fields.
