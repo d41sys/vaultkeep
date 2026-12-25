@@ -216,7 +216,7 @@ extension CredentialDraft {
         if !totpSecret.isEmpty { d.totpSecret = totpSecret }
         d.urls += urls.filter { !d.urls.contains($0) }
         d.tags += tags.filter { !d.tags.contains($0) }
-        d.customFields += customFields.filter { !d.customFields.contains($0) }
+        for field in customFields { d.add(field) }
         if !notes.isEmpty, !d.notes.contains(notes) { d.notes = d.notes.isEmpty ? notes : d.notes + "\n\n" + notes }
         return d
     }

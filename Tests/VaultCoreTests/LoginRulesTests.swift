@@ -226,6 +226,25 @@ import Testing
         let drafts = PasteParser.parse("user: alice\npass: pw\n\n" + secrets.map { "2fa: \($0)" }.joined(separator: "\n"))
         #expect(drafts.map(\.totpSecret) == [secrets[0]])
         #expect(drafts.first.map(unused) == Array(secrets[1...]))
+        #expect(drafts.first?.customFields.map(\.name) == ["Unused one-time code secret", "Unused one-time code secret 2"])
+    }
+
+    @Test func aFieldIsAddedOnceAndUnderANameOfItsOwn() {
+        var draft = CredentialDraft(customFields: [CustomField(name: "PIN", value: "1")])
+        for value in ["1", "2", "3", "2"] { draft.add(CustomField(name: "PIN", value: value)) }
+        #expect(draft.customFields.map(\.name) == ["PIN", "PIN 2", "PIN 3"])
+        #expect(draft.customFields.map(\.value) == ["1", "2", "3"])
+        draft.add(CustomField(name: "PIN", value: "1", isSecret: true))
+        #expect(draft.customFields.last == CustomField(name: "PIN 4", value: "1", isSecret: true))
+    }
+
+    @Test func aWorkingKeyBesideARefusedLinkStaysWithTheLogin() {
+        let link = "otpauth://totp/AWS:bob?secret=\(Self.seed)&algorithm=MD5"
+        for block in ["2fa: JBSWY3DPEHPK3PXP\n\(link)", "\(link)\n2fa: JBSWY3DPEHPK3PXP"] {
+            let drafts = PasteParser.parse("user: alice\npass: pw\n\n\(block)")
+            #expect(drafts.map(\.username) == ["alice"] && drafts.first?.totpSecret == "JBSWY3DPEHPK3PXP")
+            #expect(drafts.first.map(unused) == [link])
+        }
     }
 
     /// The on-device model gets a chance at such text, whatever the links in the paste are called.

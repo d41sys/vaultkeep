@@ -26,6 +26,19 @@ extension CredentialDraft {
         guard !d.title.isEmpty || !d.username.isEmpty || !d.password.isEmpty else { throw .empty }
         return d
     }
+
+    /// Adds the field unless the login has it, also under a numbered name. If another field has its name, it gets a
+    /// number, so that each can be asked for by name.
+    public mutating func add(_ field: CustomField) {
+        let names = Set(customFields.map(\.name))
+        guard !customFields.contains(where: {
+            $0.value == field.value && $0.isSecret == field.isSecret && ($0.name == field.name || $0.name.hasPrefix(field.name + " "))
+        }) else { return }
+        var new = field
+        var number = 2
+        while names.contains(new.name) { new.name = "\(field.name) \(number)"; number += 1 }
+        customFields.append(new)
+    }
 }
 
 extension Credential {

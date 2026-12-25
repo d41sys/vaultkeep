@@ -64,10 +64,12 @@ public enum PasteParser {
         }
 
         /// Whether this block holds no login but a secret of another account than `other`, as far as a refused link in
-        /// one of them tells. Never true of `other` itself.
+        /// one of them tells. A refused link does not tell whose a working secret beside it is: that one belongs to
+        /// the login. Never true of `other` itself.
         func isApart(from other: Block) -> Bool {
             guard !isLogin, !draft.totpSecret.isEmpty, refusedLink != nil || (!other.isLogin && other.refusedLink != nil)
             else { return false }
+            if other.isLogin, TOTP(draft.totpSecret) != nil { return false }
             let (site, account) = names, (otherSite, otherAccount) = other.names
             if !account.isEmpty, !otherAccount.isEmpty, account != otherAccount { return true }
             return !site.isEmpty && !otherSite.isEmpty && !site.contains(otherSite) && !otherSite.contains(site)
@@ -184,8 +186,7 @@ public enum PasteParser {
         guard secret != current, usable == nil || usable != currentUsable else { return }
         let takesField = currentUsable == nil && usable != nil
         if takesField { draft.totpSecret = secret }
-        let unused = CustomField(name: "Unused one-time code secret", value: takesField ? current : secret, isSecret: true)
-        if !draft.customFields.contains(unused) { draft.customFields.append(unused) }
+        draft.add(CustomField(name: "Unused one-time code secret", value: takesField ? current : secret, isSecret: true))
     }
 
     // MARK: Line recognizers
