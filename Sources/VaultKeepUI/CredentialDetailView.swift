@@ -56,6 +56,7 @@ struct CredentialDetailView: View {
                 }
             }
             .padding(VKSpace.inset)
+            .vkPageWidth()
         }
     }
 

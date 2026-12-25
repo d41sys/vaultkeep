@@ -104,6 +104,7 @@ struct DevicesView: View {
                     }
                 }
                 .padding(VKSpace.inset)
+                .vkPageWidth()
             }
             .vkBelowHeader()
             VKActionBar(actions: [
@@ -395,7 +396,8 @@ struct PairingContent: View {
         }
         #endif
         Section {
-            TextField("vaultkeep-pair:…", text: $code, axis: .vertical)
+            TextField("Pairing code", text: $code, prompt: Text(verbatim: "vaultkeep-pair:…"), axis: .vertical)
+                .labelsHidden()
                 .font(.body.monospaced())
                 .plainTextEntry()
                 .lineLimit(1...4)

@@ -53,6 +53,7 @@ struct GeneratedPasswordsList: View {
                 }
             }
             .padding(VKSpace.inset)
+            .vkPageWidth()
         }
     }
 }
