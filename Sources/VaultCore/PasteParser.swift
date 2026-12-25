@@ -31,7 +31,7 @@ public enum PasteParser {
             if line.isEmpty { if !blocks[blocks.count - 1].isEmpty { blocks.append([]) } }
             else { blocks[blocks.count - 1].append(line) }
         }
-        let parsed = blocks.filter { !$0.isEmpty }.map(parseBlock)
+        let parsed = blocks.filter { !$0.isEmpty }.enumerated().map { parseBlock($1, isFirst: $0 == 0) }
         let logins = parsed.filter(\.isLogin)
         // Several logins: a secret in a block of its own belongs to none of them for certain, so it is shown apart.
         guard logins.count <= 1 else { return (parsed.map(\.named).filter { !$0.isEmpty }, false) }
@@ -105,7 +105,7 @@ public enum PasteParser {
         (.notes, ["note", "notes", "comment"]),
     ]
 
-    private static func parseBlock(_ lines: [String]) -> Block {
+    private static func parseBlock(_ lines: [String], isFirst: Bool) -> Block {
         var d = CredentialDraft()
         var leftovers: [String] = []
         var refusedLink: LinkNames?
@@ -138,10 +138,6 @@ public enum PasteParser {
                 }
                 continue
             }
-            // "GitHub — https://github.com" as the heading of a login.
-            if d.title.isEmpty, d.urls.isEmpty, leftovers.isEmpty, let (name, url) = namedLink(line) {
-                d.title = name; d.urls = [url]; continue
-            }
             // A bare domain ("site.com") is only a URL when the block has none yet: later bare-domain lines are
             // more likely passwords such as "hunter2.io". Lines with a scheme or "www." are always URLs.
             if let url = normalizedURL(line), d.urls.isEmpty || hasURLPrefix(line) {
@@ -168,6 +164,14 @@ public enum PasteParser {
         if d.username.isEmpty {
             if let i = free.firstIndex(where: isEmail) { d.username = free.remove(at: i) }
             else if !linkNamesAccount, !d.password.isEmpty, let last = free.last, looksLikeToken(last) { d.username = free.removeLast() }
+        }
+        // Only now, so that the heading counts as a line above when the username and the password are looked for.
+        // Below the login, or in a block without one, such a line may be a link to help.
+        if let first = free.first, first == lines.first, isFirst || !d.username.isEmpty || !d.password.isEmpty,
+           let (name, url) = siteHeading(first), d.title.isEmpty || d.title.lowercased() == name.lowercased() {
+            free.removeFirst()
+            d.title = name
+            if !d.urls.contains(url) { d.urls.append(url) }
         }
         if d.title.isEmpty, let first = free.first, first.count <= 40 { d.title = free.removeFirst() }
         d.notes = free.joined(separator: "\n")
@@ -238,11 +242,18 @@ public enum PasteParser {
         return nil
     }
 
-    /// "GitHub — https://github.com", "GitHub: https://github.com": a short name, a separator and a web address.
-    private static func namedLink(_ line: String) -> (String, String)? {
+    /// "GitHub — https://github.com", "GitHub: https://github.com": the name of a site and its address. A word of the
+    /// name must be in the domain: "Help: https://help.github.com" says what the link is for, not whose the login is.
+    private static func siteHeading(_ line: String) -> (name: String, url: String)? {
         guard let match = line.wholeMatch(of: #/(?i)(\S.{0,39}?)(?:\s+[—–|-]|\s*:)\s+(https?:\/\/\S+)/#),
-              let url = normalizedURL(String(match.2)) else { return nil }
-        return (String(match.1), url)
+              let url = normalizedURL(String(match.2)), let host = URL(string: url)?.host()?.lowercased() else { return nil }
+        // "github" of "help.github.com", "shop" of "www.shop.co.uk".
+        var labels = host.split(separator: ".").dropLast()
+        if labels.count > 1, ["co", "com", "net", "org", "gov", "edu", "ac"].contains(labels.last) { labels.removeLast() }
+        let name = String(match.1)
+        let words = name.lowercased().split { !$0.isLetter && !$0.isNumber }
+        guard let domain = labels.last, words.contains(where: { $0.count >= 3 && domain.contains($0) }) else { return nil }
+        return (name, url)
     }
 
     /// "user:pass", "user / pass", "user | pass" on one line, but not a URL or a labeled line.
