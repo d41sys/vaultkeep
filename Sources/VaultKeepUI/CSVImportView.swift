@@ -3,8 +3,9 @@ import SwiftUI
 import VaultCore
 import VaultPlatform
 
-/// The sheet of one CSV import: the preview, then the report with the offer to delete the file. It shows titles,
-/// usernames and websites of the file, and never another value.
+/// The sheet of one CSV import: for a file of no known source the columns to assign, then the preview, then the report
+/// with the offer to delete the file. Preview and report show titles, usernames and websites of the file, and never
+/// another value.
 struct CSVImportView: View {
     let importer: CSVImporter
     let session: VaultSession
@@ -19,13 +20,15 @@ struct CSVImportView: View {
         // Sync, Chrome or the command line can change the vault while the preview is open.
         .task(id: session.revision) { await importer.compare() }
         .onChange(of: importer.choices) { session.noteActivity() }
+        .onChange(of: importer.assignment) { session.noteActivity() }
     }
 
     private var title: String {
         switch importer.phase {
         case .idle, .reading: "Import"
         case .refused: "Cannot Import This File"
-        case .preview(let preview): "Import from \(preview.source.name)"
+        case .assigning: "Assign Columns"
+        case .preview(let preview): "Import from \(preview.source?.name ?? importer.fileName)"
         case .imported: "Import Finished"
         }
     }
@@ -41,6 +44,16 @@ struct CSVImportView: View {
         case .refused(let error):
             VKMessage(title: importer.fileName, message: ErrorText.message(for: error), systemImage: "doc.badge.ellipsis")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .assigning(let table):
+            if table.asksAboutFirstRow(importer.assignment) {
+                FirstRowQuestion(table: table) { isNames in
+                    if isNames { importer.assignment.firstRowIsNames = true } else { importer.refuseFirstRow() }
+                }
+            } else {
+                AssignColumnsList(table: table,
+                                  assignment: Binding(get: { importer.assignment },
+                                                      set: { importer.assignment = $0 }))
+            }
         case .preview(let preview):
             ImportPreviewList(preview: preview, saveError: importer.saveError.map(ErrorText.message(for:)),
                               vaultChanged: importer.vaultChanged,
@@ -55,7 +68,25 @@ struct CSVImportView: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         switch importer.phase {
+        case .assigning(let table):
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel", role: .cancel) { importer.close() }
+            }
+            // The question about the first row has its own buttons, so that Return answers nothing.
+            if !table.asksAboutFirstRow(importer.assignment) {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Continue") { Task { await importer.assign() } }
+                        .disabled(importer.assignment.problem != nil)
+                }
+            }
         case .preview(let preview):
+            if preview.source == nil {
+                // At the leading end of the sheet's buttons.
+                ToolbarItem(placement: .destructiveAction) {
+                    Button("Back to Columns") { importer.back() }
+                        .disabled(importer.isSaving)
+                }
+            }
             ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel", role: .cancel) { importer.close() }
                     .disabled(importer.isSaving)
@@ -106,10 +137,19 @@ struct ImportPreviewList: View {
                 LabeledContent("In conflict", value: preview.conflicts.count, format: .number)
                 LabeledContent("Not readable", value: preview.unreadable.count, format: .number)
                 if !preview.unreadable.isEmpty {
-                    Text("Not imported, because they have more or fewer cells than there are columns: \(rows(preview.unreadable)).")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    note("Not imported, because they have more or fewer cells than there are columns: \(rows(preview.unreadable)).")
+                }
+                if !preview.empty.isEmpty {
+                    note("Nothing to import, because their values are only in columns you left out: \(rows(preview.empty)).")
+                }
+                if !preview.unusableCodes.isEmpty {
+                    note("Not a usable one-time code, so kept as a secret custom field: \(rows(preview.unusableCodes)).")
+                }
+                if !preview.keptColumns.isEmpty {
+                    note("Kept as secret custom fields: \(columns(preview.keptColumns)).")
+                }
+                if !preview.leftOut.isEmpty {
+                    note("Left out, not imported: \(columns(preview.leftOut)).")
                 }
             }
             if !preview.conflicts.isEmpty {
@@ -129,6 +169,13 @@ struct ImportPreviewList: View {
                 }
             }
         }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     /// Nil while the conflicts have different choices.
@@ -164,15 +211,23 @@ struct ImportPreviewList: View {
                 Text(account.isEmpty ? "Row \(conflict.number)" : "\(account) · row \(conflict.number)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Text(conflict.canUpdate ? "Different \(differs)"
-                     : "Different \(differs) · can only be added: " + (conflict.differences.contains(.title)
-                        ? "an update keeps the saved title" : "the file has more for this login"))
+                Text(conflict.canUpdate ? "Different \(differs)" : "Different \(differs) · can only be added: \(reason(conflict))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             .lineLimit(2)
             .truncationMode(.middle)
         }
+    }
+}
+
+extension ImportPreviewList {
+    private func reason(_ conflict: ImportPreview.Conflict) -> String {
+        if conflict.differences.contains(.title) { return "an update keeps the saved title" }
+        if conflict.differences.contains(.totp), !conflict.existing.totpSecret.value.isEmpty {
+            return "an update would replace the saved one-time code"
+        }
+        return "the file has more for this login"
     }
 }
 
@@ -199,8 +254,8 @@ struct ImportReportForm: View {
             Section {
                 file
             } footer: {
-                if case .kept = fileState, !missing.isEmpty {
-                    Label("Not in your vault: \(rows(missing)). Delete the file only once you no longer need them.",
+                if case .kept = fileState, !notImported.isEmpty {
+                    Label("Not in your vault: \(notImported.formatted(.list(type: .and))). Delete the file only once you no longer need them.",
                           systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
@@ -210,7 +265,11 @@ struct ImportReportForm: View {
         .formStyle(.grouped)
     }
 
-    private var missing: [Int] { (report.skipped + report.unreadable).sorted() }
+    private var notImported: [String] {
+        let missing = (report.skipped + report.unreadable).sorted()
+        return (missing.isEmpty ? [] : [rows(missing)])
+            + (report.leftOut.isEmpty ? [] : ["what is in \(columns(report.leftOut))"])
+    }
 
     @ViewBuilder
     private var file: some View {
@@ -252,24 +311,17 @@ private func rows(_ numbers: [Int]) -> String {
     return (numbers.count == 1 ? "row " : "rows ") + runs.formatted(.list(type: .and))
 }
 
+/// "the column “pin”", "the columns “pin” and “junk”".
+private func columns(_ names: [String]) -> String {
+    (names.count == 1 ? "the column " : "the columns ") + names.map { "“\($0)”" }.formatted(.list(type: .and))
+}
+
 private extension ConflictChoice {
     var title: String {
         switch self {
         case .add: "Add as new"
         case .update: "Update"
         case .skip: "Skip"
-        }
-    }
-}
-
-private extension ImportField {
-    var title: String {
-        switch self {
-        case .title: "title"
-        case .url: "website"
-        case .username: "username"
-        case .password: "password"
-        case .notes: "notes"
         }
     }
 }

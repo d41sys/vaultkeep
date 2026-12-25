@@ -29,7 +29,7 @@ enum CSV {
                 if i < end, bytes[i] == quote {
                     i += 1
                     while true {
-                        guard i < end else { throw records.isEmpty ? .unknownColumns : .badQuotes(row: number) }
+                        guard i < end else { throw records.isEmpty ? .noHeader : .badQuotes(row: number) }
                         if bytes[i] == quote {
                             i += 1
                             guard i < end, bytes[i] == quote else { break }
@@ -40,7 +40,7 @@ enum CSV {
                     // Text after the closing quote: what the value is meant to be cannot be told.
                     guard i == end || bytes[i] == comma || bytes[i] == cr || bytes[i] == lf else {
                         // In the first row it shows that these are not the column names of a comma-separated file.
-                        throw records.isEmpty ? .unknownColumns : .badQuotes(row: number)
+                        throw records.isEmpty ? .noHeader : .badQuotes(row: number)
                     }
                 } else {
                     let start = i
