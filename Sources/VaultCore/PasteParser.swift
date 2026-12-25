@@ -5,7 +5,7 @@ import Foundation
 public enum PasteParser {
     public static func parse(_ text: String) -> [CredentialDraft] { parseNotingUnreadText(text).drafts }
 
-    /// Also tells whether these rules found no login, only words they could not place.
+    /// Also tells whether these rules found no username or password in a paste that holds more than one-time-code links.
     public static func parseNotingUnreadText(_ text: String) -> (drafts: [CredentialDraft], isUnread: Bool) {
         let lines = text.components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }
@@ -36,7 +36,7 @@ public enum PasteParser {
         // Like the secret in the one-time-code field, the names are those of the first refused link.
         let one = Block(draft: mergeAll(same.map(\.draft)), refusedLink: same.lazy.compactMap(\.refusedLink).first)
         return (([one] + apart).map(\.named).filter { !$0.isEmpty },
-                logins.isEmpty && parsed.contains { !$0.draft.title.isEmpty || !$0.draft.notes.isEmpty })
+                logins.isEmpty && nonEmpty.contains { !TOTP.isOTPAuthLink($0) })
     }
 
     // MARK: Block parsing

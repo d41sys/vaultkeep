@@ -236,6 +236,11 @@ import Testing
         #expect(!isUnread(links))
         #expect(!isUnread("user: carol\npass: hunter2\nnote: old\n\n\(links)"))
         #expect(!isUnread("a:b\nc:d"))
+        // The rules place all of these words, but in the wrong fields.
+        #expect(isUnread("Website: example portal, login is carol and password is hunter2"))
+        #expect(isUnread("Authenticator: Google, login carol, password hunter2"))
+        #expect(isUnread("2fa: \(Self.seed)"))
+        #expect(!isUnread(""))
     }
 
     @Test func aSecondUsableSecretOfALoginIsKept() {

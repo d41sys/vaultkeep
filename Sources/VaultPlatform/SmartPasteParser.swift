@@ -5,7 +5,7 @@ import FoundationModels
 #endif
 
 /// Turns pasted text into login drafts: the rule-based `PasteParser` first, then Apple's on-device language model
-/// when the rules find no username or password, only words they cannot place, and the model is available (Apple
+/// when the rules find no username or password in more than one-time-code links and the model is available (Apple
 /// Intelligence on, iOS / macOS 26).
 ///
 /// `SystemLanguageModel` always runs on device; nothing pasted leaves the device. Model output is untrusted (the
@@ -51,7 +51,8 @@ public enum SmartPasteParser {
         }
         let kept = Set(drafts.map { plain($0.totpSecret) })
         return drafts + ruleDrafts.compactMap { rule in
-            let missing = secrets(of: rule).filter { !$0.isEmpty && !kept.contains(plain($0)) }
+            // "Authenticator: Google, login carol" is no secret, though the rules take it for one.
+            let missing = secrets(of: rule).filter { (TOTP($0) != nil || TOTP.isOTPAuthLink($0)) && !kept.contains(plain($0)) }
             guard let first = missing.first else { return nil }
             // The username may come from the link in the one-time-code field, not from the others.
             return CredentialDraft(username: first == rule.totpSecret ? rule.username : "", totpSecret: first,

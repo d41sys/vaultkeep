@@ -30,6 +30,12 @@ import VaultCore
         #expect(SmartPasteParser.keepingSecrets(of: both, in: model) == model + [CredentialDraft(totpSecret: link)])
     }
 
+    @Test func wordsTheRulesTookForASecretAreNotAdded() {
+        let rules = [CredentialDraft(totpSecret: "Google,logincarol,passwordhunter2")]
+        let model = [CredentialDraft(username: "carol", password: "hunter2")]
+        #expect(SmartPasteParser.keepingSecrets(of: rules, in: model) == model)
+    }
+
     @Test func aSecretTheModelFoundIsNotRepeated() {
         let rules = [CredentialDraft(title: "GitHub", totpSecret: "JBSWY3DPEHPK3PXP")]
         let model = [CredentialDraft(username: "alice", password: "pw", totpSecret: "JBSW Y3DP EHPK 3PXP")]
