@@ -204,14 +204,15 @@
                 background: #2f6fed; display: flex; align-items: center; justify-content: center; }
         .icon svg { width: 12px; height: 12px; fill: #fff; }
         .menu { position: fixed; min-width: 240px; max-width: 360px; max-height: 280px; overflow: auto; margin: 0; padding: 4px;
-                background: #fff; color: #1d1d1f; border: 1px solid #d0d0d5; border-radius: 8px;
+                background: #fff; color: #1d1d1f; border: 1px solid #d0d0d5; border-radius: 10px;
                 box-shadow: 0 6px 24px rgba(0,0,0,.18); font: 13px -apple-system, system-ui, sans-serif; list-style: none; }
         .menu[hidden], .icon[hidden] { display: none; }
         .item { display: block; width: 100%; text-align: left; padding: 6px 8px; border: 0; border-radius: 6px;
                 background: none; font: inherit; color: inherit; cursor: pointer; }
         .item:hover, .item:focus { background: #eef3ff; outline: none; }
-        .title { display: block; font-weight: 600; }
-        .sub { display: block; color: #6e6e73; font-size: 12px; }
+        .title, .sub { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .title { font-weight: 600; }
+        .sub { color: #6e6e73; font-size: 12px; }
         .note { padding: 6px 8px; color: #6e6e73; }
         @media (prefers-color-scheme: dark) {
           .menu { background: #2c2c2e; color: #f5f5f7; border-color: #3a3a3c; }
@@ -220,7 +221,7 @@
         }
       </style>
       <button class="icon" hidden aria-label="VaultKeep"><svg viewBox="0 0 16 16"><path d="M8 1a4 4 0 0 0-4 4v2H3v8h10V7h-1V5a4 4 0 0 0-4-4zm-2 6V5a2 2 0 1 1 4 0v2z"/></svg></button>
-      <ul class="menu" hidden role="listbox"></ul>`;
+      <ul class="menu" hidden></ul>`;
     const icon = shadow.querySelector('.icon');
     const menu = shadow.querySelector('.menu');
     // Keep focus in the page field while the user clicks our controls.
