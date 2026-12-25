@@ -129,12 +129,24 @@ jobs:
         run: |
           cat > notes.md <<'EOF'
           **Preview, not notarized.** Apple has not checked this build. For Apple silicon Macs with macOS 15 or later.
-          AutoFill and Touch ID unlock are not in it.
+
+          The first release. Supported: the Mac app, filling and saving in Chrome, CSV import, and the `vaultkeep`
+          command line tool. Experimental: device sync, the iPhone app (source only) and Credential Exchange import.
+          AutoFill and Touch ID unlock are not in this build, and you approve Chrome again after VaultKeep or Chrome
+          restarts. Intel Macs can build from source, which is not tested.
+
+          CSV import recognises files from:
+          - Chrome: not yet confirmed with a real export.
+
+          VaultKeep has not had an independent security audit. It does not protect against malware running as your
+          user. Read SECURITY.md before you trust it with passwords, and keep another copy of them. README.md and
+          CLI.md explain installing and use.
 
           1. Download the files and compare their checksums: `shasum -a 256 -c SHA256SUMS`
              Safari unpacks ZIPs by itself unless "Open safe files after downloading" is off; the check needs the ZIPs.
           2. Unzip the app and move `VaultKeep.app` to Applications.
-          3. Open it once. macOS refuses; then choose Open Anyway in System Settings, under Privacy & Security.
+          3. Open it once. macOS refuses. Then open System Settings, Privacy & Security, scroll down to Security and
+             click Open Anyway.
           4. Chrome: unzip the extension, turn on Developer mode at `chrome://extensions` and choose Load unpacked.
              In VaultKeep, unlock the vault and choose Connect Chrome under Settings, Browser. Then choose
              Connect to VaultKeep in the extension's popup and approve it in the app.

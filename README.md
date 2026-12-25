@@ -1,0 +1,129 @@
+# VaultKeep
+
+A password manager that keeps your logins in an encrypted file on your Mac. It has no account and no server. It is free and open source under the MIT license.
+
+VaultKeep 0.1 is a preview. It has not had an independent security audit. Read [SECURITY.md](SECURITY.md) for what it protects against and what it does not, and keep another copy of your passwords while you try it.
+
+## What works
+
+| Part | State |
+|---|---|
+| Mac app, macOS 15 or later | Supported |
+| Chrome extension, loaded unpacked | Supported. Other Chromium browsers are not tested |
+| CSV import in the Mac app | Supported. See [Import your logins](#import-your-logins) |
+| `vaultkeep` command line tool | Supported. See [CLI.md](CLI.md) |
+| Sync between your devices | Experimental |
+| AutoFill in Safari and apps, Touch ID unlock | Experimental. Not in the preview build |
+| Credential Exchange import | Experimental. It cannot be started yet |
+| iPhone app | Experimental. Source only |
+
+"Experimental" means the code is in the repository and compiles, but it is not tested end to end and may not work. Passkeys cannot be stored.
+
+## Install the preview build
+
+The preview is for Apple silicon Macs. Apple has not notarized it, and it is signed only "ad hoc", so Apple has not checked it and macOS cannot tell you who built it.
+
+An unsigned build like this one has these limits:
+
+- No AutoFill in Safari or apps, and no Touch ID unlock. You unlock with your master password.
+- You approve Chrome again each time VaultKeep or Chrome restarts.
+- Device sync, which is experimental, forgets paired devices when VaultKeep quits.
+
+Intel Macs can build from source. That is not tested.
+
+1. From the [releases page](https://github.com/d41sys/vaultkeep/releases), download `VaultKeep-<version>-macos-arm64.zip`, `VaultKeep-chrome-extension-<version>.zip` and `SHA256SUMS` into one folder.
+2. Check the downloads. In Terminal, go to that folder and run:
+
+   ```sh
+   shasum -a 256 -c SHA256SUMS
+   ```
+
+   Both files must say `OK`. If one does not, do not open it. Safari unpacks ZIP files by itself unless you turn off "Open safe files after downloading", and the check needs the ZIP files.
+3. Unzip the app and move `VaultKeep.app` to the Applications folder. Do this before anything else.
+4. Open VaultKeep once. macOS refuses to open it.
+5. Open System Settings, choose Privacy & Security, scroll down to Security and click Open Anyway. Confirm, and open VaultKeep again. Do this only for a download whose checksum matched.
+
+## Build from source
+
+You need Apple's Command Line Tools with the macOS 26 SDK or later (`xcode-select --install`). You do not need Xcode or an Apple account. The first build downloads one dependency, [Swift Argument Parser](https://github.com/apple/swift-argument-parser).
+
+```sh
+git clone https://github.com/d41sys/vaultkeep.git
+cd vaultkeep
+sh scripts/release.sh
+```
+
+The app is `.build/dist/VaultKeep.app`, with the command line tool and the Chrome helper inside. Move it to the Applications folder. It is built for the processor of your Mac and has the same limits as the preview build. The extension is in `Extensions/Chrome`, and also in a ZIP next to the app.
+
+## First start
+
+Create a vault and choose a master password of at least 8 characters. A few unrelated words work well. Nobody can recover it: if you forget it, the vault cannot be opened.
+
+VaultKeep locks after 5 minutes without use, which you can change in Settings, and when your Mac sleeps or the screen locks. Closing the window does not lock it. A copied password is cleared from the clipboard after 90 seconds, when VaultKeep locks and when it quits.
+
+## Connect Chrome
+
+1. In VaultKeep, open Settings, choose Browser and click Connect Chrome. You do this once, and again if you move the app.
+2. Unzip the extension into a folder you will keep, because Chrome loads it from there.
+3. In Chrome, open `chrome://extensions`, turn on Developer mode, click Load unpacked and choose that folder.
+4. Unlock VaultKeep. Click the VaultKeep button in Chrome's toolbar, then Connect to VaultKeep.
+5. A small window shows six digits and VaultKeep shows a request with six digits. If they are the same, click Approve in VaultKeep and confirm with Touch ID or your Mac password. If they differ, or you did not click Connect, click Deny.
+
+Repeat steps 4 and 5 after VaultKeep or Chrome restarts, or after the extension reloads. [Extensions/Chrome/README.md](Extensions/Chrome/README.md) says what the extension does.
+
+## Import your logins
+
+VaultKeep imports CSV files. It recognises the program a file came from by its column names, not by its file name.
+
+| File from | State |
+|---|---|
+| Chrome ([how to export](https://support.google.com/accounts/answer/10500247)) | Recognised. Not yet confirmed with a real export |
+
+Files from other programs are refused in this version.
+
+1. Unlock VaultKeep and choose File, Import, or Import from a CSV File in an empty vault.
+2. Choose the file. VaultKeep shows how many logins it will add, how many are already saved, which ones conflict with a saved login and which rows it cannot read.
+3. For each conflict, keep the default, which adds the file's login as a new one, or choose to update the saved login or skip it.
+4. Import. VaultKeep makes a backup first and saves all logins at once, or none.
+5. The CSV file still holds your passwords in plain text. Delete it, from VaultKeep or yourself.
+
+A file must be UTF-8 text, at most 20 MB and 20,000 rows.
+
+You can also add logins one at a time, or paste text on the Paste screen and check what VaultKeep read before you save it.
+
+## Command line
+
+The tool is inside the app. Put it on your `PATH` with a symbolic link:
+
+```sh
+sudo mkdir -p /usr/local/bin
+sudo ln -s /Applications/VaultKeep.app/Contents/Helpers/vaultkeep /usr/local/bin/vaultkeep
+```
+
+Then turn on Command-line access in VaultKeep, under Settings, Command Line. It is off until you do. The first command in a terminal tab makes VaultKeep ask you to approve that tab.
+
+```sh
+vaultkeep list
+vaultkeep copy "Example"
+```
+
+[CLI.md](CLI.md) lists every command, how approvals work and how to set up shell completion.
+
+## Your data
+
+The vault is `~/Library/Application Support/VaultKeep/vault.vaultkeep`. Next to it, `Backups` holds up to 30 earlier copies, made when you save changes, at most one every 15 minutes. A backup opens with the master password you had when it was made. These copies are on the same disk, so they do not replace a backup of your Mac.
+
+To bring back a deleted login, open Settings, choose Backups, open a backup and copy the login back. If the vault file is damaged or missing, VaultKeep says so and offers to open a backup. You can also read a backup from the terminal; see [CLI.md](CLI.md#read-a-file-without-the-app).
+
+## Development
+
+```sh
+sh scripts/test.sh
+cd Extensions/Chrome && node --test tests/*.test.js
+```
+
+The first command runs the Swift tests, with Command Line Tools or Xcode. The second runs the extension tests and needs Node.
+
+## License
+
+[MIT](LICENSE). Third-party code is listed in [NOTICE](NOTICE).

@@ -1,7 +1,7 @@
 # VaultKeep for Chrome
 
-Fills and saves logins from the VaultKeep Mac app in Chrome, Chromium, Brave, Edge, Vivaldi and Arc. The extension
-has no build step and no dependencies; it talks to the app through the native messaging host
+Fills and saves logins from the VaultKeep Mac app in Chrome. It can also be registered for Chromium, Brave, Edge,
+Vivaldi and Arc, which are not tested. The extension has no build step and no dependencies; it talks to the app through the native messaging host
 `vaultkeep-browser-host`, which relays each message to the running app over a Unix socket.
 
 ## Development setup (unsigned Mac bundle)

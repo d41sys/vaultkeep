@@ -1,0 +1,262 @@
+# vaultkeep command line reference
+
+For VaultKeep 0.1 on macOS 15 or later. See the [README](README.md#command-line) to install it.
+
+`vaultkeep` works in two ways:
+
+- **Through the app.** It asks the running VaultKeep app, which must be unlocked with Command-line access turned on (Settings, Command Line). You approve each terminal session.
+- **From a file.** With `--vault <file>`, it reads a vault or backup file you name, with the master password. It needs no app and never writes. It does not switch to this by itself.
+
+## Commands
+
+| Command | What it does | Through the app | With `--vault` |
+|---|---|---|---|
+| `status` | Says whether the app is reachable and unlocked, and whether this session is approved | yes, no approval | no |
+| `list [<text>]` | Lists logins | yes | yes |
+| `get <login>` | Shows one login or one field | yes | yes |
+| `totp <login>` | Prints the current one-time code | yes | yes |
+| `copy <login>` | Copies a field to the clipboard | yes | no |
+| `add` | Saves a new login | yes | no |
+| `edit <login>` | Changes a login | yes | no |
+| `generate` | Prints a new password or passphrase | needs neither | needs neither |
+| `lock` | Locks the vault | yes, no approval | no |
+
+`vaultkeep --version` prints the version. `vaultkeep --help` and `vaultkeep help <command>` print help. `vaultkeep` without a command is wrong usage.
+
+There is no command that deletes a login, unlocks the vault or changes custom fields.
+
+## Naming a login
+
+`<login>` is the full title, ignoring case, or the login's identifier. Partial titles work only with `list`. If two logins share a title, add `--username <username>`, or use the identifier. When more than one login matches, the command fails with code 14 and lists the matches, with identifiers, on standard error.
+
+## Output
+
+Results go to standard output. Prompts, hints and errors go to standard error. No error message contains a secret.
+
+In a terminal, control characters and text direction characters are shown as escapes, so a login cannot rewrite your screen. A pipe or a file gets the exact bytes.
+
+## status
+
+```sh
+vaultkeep status
+vaultkeep status --json
+```
+
+It needs no approval.
+
+```text
+Vault: unlocked
+Terminal approved: no
+```
+
+The vault is `unlocked`, `locked` or `none` (no vault yet).
+
+## lock
+
+```sh
+vaultkeep lock
+```
+
+It needs no approval, succeeds if the vault is already locked, and ends every approval. If changes in the app cannot be saved, it does not lock and exits with 1.
+
+## list
+
+```sh
+vaultkeep list
+vaultkeep list example
+vaultkeep list --url https://example.com
+vaultkeep list --json
+```
+
+Prints one login per line: title, username and first website, separated by tabs. Secret fields are never printed. `<text>` matches title, username, website or tags. `--url` lists the logins Chrome would offer on that address. No match prints nothing and succeeds.
+
+| Option | Meaning |
+|---|---|
+| `--url <url>` | Only logins for this web address |
+| `--json` | Print JSON |
+
+## get
+
+```sh
+vaultkeep get "Example"
+vaultkeep get "Example" --reveal
+vaultkeep get "Example" --field username
+vaultkeep get "Example" --username ada@example.com --field password
+```
+
+Without `--reveal`, the password, the one-time code and its secret, and secret custom fields are shown as `(hidden)`. `--field` prints only the value, secret or not, followed by one newline. A field with several values, such as `urls`, prints one per line.
+
+| Option | Meaning |
+|---|---|
+| `--username <username>` | Only the login with this username |
+| `--field <field>` | Print one field. Not with `--json` |
+| `--reveal` | Show secret fields and the current code |
+| `--json` | Print JSON |
+
+Field names: `title`, `username`, `password`, `urls`, `notes`, `tags`, `totp` (the current code), `totp-secret` and `custom:<name>`. A field without a value fails with code 13, so a script does not continue with an empty password.
+
+## totp
+
+```sh
+vaultkeep totp "Example"
+```
+
+Prints the code on standard output and the seconds it has left on standard error. Options: `--username`, `--json`. A login without a one-time-code secret fails with code 13.
+
+## copy
+
+```sh
+vaultkeep copy "Example"
+vaultkeep copy "Example" --field username
+```
+
+The app copies the field, the password by default. The value does not pass through the command. It is cleared like a value copied in the app. Options: `--username`, `--field`.
+
+## add
+
+```sh
+vaultkeep add --title "Example" --username ada@example.com --url https://example.com --generate
+printf '%s\n' "$NEW_PASSWORD" | vaultkeep add --title "Other" --password-stdin
+```
+
+Prints only the identifier of the new login. No option takes a secret as an argument. Without `--password-stdin` or `--generate`, it asks for the password twice without showing it.
+
+| Option | Meaning |
+|---|---|
+| `--title <title>` | Required |
+| `--username <username>` | |
+| `--url <url>` | A website. Can be repeated |
+| `--tag <tag>` | Can be repeated |
+| `--password-stdin` | Read the password from standard input. At a terminal it is asked for twice |
+| `--generate` | Make a password. Takes the options of `generate` |
+| `--totp-stdin` | Read a one-time-code secret or `otpauth://` link from standard input |
+| `--notes-stdin` | Read notes from standard input, up to 1 MiB |
+| `--allow-duplicate` | Save it even if the login is already saved |
+
+Only one of `--password-stdin`, `--totp-stdin` and `--notes-stdin` can be used at a time. One newline at the end of standard input is removed. Empty input is wrong usage and nothing changes. A login that is already saved fails with code 15 and lists the existing ones on standard error.
+
+## edit
+
+```sh
+vaultkeep edit "Example" --new-username ada@example.org
+vaultkeep edit "Example" --generate
+printf '%s\n' "$NOTES" | vaultkeep edit "Example" --notes-stdin
+```
+
+Changes only the fields you give and prints the identifier. A replaced password stays in the login's history. An edit that changes nothing succeeds and says so.
+
+| Option | Meaning |
+|---|---|
+| `--username <username>` | Only the login with this username |
+| `--new-title <title>` | A title cannot be cleared |
+| `--new-username <username>` | An empty value clears it |
+| `--url <url>` | Replaces all websites. Can be repeated. One empty value clears them |
+| `--tag <tag>` | Replaces all tags. Can be repeated. One empty value clears them |
+| `--password-prompt` | Ask for a new password |
+| `--password-stdin` | Read the password from standard input |
+| `--generate` | Make a password. Takes the options of `generate` |
+| `--totp-stdin` | Set the one-time-code secret from standard input |
+| `--notes-stdin` | Set the notes from standard input |
+| `--clear-notes` | Remove the notes |
+| `--clear-totp` | Remove the one-time-code secret |
+
+## generate
+
+```sh
+vaultkeep generate
+vaultkeep generate --length 32 --no-symbols
+vaultkeep generate --words 5
+```
+
+| Option | Meaning |
+|---|---|
+| `--length <n>` | 8 to 128. Default 20 |
+| `--no-symbols` | No symbols |
+| `--no-ambiguous` | Leave out characters that are easy to misread: `I l 1 \| O 0 o` |
+| `--words <n>` | A passphrase of 3 to 20 words. Not with the other options |
+
+## Read a file without the app
+
+```sh
+vaultkeep list --vault ~/Library/Application\ Support/VaultKeep/vault.vaultkeep
+printf '%s\n' "$MASTER_PASSWORD" | vaultkeep get "Example" --field username --vault backup.vaultkeep --password-stdin
+```
+
+`list`, `get` and `totp` take `--vault <file>`. The master password is asked for on the terminal, or read from standard input with `--password-stdin`. It is never taken from an argument or the environment, and never sent to the app. The file and its folder are not changed. Use this over SSH, or to read a backup when the app cannot open the vault. Backups are in `~/Library/Application Support/VaultKeep/Backups`.
+
+## JSON
+
+`status`, `list`, `get` and `totp` take `--json`. Within 0.1, keys may be added but are not renamed or removed.
+
+| Command | Keys |
+|---|---|
+| `status` | `vault` (`unlocked`, `locked` or `none`), `grant` (true or false) |
+| `list` | `logins`: array of `id`, `title`, `username`, `urls`, `tags` |
+| `get` | `id`, `title`, `username`, `urls`, `tags`, `notes`, `custom` (array of `name`, `secret`, `value`), `hidden` (names of what was left out). With `--reveal` also `password`, `totp-secret`, `totp` |
+| `totp` | `id`, `code`, `remaining` (seconds) |
+
+Secret values are left out unless you use `--reveal`.
+
+```sh
+vaultkeep list --json | jq -r '.logins[].title'
+```
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Done |
+| 1 | Failed: not saved, the file is missing or unreadable, or the app and the command are different versions |
+| 10 | VaultKeep is not running, or command-line access is off |
+| 11 | The vault is locked, or there is no vault yet |
+| 12 | Refused, the approval timed out, another approval is open, or prompts are paused |
+| 13 | No such login or field |
+| 14 | The name matches more than one login or field |
+| 15 | The login already exists |
+| 16 | Wrong master password, or a damaged or unsupported file (`--vault`) |
+| 64 | Wrong usage |
+
+If `add` or `edit` cannot save to disk, the change stays in the app and the command exits with 1. See the app.
+
+## Approvals
+
+The first command that needs the vault makes VaultKeep show a prompt. It names the terminal app, the program that ran `vaultkeep` and what the app will do. Click Allow, then confirm with Touch ID or your Mac password. While it waits, the command says so on standard error.
+
+- An approval belongs to one **terminal session**, usually one tab, window or pane. Everything started there shares it, including scripts, pipes and background jobs.
+- It ends after 10 minutes without use, after 12 hours in any case, when the vault locks, when VaultKeep quits, when you turn command-line access off, or when you revoke it in Settings.
+- Commands do not count as use of the app. The vault still locks on its own timer (5 minutes by default), and locking ends every approval. Approving a prompt does restart that timer.
+- A locked vault fails at once with code 11. The command never unlocks it.
+- An unanswered prompt closes after 60 seconds. Ctrl-C closes it.
+- After you refuse, or a prompt times out, or you cancel the confirmation, no new prompt opens for 60 seconds, for any terminal. The same happens if two prompts within a minute are given up by the command that asked. Approved terminals keep working. You can end the pause in Settings.
+- Only one prompt is open at a time.
+
+### Coding agents and other programs that start new sessions
+
+Many coding agents, and some tools, run each command in a new session. Such a command is **not** covered by your terminal's approval: VaultKeep asks for every command, and each approval then lasts for that program's own session. An agent that runs one command per session therefore needs you at the Mac each time. A program started from the Dock or Finder without a terminal is approved for one command only.
+
+## Shell completion
+
+Print a completion script with `--generate-completion-script`.
+
+zsh:
+
+```sh
+mkdir -p ~/.zsh/completions
+vaultkeep --generate-completion-script zsh > ~/.zsh/completions/_vaultkeep
+```
+
+In `~/.zshrc`, before `compinit`, add `fpath=(~/.zsh/completions $fpath)`, followed by `autoload -U compinit && compinit` if it is not there.
+
+bash:
+
+```sh
+vaultkeep --generate-completion-script bash > ~/.vaultkeep-completion.bash
+echo 'source ~/.vaultkeep-completion.bash' >> ~/.bash_profile
+```
+
+fish:
+
+```sh
+mkdir -p ~/.config/fish/completions
+vaultkeep --generate-completion-script fish > ~/.config/fish/completions/vaultkeep.fish
+```
