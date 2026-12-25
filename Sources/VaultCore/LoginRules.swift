@@ -28,36 +28,54 @@ extension CredentialDraft {
     }
 
     /// `existing` with this draft's non-empty values written over it; websites, tags, fields and notes are added.
-    /// A saved one-time-code secret is never replaced, as no history is kept of it: see `setsCodeAside(updating:)`.
+    /// A saved one-time-code secret is never replaced, as no history is kept of it: another one is added as a secret
+    /// field.
     public func applied(to existing: Credential) -> CredentialDraft {
         var d = CredentialDraft(existing)
         if d.title.isEmpty { d.title = title }
         if !username.isEmpty { d.username = username }
         if !password.isEmpty { d.password = password }
-        if setsCodeAside(updating: existing) {
-            d.add(CustomField(name: "Unused one-time code secret", value: totpSecret, isSecret: true))
-        } else if d.totpSecret.isEmpty {
-            d.totpSecret = totpSecret
-        }
+        if d.totpSecret.isEmpty { d.totpSecret = totpSecret }
         d.urls += urls.filter { !d.urls.contains($0) }
         d.tags += tags.filter { !d.tags.contains($0) }
         for field in customFields { d.add(field) }
+        if isOtherCode(than: existing.totpSecret.value) { d.add(secretAsField) }
         if !d.notes.holdsNotes(notes) { d.notes = d.notes.isEmpty ? notes : d.notes + "\n\n" + notes }
         return d
     }
 
-    /// Whether `applied(to:)` keeps this draft's one-time-code secret as a secret field instead of as the code:
-    /// the login has another one, or has none and the text may be a word that only happens to be base32, like
-    /// "enabled". Then it has to be a link, or as long as the shortest secrets services give out (80 bits) and, as
-    /// services write them, not of mixed case, which "Google Authenticator" is.
+    /// `applied(to:)` for a draft read from pasted text, where a word like "enabled" after "2fa:" also reads as a
+    /// secret: a login without a code gets none from such a word, which is added as a secret field instead.
+    public func pasted(over existing: Credential) -> CredentialDraft {
+        var d = self
+        if existing.totpSecret.value.isEmpty, setsCodeAside(updating: existing) {
+            d.totpSecret = ""
+            d.add(secretAsField)
+        }
+        return d.applied(to: existing)
+    }
+
+    /// Whether `pasted(over:)` keeps this draft's one-time-code secret as a secret field instead of as the code: the
+    /// login has another one, or has none and the text may be a word that only happens to be base32. Then it has to be
+    /// a link, or be as long as the shortest secrets services give out (80 bits) and have a digit, which all but a few
+    /// real secrets of that length do and words do not.
     public func setsCodeAside(updating existing: Credential) -> Bool {
-        let saved = existing.totpSecret.value
-        guard !totpSecret.isEmpty, !totpSecret.hasSameBytes(as: saved) else { return false }
+        guard existing.totpSecret.value.isEmpty else { return isOtherCode(than: existing.totpSecret.value) }
+        guard !totpSecret.isEmpty else { return false }
+        guard let code = TOTP(totpSecret) else { return true }
+        let looksReal = code.secret.count >= 10 && totpSecret.contains(where: \.isNumber)
+        return !(TOTP.isOTPAuthLink(totpSecret) || code.isSteam || looksReal)
+    }
+
+    /// Whether this draft has a one-time-code secret that gives other codes than `saved`, which is not empty.
+    private func isOtherCode(than saved: String) -> Bool {
+        guard !saved.isEmpty, !totpSecret.isEmpty, !totpSecret.hasSameBytes(as: saved) else { return false }
         let code = TOTP(totpSecret)
-        guard saved.isEmpty else { return code == nil || code != TOTP(saved) }
-        guard let code else { return true }
-        let oneCase = totpSecret == totpSecret.uppercased() || totpSecret == totpSecret.lowercased()
-        return !(TOTP.isOTPAuthLink(totpSecret) || code.isSteam || (code.secret.count >= 10 && oneCase))
+        return code == nil || code != TOTP(saved)
+    }
+
+    private var secretAsField: CustomField {
+        CustomField(name: "Unused one-time code secret", value: totpSecret, isSecret: true)
     }
 
     /// Whether this draft holds anything else than `other`. Unlike `!=` it sees a username or password in another

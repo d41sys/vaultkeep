@@ -221,7 +221,7 @@ struct DraftCard: View {
         reportingErrors(to: $errorMessage) {
             guard let existing = model.credential(targetID) else { throw VaultError.unknownRecord(targetID) }
             let cleaned = try item.draft.cleaned(savedSecret: existing.totpSecret.value)
-            try model.session.update(targetID, to: cleaned.applied(to: existing))
+            try model.session.update(targetID, to: cleaned.pasted(over: existing))
             item.settle(.updated(existing.displayTitle), in: model.session)
         }
     }

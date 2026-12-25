@@ -363,7 +363,7 @@ import Testing
         let login = vault.add(CredentialDraft(title: "GitHub", username: "alice", password: "old", totpSecret: secret))
         let pasted = try #require(PasteParser.parse("GitHub\nuser: alice\npass: newpw\n2fa: \(code)").first)
         #expect(vault.duplicates(of: pasted).map(\.id) == [login.id])
-        return try pasted.cleaned(savedSecret: secret).applied(to: login)
+        return try pasted.cleaned(savedSecret: secret).pasted(over: login)
     }
 
     private func secretFields(_ draft: CredentialDraft) -> [String] {
@@ -385,11 +385,24 @@ import Testing
         #expect(updated.customFields.isEmpty)
     }
 
-    @Test(arguments: ["enabled", "yes", "Google", "GoogleAuthenticator", "MicrosoftAuthenticator"])
+    @Test(arguments: ["enabled", "yes", "Google", "GoogleAuthenticator", "authenticator app", "google authenticator"])
     func aWordThatHappensToBeBase32DoesNotBecomeACode(word: String) throws {
         let updated = try update("", pasting: word)
         #expect(updated.totpSecret.isEmpty)
-        #expect(secretFields(updated) == [word])
+        #expect(secretFields(updated) == [word.replacingOccurrences(of: " ", with: "")])
+    }
+
+    /// A column of a file that is imported as codes holds codes, also short ones, as for a login the import adds.
+    @Test(arguments: ["ABCDEFGH", "abcdefghabcdefgh"])
+    func anImportedCodeIsTakenByALoginWithoutOne(code: String) throws {
+        let vault = try UnlockedVault.create(password: "pw", kdf: fastKDF())
+        let login = vault.add(CredentialDraft(title: "GitHub", username: "alice", password: "old"))
+
+        var batch = LoginBatch()
+        batch.updated = [.init(id: login.id, draft: CredentialDraft(totpSecret: code))]
+        vault.apply(batch)
+
+        #expect(vault[login.id]?.totpSecret.value == code)
     }
 
     @Test(arguments: [other, saved, "otpauth://totp/X?secret=ABCDEFGH"])
