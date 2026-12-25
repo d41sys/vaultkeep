@@ -322,6 +322,7 @@ private func currentCodes() throws -> [String] {
         #expect(result.text == "")
         #expect(app.asked.last?.action == "Read the custom field “\\u{201C}y\\u{201D}” of the login "
             + "“x\\u{201D}\\nok” with the username “u\\u{202E}”")
+        app.commands.endPause()
         _ = try await app.vaultkeep("get", "Bank", "--field", "password")
         #expect(app.asked.last?.action == "Read the password of the login “Bank”")
     }
