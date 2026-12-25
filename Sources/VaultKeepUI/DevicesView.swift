@@ -9,6 +9,8 @@ struct DevicesView: View {
     let model: AppModel
     #if os(macOS)
     let onBack: () -> Void
+    /// Whether the pairing sheet is open. Leaving the page then would end the pairing.
+    @Binding var isPairing: Bool
     #endif
 
     private enum Sheet: String, Identifiable {
@@ -39,6 +41,7 @@ struct DevicesView: View {
                 PairingSheet(model: model, mode: sheet == .host ? .host : .join)
                     .privacyCover()
             }
+            .onChange(of: sheet) { isPairing = sheet != nil }
             .confirmationDialog("Unpair “\(pendingUnpair?.name ?? "")”?",
                                 isPresented: Binding(get: { pendingUnpair != nil },
                                                      set: { if !$0 { pendingUnpair = nil } }),

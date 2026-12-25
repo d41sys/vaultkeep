@@ -29,6 +29,7 @@ struct MainView: View {
     @State private var search = ""
     @State private var selection: VaultItem.ID?
     @State private var editor: EditorTarget?
+    @State private var isPairing = false
     @State private var pendingDelete: Credential?
     @State private var showsActions = false
     @State private var errorMessage: String?
@@ -68,28 +69,30 @@ struct MainView: View {
             .errorAlert($errorMessage)
     }
 
-    /// The menu bar stays usable while a login is edited: nothing chosen there may replace the open editor.
+    private var hasOpenSheet: Bool { editor != nil || isPairing }
+
+    /// The menu bar stays usable while a sheet is open: nothing chosen there may close it or take its place.
     private var page: some View {
         Group {
             switch tool {
             case nil: searchPage
             case .paste: PasteChatView(model: model, conversation: pasteConversation, onBack: goBack)
             case .generated: GeneratedPasswordsView(model: model, onBack: goBack, onSave: { editor = .generated($0) })
-            case .devices: DevicesView(model: model, onBack: goBack)
+            case .devices: DevicesView(model: model, onBack: goBack, isPairing: $isPairing)
             }
         }
         .onChange(of: model.newLoginRequestCount) {
-            guard editor == nil else { return }
+            guard !hasOpenSheet else { return }
             showsActions = false
             editor = .new
         }
         .onChange(of: model.focusSearchRequestCount) {
-            guard editor == nil else { return }
+            guard !hasOpenSheet else { return }
             goBack()
             focusSearch()
         }
         .onChange(of: model.openPasteRequestCount) {
-            guard editor == nil else { return }
+            guard !hasOpenSheet else { return }
             open(.paste)
         }
     }
