@@ -163,6 +163,8 @@ async function load() {
 
 // Approving happens in the app, which takes the focus and would close this popup: a small window of its own stays.
 $('connect').addEventListener('click', async () => {
+  // Two quick clicks would open two windows before the first can be found.
+  $('connect').disabled = true;
   try {
     const url = chrome.runtime.getURL('connect.html');
     const [open] = await chrome.runtime.getContexts({ documentUrls: [url] });
@@ -170,6 +172,7 @@ $('connect').addEventListener('click', async () => {
     else await chrome.windows.create({ url, type: 'popup', width: 380, height: 300 });
     window.close();
   } catch (e) {
+    $('connect').disabled = false;
     say(e.message);
   }
 });

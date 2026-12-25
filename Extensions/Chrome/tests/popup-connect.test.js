@@ -44,6 +44,8 @@ test('Connect opens one window that stays open, and shows it again if it is ther
   assert.deepEqual(opened.map(({ url, type }) => ({ url, type })), [{ url: 'chrome-extension://ext/connect.html', type: 'popup' }]);
   assert.equal(popupClosed, 1);
 
+  // The popup is gone by now; a later one starts with an enabled button.
+  assert.equal(elements.connect.disabled, true);
   windows = [{ windowId: 4 }];
   await elements.connect.click();
   await settle();
