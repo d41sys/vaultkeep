@@ -48,14 +48,16 @@ extension CredentialDraft {
 
     /// Whether `applied(to:)` keeps this draft's one-time-code secret as a secret field instead of as the code:
     /// the login has another one, or has none and the text may be a word that only happens to be base32, like
-    /// "enabled". Then it has to be a link, or as long as the shortest secrets services give out (80 bits).
+    /// "enabled". Then it has to be a link, or as long as the shortest secrets services give out (80 bits) and, as
+    /// services write them, not of mixed case, which "Google Authenticator" is.
     public func setsCodeAside(updating existing: Credential) -> Bool {
         let saved = existing.totpSecret.value
         guard !totpSecret.isEmpty, !totpSecret.hasSameBytes(as: saved) else { return false }
         let code = TOTP(totpSecret)
         guard saved.isEmpty else { return code == nil || code != TOTP(saved) }
         guard let code else { return true }
-        return !(TOTP.isOTPAuthLink(totpSecret) || code.isSteam || code.secret.count >= 10)
+        let oneCase = totpSecret == totpSecret.uppercased() || totpSecret == totpSecret.lowercased()
+        return !(TOTP.isOTPAuthLink(totpSecret) || code.isSteam || (code.secret.count >= 10 && oneCase))
     }
 
     /// Whether this draft holds anything else than `other`. Unlike `!=` it sees a username or password in another

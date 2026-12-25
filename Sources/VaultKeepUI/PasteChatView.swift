@@ -205,7 +205,7 @@ struct DraftCard: View {
     private func codeNote(updating existing: Credential) -> String? {
         let saved = existing.totpSecret.value
         guard let pasted = try? item.draft.cleaned(savedSecret: saved), pasted.setsCodeAside(updating: existing) else { return nil }
-        return saved.isEmpty ? "Updating keeps this secret as a field: too short for a code."
+        return saved.isEmpty ? "Updating keeps this as a secret field: it does not look like a code."
                              : "Updating keeps the saved code, and this one as a secret field."
     }
 

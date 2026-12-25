@@ -385,7 +385,7 @@ import Testing
         #expect(updated.customFields.isEmpty)
     }
 
-    @Test(arguments: ["enabled", "yes", "Google"])
+    @Test(arguments: ["enabled", "yes", "Google", "GoogleAuthenticator", "MicrosoftAuthenticator"])
     func aWordThatHappensToBeBase32DoesNotBecomeACode(word: String) throws {
         let updated = try update("", pasting: word)
         #expect(updated.totpSecret.isEmpty)
