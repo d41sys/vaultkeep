@@ -38,7 +38,8 @@ public enum NativeMessagingRelay {
             }
             let response: Data
             do {
-                response = try client.exchange(message)
+                // Chrome closes `input` when the extension gives up; the app then stops asking the user.
+                response = try client.exchange(message, givingUpWith: input)
             } catch FramingError.tooLarge {
                 response = BrowserResponse.failure(.messageTooLarge).encoded()
             } catch {
