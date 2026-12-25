@@ -69,11 +69,11 @@ extension UnlockedVault {
     /// The indices of the drafts that adding them all in order would save: they can be saved, and duplicate neither a
     /// login of the vault nor one of the drafts before them.
     public func newLogins(among drafts: [CredentialDraft]) -> [Int] {
-        let byUser = Dictionary(grouping: credentials) { $0.username.value.lowercased() }
+        let byUser = Dictionary(grouping: credentials) { $0.username.value.usernameKey }
         var added: [String: [CredentialDraft]] = [:]
         return drafts.indices.filter { i in
             guard let draft = try? drafts[i].cleaned() else { return false }
-            let user = draft.username.lowercased(), hosts = Self.hosts(of: draft.urls)
+            let user = draft.username.usernameKey, hosts = Self.hosts(of: draft.urls)
             guard Self.duplicates(of: draft, among: byUser[user] ?? []).isEmpty,
                   !added[user, default: []].contains(where: {
                       $0 == draft || Self.isSame(draft, at: hosts, title: $0.title, username: $0.username, urls: $0.urls)
@@ -87,10 +87,10 @@ extension UnlockedVault {
     /// Ids of the logins in `others`, e.g. from a backup, that this vault still has: the same record, or one that
     /// adding it would duplicate.
     public func stillHas(_ others: [Credential]) -> Set<UUID> {
-        let byUser = Dictionary(grouping: credentials) { $0.username.value.lowercased() }
+        let byUser = Dictionary(grouping: credentials) { $0.username.value.usernameKey }
         return Set(others.filter { other in
             if self[other.id] != nil { return true }
-            var candidates = byUser[other.username.value.lowercased()] ?? []
+            var candidates = byUser[other.username.value.usernameKey] ?? []
             // A login must not count as still here because a part of another one's website has its title.
             if Self.hosts(of: other.urls.value).isEmpty { candidates = candidates.filter { Self.hosts(of: $0.urls.value).isEmpty } }
             return !Self.duplicates(of: CredentialDraft(other), among: candidates).isEmpty
@@ -100,8 +100,14 @@ extension UnlockedVault {
     static func duplicates(of draft: CredentialDraft, among credentials: [Credential]) -> [Credential] {
         let hosts = hosts(of: draft.urls)
         return credentials.filter {
-            isSame(draft, at: hosts, title: $0.title.value, username: $0.username.value, urls: $0.urls.value)
-                || ($0.username.value == draft.username && CredentialDraft($0) == draft)
+            if isSame(draft, at: hosts, title: $0.title.value, username: $0.username.value, urls: $0.urls.value) { return true }
+            // All the same values, of which the username may be stored with spaces that `draft` had trimmed.
+            guard $0.username.value.usernameKey == draft.username.usernameKey else { return false }
+            var saved = CredentialDraft($0)
+            saved.username = saved.username.trimmingCharacters(in: .whitespacesAndNewlines)
+            var new = draft
+            new.username = new.username.trimmingCharacters(in: .whitespacesAndNewlines)
+            return saved == new
         }
     }
 
@@ -109,7 +115,7 @@ extension UnlockedVault {
 
     /// Whether `draft`, whose websites have the hosts `draftHosts`, is the login with this title, username and websites.
     private static func isSame(_ draft: CredentialDraft, at draftHosts: Set<String>, title: String, username: String, urls: [String]) -> Bool {
-        guard username.lowercased() == draft.username.lowercased() else { return false }
+        guard username.usernameKey == draft.username.usernameKey else { return false }
         let hosts = hosts(of: urls)
         guard draftHosts.isEmpty else {
             return hosts.contains { h in draftHosts.contains { $0 == h || $0.hasSuffix("." + h) || h.hasSuffix("." + $0) } }
@@ -131,4 +137,10 @@ extension UnlockedVault {
         draft.urls.append(site.origin)
         try update(id, to: draft)
     }
+}
+
+extension String {
+    /// What tells whether two usernames are of one account: neither case nor surrounding spaces do. Only for comparing:
+    /// what is stored and filled stays as it is, as a website gets the bytes.
+    var usernameKey: String { trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
 }

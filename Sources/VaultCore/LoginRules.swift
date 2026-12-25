@@ -39,7 +39,7 @@ extension CredentialDraft {
         d.urls += urls.filter { !d.urls.contains($0) }
         d.tags += tags.filter { !d.tags.contains($0) }
         for field in customFields { d.add(field) }
-        if isOtherCode(than: existing.totpSecret.value) { d.add(secretAsField) }
+        if isOtherCode(than: existing.totpSecret.value), !CredentialDraft(existing).holdsSetAside(totpSecret) { d.add(secretAsField) }
         if !d.notes.holdsNotes(notes) { d.notes = d.notes.isEmpty ? notes : d.notes + "\n\n" + notes }
         return d
     }
@@ -69,13 +69,19 @@ extension CredentialDraft {
 
     /// Whether this draft has a one-time-code secret that gives other codes than `saved`, which is not empty.
     private func isOtherCode(than saved: String) -> Bool {
-        guard !saved.isEmpty, !totpSecret.isEmpty, !totpSecret.hasSameBytes(as: saved) else { return false }
-        let code = TOTP(totpSecret)
-        return code == nil || code != TOTP(saved)
+        !saved.isEmpty && !totpSecret.isEmpty && !totpSecret.isSameCode(as: saved)
     }
 
     private var secretAsField: CustomField {
-        CustomField(name: "Unused one-time code secret", value: totpSecret, isSecret: true)
+        CustomField(name: Self.setAsideName, value: totpSecret, isSecret: true)
+    }
+
+    /// `PasteParser` names its fields for a second secret the same.
+    private static let setAsideName = "Unused one-time code secret"
+
+    /// Whether a secret field made for a code that was set aside holds `secret`, however it is written.
+    func holdsSetAside(_ secret: String) -> Bool {
+        customFields.contains { $0.isSecret && $0.isNamed(Self.setAsideName) && $0.value.isSameCode(as: secret) }
     }
 
     /// Whether this draft holds anything else than `other`. Unlike `!=` it sees a username or password in another
@@ -97,11 +103,16 @@ extension CredentialDraft {
 
     /// Whether the login has this field, also under a numbered name. The value is compared by bytes.
     func holds(_ field: CustomField) -> Bool {
-        func isNumbered(_ name: String) -> Bool { name.hasPrefix(field.name + " ") && Int(name.dropFirst(field.name.count + 1)) != nil }
-        return customFields.contains {
-            $0.value.hasSameBytes(as: field.value) && $0.isSecret == field.isSecret
-                && ($0.name == field.name || isNumbered($0.name))
+        customFields.contains {
+            $0.value.hasSameBytes(as: field.value) && $0.isSecret == field.isSecret && $0.isNamed(field.name)
         }
+    }
+}
+
+private extension CustomField {
+    /// Whether this is named `base`, or `base` with a number.
+    func isNamed(_ base: String) -> Bool {
+        name == base || name.hasPrefix(base + " ") && Int(name.dropFirst(base.count + 1)) != nil
     }
 }
 
@@ -109,6 +120,11 @@ extension String {
     /// Whether both are the same bytes. `==` also takes two Unicode spellings of a text for the same, but a website
     /// gets the bytes of a username or password.
     public func hasSameBytes(as other: String) -> Bool { utf8.elementsEqual(other.utf8) }
+
+    /// Whether both one-time-code secrets give the same codes. The same secret can be written in several ways.
+    func isSameCode(as other: String) -> Bool {
+        hasSameBytes(as: other) || TOTP(self).map { $0 == TOTP(other) } == true
+    }
 
     /// Whether these notes are `other`, or contain it as a paragraph of its own, as `applied(to:)` adds it.
     func holdsNotes(_ other: String) -> Bool {
