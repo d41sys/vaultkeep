@@ -301,7 +301,8 @@ private let secrets = ["hunter2-secret", "note-secret", "JBSWY3DPEHPK3PXP", "pin
         #expect((app.session.vault == nil) == approvedBefore)
     }
 
-    @Test(arguments: [["list"], ["list", "--json"], ["status", "--json"]])
+    @Test(arguments: [["list"], ["list", "--json"], ["status", "--json"],
+                      ["get", "Bank", "--field", "password"]])
     func outputThatCannotBeWrittenIsAFailure(arguments: [String]) async throws {
         let app = try await appWithLogins()
         app.user = .allows

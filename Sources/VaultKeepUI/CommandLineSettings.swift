@@ -39,7 +39,7 @@ struct CommandLineSettings: View {
         } header: {
             Label("Command Line", systemImage: "terminal")
         } footer: {
-            Text("Lets the vaultkeep command in a terminal list your logins once you approve that terminal, and lock the vault. While this is off, nothing listens for it.")
+            Text("Lets the vaultkeep command in a terminal read your logins once you approve that terminal, and lock the vault. While this is off, nothing listens for it.")
         }
 
         if let until = model.commands.pausedUntil {

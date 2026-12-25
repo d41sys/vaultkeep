@@ -7,12 +7,18 @@ enum Output {
     /// One line. `fields` are set apart by tabs, which are ours and are not escaped.
     static func write(_ fields: [String], to stream: FileHandle = .standardOutput) throws {
         let terminal = isatty(stream.fileDescriptor) == 1
-        let fields = terminal ? fields.map(TerminalText.escaped) : fields
+        let fields = terminal ? fields.map { TerminalText.escaped($0) } : fields
         try stream.write(contentsOf: Data((fields.joined(separator: "\t") + "\n").utf8))
     }
 
     static func write(_ line: String, to stream: FileHandle = .standardOutput) throws {
         try write([line], to: stream)
+    }
+
+    /// A value as it is, as `--field` prints it: a terminal keeps its newlines and tabs.
+    static func value(_ value: String) throws {
+        let value = isatty(STDOUT_FILENO) == 1 ? TerminalText.escaped(value, keepingLines: true) : value
+        try FileHandle.standardOutput.write(contentsOf: Data((value + "\n").utf8))
     }
 
     static func json(_ value: some Encodable) throws {

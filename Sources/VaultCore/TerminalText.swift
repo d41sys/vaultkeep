@@ -3,10 +3,12 @@ import Foundation
 /// Text from a login, or from another program, made safe to show. Control characters could drive a terminal or
 /// start a row of their own, and text-direction characters could show a line in another order than it is written.
 public enum TerminalText {
-    /// `text` with each such character written out as an escape.
-    public static func escaped(_ text: String) -> String {
+    /// `text` with each such character written out as an escape. With `keepingLines`, newlines and tabs stay.
+    public static func escaped(_ text: String, keepingLines: Bool = false) -> String {
         escaped(text) {
             switch $0 {
+            case "\n" where keepingLines: "\n"
+            case "\t" where keepingLines: "\t"
             case "\n": "\\n"
             case "\r": "\\r"
             case "\t": "\\t"

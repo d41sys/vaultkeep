@@ -72,11 +72,24 @@ enum AppConnection {
                  + "Try again later, or end the pause in VaultKeep's Settings, under Command Line.", code: 12)
         case .unidentifiedCaller:
             fail("Refused: VaultKeep could not tell which terminal is asking.", code: 12)
+        case .noSuchLogin:
+            fail("No login matches. Name one by its full title or its identifier.", code: 13)
+        case .noValue:
+            fail("The login has no such field, or it is empty.", code: 13)
+        case .unusableTOTP:
+            fail("The login's one-time-code secret cannot be used.", code: 13)
+        case .severalFields:
+            fail("More than one custom field of the login has that name.", code: 14)
+        case .severalLogins(let logins):
+            fail("More than one login matches. Name one by its identifier:", candidates: logins, code: 14)
         }
     }
 
-    private static func fail(_ message: String, code: Int32) -> ExitCode {
+    private static func fail(_ message: String, candidates: [CommandLogin] = [], code: Int32) -> ExitCode {
         try? Output.write(message, to: .standardError)
+        for login in candidates {
+            try? Output.write([login.id.uuidString, login.title, login.username], to: .standardError)
+        }
         return ExitCode(code)
     }
 }
