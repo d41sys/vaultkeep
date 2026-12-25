@@ -20,9 +20,10 @@ public struct LocalPeer: Sendable {
     /// Names that process and no later one with the same ID.
     public let auditToken: audit_token_t
     /// Sends a message ahead of the reply, for a client that expects one (`LocalSocketClient.exchange`).
-    public let notify: @Sendable (Data) -> Void
+    /// Await it before returning the reply.
+    public let notify: @Sendable (Data) async -> Void
 
-    public init(pid: pid_t, auditToken: audit_token_t, notify: @escaping @Sendable (Data) -> Void = { _ in }) {
+    public init(pid: pid_t, auditToken: audit_token_t, notify: @escaping @Sendable (Data) async -> Void = { _ in }) {
         self.pid = pid
         self.auditToken = auditToken
         self.notify = notify
@@ -201,8 +202,15 @@ public final class LocalSocketServer: Sendable {
         // The sixth word of an audit token is the process ID; it must be the same process.
         guard getsockopt(channel.fd, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &tokenSize) == 0,
               token.val.5 == UInt32(pid) else { return nil }
-        // Only the handler may call this, before it returns, so it never writes at the same time as the reply.
-        return LocalPeer(pid: pid, auditToken: token) { try? channel.writeFrame($0) }
+        return LocalPeer(pid: pid, auditToken: token) { message in
+            // Off the caller's thread: a client that takes nothing blocks the write until it times out.
+            await withCheckedContinuation { done in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    try? channel.writeFrame(message)
+                    done.resume()
+                }
+            }
+        }
     }
 
     /// A kqueue that becomes readable when the client hangs up. A dispatch source on the socket itself cannot

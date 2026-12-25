@@ -126,9 +126,11 @@ public final class CommandService {
         }
         guard prompt == nil else { throw .approvalOpen }
 
-        peer.notify(CommandProtocol.encode(CommandResponse.waitingForApproval))
         let request = ApprovalRequest(caller, command: command)
-        let prompt = Task { [approve] in await approve(request) }
+        let prompt = Task { [approve] in
+            await peer.notify(CommandProtocol.encode(CommandResponse.waitingForApproval))
+            return await approve(request)
+        }
         self.prompt = prompt
         let allowed = await withTaskCancellationHandler { await prompt.value } onCancel: { prompt.cancel() }
         self.prompt = nil
