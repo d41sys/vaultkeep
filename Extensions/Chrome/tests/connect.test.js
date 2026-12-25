@@ -13,7 +13,8 @@ function element() {
   };
 }
 
-test('the window shows the code while the app decides, then how it ended', async () => {
+test('the window shows the code while the app decides, then how it ended', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const elements = {};
   const ports = [];
   let closed = false;
@@ -58,6 +59,10 @@ test('the window shows the code while the app decides, then how it ended', async
   ports[1].drop();
   assert.match(shown('message'), /Connected/);
 
+  assert.equal(closed, false);
+  t.mock.timers.tick(1500);
+  assert.equal(closed, true);
+  closed = false;
   elements.close.click();
   assert.equal(closed, true);
 });

@@ -114,7 +114,8 @@ private final class Dialog: AuthenticationContext, Sendable {
         #expect(app.browser.clients.isEmpty)
     }
 
-    enum Ending: CaseIterable { case refusal, windowClosed, lock, timeout, browserGone }
+    /// `refusal` is also what closing the prompt's window answers.
+    enum Ending: CaseIterable { case refusal, lock, timeout, browserGone }
 
     /// Also when the system says yes after that.
     @Test(arguments: Ending.allCases)
@@ -126,7 +127,7 @@ private final class Dialog: AuthenticationContext, Sendable {
         #expect(app.browser.pendingAssociation?.isAuthenticating == true)
 
         switch ending {
-        case .refusal, .windowClosed: app.browser.answerAssociation(id, allow: false)
+        case .refusal: app.browser.answerAssociation(id, allow: false)
         case .lock: app.session.lock()
         case .timeout: app.letTheTimeRunOut()
         case .browserGone: response.cancel()
