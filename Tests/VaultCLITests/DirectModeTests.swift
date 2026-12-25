@@ -232,7 +232,8 @@ private func appToCompareWith() async throws -> RunningApp {
     }
 
     @Test(arguments: [
-        ["status"], ["lock"], ["generate"], ["add"], ["edit", "x"], ["copy", "x"],
+        // Complete commands: what is missing would be complained about first.
+        ["status"], ["lock"], ["generate"], ["add", "--title", "x"], ["edit", "x", "--new-title", "y"], ["copy", "x"],
     ])
     func otherCommandsDoNotTakeAFile(command: [String]) async throws {
         let vault = try VaultFolder()

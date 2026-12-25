@@ -47,6 +47,9 @@ public enum CommandRequest: Codable, Equatable, Sendable {
     case totp(LoginName)
     /// The app puts the field on the clipboard and does not send it back.
     case copy(LoginName, LoginField)
+    /// A new login, which `changes` must name. `allowDuplicate` saves it also if it is already saved.
+    case add(LoginChanges, allowDuplicate: Bool)
+    case edit(LoginName, LoginChanges)
 }
 
 public enum CommandResponse: Codable, Equatable, Sendable {
@@ -60,6 +63,8 @@ public enum CommandResponse: Codable, Equatable, Sendable {
     case code(LoginCode)
     /// The value is on the clipboard.
     case copied
+    /// The login that was added or edited, which is on disk. Not `changed` if it already had every value given.
+    case saved(UUID, changed: Bool)
     /// Not the answer: the app is asking the user, and the answer follows.
     case waitingForApproval
     case failed(CommandError)
@@ -126,4 +131,12 @@ public enum CommandError: Error, Codable, Equatable, Sendable {
     case unusableTOTP
     /// The clipboard refused the value.
     case copyFailed
+    /// These logins are the same as the one that was to be added.
+    case duplicate([CommandLogin])
+    /// A change is only in memory, because the vault could not be written.
+    case saveFailed
+    /// The one-time-code secret given cannot be used.
+    case invalidTOTP
+    /// The change would leave no title, username or password.
+    case emptyLogin
 }
