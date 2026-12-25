@@ -284,17 +284,29 @@ private let secrets = ["hunter2-secret", "note-secret", "JBSWY3DPEHPK3PXP", "pin
         #expect(app.asked.count == 2)
     }
 
-    @Test func approvingCountsAsUseOfTheApp() async throws {
+    @Test(arguments: [false, true]) func onlyApprovingCountsAsUseOfTheApp(approvedBefore: Bool) async throws {
         let app = try await appWithLogins()
-        app.session.autoLockInterval = nil
-        try await Task.sleep(for: .seconds(2))
         app.user = .allows
+        if approvedBefore { #expect(try await app.vaultkeep("list").exitCode == 0) }
+        app.session.autoLockInterval = nil
+        try await Task.sleep(for: .seconds(3))
 
         #expect(try await app.vaultkeep("list").exitCode == 0)
 
-        app.session.autoLockInterval = .seconds(2)
+        // Three idle seconds have passed since the vault was last used, unless the request was approved just now.
+        app.session.autoLockInterval = .seconds(3)
         app.session.lockIfIdle()
-        #expect(app.session.vault != nil)
+        #expect((app.session.vault == nil) == approvedBefore)
+    }
+
+    @Test(arguments: [["list"], ["list", "--json"], ["status", "--json"]])
+    func outputThatCannotBeWrittenIsAFailure(arguments: [String]) async throws {
+        let app = try await appWithLogins()
+        app.user = .allows
+
+        let result = try await app.vaultkeep(arguments, standardOutput: .unwritable)
+
+        #expect(result.exitCode == 1)
     }
 
     @Test func listSearchesTextAndMatchesAddressesAsChromeDoes() async throws {
@@ -346,8 +358,8 @@ private let secrets = ["hunter2-secret", "note-secret", "JBSWY3DPEHPK3PXP", "pin
         try app.session.add(CredentialDraft(title: title, username: "u"))
 
         let piped = try await app.vaultkeep("list", "Zed")
-        let shown = try await app.vaultkeep(["list", "Zed"], terminals: [.output])
-        let json = try await app.vaultkeep(["list", "Zed", "--json"], terminals: [.output])
+        let shown = try await app.vaultkeep(["list", "Zed"], standardOutput: .terminal)
+        let json = try await app.vaultkeep(["list", "Zed", "--json"], standardOutput: .terminal)
         let pipedJSON = try await app.vaultkeep("list", "Zed", "--json")
 
         #expect(piped.output == Data("\(title)\tu\t\n".utf8))
@@ -375,6 +387,14 @@ private let secrets = ["hunter2-secret", "note-secret", "JBSWY3DPEHPK3PXP", "pin
         #expect(request.app == "/tmp/c\\u{1B}.app")
         #expect(request.action.hasPrefix("List your logins matching “x\\nApproved\\u{202E}yyy"))
         #expect(request.action.count < 160)
+
+        // One character, however long.
+        _ = try await app.vaultkeep("list", "a" + String(repeating: "\u{301}", count: 5000))
+        #expect(try #require(app.asked.last).action.unicodeScalars.count < 160)
+
+        _ = try await app.vaultkeep("list", "x” for the website “bank.com")
+        #expect(app.asked.last?.action
+            == "List your logins matching “x\\u{201D} for the website \\u{201C}bank.com”")
     }
 
     /// The one test with the real operating system. A shell of its own stands for a terminal tab.

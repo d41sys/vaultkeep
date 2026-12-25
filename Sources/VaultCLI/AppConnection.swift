@@ -15,9 +15,12 @@ enum AppConnection {
         let response: CommandResponse
         do {
             let reply = try client.exchange(CommandProtocol.encode(request)) { message in
-                let interim = try? CommandProtocol.decode(CommandResponse.self, from: message)
-                guard case .waitingForApproval = interim else { return false }
-                Output.write("Waiting for approval in VaultKeep…", to: .standardError)
+                // It is tiny: the length spares a large answer from being read twice.
+                guard message.count < 256,
+                      case .waitingForApproval = try? CommandProtocol.decode(CommandResponse.self, from: message)
+                else { return false }
+                // Without standard error there is nobody to tell.
+                try? Output.write("Waiting for approval in VaultKeep…", to: .standardError)
                 return true
             }
             response = try CommandProtocol.decode(CommandResponse.self, from: reply)
@@ -68,7 +71,7 @@ enum AppConnection {
     }
 
     private static func fail(_ message: String, code: Int32) -> ExitCode {
-        Output.write(message, to: .standardError)
+        try? Output.write(message, to: .standardError)
         return ExitCode(code)
     }
 }

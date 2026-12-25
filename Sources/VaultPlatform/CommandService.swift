@@ -15,27 +15,30 @@ public struct ApprovalRequest: Equatable, Sendable {
     /// Whether approving lets the whole terminal session in until the approval ends, or only this one command.
     public let coversSession: Bool
 
-    init(_ caller: CallerIdentity, command: CommandRequest) {
+    init(_ caller: CallerIdentity, action: String) {
         program = TerminalText.escaped(caller.program)
         app = caller.app.map(TerminalText.escaped)
         coversSession = !caller.session.isLaunchd
-        action = Self.describe(command)
+        self.action = action
     }
 
-    private static func describe(_ command: CommandRequest) -> String {
-        // The caller chose these words: keep them short enough to leave the rest of the prompt in view.
-        func quoted(_ text: String) -> String {
-            "“\(TerminalText.escaped(text.count > 100 ? text.prefix(100) + "…" : text))”"
-        }
-        switch command {
-        case .list(let query, let url):
-            var action = "List your logins"
-            if let query { action += " matching \(quoted(query))" }
-            if let url { action += " for the website \(quoted(url))" }
-            return action
-        case .status, .lock:
-            preconditionFailure("Needs no approval")
-        }
+    static func listing(query: String?, url: String?) -> String {
+        var action = "List your logins"
+        if let query { action += " matching \(quoted(query))" }
+        if let url { action += " for the website \(quoted(url))" }
+        return action
+    }
+
+    /// Words the caller chose: short enough to leave the rest of the prompt in view, and unable to close the quotes
+    /// around them.
+    private static func quoted(_ text: String) -> String {
+        // Counted in scalars: one character can carry any number of combining marks.
+        var shown = String(String.UnicodeScalarView(text.unicodeScalars.prefix(100)))
+        if shown.unicodeScalars.count < text.unicodeScalars.count { shown += "…" }
+        shown = TerminalText.escaped(shown)
+            .replacingOccurrences(of: "“", with: "\\u{201C}")
+            .replacingOccurrences(of: "”", with: "\\u{201D}")
+        return "“\(shown)”"
     }
 }
 
@@ -115,7 +118,7 @@ public final class CommandService {
     }
 
     /// Returns if the caller may read the vault, after asking the user if need be.
-    private func authorize(_ command: CommandRequest, from peer: LocalPeer) async throws(CommandError) {
+    private func authorize(_ action: String, from peer: LocalPeer) async throws(CommandError) {
         // A locked vault is never a reason to ask for anything.
         try requireUnlocked()
         guard let caller = identify(peer) else { throw .unidentifiedCaller }
@@ -126,7 +129,7 @@ public final class CommandService {
         }
         guard prompt == nil else { throw .approvalOpen }
 
-        let request = ApprovalRequest(caller, command: command)
+        let request = ApprovalRequest(caller, action: action)
         let prompt = Task { [approve] in
             await peer.notify(CommandProtocol.encode(CommandResponse.waitingForApproval))
             return await approve(request)
@@ -167,7 +170,7 @@ public final class CommandService {
             case .lock:
                 return lock()
             case .list(let query, let url):
-                try await authorize(request, from: peer)
+                try await authorize(ApprovalRequest.listing(query: query, url: url), from: peer)
                 return try list(query: query, url: url)
             }
         } catch let error as CommandError {

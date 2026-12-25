@@ -52,7 +52,7 @@ public struct CommandApprovalView: View {
                     .padding(VKSpace.xxl)
             }
         }
-        .frame(width: 460)
+        .frame(width: VKLayout.promptWidth)
         .fixedSize(horizontal: false, vertical: true)
         .onChange(of: model.commands.pendingApproval == nil, initial: true) { _, idle in
             if idle { dismissWindow(id: MacWindowID.commandApproval) }
@@ -77,9 +77,8 @@ struct CommandApprovalPrompt: View {
 
             VStack(alignment: .leading, spacing: VKSpace.sm) {
                 detail("Action", request.action)
-                detail("Asked by", request.program, monospaced: true)
-                detail("In the app", request.app ?? "No terminal app (for example tmux or SSH)",
-                       monospaced: request.app != nil)
+                detail("Asked by", request.program)
+                detail("In the app", request.app ?? "No terminal app (for example tmux or SSH)")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .vkCard(padding: VKSpace.sm)
@@ -102,13 +101,13 @@ struct CommandApprovalPrompt: View {
         .padding(VKSpace.lg)
     }
 
-    private func detail(_ label: LocalizedStringKey, _ value: String, monospaced: Bool = false) -> some View {
+    private func detail(_ label: LocalizedStringKey, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: VKSpace.xxs) {
             Text(label)
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Text(verbatim: value)
-                .font(monospaced ? .callout.monospaced() : .callout)
+                .font(.callout)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }

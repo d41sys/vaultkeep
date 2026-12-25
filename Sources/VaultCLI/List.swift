@@ -31,7 +31,7 @@ struct List: ParsableCommand {
         if json {
             try Output.json(["logins": logins])
         } else {
-            for login in logins { Output.write([login.title, login.username, login.urls.first ?? ""]) }
+            for login in logins { try Output.write([login.title, login.username, login.urls.first ?? ""]) }
         }
     }
 }

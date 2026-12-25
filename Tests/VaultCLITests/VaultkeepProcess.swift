@@ -11,14 +11,14 @@ struct CLIResult: Sendable {
 }
 
 /// Runs the built `vaultkeep` with `arguments` and `input` on standard input, and waits for it to end without
-/// blocking, so a test can answer it from the same process. The streams named in `terminals` are terminals, the
-/// others are not. Cancelling the calling
+/// blocking, so a test can answer it from the same process. Standard output is
+/// what `standardOutput` says; standard error is never a terminal. Cancelling the calling
 /// task, for example by a time limit, ends the program.
 ///
 /// `socket` is where the program looks for the app. It is always set, so that no test reaches a VaultKeep the person
 /// running the tests has open: without one, nothing listens there.
 func vaultkeep(_ arguments: [String], input: Data = Data(), socket: String = "/nonexistent/cli.sock",
-               terminals: Set<OutputStream> = []) async throws -> CLIResult {
+               standardOutput: StandardOutput = .file) async throws -> CLIResult {
     // Files instead of pipes: no amount of output can stall the program while nobody reads.
     let folder = FileManager.default.temporaryDirectory.appending(path: "vaultkeep-cli-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -35,10 +35,14 @@ func vaultkeep(_ arguments: [String], input: Data = Data(), socket: String = "/n
     process.environment = ProcessInfo.processInfo.environment
         .merging(["VAULTKEEP_CLI_SOCKET": socket]) { _, new in new }
     process.standardInput = try FileHandle(forReadingFrom: stdin)
-    let outputTerminal = terminals.contains(.output) ? try Terminal() : nil
-    let errorTerminal = terminals.contains(.error) ? try Terminal() : nil
-    process.standardOutput = try outputTerminal?.program ?? FileHandle(forWritingTo: stdout)
-    process.standardError = try errorTerminal?.program ?? FileHandle(forWritingTo: stderr)
+    let terminal = standardOutput == .terminal ? try Terminal() : nil
+    switch standardOutput {
+    case .file: process.standardOutput = try FileHandle(forWritingTo: stdout)
+    case .terminal: process.standardOutput = terminal?.program
+    // Every write to it fails.
+    case .unwritable: process.standardOutput = try FileHandle(forReadingFrom: stdin)
+    }
+    process.standardError = try FileHandle(forWritingTo: stderr)
 
     let (ended, end) = AsyncStream.makeStream(of: Void.self)
     process.terminationHandler = { _ in end.finish() }
@@ -53,12 +57,12 @@ func vaultkeep(_ arguments: [String], input: Data = Data(), socket: String = "/n
     // A crash reports the signal number, which reads like one of the program's own exit codes.
     guard process.terminationReason == .exit else { throw Crashed(signal: process.terminationStatus) }
 
-    return CLIResult(output: try outputTerminal?.shown() ?? Data(contentsOf: stdout),
-                     errorOutput: try errorTerminal?.shown() ?? Data(contentsOf: stderr),
+    return CLIResult(output: try terminal?.shown() ?? Data(contentsOf: stdout),
+                     errorOutput: try Data(contentsOf: stderr),
                      exitCode: process.terminationStatus)
 }
 
-enum OutputStream: Sendable { case output, error }
+enum StandardOutput: Sendable { case file, terminal, unwritable }
 
 /// A pseudo-terminal that passes on the bytes unchanged. It holds what is written until it is read, which is enough
 /// for the few lines of a test.
