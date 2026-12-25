@@ -53,7 +53,8 @@ private final class Dialog: AuthenticationContext, Sendable {
         let dialog: Dialog
         let session: VaultSession
         let browser: BrowserCoordinator
-        private let timer = AsyncStream.makeStream(of: Void.self)
+        /// One per prompt that started its timer: cancelling a wait ends its stream.
+        private var timers: [AsyncStream<Void>.Continuation] = []
         private let key = Data(repeating: 9, count: 32)
 
         init(_ behaviour: Dialog.Behaviour = .confirms) async throws {
@@ -62,18 +63,23 @@ private final class Dialog: AuthenticationContext, Sendable {
             try folder.saveExampleVault()
             session = folder.session()
             try await session.unlock(password: TemporaryVaultFolder.password)
-            let timedOut = timer.stream
+            var started: (AsyncStream<Void>.Continuation) -> Void = { _ in }
             browser = BrowserCoordinator(
                 session: session, keychainAccessGroup: nil,
                 // Never the app's own item.
                 keychainService: "app.vaultkeep.tests.\(UUID().uuidString)",
                 authentication: DeviceOwnerAuthentication { dialog },
-                sleep: { _ in for await _ in timedOut {} },
+                sleep: { _ in
+                    let (timedOut, timer) = AsyncStream.makeStream(of: Void.self)
+                    started(timer)
+                    for await _ in timedOut {}
+                },
                 onChange: {})
+            started = { [unowned self] in timers.append($0) }
         }
 
         /// Ends the time the user has to answer.
-        func letTheTimeRunOut() { timer.continuation.finish() }
+        func letTheTimeRunOut() { timers.forEach { $0.finish() } }
 
         /// Sends the request and waits for its prompt.
         func connect() async throws -> Task<BrowserResponse, Never> {

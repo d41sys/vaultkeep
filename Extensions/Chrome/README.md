@@ -116,7 +116,7 @@ on plain `http`. The extension does not fill into frames from another origin.
 ```sh
 for f in *.js lib/*.js; do
   # Modules are read as such: Node 22 accepts a broken module in `--check file`.
-  if [ "$f" = popup.js ] || grep -qE '^(import|export) ' "$f"; then
+  if [ "$f" = popup.js ] || [ "$f" = connect.js ] || grep -qE '^(import|export) ' "$f"; then
     node --input-type=module --check < "$f"
   else
     node --check "$f"

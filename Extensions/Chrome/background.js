@@ -64,17 +64,17 @@ async function call(action, payload) {
 }
 
 /**
- * Asks the app to approve this browser session's key, for the connect window at the other end of `window`. The request
+ * Asks the app to approve this browser session's key, for the connect window at the other end of `page`. The request
  * has a native port of its own, so that closing the window takes it back.
  */
-async function connect(window) {
+async function connect(page) {
   let closed = false;
   let native;
-  window.onDisconnect.addListener(() => {
+  page.onDisconnect.addListener(() => {
     closed = true;
     native?.disconnect();
   });
-  const tell = (message) => { if (!closed) window.postMessage(message); };
+  const tell = (message) => { if (!closed) page.postMessage(message); };
   try {
     const { clientID, key } = await identity();
     tell({ code: await connectCode(key, clientID) });

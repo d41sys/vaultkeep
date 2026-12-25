@@ -31,7 +31,7 @@ public struct BrowserAssociationRequest: Equatable, Sendable {
     public var clientID: String
     public var name: String
     /// Six digits the extension shows too, made from `clientID` and the new key. A program that does not know the
-    /// browser's key cannot ask with the same ones, so the user approves only what their own browser shows.
+    /// browser's key cannot tell what they are, so its request matches the browser's window only by chance.
     public var code: String
 
     public init(clientID: String, name: String, key: Data) {
