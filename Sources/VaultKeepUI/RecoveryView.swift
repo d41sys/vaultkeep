@@ -137,7 +137,7 @@ struct BackupRecoveryForm: View {
             .buttonStyle(.vk(isPrimary: true, fillsWidth: true))
             .disabled(password.isEmpty || isOpening)
         }
-        .onAppear { passwordFocused = true }
+        .focusedOnAppear($passwordFocused)
         // The field loses the keyboard while it is disabled.
         .onChange(of: isOpening) { if !isOpening { passwordFocused = true } }
         .onChange(of: password) { model.session.noteActivity() }
@@ -215,6 +215,8 @@ struct BackupRecoveryForm: View {
                 password = ""
             } catch let error as VaultError where choice == nil && error != .wrongPasswordOrCorrupted {
                 report("None of the backups could be opened. Choose one to see what is wrong with it.")
+            } catch VaultError.wrongPasswordOrCorrupted {
+                report("Wrong master password, or the backup is damaged. If you changed your master password, try the one you had before.")
             } catch VaultError.damaged, VaultError.unsupportedKDF {
                 report("This backup is damaged. Choose another one.")
             } catch {

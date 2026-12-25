@@ -77,6 +77,9 @@ struct CreateVaultView: View {
     @State private var enableBiometrics = BiometricKeyStore.isBiometryAvailable
     @State private var isCreating = false
     @State private var errorMessage: String?
+    #if os(macOS)
+    @FocusState private var passwordFocused: Bool
+    #endif
 
     static let minimumLength = 8
     private let biometryAvailable = BiometricKeyStore.isBiometryAvailable
@@ -111,6 +114,8 @@ struct CreateVaultView: View {
                     VStack(alignment: .leading, spacing: VKSpace.xs) {
                         SecureField("Master password", text: $password)
                             .textContentType(.newPassword)
+                            .focused($passwordFocused)
+                            .focusedOnAppear($passwordFocused)
                             .vkField()
                         SecureField("Confirm master password", text: $confirmation)
                             .textContentType(.newPassword)
@@ -156,6 +161,8 @@ struct CreateVaultView: View {
                 }
             }
         }
+        // The field loses the keyboard while it is disabled.
+        .onChange(of: isCreating) { if !isCreating { passwordFocused = true } }
         .errorAlert($errorMessage)
     }
     #endif
@@ -351,6 +358,9 @@ struct UnlockView: View {
         .frame(maxWidth: VKLayout.signInWidth)
         .padding(VKSpace.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        #if os(macOS)
+        .focusedOnAppear($passwordFocused)
+        #endif
         .onAppear {
             #if os(macOS)
             // On the Mac the lock screen appears right after Lock, idle auto-lock or screen lock, often while

@@ -144,6 +144,15 @@ extension View {
         modifier(PrivacyCoverModifier())
     }
 
+    /// Gives a field the keyboard when it appears, also on the first screen after launch and inside a scroll view, where
+    /// focus set in `onAppear` is lost: the field takes it only once the update that shows it is over.
+    func focusedOnAppear(_ focus: FocusState<Bool>.Binding) -> some View {
+        task {
+            await Task.yield()
+            focus.wrappedValue = true
+        }
+    }
+
     func errorAlert(_ message: Binding<String?>) -> some View {
         modifier(ErrorAlert(message: message))
     }
