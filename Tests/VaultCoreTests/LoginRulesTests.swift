@@ -236,6 +236,9 @@ import Testing
         #expect(draft.customFields.map(\.value) == ["1", "2", "3"])
         draft.add(CustomField(name: "PIN", value: "1", isSecret: true))
         #expect(draft.customFields.last == CustomField(name: "PIN 4", value: "1", isSecret: true))
+        var account = CredentialDraft(customFields: [CustomField(name: "Account number", value: "123")])
+        account.add(CustomField(name: "Account", value: "123"))
+        #expect(account.customFields.map(\.name) == ["Account number", "Account"])
     }
 
     @Test func aWorkingKeyBesideARefusedLinkStaysWithTheLogin() {

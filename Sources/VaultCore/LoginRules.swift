@@ -31,8 +31,9 @@ extension CredentialDraft {
     /// number, so that each can be asked for by name.
     public mutating func add(_ field: CustomField) {
         let names = Set(customFields.map(\.name))
+        func isNumbered(_ name: String) -> Bool { name.hasPrefix(field.name + " ") && Int(name.dropFirst(field.name.count + 1)) != nil }
         guard !customFields.contains(where: {
-            $0.value == field.value && $0.isSecret == field.isSecret && ($0.name == field.name || $0.name.hasPrefix(field.name + " "))
+            $0.value == field.value && $0.isSecret == field.isSecret && ($0.name == field.name || isNumbered($0.name))
         }) else { return }
         var new = field
         var number = 2
