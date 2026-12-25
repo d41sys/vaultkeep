@@ -46,6 +46,8 @@ let package = Package(
         .executableTarget(name: "BrowserHost", dependencies: ["VaultBrowser"]),
         // Makes the invented vault `scripts/trial.sh` opens. Not part of a release.
         .executableTarget(name: "TrialVault", dependencies: ["VaultCore", "VaultPlatform", "LocalTransport"]),
+        // The program `scripts/try-kill.sh` kills while it saves, again and again. Not part of a release.
+        .executableTarget(name: "KillTrial", dependencies: ["VaultCore", "VaultPlatform", "LocalTransport"]),
         .testTarget(name: "LocalTransportTests", dependencies: ["LocalTransport"]),
         // Starts the built `vaultkeep`, so it depends on the executable.
         .testTarget(name: "VaultCLITests", dependencies: ["VaultCLI", "VaultCore", "VaultPlatform", "LocalTransport"]),
