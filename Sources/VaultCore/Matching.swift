@@ -62,8 +62,28 @@ extension UnlockedVault {
     /// Existing logins a new draft would duplicate: same username (whatever its case and the spaces around it) on an
     /// overlapping site. Of a draft without a site the title counts instead: it is the login's title, its host or a
     /// part of the host ("GitHub" for github.com), but not the last part. A login with all the same values is one too.
+    /// An update goes to the first one if nobody chooses, so those with the closest username come first.
     public func duplicates(of draft: CredentialDraft) -> [Credential] {
-        Self.duplicates(of: (try? draft.cleaned()) ?? draft, among: credentials)
+        Self.closestFirst(Self.duplicates(of: (try? draft.cleaned()) ?? draft, among: credentials), to: draft.username)
+    }
+
+    /// `duplicates` with those first that have this very username, then those that differ only in the spaces around it,
+    /// then those in another case. Otherwise the order stays.
+    static func closestFirst(_ duplicates: [Credential], to username: String) -> [Credential] {
+        guard duplicates.count > 1 else { return duplicates }
+        let trimmed = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        var exact: [Credential] = [], spaced: [Credential] = [], others: [Credential] = []
+        for login in duplicates {
+            let saved = login.username.value
+            if saved.hasSameBytes(as: username) {
+                exact.append(login)
+            } else if saved.trimmingCharacters(in: .whitespacesAndNewlines).hasSameBytes(as: trimmed) {
+                spaced.append(login)
+            } else {
+                others.append(login)
+            }
+        }
+        return exact + spaced + others
     }
 
     /// The indices of the drafts that adding them all in order would save: they can be saved, and duplicate neither a

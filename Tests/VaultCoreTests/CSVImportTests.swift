@@ -30,6 +30,19 @@ import Testing
         CredentialDraft(title: "GitHub", urls: ["https://github.com/login"], username: "alice", password: password)
     }
 
+    /// By title the other login comes first.
+    @Test(arguments: ["https://mail.com", "https://www.mail.com/login"], ["bob", "bob "])
+    func anUpdateGoesToTheLoginWithThisVeryUsername(website: String, username: String) throws {
+        let vault = try vault(["bob", "bob "].map {
+            CredentialDraft(title: $0 == username ? "Z" : "A", urls: ["https://mail.com"], username: $0, password: "old")
+        })
+
+        try importing("name,url,username,password,note\nZ,\(website),\(username),new,\n", into: vault, choices: [2: .update])
+
+        let other = username == "bob" ? "bob " : "bob"
+        #expect(Set(vault.credentials.map { [$0.username.value, $0.password.value] }) == [[username, "new"], [other, "old"]])
+    }
+
     // MARK: Reading
 
     @Test func valuesSurviveUnchanged() throws {
