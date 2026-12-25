@@ -7,7 +7,7 @@ import VaultPlatform
 #if DEBUG
 /// The running app with access on, an unlocked vault and a user who allows.
 @MainActor
-private func appWithLogins() async throws -> RunningApp {
+private func appWithSampleLogins() async throws -> RunningApp {
     let app = try RunningApp()
     app.turnOnAccess()
     try await app.createVault()
@@ -45,7 +45,7 @@ private func currentCodes() throws -> [String] {
 
 @Suite(.timeLimit(.minutes(1))) @MainActor struct GetTests {
     @Test func getShowsALoginWithItsSecretsHidden() async throws {
-        let app = try await appWithLogins()
+        let app = try await appWithSampleLogins()
 
         let result = try await app.vaultkeep("get", "bANK")
 
@@ -72,7 +72,7 @@ private func currentCodes() throws -> [String] {
     }
 
     @Test func revealShowsTheSecretsAndTheCurrentCode() async throws {
-        let app = try await appWithLogins()
+        let app = try await appWithSampleLogins()
 
         let before = try currentCodes()
         let result = try await app.vaultkeep("get", "Bank", "--reveal")
@@ -87,7 +87,7 @@ private func currentCodes() throws -> [String] {
     }
 
     @Test func aLoginIsNamedByIdentifierOrByItsFullTitle() async throws {
-        let app = try await appWithLogins()
+        let app = try await appWithSampleLogins()
         let bank = try id(of: "Bank", in: app)
 
         for name in [bank, bank.lowercased()] {
@@ -101,16 +101,16 @@ private func currentCodes() throws -> [String] {
     }
 
     @Test func thePromptNamesTheLoginAnIdentifierMeans() async throws {
-        let app = try await appWithLogins()
+        let app = try await appWithSampleLogins()
 
         _ = try await app.vaultkeep("get", try id(of: "Bank", in: app), "--field", "password")
 
-        #expect(app.asked.last?.action == "Read the password of the login “Bank”")
+        #expect(app.asked.last?.action == "Read the password of the login “Bank” with the username “ann”")
     }
 
     /// An unset variable in a script must not name the one login without a title.
     @Test(arguments: [["get", ""], ["totp", ""]]) func anEmptyNameIsWrongUsage(arguments: [String]) async throws {
-        let app = try await appWithLogins()
+        let app = try await appWithSampleLogins()
         try app.session.add(CredentialDraft(username: "nameless", password: "nameless-secret"))
 
         let result = try await app.vaultkeep(arguments)
@@ -121,7 +121,7 @@ private func currentCodes() throws -> [String] {
     }
 
     @Test func severalMatchesAreListedAndUsernameNarrowsThem() async throws {
-        let app = try await appWithLogins()
+        let app = try await appWithSampleLogins()
 
         let result = try await app.vaultkeep("get", "MAIL")
 
@@ -147,7 +147,7 @@ private func currentCodes() throws -> [String] {
                       ("tags", "money\nhome\n"), ("totp-secret", "JBSWY3DPEHPK3PXP\n"), ("custom:PIN", "pin-secret\n"),
                       ("custom:Branch", "Main St\n")])
     func fieldPrintsTheValueAndOneNewline(field: String, output: String) async throws {
-        let app = try await appWithLogins()
+        let app = try await appWithSampleLogins()
 
         let result = try await app.vaultkeep("get", "Bank", "--field", field)
 
@@ -156,7 +156,7 @@ private func currentCodes() throws -> [String] {
     }
 
     @Test func fieldTOTPPrintsTheCurrentCode() async throws {
-        let app = try await appWithLogins()
+        let app = try await appWithSampleLogins()
 
         let before = try currentCodes()
         let result = try await app.vaultkeep("get", "Bank", "--field", "totp")
@@ -167,7 +167,7 @@ private func currentCodes() throws -> [String] {
     @Test(arguments: ["username", "password", "urls", "notes", "tags", "totp", "totp-secret", "custom:None",
                       "custom:Empty", "custom:pin"])
     func aFieldWithoutAValueExitsWith13(field: String) async throws {
-        let app = try await appWithLogins()
+        let app = try await appWithSampleLogins()
         try app.session.add(CredentialDraft(
             title: "Bare", customFields: [CustomField(name: "Empty", value: ""), CustomField(name: "PIN", value: "1")]))
 
@@ -178,7 +178,7 @@ private func currentCodes() throws -> [String] {
     }
 
     @Test func twoCustomFieldsWithOneNameExitWith14() async throws {
-        let app = try await appWithLogins()
+        let app = try await appWithSampleLogins()
 
         let result = try await app.vaultkeep("get", "mail", "--username", "bob", "--field", "custom:Key")
 
@@ -190,7 +190,7 @@ private func currentCodes() throws -> [String] {
     @Test(arguments: [["get"], ["get", "Bank", "--field", "secret"], ["get", "Bank", "--field", "Password"],
                       ["get", "Bank", "--json", "--field", "title"], ["totp"]])
     func wrongUsageExitsWith64(arguments: [String]) async throws {
-        let app = try await appWithLogins()
+        let app = try await appWithSampleLogins()
 
         let result = try await app.vaultkeep(arguments)
 
@@ -200,7 +200,7 @@ private func currentCodes() throws -> [String] {
     }
 
     @Test func jsonHasTheDocumentedKeysAndSaysWhatWasLeftOut() async throws {
-        let app = try await appWithLogins()
+        let app = try await appWithSampleLogins()
 
         let result = try await app.vaultkeep("get", "Bank", "--json")
 
@@ -220,7 +220,7 @@ private func currentCodes() throws -> [String] {
     }
 
     @Test func revealedJSONHasTheSecretsUnderTheirKeys() async throws {
-        let app = try await appWithLogins()
+        let app = try await appWithSampleLogins()
 
         let before = try currentCodes()
         let json = try object(try await app.vaultkeep("get", "Bank", "--json", "--reveal"))
@@ -243,7 +243,7 @@ private func currentCodes() throws -> [String] {
 
     /// What is not asked for does not leave the app, so it is looked at on the socket itself.
     @Test func aPlainGetCarriesNoSecretOverTheSocket() async throws {
-        let app = try await appWithLogins()
+        let app = try await appWithSampleLogins()
         let client = LocalSocketClient(paths: [app.socket], maxMessageLength: CommandProtocol.maxMessageLength)
         let request = CommandProtocol.encode(CommandRequest.get(LoginName("Bank"), reveal: false))
 
@@ -258,7 +258,7 @@ private func currentCodes() throws -> [String] {
     }
 
     @Test func totpPrintsTheCodeAndSaysHowLongItLasts() async throws {
-        let app = try await appWithLogins()
+        let app = try await appWithSampleLogins()
 
         let before = try currentCodes()
         let result = try await app.vaultkeep("totp", "bank")
@@ -266,7 +266,7 @@ private func currentCodes() throws -> [String] {
 
         #expect(result.exitCode == 0)
         #expect(codes.map { $0 + "\n" }.contains(result.text))
-        #expect(result.errorText.contains("seconds"))
+        #expect(result.errorText.contains("Seconds left: "))
         #expect(app.asked.last?.action == "Read the one-time code of the login “bank”")
 
         let json = try object(try await app.vaultkeep("totp", "bank", "--json"))
@@ -277,7 +277,7 @@ private func currentCodes() throws -> [String] {
     }
 
     @Test func totpWithoutAUsableSecretExitsWith13() async throws {
-        let app = try await appWithLogins()
+        let app = try await appWithSampleLogins()
         #expect(try await app.vaultkeep("totp", "Mail", "--username", "bob").exitCode == 13)
 
         // Only an old or a synced vault can hold one.
@@ -294,7 +294,7 @@ private func currentCodes() throws -> [String] {
     }
 
     @Test func notesAndFieldKeepNewlinesAndTabsInATerminalAndAPipeGetsExactBytes() async throws {
-        let app = try await appWithLogins()
+        let app = try await appWithSampleLogins()
         let value = "a\tb\r\nc\u{1B}[2J\u{202E}"
         try app.session.add(CredentialDraft(
             title: "Odd", username: value, password: value, notes: value,
@@ -333,7 +333,7 @@ private func currentCodes() throws -> [String] {
     }
 
     @Test func thePromptNamesWhatIsReadAndCannotBeFaked() async throws {
-        let app = try await appWithLogins()
+        let app = try await appWithSampleLogins()
         app.user = .refuses
 
         let result = try await app.vaultkeep("get", "x”\nok", "--username", "u\u{202E}", "--field", "custom:“y”")
@@ -349,7 +349,7 @@ private func currentCodes() throws -> [String] {
 
     @Test(arguments: [["get", "Bank"], ["get", "Bank", "--field", "password"], ["get", "nobody"], ["totp", "Bank"]])
     func aRefusalOrALockedVaultGivesNothing(arguments: [String]) async throws {
-        let app = try await appWithLogins()
+        let app = try await appWithSampleLogins()
         app.user = .refuses
 
         let refused = try await app.vaultkeep(arguments)

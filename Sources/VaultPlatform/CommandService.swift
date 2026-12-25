@@ -414,11 +414,12 @@ public final class CommandService {
         }
     }
 
-    /// `name` as the prompt shows it: an identifier says nothing to the user, so the login's title stands for it.
+    /// `name` as the prompt shows it: an identifier says nothing to the user, so the login's title and username stand for it.
     private func titled(_ name: LoginName) -> LoginName {
-        guard let id = UUID(uuidString: name.login), let title = session.vault?[id]?.title.value, !title.isEmpty
+        guard let id = UUID(uuidString: name.login), let login = session.vault?[id], !login.title.value.isEmpty
         else { return name }
-        return LoginName(title, username: name.username)
+        // With its username, which tells apart logins that share a title.
+        return LoginName(login.title.value, username: login.username.value.isEmpty ? name.username : login.username.value)
     }
 
     private func login(_ name: LoginName) throws(CommandError) -> Credential {

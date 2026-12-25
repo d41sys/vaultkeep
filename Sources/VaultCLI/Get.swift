@@ -111,6 +111,6 @@ struct Totp: ParsableCommand {
         if json { return try Output.json(code) }
         try Output.write(code.code)
         // Without standard error there is nobody to tell.
-        try? Output.write("Valid for \(code.remaining) more seconds.", to: .standardError)
+        try? Output.write("Seconds left: \(code.remaining)", to: .standardError)
     }
 }
