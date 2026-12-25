@@ -47,7 +47,8 @@ enum AppConnection {
         fail("VaultKeep gave an unexpected answer. Update VaultKeep.", code: 1)
     }
 
-    private static func fail(_ error: CommandError) -> ExitCode {
+    /// Ends the program with the words and the exit code of `error`.
+    static func fail(_ error: CommandError) -> ExitCode {
         switch error {
         case .unsupportedVersion:
             fail("The app and the vaultkeep command are different versions. Update VaultKeep.", code: 1)
@@ -85,7 +86,7 @@ enum AppConnection {
         }
     }
 
-    private static func fail(_ message: String, candidates: [CommandLogin] = [], code: Int32) -> ExitCode {
+    static func fail(_ message: String, candidates: [CommandLogin] = [], code: Int32) -> ExitCode {
         try? Output.write(message, to: .standardError)
         for login in candidates {
             try? Output.write([login.id.uuidString, login.title, login.username], to: .standardError)

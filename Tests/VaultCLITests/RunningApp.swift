@@ -19,6 +19,9 @@ final class RunningApp {
 
     var socket: String { folder.appending(path: "cli.sock").path(percentEncoded: false) }
     var socketExists: Bool { FileManager.default.fileExists(atPath: socket) }
+    var vaultFile: URL { store.vaultURL }
+    /// How often the app asked who sent a request.
+    private(set) var lookups = 0
 
     private(set) var session: VaultSession
     private(set) var commands: CommandCoordinator!
@@ -39,8 +42,6 @@ final class RunningApp {
     private let start = ContinuousClock.now
     /// What sleeps until the clock is moved on.
     private var sleepers: [(until: ContinuousClock.Instant, wake: AsyncStream<Void>.Continuation)] = []
-    /// How often the app asked who sent a request.
-    private(set) var lookups = 0
     private var userTask: Task<Void, Never>?
 
     static func terminal(_ leader: pid_t, started: Int = 1) -> CallerIdentity {

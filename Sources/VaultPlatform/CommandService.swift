@@ -396,16 +396,16 @@ public final class CommandService {
                 return lock()
             case .list(let query, let url):
                 try await authorize(ApprovalRequest.listing(query: query, url: url), from: peer)
-                return try list(query: query, url: url)
+                return try read(request)
             case .get(let name, let reveal):
                 try await authorize(ApprovalRequest.showing(titled(name), reveal: reveal), from: peer)
-                return .login(try login(name).details(reveal: reveal))
+                return try read(request)
             case .field(let name, let field):
                 try await authorize(ApprovalRequest.reading(field, of: titled(name)), from: peer)
-                return .values(try login(name).values(of: field))
+                return try read(request)
             case .totp(let name):
                 try await authorize(ApprovalRequest.reading(.totp, of: titled(name)), from: peer)
-                return .code(try login(name).currentCode())
+                return try read(request)
             }
         } catch let error as CommandError {
             return .failed(error)
@@ -422,16 +422,9 @@ public final class CommandService {
         return LoginName(login.title.value, username: login.username.value.isEmpty ? name.username : login.username.value)
     }
 
-    private func login(_ name: LoginName) throws(CommandError) -> Credential {
+    private func read(_ request: CommandRequest) throws(CommandError) -> CommandResponse {
         guard let vault = session.vault else { throw .vaultLocked }
-        return try vault.credentials.login(name)
-    }
-
-    private func list(query: String?, url: String?) throws(CommandError) -> CommandResponse {
-        guard let vault = session.vault else { throw .vaultLocked }
-        var logins = url.map { vault.credentials(matching: $0) } ?? vault.credentials
-        if let query { logins = logins.filter { $0.matches(query) } }
-        return .logins(logins.map(CommandLogin.init))
+        return try vault.answer(request)
     }
 
     private func status(for peer: LocalPeer) -> CommandStatus {
