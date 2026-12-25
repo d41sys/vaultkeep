@@ -17,23 +17,42 @@ import VaultCore
 
     /// The bare secret would give codes of the default kind, which the site does not take.
     @Test func aPartOfALinkBecomesTheWholeLink() {
-        let rules = [CredentialDraft(title: "GitHub", username: "alice", totpSecret: link)]
-        for part in ["JBSWY3DPEHPK3PXP", "otpauth://totp/GitHub:alice?secret=JBSWY3DPEHPK3PXP", link] {
-            let model = [CredentialDraft(username: "alice", password: "pw", totpSecret: part), CredentialDraft(username: "bob")]
-            #expect(SmartPasteParser.keepingSecrets(of: rules, in: model)
-                == [CredentialDraft(username: "alice", password: "pw", totpSecret: link), CredentialDraft(username: "bob")])
+        let key = "JBSWY3DPEHPK3PXP", short = "otpauth://totp/GitHub:alice?secret=JBSWY3DPEHPK3PXP"
+        for text in ["My login is alice, codes: \(link)", "(\(link)), login alice", "\(link).", "\"\(link)\"\nalice"] {
+            for part in [key, short, link] { #expect(SmartPasteParser.wholeSecret(part, in: text) == link, "\(text)") }
         }
-        // The same key also stands alone in the paste.
-        let key = CustomField(name: "Unused", value: "JBSWY3DPEHPK3PXP", isSecret: true)
-        let both = [CredentialDraft(totpSecret: link, customFields: [key])]
-        let model = [CredentialDraft(username: "alice", totpSecret: "JBSWY3DPEHPK3PXP")]
-        #expect(SmartPasteParser.keepingSecrets(of: both, in: model) == model + [CredentialDraft(totpSecret: link)])
+        // The same key or link also stands alone in the paste.
+        #expect(SmartPasteParser.wholeSecret(key, in: "2fa:\(key)\n\(link)") == key)
+        #expect(SmartPasteParser.wholeSecret(short, in: "\(link)\n\(short)") == short)
+        #expect(SmartPasteParser.wholeSecret("", in: link) == "")
+    }
+
+    /// What the model returns is right here; the words after the link are not part of it.
+    @Test func wordsAfterALinkAreNotAddedToIt() {
+        let link = "otpauth://totp/GitHub:alice?secret=JBSWY3DPEHPK3PXP"
+        for end in [", login carol, password hunter2", " login carol", ";pass:hunter2", " (password: hunter2)", ":hunter2", "\nlogin carol"] {
+            #expect(SmartPasteParser.wholeSecret(link, in: "2fa: \(link)\(end)") == link, "\(end)")
+        }
+        // Where the link ends is not clear, so nothing is guessed.
+        #expect(SmartPasteParser.wholeSecret("JBSWY3DPEHPK3PXP", in: "\(link)&issuer=A!&digits=8 x") == "JBSWY3DPEHPK3PXP")
+    }
+
+    @Test func aLinkTheRulesReadWithWordsIsNotRepeated() {
+        let link = "otpauth://totp/GitHub:alice?secret=JBSWY3DPEHPK3PXP"
+        let model = [CredentialDraft(username: "carol", password: "hunter2", totpSecret: link)]
+        let rules = PasteParser.parse("2fa: \(link), login carol, password hunter2")
+        #expect(rules.first?.totpSecret.hasPrefix(link + ",") == true)
+        #expect(SmartPasteParser.keepingSecrets(of: rules, in: model) == model)
+        // Another link for the same key has its own parameters.
+        let other = CredentialDraft(totpSecret: link + "&digits=8")
+        #expect(SmartPasteParser.keepingSecrets(of: [other], in: model) == model + [other])
     }
 
     @Test func wordsTheRulesTookForASecretAreNotAdded() {
-        let rules = [CredentialDraft(totpSecret: "Google,logincarol,passwordhunter2")]
         let model = [CredentialDraft(username: "carol", password: "hunter2")]
-        #expect(SmartPasteParser.keepingSecrets(of: rules, in: model) == model)
+        for words in ["Google,logincarol,passwordhunter2", "Google", "enabled"] {
+            #expect(SmartPasteParser.keepingSecrets(of: [CredentialDraft(totpSecret: words)], in: model) == model, "\(words)")
+        }
     }
 
     @Test func aSecretTheModelFoundIsNotRepeated() {

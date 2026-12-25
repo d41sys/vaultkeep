@@ -240,6 +240,9 @@ import Testing
         #expect(isUnread("Website: example portal, login is carol and password is hunter2"))
         #expect(isUnread("Authenticator: Google, login carol, password hunter2"))
         #expect(isUnread("2fa: \(Self.seed)"))
+        // Words on the line of a link.
+        #expect(isUnread("otpauth://totp/GitHub:alice?secret=\(Self.seed), login carol, password hunter2"))
+        #expect(isUnread("otpauth://totp/GitHub:alice?secret=\(Self.seed)&algorithm=MD5 login carol"))
         #expect(!isUnread(""))
     }
 

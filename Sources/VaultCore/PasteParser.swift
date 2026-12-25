@@ -3,6 +3,12 @@ import Foundation
 /// Rule-based extraction of credentials from pasted text. Runs fully on device.
 /// The app shows every result for confirmation before saving; nothing here is saved automatically.
 public enum PasteParser {
+    /// The otpauth links in the text that surely end where they seem to: at a space, with only punctuation before it.
+    public static func clearLinks(in text: String) -> [String] {
+        let link = #/(?i)otpauth:\/\/[\w%\/:@.+~-]*\?(?:&amp;|:\/\/|[\w%&=?\/@.+~-])*[\w%=\/~-](?=[.,:;)\]}>"']*(?:\s|$))/#
+        return text.matches(of: link).map { String($0.output) }
+    }
+
     public static func parse(_ text: String) -> [CredentialDraft] { parseNotingUnreadText(text).drafts }
 
     /// Also tells whether these rules found no username or password in a paste that holds more than one-time-code links.
@@ -36,7 +42,7 @@ public enum PasteParser {
         // Like the secret in the one-time-code field, the names are those of the first refused link.
         let one = Block(draft: mergeAll(same.map(\.draft)), refusedLink: same.lazy.compactMap(\.refusedLink).first)
         return (([one] + apart).map(\.named).filter { !$0.isEmpty },
-                logins.isEmpty && nonEmpty.contains { !TOTP.isOTPAuthLink($0) })
+                logins.isEmpty && nonEmpty.contains { clearLinks(in: $0) != [$0] })
     }
 
     // MARK: Block parsing
