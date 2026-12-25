@@ -5,7 +5,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { App } from './app.mjs';
 import { start } from './processes.mjs';
 import { Terminal, buildTerminal, shell, terminalApp } from './terminal.mjs';
@@ -23,7 +23,7 @@ const socket = `${data}/cli.sock`;
 /** What each exit code stands for. A script of a user relies on them, so none may be left untried. */
 const exitCodes = {
   0: 'done',
-  1: 'failed, for example a file that cannot be read',
+  1: 'failed: not saved, or a file that cannot be read',
   10: 'the app is not running, or access is off',
   11: 'the vault is locked, or there is none',
   12: 'not approved',
@@ -412,6 +412,24 @@ async function ending() {
     await check(mine, 'vaultkeep list', fails(11, locked));
     await app.unlock();
     await check(mine, 'vaultkeep status', done('Vault: unlocked\nTerminal approved: no\n'));
+  });
+
+  await step('lock does not lock while changes cannot be saved, and does once they can (1)', async () => {
+    await app.unlock();
+    chmodSync(data, 0o500);
+    try {
+      await app.click('Remove from favorites');
+      await app.find('Try Again');
+      await check(mine, 'vaultkeep lock', fails(1, 'The vault was not locked: changes in VaultKeep could not be saved. See the app.\n'));
+      await check(mine, 'vaultkeep status', done('Vault: unlocked\nTerminal approved: no\n'));
+      await trial.look('not-saved');
+    } finally {
+      chmodSync(data, 0o700);
+    }
+    await check(mine, 'vaultkeep lock', done());
+    await app.unlock();
+    const labels = (await app.read()).map((e) => e.label);
+    expect(labels.indexOf('Logins') < labels.indexOf('Ngân hàng Sông Hồng, 0900000000'), true, 'whether the change was kept');
   });
 
   await step('Locking the vault takes an open question back (11)', async () => {
