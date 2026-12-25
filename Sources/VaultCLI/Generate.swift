@@ -29,6 +29,9 @@ struct GeneratorOptions: ParsableArguments {
         }
     }
 
+    /// Whether any of these options was given.
+    var isGiven: Bool { length != nil || noSymbols || noAmbiguous || words != nil }
+
     func generate() throws -> String {
         if let words { return try PasswordGenerator.passphrase(PassphraseOptions(wordCount: words)) }
         var options = PasswordOptions(symbols: !noSymbols, excludeAmbiguous: noAmbiguous)

@@ -132,7 +132,7 @@ final class DetachedVaultkeep {
     private var pid: pid_t = 0
     private var shown = Data()
 
-    init(_ arguments: [String], terminal: Bool) throws {
+    init(_ arguments: [String], terminal: Bool, socket: String = "/nonexistent/cli.sock") throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         var input = "/dev/null"
         if terminal {
@@ -163,7 +163,7 @@ final class DetachedVaultkeep {
 
         let executable = try builtExecutable().path(percentEncoded: false)
         let environment = ProcessInfo.processInfo.environment
-            .merging(["VAULTKEEP_CLI_SOCKET": "/nonexistent/cli.sock"]) { _, new in new }
+            .merging(["VAULTKEEP_CLI_SOCKET": socket]) { _, new in new }
         // A terminal becomes the controlling one only when the session's leader opens it itself, which a shell does
         // for us before it becomes `vaultkeep`.
         let shell = ["/bin/sh", "-c", #"exec "$@" <>"$0""#, input, executable]
@@ -207,12 +207,12 @@ final class DetachedVaultkeep {
         _ = text.withCString { write(screen, $0, strlen($0)) }
     }
 
-    func wait(until shows: String) async throws {
+    nonisolated(nonsending) func wait(until shows: String) async throws {
         while !screenText.contains(shows) { try await Task.sleep(for: .milliseconds(5)) }
     }
 
     /// How the program ended: its exit code, or the signal that killed it.
-    func end() async throws -> (exitCode: Int32?, signal: Int32?, output: String, errorText: String) {
+    nonisolated(nonsending) func end() async throws -> (exitCode: Int32?, signal: Int32?, output: String, errorText: String) {
         var status: Int32 = 0
         while waitpid(pid, &status, WNOHANG) == 0 {
             // Read, so that the program is never stopped by a full terminal.

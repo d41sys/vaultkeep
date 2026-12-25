@@ -52,6 +52,50 @@ extension [Credential] {
     }
 }
 
+/// The values a command gives a login. A nil one is left as it is, and empty in a new login.
+public struct LoginChanges: Codable, Equatable, Sendable {
+    public var title: String?
+    public var username: String?
+    public var urls: [String]?
+    public var tags: [String]?
+    public var password: String?
+    public var notes: String?
+    public var totpSecret: String?
+
+    public init(title: String? = nil, username: String? = nil, urls: [String]? = nil, tags: [String]? = nil,
+                password: String? = nil, notes: String? = nil, totpSecret: String? = nil) {
+        self.title = title; self.username = username; self.urls = urls; self.tags = tags
+        self.password = password; self.notes = notes; self.totpSecret = totpSecret
+    }
+
+    /// `saved` with the given values, cleaned as the app's editor does it. The other values stay exactly as they are.
+    public func applied(to saved: CredentialDraft) throws(CommandError) -> CredentialDraft {
+        var changed = saved
+        if let title { changed.title = title }
+        if let username { changed.username = username }
+        if let urls { changed.urls = urls }
+        if let tags { changed.tags = tags }
+        if let password { changed.password = password }
+        if let notes { changed.notes = notes }
+        if let totpSecret { changed.totpSecret = totpSecret }
+        let clean: CredentialDraft
+        do {
+            clean = try changed.cleaned(savedSecret: saved.totpSecret)
+        } catch {
+            throw switch error {
+            case .empty: .emptyLogin
+            case .invalidTOTP: .invalidTOTP
+            }
+        }
+        if title != nil { changed.title = clean.title }
+        if username != nil { changed.username = clean.username }
+        if urls != nil { changed.urls = clean.urls }
+        if tags != nil { changed.tags = clean.tags }
+        if totpSecret != nil { changed.totpSecret = clean.totpSecret }
+        return changed
+    }
+}
+
 /// A login as `get` shows it. Its keys are what `--json` prints.
 public struct LoginDetails: Codable, Equatable, Sendable {
     public struct Field: Codable, Equatable, Sendable {
@@ -151,7 +195,7 @@ extension UnlockedVault {
             return .values(try credentials.login(name).values(of: field))
         case .totp(let name):
             return .code(try credentials.login(name).currentCode())
-        case .status, .lock, .copy:
+        case .status, .lock, .copy, .add, .edit:
             throw .badRequest
         }
     }

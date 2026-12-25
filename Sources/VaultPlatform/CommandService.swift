@@ -42,6 +42,23 @@ public struct ApprovalRequest: Equatable, Sendable {
         "Copy the \(words(field)) of \(naming(name)) to the clipboard"
     }
 
+    static func adding(_ draft: CredentialDraft) -> String {
+        var action = "Add the login \(quoted(draft.title))"
+        if !draft.username.isEmpty { action += " with the username \(quoted(draft.username))" }
+        return action
+    }
+
+    static func editing(_ changes: LoginChanges, of name: LoginName) -> String {
+        let given: [LoginField?] = [
+            changes.title.map { _ in .title }, changes.username.map { _ in .username },
+            changes.password.map { _ in .password }, changes.urls.map { _ in .urls },
+            changes.tags.map { _ in .tags }, changes.notes.map { _ in .notes },
+            changes.totpSecret.map { _ in .totpSecret },
+        ]
+        let fields = given.compactMap { $0 }.map(words).formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))
+        return "Change the \(fields) of \(naming(name))"
+    }
+
     private static func words(_ field: LoginField) -> String {
         switch field {
         case .title: "title"
@@ -416,6 +433,14 @@ public final class CommandService {
             case .copy(let name, let field):
                 try await authorize(ApprovalRequest.copying(field, of: titled(name)), from: peer)
                 return try copy(field, of: name)
+            case .add(let changes, let allowDuplicate):
+                // Before the user is asked: it needs nothing from the vault.
+                let draft = try changes.applied(to: CredentialDraft())
+                try await authorize(ApprovalRequest.adding(draft), from: peer)
+                return try add(draft, allowDuplicate: allowDuplicate)
+            case .edit(let name, let changes):
+                try await authorize(ApprovalRequest.editing(changes, of: titled(name)), from: peer)
+                return try edit(name, changes)
             }
         } catch let error as CommandError {
             return .failed(error)
@@ -444,6 +469,41 @@ public final class CommandService {
         let value = try vault.credentials.login(name).values(of: field).joined(separator: "\n")
         guard session.clipboard.copy(value) else { throw .copyFailed }
         return .copied
+    }
+
+    // Writes change the vault themselves and save it: the session's `add` and `update` count as use of the app. Nothing
+    // here waits, so no lock or other change comes between reading the vault and saving it.
+
+    private func add(_ draft: CredentialDraft, allowDuplicate: Bool) throws(CommandError) -> CommandResponse {
+        guard let vault = session.vault else { throw .vaultLocked }
+        let duplicates = allowDuplicate ? [] : vault.duplicates(of: draft)
+        guard duplicates.isEmpty else {
+            // The login may be one whose save failed: it must not pass for saved.
+            try save()
+            throw .duplicate(duplicates.map(CommandLogin.init))
+        }
+        let id = vault.add(draft).id
+        try save()
+        return .saved(id, changed: true)
+    }
+
+    private func edit(_ name: LoginName, _ changes: LoginChanges) throws(CommandError) -> CommandResponse {
+        guard let vault = session.vault else { throw .vaultLocked }
+        // Looked up only now: meanwhile it may have been changed or deleted.
+        let login = try vault.credentials.login(name)
+        let saved = CredentialDraft(login)
+        let draft = try changes.applied(to: saved)
+        if draft != saved {
+            // It cannot be gone: it was just found.
+            guard (try? vault.update(login.id, to: draft)) != nil else { throw .noSuchLogin }
+        }
+        // Also with nothing new: an earlier save of these values may have failed.
+        try save()
+        return .saved(login.id, changed: draft != saved)
+    }
+
+    private func save() throws(CommandError) {
+        do { try session.saveUnsavedChanges() } catch { throw .saveFailed }
     }
 
     private func status(for peer: LocalPeer) -> CommandStatus {

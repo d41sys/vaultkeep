@@ -79,6 +79,16 @@ enum AppConnection {
             fail("The login has no such field, or it is empty.", code: 13)
         case .copyFailed:
             fail("VaultKeep could not write to the clipboard.", code: 1)
+        case .saveFailed:
+            fail("VaultKeep could not save the vault. The change is held in the app, but it is not on disk yet. "
+                 + "See the app.", code: 1)
+        case .duplicate(let logins):
+            fail("This login is already saved. Change it with vaultkeep edit, or add another with --allow-duplicate:",
+                 candidates: logins, code: 15)
+        case .invalidTOTP:
+            fail("The one-time-code secret cannot be used. Nothing was changed.", code: 64)
+        case .emptyLogin:
+            fail("The login would have no title, username or password. Nothing was changed.", code: 64)
         case .unusableTOTP:
             fail("The login's one-time-code secret cannot be used.", code: 13)
         case .severalFields:
