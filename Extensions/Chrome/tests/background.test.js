@@ -367,11 +367,12 @@ test('the connect window shows the code of the key it sends to the app', async (
 
 test('closing the connect window gives the request up, and a later answer connects nothing', async () => {
   const app = fakeApp();
-  const chrome = browser(app);
+  const session = area();
+  const chrome = browser(app, area(), session);
   const respond = app.respond;
   let asked;
   app.respond = (request) => new Promise(() => { asked = request; });
-  const send = await startWorker(chrome);
+  await startWorker(chrome);
   const window = openConnectWindow(chrome);
   while (!asked) await settle();
 
@@ -381,7 +382,7 @@ test('closing the connect window gives the request up, and a later answer connec
   chrome.runtime.native.onMessage.emit(await respond(asked));
   await settle();
 
-  assert.deepEqual(await send({ type: 'status' }), { ok: true, result: { associated: false } });
+  assert.equal(session.data.associated, false);
 });
 
 test('a refused, failed or unanswered connect request is reported to the window', async () => {
