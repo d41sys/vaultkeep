@@ -75,6 +75,10 @@ private func appToCompareWith() async throws -> RunningApp {
     try app.session.add(CredentialDraft(title: "mail", username: "cat", totpSecret: "not base32!"))
     try app.session.add(CredentialDraft(title: "Odd\u{1B}[2J", username: "u\u{202E}", password: "p\u{7}q",
                                         notes: "a\tb\n\u{9B}c"))
+    // Logins of one title, some of one username too: every process must give them in one order.
+    for username in ["eve", "dan", "dan", "fay", "gil", "hal"] {
+        try app.session.add(CredentialDraft(title: "Twin", urls: ["twin.test"], username: username))
+    }
     app.user = .allows
     return app
 }
@@ -89,6 +93,7 @@ private func appToCompareWith() async throws -> RunningApp {
         ["get", "Mail"], ["get", "No such"], ["get", "Bank", "--field", "custom:Nothing"],
         ["get", "Mail", "--username", "bob", "--field", "notes"], ["totp", "Bank"], ["totp", "Bank", "--json"],
         ["totp", "Mail", "--username", "bob"], ["totp", "Mail", "--username", "cat"],
+        ["list", "--url", "twin.test", "--json"], ["get", "Twin"], ["get", "Twin", "--username", "dan"],
         ["get", "Odd\u{1B}[2J"], ["get", "Odd\u{1B}[2J", "--field", "notes"],
     ]
 
@@ -227,14 +232,15 @@ private func appToCompareWith() async throws -> RunningApp {
     }
 
     @Test(arguments: [
-        ["status"], ["lock"], ["generate"], ["add", "--title", "x"], ["edit", "x"], ["copy", "x"],
+        ["status"], ["lock"], ["generate"], ["add"], ["edit", "x"], ["copy", "x"],
     ])
     func otherCommandsDoNotTakeAFile(command: [String]) async throws {
         let vault = try VaultFolder()
 
-        let result = try await direct(command, file: vault.path)
+        let result = try await vaultkeep(command + ["--vault", vault.path])
 
         #expect(result.exitCode == 64)
+        #expect(result.errorText.contains("--vault"))
         #expect(result.output.isEmpty)
     }
 
