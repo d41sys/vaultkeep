@@ -1,0 +1,37 @@
+import ArgumentParser
+import VaultCore
+
+struct List: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        abstract: "List logins, without their secret fields.",
+        discussion: """
+            Prints one login per line: title, username and website, set apart by tabs. Needs VaultKeep running and \
+            unlocked, with command-line access turned on. The first time in a terminal, VaultKeep asks you to \
+            approve it.
+            """)
+
+    @Argument(help: "Only logins with this text in their title, username, website or tags.")
+    var text: String?
+
+    @Option(help: "Only logins that Chrome would offer on this address.")
+    var url: String?
+
+    @Flag(help: "Print JSON.")
+    var json = false
+
+    func validate() throws {
+        if let url, URLMatcher.site(url) == nil {
+            throw ValidationError("--url needs a web address, such as example.com or https://example.com.")
+        }
+    }
+
+    func run() throws {
+        guard case .logins(let logins) = try AppConnection.send(.list(query: text, url: url))
+        else { throw AppConnection.unexpectedAnswer() }
+        if json {
+            try Output.json(["logins": logins])
+        } else {
+            for login in logins { Output.write([login.title, login.username, login.urls.first ?? ""]) }
+        }
+    }
+}

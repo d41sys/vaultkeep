@@ -14,7 +14,12 @@ enum AppConnection {
             maxMessageLength: CommandProtocol.maxMessageLength)
         let response: CommandResponse
         do {
-            let reply = try client.exchange(CommandProtocol.encode(request))
+            let reply = try client.exchange(CommandProtocol.encode(request)) { message in
+                let interim = try? CommandProtocol.decode(CommandResponse.self, from: message)
+                guard case .waitingForApproval = interim else { return false }
+                Output.write("Waiting for approval in VaultKeep…", to: .standardError)
+                return true
+            }
             response = try CommandProtocol.decode(CommandResponse.self, from: reply)
         } catch CommandError.badRequest {
             // Here it is the answer that could not be read.
@@ -49,11 +54,21 @@ enum AppConnection {
             fail("The request or the answer is too large.", code: 1)
         case .notSaved:
             fail("The vault was not locked: changes in VaultKeep could not be saved. See the app.", code: 1)
+        case .vaultLocked:
+            fail("The vault is locked. Unlock it in VaultKeep and try again.", code: 11)
+        case .noVault:
+            fail("There is no vault yet. Create one in VaultKeep.", code: 11)
+        case .refused:
+            fail("Not approved in VaultKeep.", code: 12)
+        case .approvalOpen:
+            fail("VaultKeep is already asking about another terminal. Answer that first and try again.", code: 12)
+        case .unidentifiedCaller:
+            fail("Refused: VaultKeep could not tell which terminal is asking.", code: 12)
         }
     }
 
     private static func fail(_ message: String, code: Int32) -> ExitCode {
-        FileHandle.standardError.write(Data((message + "\n").utf8))
+        Output.write(message, to: .standardError)
         return ExitCode(code)
     }
 }
