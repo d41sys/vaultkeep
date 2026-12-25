@@ -290,7 +290,7 @@ struct MainView: View {
                     .accessibilityHidden(true)
                 VKActionPanel(title: title, actions: actions, onActivity: model.session.noteActivity, onClose: closeActions)
                     .padding(.trailing, VKSpace.inset)
-                    .padding(.bottom, VKLayout.metadataRowHeight + VKSpace.inset)
+                    .padding(.bottom, VKLayout.actionBarHeight + VKSpace.inset)
                     .transition(.scale(scale: 0.96, anchor: .bottomTrailing).combined(with: .opacity))
             }
         }

@@ -127,7 +127,6 @@ public struct SettingsView: View {
                             if enabled { try model.session.enableBiometrics() } else { try model.session.disableBiometrics() }
                         }
                     }))
-                    .controlSize(.mini)
                     .disabled(!isUnlocked)
             } else {
                 BiometryUnavailableNote()

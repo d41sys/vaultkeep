@@ -10,28 +10,30 @@ struct VKActionBar<Leading: View>: View {
     @ViewBuilder let leading: Leading
 
     var body: some View {
-        HStack(spacing: VKSpace.xxs) {
-            leading
-            Spacer(minLength: VKSpace.xs)
-            ForEach(Array(actions.enumerated()), id: \.element.id) { index, action in
-                Button(action: action.perform) {
-                    HStack(spacing: VKSpace.xs) {
-                        Text(action.title)
-                            .foregroundStyle(index == 0 ? .primary : .secondary)
-                        if let shortcut = action.shortcut { KeyCaps(shortcut: shortcut) }
+        VStack(spacing: 0) {
+            // Above the padding, not over it: the buttons are as far from the line as from the bottom.
+            Divider()
+            HStack(spacing: VKSpace.xxs) {
+                leading
+                Spacer(minLength: VKSpace.xs)
+                ForEach(Array(actions.enumerated()), id: \.element.id) { index, action in
+                    Button(action: action.perform) {
+                        HStack(spacing: VKSpace.xs) {
+                            Text(action.title)
+                                .foregroundStyle(index == 0 ? .primary : .secondary)
+                            if let shortcut = action.shortcut { KeyCaps(shortcut: shortcut) }
+                        }
+                        .padding(.leading, VKSpace.xs)
+                        .padding(.trailing, action.shortcut == nil ? VKSpace.xs : VKSpace.xxs)
                     }
-                    .padding(.leading, VKSpace.xs)
-                    .padding(.trailing, action.shortcut == nil ? VKSpace.xs : VKSpace.xxs)
+                    .buttonStyle(VKBarButtonStyle())
+                    .keyboardShortcut(bindsShortcuts ? action.shortcut : nil)
+                    .disabled(!action.isEnabled)
                 }
-                .buttonStyle(VKBarButtonStyle())
-                .keyboardShortcut(bindsShortcuts ? action.shortcut : nil)
-                .disabled(!action.isEnabled)
             }
+            .padding(VKSpace.inset)
         }
-        .padding(VKSpace.inset)
-        .frame(maxWidth: .infinity)
         .background(VKSurface.card)
-        .overlay(alignment: .top) { Divider() }
     }
 }
 

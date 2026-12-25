@@ -39,4 +39,6 @@ enum VKLayout {
     #else
     static let iconButton: CGFloat = 44
     #endif
+    /// `VKActionBar`: its line, and a control with the inset above and below.
+    static let actionBarHeight: CGFloat = 1 + macControlHitArea + 2 * VKSpace.inset
 }
