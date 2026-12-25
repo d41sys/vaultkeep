@@ -45,6 +45,8 @@ public enum CommandRequest: Codable, Equatable, Sendable {
     case get(LoginName, reveal: Bool)
     case field(LoginName, LoginField)
     case totp(LoginName)
+    /// The app puts the field on the clipboard and does not send it back.
+    case copy(LoginName, LoginField)
 }
 
 public enum CommandResponse: Codable, Equatable, Sendable {
@@ -56,6 +58,8 @@ public enum CommandResponse: Codable, Equatable, Sendable {
     /// The values of the field that was asked for.
     case values([String])
     case code(LoginCode)
+    /// The value is on the clipboard.
+    case copied
     /// Not the answer: the app is asking the user, and the answer follows.
     case waitingForApproval
     case failed(CommandError)
@@ -120,4 +124,6 @@ public enum CommandError: Error, Codable, Equatable, Sendable {
     case noValue
     case severalFields
     case unusableTOTP
+    /// The clipboard refused the value.
+    case copyFailed
 }
