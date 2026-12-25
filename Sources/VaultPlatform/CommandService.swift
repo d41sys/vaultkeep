@@ -90,14 +90,13 @@ public struct ApprovalRequest: Equatable, Sendable {
     private static func websites(_ urls: [String]) throws(CommandError) -> String {
         var origins: [String] = [], others = 0
         for url in urls {
-            // No host is longer than the limit, or has a character that is not shown as it is.
-            guard let origin = URLMatcher.site(url)?.origin, quoted(origin, limit: 300) == "“\(origin)”" else {
+            guard let origin = URLMatcher.site(url)?.origin else {
                 others += 1
                 continue
             }
             if !origins.contains(origin) { origins.append(origin) }
         }
-        var parts = origins.map { "“\($0)”" }
+        var parts = origins.map { quoted($0, limit: .max) }
         if others > 0 { parts.append(others == 1 ? "1 address that is no website" : "\(others) addresses that are no websites") }
         let shown = parts.joined(separator: ", ")
         guard shown.unicodeScalars.count <= 1000 else { throw .tooManyWebsites }
@@ -298,11 +297,12 @@ public final class CommandService {
     }
 
     /// Returns if the caller may read the vault, after asking the user if need be.
-    private func authorize(_ action: String, from peer: LocalPeer) async throws(CommandError) {
+    private func authorize(_ action: @autoclosure () throws(CommandError) -> String, from peer: LocalPeer) async throws(CommandError) {
         // A locked vault is never a reason to ask for anything.
         try requireUnlocked()
         guard let caller = identify(peer) else { throw .unidentifiedCaller }
         if renewGrant(of: caller.session) { return }
+        let action = try action()
 
         // Only a terminal session of its own waits for the question that is open: what launchd started is not one
         // program, and each of those asks for itself.
@@ -461,10 +461,10 @@ public final class CommandService {
             case .add(let changes, let allowDuplicate):
                 // Before the user is asked: it needs nothing from the vault.
                 let draft = try changes.applied(to: CredentialDraft())
-                try await authorize(try ApprovalRequest.adding(draft), from: peer)
+                try await authorize(ApprovalRequest.adding(draft), from: peer)
                 return try add(draft, allowDuplicate: allowDuplicate)
             case .edit(let name, let changes):
-                try await authorize(try ApprovalRequest.editing(changes, of: titled(name)), from: peer)
+                try await authorize(ApprovalRequest.editing(changes, of: titled(name)), from: peer)
                 return try edit(name, changes)
             }
         } catch let error as CommandError {
