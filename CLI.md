@@ -197,7 +197,7 @@ printf '%s\n' "$MASTER_PASSWORD" | vaultkeep get "Example" --field username --va
 | `get` | `id`, `title`, `username`, `urls`, `tags`, `notes`, `custom` (array of `name`, `secret`, `value`), `hidden` (names of what was left out). With `--reveal` also `password`, `totp-secret`, `totp` |
 | `totp` | `id`, `code`, `remaining` (seconds) |
 
-Secret values are left out unless you use `--reveal`.
+Secret values are left out unless you use `--reveal`. A secret custom field then has no `value` key. With `--reveal`, `password`, `totp-secret` and `totp` are always there, and are empty strings if the login has none.
 
 ```sh
 vaultkeep list --json | jq -r '.logins[].title'

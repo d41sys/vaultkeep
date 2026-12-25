@@ -77,8 +77,10 @@ VaultKeep imports CSV files, UTF-8 text with commas between the values. It recog
 
 | File from | State |
 |---|---|
-| Chrome ([how to export](https://support.google.com/accounts/answer/10500247)) | Recognised. Not yet confirmed with a real export |
+| Chrome ([how to export](https://support.google.com/chrome/answer/95606)) | Recognised. Not yet confirmed with a real export |
 | Anything else | You say what each column holds |
+
+To export from Chrome, open Google Password Manager, choose Settings and, next to Export Passwords, Download file.
 
 For any other CSV file, the first row must name the columns. You need a column for the password and one for the title or the website. Columns you do not assign are kept as secret custom fields, unless you choose to leave them out. If VaultKeep does not know the names, it asks whether the first row really names the columns.
 
@@ -91,7 +93,7 @@ For any other CSV file, the first row must name the columns. You need a column f
 
 A file can be at most 20 MB and 20,000 rows.
 
-You can also add logins one at a time, or paste text on the Paste screen and check what VaultKeep read before you save it. Updating a saved login with pasted text never replaces its one-time code. A different pasted code is kept as a secret field.
+You can also add logins one at a time, or paste text on the Paste & Parse screen and check what VaultKeep read before you save it. Updating a saved login with pasted text never replaces its one-time code. A different pasted code is kept as a secret field.
 
 ## Command line
 
