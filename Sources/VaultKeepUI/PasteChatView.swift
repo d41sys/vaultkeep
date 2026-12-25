@@ -54,7 +54,7 @@ struct DraftCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: VKSpace.sm) {
             if let outcome = item.outcome {
                 summary(outcome)
             } else {
@@ -62,6 +62,10 @@ struct DraftCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        #if os(iOS)
+        // On the Mac `vkField` draws the fields.
+        .textFieldStyle(.roundedBorder)
+        #endif
         .vkCard()
         .onChange(of: item.draft) { model.session.noteActivity() }
         .errorAlert($errorMessage)
@@ -90,37 +94,36 @@ struct DraftCard: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button("Undo") { item.outcome = nil }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.vkSecondary)
             }
         }
     }
 
     @ViewBuilder
     private var editor: some View {
-        HStack(spacing: 10) {
-            MonogramAvatar(title: previewTitle, size: .medium)
+        HStack(spacing: VKSpace.xs) {
+            MonogramAvatar(title: previewTitle, seed: item.draft.avatarSeed(title: previewTitle), size: .medium)
             TextField("Title", text: $item.draft.title)
                 .font(.headline)
-                .textFieldStyle(.roundedBorder)
+                .vkField()
         }
 
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: VKSpace.xs) {
             TextField("Username or email", text: $item.draft.username)
-                .textFieldStyle(.roundedBorder)
                 .plainTextEntry()
+                .vkField()
             RevealableField(title: "Password", text: $item.draft.password) { model.copy($0) }
-                .textFieldStyle(.roundedBorder)
             URLListEditor(urls: $item.draft.urls)
-                .textFieldStyle(.roundedBorder)
             SecretTextField(title: "One-time code secret", text: $item.draft.totpSecret) { model.copy($0) }
+                .vkField()
             if !item.draft.totpSecret.isEmpty, TOTP(item.draft.totpSecret) == nil {
-                Label("Not a valid one-time code secret.", systemImage: "exclamationmark.triangle")
-                    .font(.caption)
+                Label("Not a valid one-time code secret.", systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
                     .foregroundStyle(.orange)
             }
             TextField("Notes", text: $item.draft.notes, axis: .vertical)
-                .textFieldStyle(.roundedBorder)
                 .lineLimit(1...5)
+                .vkField()
         }
 
         if !item.draft.customFields.isEmpty {
@@ -129,22 +132,22 @@ struct DraftCard: View {
                 .foregroundStyle(.secondary)
         }
         if !item.draft.tags.isEmpty {
-            HStack(spacing: 6) {
+            HStack(spacing: VKSpace.inset) {
                 ForEach(item.draft.tags, id: \.self) { TagPill(text: $0) }
             }
         }
 
         let duplicates = duplicates
         if duplicates.isEmpty {
-            HStack(spacing: 10) {
+            HStack(spacing: VKSpace.xs) {
                 Button("Save", action: saveNew)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.vkPrimary)
                 Button("Discard") { item.outcome = .discarded }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.vkSecondary)
             }
-            .padding(.top, 2)
+            .padding(.top, VKSpace.hair)
         } else {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: VKSpace.xs) {
                 Label(duplicates.count == 1 ? "Already in your vault" : "\(duplicates.count) similar logins in your vault",
                       systemImage: "exclamationmark.triangle.fill")
                     .font(.callout.weight(.medium))
@@ -162,13 +165,13 @@ struct DraftCard: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
-                HStack(spacing: 10) {
+                HStack(spacing: VKSpace.xs) {
                     Button("Update existing") { update(duplicates) }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.vkPrimary)
                     Button("Save as new", action: saveNew)
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.vkSecondary)
                     Button("Discard") { item.outcome = .discarded }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.vkSecondary)
                 }
             }
             .vkWarningSurface()
@@ -220,7 +223,7 @@ struct SaveAllNewButton: View {
                     }
                 }
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.vkSecondary)
             .errorAlert($errorMessage)
         }
     }
@@ -247,17 +250,35 @@ final class PasteConversation {
 
 struct PasteChatView: View {
     let model: AppModel
+    #if os(macOS)
+    let conversation: PasteConversation
+    let onBack: () -> Void
+    #else
     @State private var conversation = PasteConversation()
+    #endif
     @State private var input = ""
-    @Environment(\.vkAccent) private var accent
     @FocusState private var inputFocused: Bool
 
     private static let bottomID = "bottom"
 
     var body: some View {
         #if os(macOS)
-        workspace
-            .navigationTitle("Paste & Parse")
+        VStack(spacing: 0) {
+            VKPageHeader(title: VaultTool.paste.title, onBack: onBack) {
+                if !conversation.entries.isEmpty {
+                    VKIconButton(title: "Clear conversation", systemImage: "trash") { conversation.entries.removeAll() }
+                }
+            }
+            workspace
+                .vkBelowHeader()
+            // The text field handles Return; bound to the button, it would also be taken from the fields of a result.
+            VKActionBar(actions: [VKAction(title: "Read Logins", systemImage: "text.viewfinder",
+                                           shortcut: .init(.return, modifiers: []), isEnabled: canSubmit,
+                                           perform: { submit(input) })], bindsShortcuts: false) {
+                VKBarTitle(title: "Read on this Mac, forgotten when the vault locks", systemImage: VaultTool.paste.systemImage)
+            }
+        }
+        .onAppear { inputFocused = true }
         #else
         NavigationStack {
             workspace
@@ -278,36 +299,9 @@ struct PasteChatView: View {
 
     private var workspace: some View {
         VStack(spacing: 0) {
-            #if os(macOS)
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Paste & Parse")
-                        .font(.title2.bold())
-                    Text("Turn messy notes, messages, or exports into vault logins locally on your Mac.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                if !conversation.entries.isEmpty {
-                    Button {
-                        conversation.entries.removeAll()
-                    } label: {
-                        Label("Clear", systemImage: "trash")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .accessibilityLabel("Clear conversation")
-                }
-            }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 16)
-
-            Divider()
-            #endif
-
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 16) {
+                    LazyVStack(alignment: .leading, spacing: VKSpace.md) {
                         if conversation.entries.isEmpty {
                             welcomeCard
                         }
@@ -316,7 +310,7 @@ struct PasteChatView: View {
                         }
                         if conversation.isParsing {
                             assistantBubble {
-                                HStack(spacing: 8) {
+                                HStack(spacing: VKSpace.xs) {
                                     ProgressView().controlSize(.small)
                                     Text("Reading…")
                                 }
@@ -324,8 +318,8 @@ struct PasteChatView: View {
                         }
                         Color.clear.frame(height: 1).id(Self.bottomID)
                     }
-                    .padding(24)
-                    .frame(maxWidth: 740, alignment: .leading)
+                    .padding(VKSpace.lg)
+                    .frame(maxWidth: VKLayout.pageMaxWidth, alignment: .leading)
                     .frame(maxWidth: .infinity)
                 }
                 .onChange(of: conversation.entries.count) {
@@ -336,81 +330,67 @@ struct PasteChatView: View {
                 }
             }
 
-            Divider()
             composer
         }
     }
 
-    private var welcomeCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                Image(systemName: "text.bubble.fill")
-                    .font(.title2)
-                    .foregroundStyle(.tint)
-                    .frame(width: 40, height: 40)
-                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: VKRadius.row))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Paste anything with login details")
-                        .font(.headline)
-                    Text("Everything is parsed on this device and forgotten as soon as the vault locks.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-            }
+    private var canSubmit: Bool {
+        !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !conversation.isParsing
+    }
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("EXAMPLE FORMATS")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-                Text("""
-                GitHub — https://github.com
-                username: alice@example.com
-                password: correct-horse-battery-staple
-                """)
-                .font(.caption.monospaced())
-                .foregroundStyle(.secondary)
-                .padding(VKSpace.sm - 2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.sm))
-            }
+    private var welcomeCard: some View {
+        VStack(spacing: VKSpace.xs) {
+            VKMessage(title: "Paste anything with login details",
+                      message: "Notes, messages and exports all work.", systemImage: "text.bubble")
+            Text(verbatim: """
+            GitHub — https://github.com
+            username: alice@example.com
+            password: correct-horse-battery-staple
+            """)
+            .font(.callout.monospaced())
+            .foregroundStyle(.secondary)
+            .padding(VKSpace.md)
+            .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.md))
         }
-        .vkCard()
+        .frame(maxWidth: .infinity)
     }
 
     private var composer: some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            PasteButton(payloadType: String.self) { strings in
-                Task { @MainActor in submit(strings.joined(separator: "\n")) }
-            }
-            .labelStyle(.iconOnly)
-            .disabled(conversation.isParsing)
-            .help("Paste from clipboard")
-
+        HStack(alignment: .bottom, spacing: VKSpace.xs) {
             TextField("Paste login details…", text: $input, axis: .vertical)
                 .lineLimit(1...8)
-                .textFieldStyle(.roundedBorder)
                 .plainTextEntry()
                 .focused($inputFocused)
                 .onChange(of: input) { model.session.noteActivity() }
                 .onSubmit { submit(input) }
+                #if os(iOS)
+                .textFieldStyle(.roundedBorder)
+                #endif
+                .vkField {
+                    PasteButton(payloadType: String.self) { strings in
+                        Task { @MainActor in submit(strings.joined(separator: "\n")) }
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonBorderShape(.roundedRectangle(radius: VKRadius.xs))
+                    .disabled(conversation.isParsing)
+                    .help("Paste from the clipboard and read it")
+                }
 
-            Button {
-                submit(input)
-            } label: {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.title2)
-            }
-            .buttonStyle(.borderless)
-            .keyboardShortcut(.return, modifiers: .command)
-            .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || conversation.isParsing)
-            .accessibilityLabel("Read logins")
-            .help("Parse pasted text (⌘↩)")
+            #if os(iOS)
+            Button("Read logins", systemImage: "arrow.up.circle.fill") { submit(input) }
+                .labelStyle(.iconOnly)
+                .font(.title2)
+                .buttonStyle(.borderless)
+                .disabled(!canSubmit)
+            #endif
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
-        .frame(maxWidth: 740)
+        .padding(.horizontal, VKSpace.lg)
+        .padding(.vertical, VKSpace.sm)
+        .frame(maxWidth: VKLayout.pageMaxWidth)
         .frame(maxWidth: .infinity)
+        #if os(iOS)
         .background(.bar)
+        #endif
     }
 
     @ViewBuilder
@@ -423,12 +403,11 @@ struct PasteChatView: View {
                 Text(text)
                     .font(.callout.monospaced())
                     .padding(VKSpace.sm)
-                    .foregroundStyle(accent.onAccentColor)
-                    .background(accent.swatchColor, in: RoundedRectangle(cornerRadius: VKRadius.md))
+                    .background(VKSurface.hover, in: RoundedRectangle(cornerRadius: VKRadius.md))
             }
         case .parsed(let items, let source):
             assistantBubble {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: VKSpace.xxs) {
                     Text(items.count == 1 ? "Found 1 login. Review the details below, then save."
                                           : "Found \(items.count) logins. Review each one, then save.")
                         .font(.callout.weight(.medium))
@@ -452,15 +431,11 @@ struct PasteChatView: View {
     }
 
     private func assistantBubble(@ViewBuilder _ content: () -> some View) -> some View {
-        HStack {
+        HStack(alignment: .firstTextBaseline, spacing: VKSpace.xs) {
+            Image(systemName: "lock.shield.fill")
+                .foregroundStyle(.tint)
+                .accessibilityHidden(true)
             content()
-                .padding(.horizontal, VKSpace.md - 2)
-                .padding(.vertical, VKSpace.sm - 2)
-                .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.md))
-                .overlay {
-                    RoundedRectangle(cornerRadius: VKRadius.md)
-                        .strokeBorder(VKSurface.hairline, lineWidth: 1)
-                }
             Spacer(minLength: 48)
         }
     }

@@ -3,30 +3,13 @@ import VaultCore
 
 // MARK: - Card Surface
 
-struct VKCardModifier: ViewModifier {
-    var padding: CGFloat = VKSpace.md
-    var cornerRadius: CGFloat = VKRadius.md
-    var elevated: Bool = false
-
-    func body(content: Content) -> some View {
-        content
-            .padding(padding)
-            .background {
-                RoundedRectangle(cornerRadius: cornerRadius)
-                    .fill(elevated ? AnyShapeStyle(.regularMaterial) : AnyShapeStyle(VKSurface.card))
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: cornerRadius)
-                    .strokeBorder(VKSurface.hairline, lineWidth: 1)
-            }
-    }
-}
-
 extension View {
-    func vkCard(padding: CGFloat = VKSpace.md,
-                cornerRadius: CGFloat = VKRadius.md,
-                elevated: Bool = false) -> some View {
-        modifier(VKCardModifier(padding: padding, cornerRadius: cornerRadius, elevated: elevated))
+    /// A framed group of fields. Its corners are concentric with theirs.
+    func vkCard() -> some View {
+        let shape = RoundedRectangle(cornerRadius: VKRadius.xl)
+        return padding(VKSpace.sm)
+            .background(VKSurface.card, in: shape)
+            .overlay { shape.strokeBorder(VKSurface.hairline, lineWidth: 1) }
     }
 }
 
@@ -37,9 +20,9 @@ extension View {
     func vkWarningSurface() -> some View {
         padding(VKSpace.sm)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(VKSurface.warningFill, in: RoundedRectangle(cornerRadius: VKRadius.row))
+            .background(VKSurface.warningFill, in: RoundedRectangle(cornerRadius: VKRadius.md))
             .overlay {
-                RoundedRectangle(cornerRadius: VKRadius.row)
+                RoundedRectangle(cornerRadius: VKRadius.md)
                     .strokeBorder(VKSurface.warningBorder, lineWidth: 1)
             }
     }
@@ -73,7 +56,7 @@ struct VKNotice: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
                 Button(actionTitle, action: action)
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.vkSecondary)
                     .fixedSize()
             }
         }
@@ -116,15 +99,15 @@ extension View {
 
 struct MonogramAvatar: View {
     enum Size {
-        case small   // 26 pt (menu bar)
-        case medium  // 34 pt (list rows)
-        case large   // 50 pt (detail header)
+        case small   // 24 pt (one-line rows)
+        case medium  // 34 pt (two-line rows)
+        case large   // 48 pt (detail header)
 
         var dimension: CGFloat {
             switch self {
-            case .small: 26
+            case .small: VKLayout.rowIcon
             case .medium: 34
-            case .large: 50
+            case .large: 48
             }
         }
 
@@ -192,9 +175,6 @@ struct VaultShieldEmblem: View {
 
     var body: some View {
         ZStack {
-            Circle()
-                .fill(accent.swatchColor.opacity(isWindowActive ? 0.13 : 0.06))
-                .frame(width: size + VKSpace.xl, height: size + VKSpace.xl)
             RoundedRectangle(cornerRadius: size * 0.28)
                 .fill(
                     LinearGradient(
@@ -220,23 +200,34 @@ struct VaultShieldEmblem: View {
     }
 }
 
-// MARK: - Section Header
+// MARK: - Message
 
-struct VKSectionHeader: View {
+/// What a page or column says when it has nothing to show, or stands for something that opens elsewhere.
+struct VKMessage: View {
     let title: String
-    var systemImage: String?
+    let message: String
+    let systemImage: String
 
     var body: some View {
-        Group {
-            if let systemImage {
-                Label(title, systemImage: systemImage)
-            } else {
+        VStack(spacing: VKSpace.sm) {
+            Image(systemName: systemImage)
+                .font(.title)
+                .foregroundStyle(.tint)
+                .frame(width: 56, height: 56)
+                .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.lg))
+                .accessibilityHidden(true)
+            VStack(spacing: VKSpace.xxs) {
                 Text(title)
+                    .font(.title3.weight(.semibold))
+                Text(message)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: 300)
         }
-        .font(.subheadline.weight(.semibold))
-        .foregroundStyle(.secondary)
-        .textCase(nil)
+        .padding(VKSpace.xl)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -253,9 +244,6 @@ struct TagPill: View {
             .padding(.horizontal, VKSpace.sm - 2)
             .padding(.vertical, VKSpace.xxs)
             .background(VKSurface.subtle, in: Capsule())
-            .overlay {
-                Capsule().strokeBorder(VKSurface.hairline, lineWidth: 0.75)
-            }
     }
 }
 
@@ -289,61 +277,11 @@ struct CopyFeedbackButton: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Button {
-            performCopy()
-        } label: {
-            Label(copied ? "Copied \(label)" : "Copy \(label)",
-                  systemImage: copied ? "checkmark" : "document.on.document")
-                .labelStyle(.iconOnly)
-                .font(.callout)
-                .foregroundStyle(copied ? Color.green : Color.secondary)
-                .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.borderless)
-        .vkHoverFill(cornerRadius: VKRadius.xs)
-        .help(copied ? "Copied \(label)" : "Copy \(label)")
-        .accessibilityLabel("Copy \(label)")
-    }
-
-    private func performCopy() {
-        action()
-        withAnimation(VKMotion.quick(reduceMotion: reduceMotion)) {
-            copied = true
-        }
-        resetTask?.cancel()
-        resetTask = Task {
-            try? await Task.sleep(for: .seconds(1.5))
-            if !Task.isCancelled {
-                withAnimation(VKMotion.quick(reduceMotion: reduceMotion)) {
-                    copied = false
-                }
-            }
-        }
-    }
-}
-
-/// Labeled quick-action button with inline "Copied" confirmation.
-struct CopyActionPill: View {
-    let title: String
-    let systemImage: String
-    let action: () -> Void
-    @State private var copied = false
-    @State private var resetTask: Task<Void, Never>?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        Button {
-            performCopy()
-        } label: {
-            Label(copied ? "Copied" : title, systemImage: copied ? "checkmark" : systemImage)
-                .font(.callout.weight(.medium))
-                .foregroundStyle(copied ? Color.green : Color.primary)
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.regular)
-        .fixedSize(horizontal: true, vertical: false)
-        .accessibilityLabel(title)
+        VKIconButton(title: copied ? "Copied \(label)" : "Copy \(label)",
+                     systemImage: copied ? "checkmark" : "document.on.document",
+                     tint: copied ? .green : .secondary, action: performCopy)
+            .contentTransition(.symbolEffect(.replace))
+            .accessibilityLabel("Copy \(label)")
     }
 
     private func performCopy() {
@@ -364,6 +302,13 @@ struct CopyActionPill: View {
 }
 
 // MARK: - Credential Helpers
+
+extension CredentialDraft {
+    /// The seed the saved login will have, so that its monogram has one color everywhere.
+    func avatarSeed(title: String) -> String {
+        urls.lazy.compactMap { URLMatcher.site($0)?.host }.first ?? title
+    }
+}
 
 extension Credential {
     /// Primary display host for subtle secondary subtitle or domain link.

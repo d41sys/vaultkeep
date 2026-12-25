@@ -1,28 +1,68 @@
 # VaultKeep Design System
 
-Design tokens and Apple HIG rules for VaultKeep (macOS 15+ and iOS 18+).
+Design tokens and rules for VaultKeep (macOS 15+ and iOS 18+).
 Every view in `Sources/VaultKeepUI` consumes tokens from `Sources/VaultKeepUI/DesignSystem/` — never raw colors, corner radii, or animation durations.
+
+The Mac app follows a launcher: one window, one search field that keeps the keyboard, one-line rows, and a bar along the bottom that says what Return does. The iPhone and iPad app keeps native tabs, lists and forms.
 
 ## Token Files
 
 | File | Purpose |
 |---|---|
 | `Theme.swift` | `VKAccent` (default `system`, plus 7 curated accents), `VKThemeStore`, `.vkThemed(_:)`, `VKPalette`, and 4-state `Color.vkDynamic(...)` |
-| `Grid.swift` | `VKSpace` strict 4 pt grid: `xxs` (4), `xs` (8), `sm` (12), `md` (16), `lg` (20), `xl` (24), `xxl` (32) |
-| `Surfaces.swift` | `VKSurface` adaptive 4-state translucent fills: `card`, `subtle`, `hover`, `hairline`, `warningFill`, `warningBorder`, `successFill` |
-| `Radius.swift` | `VKRadius` scale (`xs` 6, `sm` 8, `row` 10, `md` 12, `lg` 18, `xl` 24) and `concentric(outer:inset:)` |
-| `Layout.swift` | `VKLayout` window, column, sheet, settings, and hit-area dimensions (`macControlHitArea` 28 pt) |
+| `Grid.swift` | `VKSpace` on a 4 pt grid: `xxs` (4), `xs` (8), `sm` (12), `md` (16), `lg` (20), `xl` (24), `xxl` (32), plus `hair` (2) between a line and its subtitle and `inset` (6) from a control to the edge of what holds it |
+| `Surfaces.swift` | `VKSurface` adaptive 4-state fills: `window`, `card`, `subtle`, `hover`, `hairline`, `warningFill`, `warningBorder` |
+| `Radius.swift` | `VKRadius` scale (`keyCap` 4, `xs` 6, `sm` 8, `field` 10, `md` 12, `lg` 18, `xl` 22) and `concentric(outer:inset:)` |
+| `Layout.swift` | `VKLayout` window, row, field, sheet and hit-area dimensions (`rowHeight` 36, `metadataRowHeight` 40, `headerHeight` 52, `macControlHitArea` 28) |
 | `Motion.swift` | `VKMotion` (`hover`, `quick`, `ui`, `numberRoll`) honoring `@Environment(\.accessibilityReduceMotion)` |
-| `Components.swift` | `.vkCard()`, `.vkWarningSurface()`, `VKNotice`, `.vkHoverFill()`, `MonogramAvatar`, `VaultShieldEmblem`, `VKSectionHeader`, `TagPill`, `ExperimentalPill`, `CopyFeedbackButton`, `CopyActionPill` |
+
+## Components
+
+| File | Purpose |
+|---|---|
+| `WindowChrome.swift` | Mac: `.vkWindowChrome()` (one frosted surface under a hidden title bar), `.vkBelowHeader()` for everything that scrolls, `VKHeader`, `VKPageHeader` (back button, Esc) |
+| `SelectableRows.swift` | Mac: `VKSelectableRows`, `VKSelectableList`, `.vkMovesSelection` (arrow keys while a text field has the keyboard) |
+| `VKAction.swift` | `VKAction`: one value that feeds the action bar, the action panel and the context menu |
+| `ActionBar.swift` | Mac: `VKActionBar` along the bottom of every page and custom sheet, `VKStatusSwitcher` for “Copied password” |
+| `ActionPanel.swift` | Mac: `VKActionPanel`, every action for the selected login, opened with `⌘K` |
+| `KeyCaps.swift` | `KeyCaps`: a shortcut drawn as one cap per key |
+| `MetadataRow.swift` | `VKMetadataRow`, `VKRowDivider`: label at one end, value and its buttons at the other |
+| `Field.swift` | `.vkField()`: filled text field, with an optional button inside its trailing edge |
+| `Buttons.swift` | `.vkPrimary`, `.vkSecondary`, `VKBarButtonStyle`, `VKIconButton`, `RevealButton` |
+| `Components.swift` | `VKMessage` (empty states), `VKNotice`, `MonogramAvatar`, `VaultShieldEmblem`, `TagPill`, `ExperimentalPill`, `CopyFeedbackButton`, `.vkCard()`, `.vkWarningSurface()`, `.vkHoverFill()` |
 
 ## Rules
 
-1. **System First (Apple HIG):** Use native `NavigationSplitView`, `.listStyle(.sidebar)`, `Settings` `TabView` with `.formStyle(.grouped)`, `.toolbar`, `.contextMenu`, and standard SF Symbols (`document.on.document`, `plus`, `lock`, `star`, `pencil`, `trash`).
+1. **One Window, No Sidebar (Mac):** The root is the search. Paste & Parse, Generated Passwords and Devices & Sync are tools: they are listed below the logins, open as a page over the whole window, and Esc goes back. Settings, and sheets that are a plain form, stay native (`Settings` `TabView`, `.formStyle(.grouped)`).
 2. **Adaptive Color & Accent:** Default accent is `system` (follows macOS System Settings). Custom colors declare 4 states (Light, Dark, High-Contrast Light, High-Contrast Dark) via `Color.vkDynamic`. Accent-colored text uses `accent.accentTextColor`; glyphs on accent fills use `accent.onAccentColor` (never fixed white). Light and Dark mode always follow the system.
 3. **Typography:** Use macOS system text styles (Body 13 pt, Headline bold 13 pt, Callout 12 pt, Caption 10 pt minimum). Monospace only for passwords, TOTP codes, and extension IDs. Use `.contentTransition(.numericText())` on live numbers (TOTP code and countdown).
-4. **Spacing & Concentricity:** Align all gaps and padding to `VKSpace`. Inner corners follow `VKRadius.concentric(outer:inset:)`. One primary button per screen or card.
-5. **Motion & Responsiveness:** Route every animation through `VKMotion`. Never animate search filtering or initial layout. Hover states use `.vkHoverFill()` and never lower contrast or move selection.
-6. **Keyboard & Menu Bar:** Every toolbar and primary action lives in `.commands` with its standard shortcut (`⌘N` New Login, `⌘F` Find, `⌘E` Edit, `⇧⌘P` Paste & Parse, `⌃⌘L` Lock Vault, `⌃⌘S` Sidebar, `⌘,` Settings).
-7. **Accessibility:** Every icon-only button uses `Button("Title", systemImage:)` + `.labelStyle(.iconOnly)` + `.help("Verb phrase (Shortcut)")` and at least `28 × 28 pt` hit area on macOS (`44 × 44 pt` on iOS).
-8. **Lasting Warnings:** A problem that stays true (unsaved changes, lost changes) is a `VKNotice` with one action, shown until it is resolved or dismissed, never an alert. Ask with an alert only before the user does something that loses data.
-9. **MenuBarExtra Popover:** Never use an unbounded `ScrollView.frame(maxHeight:)` inside `MenuBarExtra(.window)` — render `≤ 6` rows in a direct `VStack` and `> 6` in a `ScrollView` with explicit `.frame(height: VKLayout.menuBarScrollHeight)`.
+4. **Equal Gaps:** A box inside another is equally far from every edge it is near. In bars, rows and panels that distance is `VKSpace.inset`; a smaller box centered in a row takes the same gap at the end of the row.
+5. **Concentric Corners:** Outer radius = inner radius + gap: 6 pt icons in 12 pt rows in an 18 pt panel, 10 pt fields in a 22 pt card. One primary button per screen.
+6. **Few Borders:** Separate with space, a quiet fill, or one line. Only a floating panel has an outline. The search field never gets a ring; other fields do while edited.
+7. **Hover & Selection:** One highlight slides to the row under the pointer. The selected row keeps only its text weight meanwhile, and gets the highlight back when the pointer leaves. Hover never moves the selection or lowers contrast.
+8. **Motion:** Route every animation through `VKMotion`. Buttons that stand alone sink when pressed; rows, menus and disclosures do not. Never animate search filtering or initial layout.
+9. **Keyboard:** Every action has a shortcut, shown as key caps where the action is offered. A bare Return is never a menu bar shortcut, because it would swallow every Return typed in the window.
+10. **Menu Bar:** Every action also lives in `.commands`. The Login menu sends a `LoginCommand` to the main window and keeps the same items for every login.
+11. **Accessibility:** Every icon-only button has a title, a `.help("Verb phrase (Shortcut)")` and at least a `28 × 28 pt` hit area on macOS (`44 × 44 pt` on iOS); `VKIconButton` does this.
+12. **Lasting Warnings:** A problem that stays true (unsaved changes, lost changes) is a `VKNotice` with one action, shown until it is resolved or dismissed, never an alert. Ask with an alert only before the user does something that loses data.
+13. **MenuBarExtra Popover:** Never use an unbounded `ScrollView.frame(maxHeight:)` inside `MenuBarExtra(.window)` — render `≤ 6` rows in a direct `VStack` and `> 6` in a `ScrollView` with explicit `.frame(height: VKLayout.menuBarScrollHeight)`.
+
+## Shortcuts (Mac)
+
+| Keys | Action |
+|---|---|
+| `↑` `↓` | Move through the list |
+| `↵` | Copy Password, or open the selected tool |
+| `⌘↵` | Copy Username |
+| `⌥⌘C` | Copy One-Time Code |
+| `⌘O` | Open Website |
+| `⌘E` | Edit Login |
+| `⇧⌘F` | Add to or Remove from Favorites |
+| `⌃X` | Delete Login |
+| `⌘K` | Show Actions |
+| `⌘N` | New Login |
+| `⌘F` | Find Logins |
+| `⇧⌘P` | Paste & Parse |
+| `⌃⌘L` | Lock Vault |
+| `⌘,` | Settings |
+| `esc` | Clear the search, close the panel, or go back |

@@ -1,0 +1,51 @@
+import SwiftUI
+
+/// A line of details: a quiet label, the value at the other end, and what can be done with the value.
+struct VKMetadataRow<Value: View, Accessory: View>: View {
+    let label: String
+    var detail: String?
+    @ViewBuilder let value: Value
+    @ViewBuilder let accessory: Accessory
+
+    var body: some View {
+        HStack(spacing: VKSpace.md) {
+            VStack(alignment: .leading, spacing: VKSpace.hair) {
+                Text(label)
+                    .foregroundStyle(detail == nil ? .secondary : .primary)
+                if let detail {
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .lineLimit(1)
+            .layoutPriority(1)
+            HStack(spacing: VKSpace.xxs) {
+                value
+                    .multilineTextAlignment(.trailing)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                accessory
+            }
+        }
+        .padding(.leading, VKSpace.sm)
+        .padding(.trailing, Accessory.self == EmptyView.self ? VKSpace.sm : VKSpace.inset)
+        .padding(.vertical, VKSpace.inset)
+        .frame(minHeight: VKLayout.metadataRowHeight)
+        .vkHoverFill(cornerRadius: VKRadius.md)
+    }
+}
+
+extension VKMetadataRow where Accessory == EmptyView {
+    init(label: String, detail: String? = nil, @ViewBuilder value: () -> Value) {
+        self.init(label: label, detail: detail, value: value, accessory: EmptyView.init)
+    }
+}
+
+/// The thin line between groups of rows, starting and ending where their text does.
+struct VKRowDivider: View {
+    var body: some View {
+        Divider()
+            .padding(.horizontal, VKSpace.sm)
+            .padding(.vertical, VKSpace.inset)
+    }
+}

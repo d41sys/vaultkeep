@@ -55,6 +55,7 @@ public final class AppModel {
     public var newLoginRequestCount = 0
     public var focusSearchRequestCount = 0
     public var openPasteRequestCount = 0
+    private(set) var loginCommandRequest: LoginCommandRequest?
     #else
     /// Shows the question before a lock that would lose changes.
     var asksBeforeLocking = false
@@ -145,6 +146,11 @@ public final class AppModel {
     public func requestOpenPaste() {
         guard session.vault != nil else { return }
         openPasteRequestCount &+= 1
+    }
+
+    func request(_ command: LoginCommand) {
+        guard session.vault != nil else { return }
+        loginCommandRequest = LoginCommandRequest(command: command, number: (loginCommandRequest?.number ?? 0) &+ 1)
     }
     #endif
 
