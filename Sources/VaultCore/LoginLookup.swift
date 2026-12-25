@@ -143,7 +143,7 @@ extension UnlockedVault {
         switch request {
         case .list(let query, let url):
             var logins = url.map { credentials(matching: $0) } ?? credentials
-            if let query { logins = logins.filter { $0.matches(query) } }
+            if let query = query.map(SearchQuery.init) { logins = logins.filter { $0.matches(query) } }
             return .logins(logins.map(CommandLogin.init))
         case .get(let name, let reveal):
             return .login(try credentials.login(name).details(reveal: reveal))

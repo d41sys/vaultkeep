@@ -53,11 +53,11 @@ extension Credential {
         return id.uuidString < other.id.uuidString
     }
 
-    /// Case-insensitive match on title, username, websites and tags. A blank query matches every login.
-    public func matches(_ query: String) -> Bool {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return true }
-        func has(_ s: String) -> Bool { s.localizedCaseInsensitiveContains(q) }
-        return has(title.value) || has(username.value) || urls.value.contains(where: has) || tags.value.contains(where: has)
+    /// Whether every word is in the title, username, websites or tags, whatever the case and accents. A blank query
+    /// matches every login.
+    public func matches(_ query: SearchQuery) -> Bool {
+        query.matches([title.value, username.value] + urls.value + tags.value)
     }
+
+    public func matches(_ query: String) -> Bool { matches(SearchQuery(query)) }
 }

@@ -1,5 +1,7 @@
 // Toolbar popup: connection status, the active tab's matching logins, search, copy, fill and one-time codes.
 
+import { matches, searchWords } from './lib/search.js';
+
 const MESSAGES = {
   'app-not-running': 'Open VaultKeep on this Mac to use your passwords.',
   'host-not-installed': 'Chrome is not set up for VaultKeep. In VaultKeep, open Settings, Browser, and click Connect Chrome.',
@@ -74,8 +76,8 @@ async function showCode(login, b) {
 }
 
 function render() {
-  const query = $('search').value.trim().toLowerCase();
-  const shown = logins.filter((l) => !query || l.title.toLowerCase().includes(query) || l.username.toLowerCase().includes(query));
+  const words = searchWords($('search').value);
+  const shown = logins.filter((l) => matches(words, [l.title, l.username]));
   const items = shown.map((login) => {
     const li = document.createElement('li');
     const title = document.createElement('div');

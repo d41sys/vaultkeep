@@ -221,17 +221,18 @@ extension Credential {
 
     var totp: TOTP? { totpSecret.value.isEmpty ? nil : TOTP(totpSecret.value) }
 
-    func titleStarts(with query: String) -> Bool {
-        displayTitle.range(of: query, options: [.caseInsensitive, .anchored]) != nil
-    }
+    func titleStarts(with query: SearchQuery) -> Bool { query.begins(displayTitle) }
 }
 
 extension [Credential] {
     /// The logins that match, those whose title starts with the query first.
-    func matching(_ query: String) -> [Credential] {
+    func matching(_ query: SearchQuery) -> [Credential] {
         guard !query.isEmpty else { return self }
-        let matches = filter { $0.matches(query) }
-        return matches.filter { $0.titleStarts(with: query) } + matches.filter { !$0.titleStarts(with: query) }
+        var named: [Credential] = [], others: [Credential] = []
+        for login in self where login.matches(query) {
+            if login.titleStarts(with: query) { named.append(login) } else { others.append(login) }
+        }
+        return named + others
     }
 }
 
