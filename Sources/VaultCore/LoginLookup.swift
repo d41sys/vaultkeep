@@ -42,7 +42,7 @@ extension [Credential] {
     /// The one login `name` means.
     public func login(_ name: LoginName) throws(CommandError) -> Credential {
         func same(_ a: String, _ b: String) -> Bool { a.caseInsensitiveCompare(b) == .orderedSame }
-        let narrowed = name.username.map { username in filter { same($0.username.value, username) } } ?? self
+        let narrowed = name.username.map { username in filter { $0.username.value.usernameKey == username.usernameKey } } ?? self
         // An identifier first: a title that reads like one must not take its place.
         if let id = UUID(uuidString: name.login), let login = narrowed.first(where: { $0.id == id }) { return login }
         let matches = narrowed.filter { same($0.title.value, name.login) }

@@ -235,6 +235,35 @@ import Testing
         #expect(vault.credentials.first?.customFields.value.map(\.value) == ["GEZDGNBVGY3TQOJQ"])
     }
 
+    /// The user agreed to what the preview said, so a code that would now be set aside needs a new one.
+    @Test func aPreviewSaysSomethingElseOnceACodeWouldBeSetAside() throws {
+        let csv = "title,website,user,password,code\nGitHub,https://github.com,alice,pw,GEZDGNBVGY3TQOJQ\n"
+        let uses: [ColumnUse] = [.field(.title), .field(.url), .field(.username), .field(.password), .field(.totp)]
+        let vault = try vault([github()])
+        let shown = try preview(csv, uses, vault)
+        let login = try #require(vault.credentials.first)
+
+        try vault.update(login.id, to: github(totp: Self.secret))
+
+        #expect(try !shown.saysTheSame(as: preview(csv, uses, vault)))
+    }
+
+    /// A code that is only set aside, e.g. from a paste, still goes into the empty field it belongs in.
+    @Test func aLoginWhoseCodeFieldIsEmptyCanStillTakeACodeItHoldsAsAField() throws {
+        let csv = "title,website,user,password,code\nGitHub,https://github.com,alice,pw,GEZDGNBVGY3TQOJQ\n"
+        let uses: [ColumnUse] = [.field(.title), .field(.url), .field(.username), .field(.password), .field(.totp)]
+        var saved = github()
+        saved.customFields = [CustomField(name: "Unused one-time code secret", value: "GEZDGNBVGY3TQOJQ", isSecret: true)]
+        let vault = try vault([saved])
+
+        let first = try preview(csv, uses, vault)
+        #expect(first.conflicts.map(\.differences) == [[.totp]])
+        try vault.apply(first.batch(choices: [2: .update]))
+
+        #expect(vault.credentials.first?.totpSecret.value == "GEZDGNBVGY3TQOJQ")
+        #expect(try preview(csv, uses, vault).alreadySaved == [2])
+    }
+
     @Test func aLoginWithoutACodeSetsNoneAside() throws {
         let csv = "title,website,user,password,code\nGitHub,https://github.com,alice,pw,GEZDGNBVGY3TQOJQ\n"
         let uses: [ColumnUse] = [.field(.title), .field(.url), .field(.username), .field(.password), .field(.totp)]

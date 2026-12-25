@@ -451,6 +451,19 @@ import Testing
         #expect(vault.stillHas(other.credentials) == Set(other.credentials.map(\.id)))
     }
 
+    @Test func aLoginStoredWithSpacesIsNamedByItsUsername() throws {
+        let (vault, login) = try vault()
+
+        #expect(try vault.credentials.login(LoginName("Mail", username: "bob")).id == login.id)
+    }
+
+    @Test func updatingFromPastedTextDoesNotTrimTheStoredUsername() throws {
+        let (_, login) = try vault()
+
+        #expect(CredentialDraft(username: "Bob", password: "new").pasted(over: login).username == "Bob ")
+        #expect(CredentialDraft(username: "robert", password: "new").pasted(over: login).username == "robert")
+    }
+
     @Test func anImportedRowConflictsWithALoginStoredWithSpaces() throws {
         let (vault, login) = try vault()
         let preview = try CSVImport(Data("name,url,username,password,note\nMail,https://mail.com,bob,new,\n".utf8))

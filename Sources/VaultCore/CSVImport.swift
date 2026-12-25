@@ -212,6 +212,7 @@ public struct ImportPreview: Sendable {
         added.map(\.number) == other.added.map(\.number) && alreadySaved == other.alreadySaved
             && conflicts.elementsEqual(other.conflicts) {
                 $0.number == $1.number && $0.existing.id == $1.existing.id && $0.canUpdate == $1.canUpdate
+                    && $0.setsCodeAside == $1.setsCodeAside
             }
     }
 }
@@ -281,7 +282,8 @@ private extension CredentialDraft {
         // By bytes: Swift takes two spellings of an accented letter for the same, a website does not.
         if !row.password.isEmpty, !row.password.utf8.elementsEqual(password.utf8) { fields.append(.password) }
         // An update that kept the saved code added the row's as a secret field.
-        if !row.totpSecret.isEmpty, !row.totpSecret.isSameCode(as: totpSecret), !holdsSetAside(row.totpSecret) {
+        if !row.totpSecret.isEmpty, !row.totpSecret.isSameCode(as: totpSecret),
+           totpSecret.isEmpty || !holdsSetAside(row.totpSecret) {
             fields.append(.totp)
         }
         if !notes.holdsNotes(row.notes) { fields.append(.notes) }

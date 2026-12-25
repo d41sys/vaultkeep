@@ -52,6 +52,8 @@ extension CredentialDraft {
             d.totpSecret = ""
             d.add(secretAsField)
         }
+        // Trimmed by `cleaned`, a username the login has with spaces around it must not lose them.
+        if existing.username.value.trimmingCharacters(in: .whitespacesAndNewlines).hasSameBytes(as: d.username) { d.username = "" }
         return d.applied(to: existing)
     }
 
