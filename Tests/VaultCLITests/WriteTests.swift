@@ -239,6 +239,17 @@ private func run(_ app: RunningApp, _ arguments: [String], input: String) async 
         #expect(app.asked.last?.action == "Change the password of the login “bank”")
     }
 
+    /// "é" as one character and as two compare equal as text, but a website gets the bytes.
+    @Test func editStoresAPasswordInAnotherUnicodeSpelling() async throws {
+        let app = try await appWithSampleLogins()
+        #expect(try await run(app, ["edit", "bank", "--password-stdin"], input: "caf\u{E9}\n").exitCode == 0)
+
+        let result = try await run(app, ["edit", "bank", "--password-stdin"], input: "cafe\u{301}\n")
+
+        #expect(result.exitCode == 0)
+        #expect(Array(try login("Bank", in: app).password.value.utf8) == Array("cafe\u{301}".utf8))
+    }
+
     @Test func editTakesNewValuesForTheOtherFields() async throws {
         let app = try await appWithSampleLogins()
         let id = try login("Bank", in: app).id

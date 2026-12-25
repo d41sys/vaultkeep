@@ -35,7 +35,7 @@ final class TemporaryVaultFolder {
 
     /// A session as the app starts it, cut off from the system's AutoFill store and lock notifications.
     @MainActor
-    func session(biometrics: InMemoryBiometricKeys = InMemoryBiometricKeys(),
+    func session(biometrics: any BiometricKeyStoring = InMemoryBiometricKeys(),
                  clipboard: ClipboardService = ClipboardService(),
                  observesSystemEvents: Bool = false) -> VaultSession {
         VaultSession(store: store, biometrics: biometrics, clipboard: clipboard, defaults: settings.defaults,
