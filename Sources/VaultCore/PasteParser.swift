@@ -218,7 +218,7 @@ public enum PasteParser {
     }()
 
     /// A host and its port, whose name may end like a label: "my.app:8443".
-    private static let hostAndPort = try! NSRegularExpression(pattern: #"^(?:[\p{L}\p{N}]+[.-]+)+[\p{L}\p{N}]+:\d{1,5}(?=[/?#]|$)"#)
+    private static let hostAndPort = try! NSRegularExpression(pattern: #"^(?:[\p{L}\p{N}]+[._-]+)+[\p{L}\p{N}]+:\d{1,5}(?=[/?#]|$)"#)
 
     /// The labels of a line, without those in an address: "?id=42" is a part of it.
     private static func labelMatches(in line: String) -> [NSTextCheckingResult] {
@@ -244,7 +244,10 @@ public enum PasteParser {
                 continue
             }
             from = nextField(after: found, own: own, labels: inside, in: ns) ?? NSMaxRange(found)
-            matches.removeAll { found.location <= $0.range.location && $0.range.location < from }
+            // "https://a.com/2fa secret: ..." ends in a label, which stays one.
+            matches.removeAll {
+                found.location <= $0.range.location && $0.range.location < from && NSMaxRange($0.range) <= NSMaxRange(found)
+            }
         }
         return matches
     }
@@ -256,27 +259,28 @@ public enum PasteParser {
     }
 
     /// In a list without spaces the address ends at the next field: "https://a.com;user:me;pass:pw". The parameters of an
-    /// address may look the same ("?q=(user:me,id:4)"), so it is a list only if
-    /// - a password or one-time-code label is among the fields, so that no secret is shown as a part of the address,
-    /// - the label of the address follows a separator itself, or the next label has a space beside it, or
-    /// - no path comes before the next field, or no parameters and it has a colon or the label of the address no space.
-    ///
-    /// A one-time-code link always ends there.
+    /// address may look the same ("?q=(user:me,id:4)"), so without a sign of a list it goes on.
     private static func nextField(after address: NSRange, own: NSRange?, labels: [NSRange], in line: NSString) -> Int? {
-        func isField(_ label: NSRange) -> Bool {
-            label.location > 0 && [";", ",", "|"].contains(line.substring(with: NSRange(location: label.location - 1, length: 1)))
+        func followsSeparator(_ range: NSRange) -> Bool {
+            range.location > 0 && [";", ",", "|"].contains(line.substring(with: NSRange(location: range.location - 1, length: 1)))
         }
-        let fields = labels.filter(isField)
+        let fields = labels.filter(followsSeparator)
         guard let next = fields.first else { return nil }
         let label = line.substring(with: next)
         let before = line.substring(with: NSRange(location: address.location, length: next.location - address.location))
-        let hasSecret = fields.contains { [.password, .totp].contains(labeled(line.substring(with: $0) + "@")?.0) }
-        let hasParameters = before.contains { "?#".contains($0) }
+
+        if TOTP.isOTPAuthLink(before) { return next.location }
+        // No secret is shown as a part of an address.
+        if fields.contains(where: { [.password, .totp].contains(labeled(line.substring(with: $0) + "@")?.0) }) { return next.location }
+        // "user=me;site=https://a.com/?q=1;id=4"
+        if let own, followsSeparator(own) { return next.location }
+        // "https://a.com/?q=1;user: me"
+        if label.contains(where: \.isWhitespace) || NSMaxRange(next) >= NSMaxRange(address) { return next.location }
+
+        if before.contains(where: { "?#".contains($0) }) { return nil }
         let hasPath = before.replacing("://", with: "").contains("/")
-        let isList = TOTP.isOTPAuthLink(before) || hasSecret || own.map(isField) ?? false
-            || label.contains(where: \.isWhitespace) || NSMaxRange(next) >= NSMaxRange(address)
-            || (!hasParameters && (!hasPath || label.hasSuffix(":") || own.map(NSMaxRange) == address.location))
-        return isList ? next.location : nil
+        let isGluedToLabel = own.map(NSMaxRange) == address.location
+        return !hasPath || label.hasSuffix(":") || isGluedToLabel || followsSeparator(address) ? next.location : nil
     }
 
     /// "GitHub user: me@x.com pass: s3cret url: github.com": two or more labeled fields on one line become one
