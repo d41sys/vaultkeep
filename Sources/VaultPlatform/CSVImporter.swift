@@ -116,6 +116,13 @@ public final class CSVImporter {
         }
     }
 
+    /// The user says that the first row is a login: the file has no column names and is refused.
+    public func refuseFirstRow() {
+        guard case .assigning = phase else { return }
+        table = nil
+        phase = .refused(ImportError.noHeader)
+    }
+
     /// From the preview back to the columns. Choices made for rows are forgotten with the rows.
     public func back() {
         guard case .preview = phase, !isSaving, let table else { return }
@@ -177,7 +184,8 @@ public final class CSVImporter {
                 try session.reloadFromDisk()
                 revision = -1
                 await compare()
-                vaultChanged = true
+                // Not if the user has gone back to the columns meanwhile.
+                if generation == self.generation { vaultChanged = true }
             }
         } catch {
             guard generation == self.generation else { return }

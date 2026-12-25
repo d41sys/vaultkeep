@@ -87,12 +87,13 @@ public struct CSVImport: Sendable {
 
     /// The logins of a file whose columns were assigned by hand.
     public init(_ table: CSVTable, assignment: ColumnAssignment) throws(ColumnAssignment.Problem) {
+        if !table.namesAreKnown, !assignment.firstRowIsNames { throw .unconfirmedNames }
         if let problem = assignment.problem { throw problem }
         var positions: [ImportField: Int] = [:], kept: [Int] = [], leftOut: [String] = []
         for (column, use) in assignment.uses.enumerated() {
             switch use {
+            case .secretField, .field(.customFields): kept.append(column)
             case .field(let field): positions[field] = column
-            case .secretField: kept.append(column)
             case .leftOut: leftOut.append(table.columns[column])
             }
         }
@@ -267,7 +268,9 @@ private extension CredentialDraft {
         if !row.username.isEmpty, !row.username.utf8.elementsEqual(username.utf8) { fields.append(.username) }
         // By bytes: Swift takes two spellings of an accented letter for the same, a website does not.
         if !row.password.isEmpty, !row.password.utf8.elementsEqual(password.utf8) { fields.append(.password) }
-        if !row.totpSecret.isEmpty, !row.totpSecret.utf8.elementsEqual(totpSecret.utf8) { fields.append(.totp) }
+        // The same secret can be written in several ways.
+        if !row.totpSecret.isEmpty, !row.totpSecret.utf8.elementsEqual(totpSecret.utf8),
+           TOTP(row.totpSecret).map({ $0 != TOTP(totpSecret) }) ?? true { fields.append(.totp) }
         if !notes.holdsNotes(row.notes) { fields.append(.notes) }
         if !row.customFields.allSatisfy(holds) { fields.append(.customFields) }
         return fields

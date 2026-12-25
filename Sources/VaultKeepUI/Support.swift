@@ -39,7 +39,7 @@ enum ErrorText {
             case .empty: return "The file is empty. \(supported)"
             case .noLogins: return "The file has column names and no logins."
             case .unknownColumns, .noHeader:
-                return "VaultKeep finds no column names in the first row. It reads comma-separated files that start with a row such as “title,website,username,password”."
+                return "This file does not start with a row of column names separated by commas. Add one such as “title,website,username,password” as its first row."
             }
         case let error as DraftError:
             switch error {

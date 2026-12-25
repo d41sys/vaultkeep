@@ -27,28 +27,50 @@ import Testing
     // MARK: Which files open the screen
 
     @Test(arguments: [
-        "title,username,password\n",
-        "Web Site,Login Name,Password\n",
-        "Titel;Konto,Benutzer,Kennwort\n",
-        "account,pin,password\n",
-        "password\n",
-        "name,url,username,password,totp\n",
+        "title,username,password", "Web Site,Login Name,Password", "Titel,Benutzername,Kennwort",
+        "account,pin,password", "name,url,username,password,totp",
     ])
-    func aFileOfAnotherProgramIsReadForAssigning(header: String) throws {
-        let table = try table(header + String(repeating: "x,", count: header.split(separator: ",").count - 1) + "x\n")
+    func aRowOfKnownNamesIsTakenForColumnNames(header: String) throws {
+        let table = try table(header + "\n" + String(repeating: "x,", count: header.split(separator: ",").count - 1) + "x\n")
         #expect(table.source == nil)
+        #expect(table.namesAreKnown)
+    }
+
+    /// Names VaultKeep does not know, or a first login: only the user can tell.
+    @Test(arguments: [
+        "Service,User ID,Passphrase", "Namn,Webbplats,Användarnamn,Lösenord", "GitHub,alice,password",
+        "My bank,login,hunter2",
+    ])
+    func anUnclearFirstRowIsImportedOnlyOnceTheUserSaysItNamesTheColumns(first: String) throws {
+        let table = try table(first + "\nA,b,c" + (first.hasPrefix("Namn") ? ",d" : "") + "\n")
+        #expect(!table.namesAreKnown)
+
+        var assignment = ColumnAssignment(uses: [.field(.title), .field(.password), .secretField])
+        if table.columns.count == 4 { assignment.uses.append(.secretField) }
+        #expect(throws: ColumnAssignment.Problem.unconfirmedNames) { try CSVImport(table, assignment: assignment) }
+
+        assignment.firstRowIsNames = true
+        #expect(try CSVImport(table, assignment: assignment).rowCount == 1)
     }
 
     @Test(arguments: [
         "A,https://a.example,bob,hunter2\n",
         "GitHub,alice@example.com,hunter2\n",
-        "GitHub,alice,hunter2\nGitLab,bob,hunter3\n",
-        "My bank,login,hunter2\n",
         "title,www.example.com,password\nA,b,c\n",
         "title;username;password\nA;b;c\n",
+        "password\nhunter2\n",
     ])
     func aFileWithoutARowOfColumnNamesIsRefused(csv: String) {
         #expect(throws: ImportError.noHeader) { try CSVTable(Data(csv.utf8)) }
+    }
+
+    @Test func onlyTitlesWebsitesAndUsernamesShowTheirValuesUnasked() {
+        let shown: [ColumnUse] = [.field(.title), .field(.url), .field(.username)]
+        let never: [ColumnUse] = [.field(.password), .field(.totp)]
+        let onRequest: [ColumnUse] = [.secretField, .leftOut, .field(.notes)]
+        #expect(shown.allSatisfy { $0.samples == .shown })
+        #expect(never.allSatisfy { $0.samples == .hidden })
+        #expect(onRequest.allSatisfy { $0.samples == .onRequest })
     }
 
     // MARK: Preselection and what is required
@@ -130,6 +152,12 @@ import Testing
     }
 
     // MARK: Already saved, and updating
+
+    @Test func theSameCodeWrittenAnotherWayIsAlreadySaved() throws {
+        let csv = "title,website,user,password,code\nGitHub,https://github.com,alice,pw,jbsw y3dp ehpk 3pxp\n"
+        let uses: [ColumnUse] = [.field(.title), .field(.url), .field(.username), .field(.password), .field(.totp)]
+        #expect(try preview(csv, uses, vault([github(totp: Self.secret)])).alreadySaved == [2])
+    }
 
     @Test func aRowWithAnExtraValueIsNotTakenForAlreadySaved() throws {
         let csv = "title,website,user,password,pin\nGitHub,https://github.com,alice,pw,1234\n"

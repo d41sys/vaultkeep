@@ -4,6 +4,9 @@ import Foundation
 public struct CSVTable: Sendable {
     /// The names of the columns, each one different: a repeated name gets a number, an empty one its position.
     public let columns: [String]
+    /// Whether enough of the names are ones VaultKeep knows. If not, the first row may be a login, and only the user
+    /// can tell.
+    public let namesAreKnown: Bool
     /// The rows below the names.
     let records: [CSV.Record]
 
@@ -12,10 +15,12 @@ public struct CSVTable: Sendable {
         // The first row is looked at before the rest, so that a file of another kind is called that, and not one with
         // a broken row.
         var records = try CSV.records(of: data, limit: CSVImport.rowLimit + 1) { header throws(ImportError) in
-            guard ImportSource.recognise(header) != nil || Self.areColumnNames(header) else { throw .noHeader }
+            guard Self.canBeColumnNames(header) else { throw .noHeader }
         }[...]
         guard let header = records.popFirst()?.cells else { throw .empty }
         guard !records.isEmpty else { throw .noLogins }
+        let known = header.count(where: { ColumnAssignment.field(named: $0) != nil })
+        namesAreKnown = known >= 2
         var taken: Set<String> = []
         columns = header.enumerated().map { index, cell in
             let blank = cell.allSatisfy(\.isWhitespace)
@@ -43,17 +48,13 @@ public struct CSVTable: Sendable {
         }
     }
 
-    /// Whether this first row names columns, and is not already a login. Taken for one, a login would be lost and its
-    /// password shown as the name of a column, so a row has to show that it is one: it names a password, or two
-    /// things VaultKeep knows, or nothing but such things; and no cell is a website or an address of a person.
-    private static func areColumnNames(_ row: [String]) -> Bool {
-        let looksLikeAValue = row.contains { cell in
+    /// Whether this first row can name the columns: there is more than one, as a password and a title or website
+    /// take two, and no cell is a website or an address of a person, which only a login has.
+    private static func canBeColumnNames(_ row: [String]) -> Bool {
+        row.count > 1 && !row.contains { cell in
             let cell = cell.trimmingCharacters(in: .whitespaces).lowercased()
             return cell.contains("://") || cell.hasPrefix("www.") || cell.wholeMatch(of: /\S+@\S+\.\S+/) != nil
         }
-        guard !looksLikeAValue else { return false }
-        let known = row.compactMap(ColumnAssignment.field(named:))
-        return known.contains(.password) || known.count >= 2 || known.count == row.count
     }
 }
 
@@ -63,6 +64,18 @@ public enum ColumnUse: Hashable, Sendable {
     case secretField
     case leftOut
     case field(ImportField)
+
+    /// Whether the screen shows the column's first values. Any value may be a password until the user has said
+    /// otherwise.
+    public enum Samples: Sendable { case shown, onRequest, hidden }
+
+    public var samples: Samples {
+        switch self {
+        case .field(.title), .field(.url), .field(.username): .shown
+        case .secretField, .leftOut, .field(.notes), .field(.customFields): .onRequest
+        case .field(.password), .field(.totp): .hidden
+        }
+    }
 }
 
 /// What is done with each column of a file, in the order of the columns.
@@ -71,13 +84,17 @@ public struct ColumnAssignment: Equatable, Sendable {
         case twice(ImportField)
         case noPassword
         case noTitleOrWebsite
+        /// The user has not said that the first row names the columns, and VaultKeep cannot tell.
+        case unconfirmedNames
     }
 
     public var uses: [ColumnUse]
+    /// The user's word for a first row whose names VaultKeep does not know.
+    public var firstRowIsNames = false
 
     public init(uses: [ColumnUse] = []) { self.uses = uses }
 
-    /// Why nothing can be imported like this.
+    /// Why nothing can be imported with these columns.
     public var problem: Problem? {
         var fields: Set<ImportField> = []
         for case .field(let field) in uses where !fields.insert(field).inserted { return .twice(field) }

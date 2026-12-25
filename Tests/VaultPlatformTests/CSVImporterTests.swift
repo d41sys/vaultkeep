@@ -382,6 +382,27 @@ import VaultPlatform
         #expect(isAssigning(importer))
     }
 
+    @Test func unknownColumnNamesWaitForTheUsersWordAndCanBeRefused() async throws {
+        let session = try await unlocked()
+        let importer = CSVImporter(session: session)
+        let url = try otherFile("Namn,Hemsida,Losen\nNew,new,pw\n")
+        await importer.open(url)
+        importer.assignment.uses = [.field(.title), .secretField, .field(.password)]
+
+        await importer.assign()
+        #expect(isAssigning(importer))
+
+        importer.refuseFirstRow()
+        guard case .refused(let error) = importer.phase else { return #expect(Bool(false), "not refused") }
+        #expect(error as? ImportError == .noHeader)
+
+        await importer.open(url)
+        importer.assignment.uses = [.field(.title), .secretField, .field(.password)]
+        importer.assignment.firstRowIsNames = true
+        await importer.assign()
+        #expect(preview(importer)?.added.count == 1)
+    }
+
     @Test(arguments: [false, true])
     func aLockDiscardsTheAssignment(afterPreview: Bool) async throws {
         let session = try await unlocked()

@@ -33,6 +33,10 @@ struct CSVImportView: View {
         }
     }
 
+    private func asksAboutFirstRow(_ table: CSVTable) -> Bool {
+        !table.namesAreKnown && !importer.assignment.firstRowIsNames
+    }
+
     @ViewBuilder
     private var content: some View {
         switch importer.phase {
@@ -45,8 +49,13 @@ struct CSVImportView: View {
             VKMessage(title: importer.fileName, message: ErrorText.message(for: error), systemImage: "doc.badge.ellipsis")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .assigning(let table):
-            AssignColumnsList(table: table,
-                              assignment: Binding(get: { importer.assignment }, set: { importer.assignment = $0 }))
+            if asksAboutFirstRow(table) {
+                FirstRowQuestion(table: table)
+            } else {
+                AssignColumnsList(table: table,
+                                  assignment: Binding(get: { importer.assignment },
+                                                      set: { importer.assignment = $0 }))
+            }
         case .preview(let preview):
             ImportPreviewList(preview: preview, saveError: importer.saveError.map(ErrorText.message(for:)),
                               vaultChanged: importer.vaultChanged,
@@ -61,13 +70,22 @@ struct CSVImportView: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         switch importer.phase {
-        case .assigning:
+        case .assigning(let table):
             ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel", role: .cancel) { importer.close() }
             }
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Continue") { Task { await importer.assign() } }
-                    .disabled(importer.assignment.problem != nil)
+            if asksAboutFirstRow(table) {
+                ToolbarItem(placement: .destructiveAction) {
+                    Button("It Is a Login") { importer.refuseFirstRow() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("They Are Column Names") { importer.assignment.firstRowIsNames = true }
+                }
+            } else {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Continue") { Task { await importer.assign() } }
+                        .disabled(importer.assignment.problem != nil)
+                }
             }
         case .preview(let preview):
             if preview.source == nil {

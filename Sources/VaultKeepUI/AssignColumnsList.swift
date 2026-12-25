@@ -47,7 +47,7 @@ struct AssignColumnsList: View {
                     Text(samples(of: column))
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    if canReveal(assignment.uses[column]) {
+                    if assignment.uses[column].samples == .onRequest {
                         RevealButton(label: "values of \(name)", isRevealed: Binding(
                             get: { revealed.contains(column) },
                             set: { if $0 { revealed.insert(column) } else { revealed.remove(column) } }))
@@ -60,19 +60,11 @@ struct AssignColumnsList: View {
         }
     }
 
-    /// Whether the user may ask to see the values: not those of a password or one-time-code column, and those of a
-    /// title, website or username column are shown anyway.
-    private func canReveal(_ use: ColumnUse) -> Bool {
-        switch use {
-        case .secretField, .leftOut, .field(.notes): true
-        case .field: false
-        }
-    }
-
     private func samples(of column: Int) -> String {
-        let shown = switch assignment.uses[column] {
-        case .field(.title), .field(.url), .field(.username): true
-        case let use: canReveal(use) && revealed.contains(column)
+        let shown = switch assignment.uses[column].samples {
+        case .shown: true
+        case .onRequest: revealed.contains(column)
+        case .hidden: false
         }
         return table.samples(of: column)
             .map { $0.isEmpty ? "empty" : shown ? $0 : "••••••" }
@@ -80,14 +72,44 @@ struct AssignColumnsList: View {
     }
 
     private func message(for problem: ColumnAssignment.Problem) -> String {
-        let oneColumn = table.columns.count == 1 ? "This file has only one column. " : ""
         switch problem {
-        case .noPassword: return oneColumn + "Choose the column that holds the password."
-        case .noTitleOrWebsite: return oneColumn + "Choose a column that holds the title or the website."
+        case .noPassword: return "Choose the column that holds the password."
+        case .noTitleOrWebsite: return "Choose a column that holds the title or the website."
+        // Asked before the columns are shown.
+        case .unconfirmedNames: return "Say whether the first row names the columns."
         case .twice(let field):
             let names = zip(table.columns, assignment.uses).filter { $0.1 == .field(field) }.map { "“\($0.0)”" }
             return "\(field.label) is chosen for \(names.formatted(.list(type: .and))). Choose it for one column only."
         }
+    }
+}
+
+/// Asked when VaultKeep knows too few of the names to tell column names from a first login. The row may hold a
+/// password, so it is hidden until asked for.
+struct FirstRowQuestion: View {
+    let table: CSVTable
+    @State private var isShown = false
+
+    var body: some View {
+        Form {
+            Section {
+                Text("Does the first row of this file name its columns? VaultKeep does not know these names.")
+                Text("Without a row of column names the file cannot be imported. If the first row is a login, add a row such as “title,website,username,password” above it.")
+                    .foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Section {
+                if isShown {
+                    ForEach(table.columns, id: \.self) { name in
+                        Text(name).lineLimit(2).truncationMode(.middle)
+                    }
+                } else {
+                    Button("Show First Row") { isShown = true }
+                        .buttonStyle(.vkSecondary)
+                }
+            }
+        }
+        .formStyle(.grouped)
     }
 }
 
