@@ -17,7 +17,7 @@ public struct ApprovalRequest: Equatable, Sendable {
 
     init(_ caller: CallerIdentity, action: String) {
         program = TerminalText.escaped(caller.program)
-        app = caller.app.map(TerminalText.escaped)
+        app = caller.app.map { TerminalText.escaped($0) }
         coversSession = !caller.session.isLaunchd
         self.action = action
     }
@@ -27,6 +27,31 @@ public struct ApprovalRequest: Equatable, Sendable {
         if let query { action += " matching \(quoted(query))" }
         if let url { action += " for the website \(quoted(url))" }
         return action
+    }
+
+    static func showing(_ name: LoginName, reveal: Bool) -> String {
+        "Show \(naming(name)), \(reveal ? "with its password and other secrets" : "without its secrets")"
+    }
+
+    static func reading(_ field: LoginField, of name: LoginName) -> String {
+        let what = switch field {
+        case .title: "title"
+        case .username: "username"
+        case .password: "password"
+        case .urls: "websites"
+        case .notes: "notes"
+        case .tags: "tags"
+        case .totp: "one-time code"
+        case .totpSecret: "one-time-code secret"
+        case .custom(let field): "custom field \(quoted(field))"
+        }
+        return "Read the \(what) of \(naming(name))"
+    }
+
+    private static func naming(_ name: LoginName) -> String {
+        var words = "the login \(quoted(name.login))"
+        if let username = name.username { words += " with the username \(quoted(username))" }
+        return words
     }
 
     /// Words the caller chose: short enough to leave the rest of the prompt in view, and unable to close the quotes
@@ -178,12 +203,26 @@ public final class CommandService {
             case .list(let query, let url):
                 try await authorize(ApprovalRequest.listing(query: query, url: url), from: peer)
                 return try list(query: query, url: url)
+            case .get(let name, let reveal):
+                try await authorize(ApprovalRequest.showing(name, reveal: reveal), from: peer)
+                return .login(try login(name).details(reveal: reveal))
+            case .field(let name, let field):
+                try await authorize(ApprovalRequest.reading(field, of: name), from: peer)
+                return .values(try login(name).values(of: field))
+            case .totp(let name):
+                try await authorize(ApprovalRequest.reading(.totp, of: name), from: peer)
+                return .code(try login(name).currentCode())
             }
         } catch let error as CommandError {
             return .failed(error)
         } catch {
             return .failed(.badRequest)
         }
+    }
+
+    private func login(_ name: LoginName) throws(CommandError) -> Credential {
+        guard let vault = session.vault else { throw .vaultLocked }
+        return try vault.credentials.login(name)
     }
 
     private func list(query: String?, url: String?) throws(CommandError) -> CommandResponse {

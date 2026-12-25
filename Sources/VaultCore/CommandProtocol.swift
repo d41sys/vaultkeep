@@ -42,6 +42,9 @@ public enum CommandRequest: Codable, Equatable, Sendable {
     /// Logins whose title, username, websites or tags contain `query`, and that Chrome would offer on `url`. A
     /// missing one does not filter.
     case list(query: String?, url: String?)
+    case get(LoginName, reveal: Bool)
+    case field(LoginName, LoginField)
+    case totp(LoginName)
 }
 
 public enum CommandResponse: Codable, Equatable, Sendable {
@@ -49,6 +52,10 @@ public enum CommandResponse: Codable, Equatable, Sendable {
     /// The vault is locked, or there was none to lock.
     case locked
     case logins([CommandLogin])
+    case login(LoginDetails)
+    /// The values of the field that was asked for.
+    case values([String])
+    case code(LoginCode)
     /// Not the answer: the app is asking the user, and the answer follows.
     case waitingForApproval
     case failed(CommandError)
@@ -103,4 +110,10 @@ public enum CommandError: Error, Codable, Equatable, Sendable {
     case approvalOpen
     /// The system did not say which terminal session is asking.
     case unidentifiedCaller
+    case noSuchLogin
+    case severalLogins([CommandLogin])
+    /// The login has no such field, or nothing in it.
+    case noValue
+    case severalFields
+    case unusableTOTP
 }
