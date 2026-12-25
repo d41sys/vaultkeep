@@ -17,6 +17,8 @@ final class DraftItem: Identifiable {
     var outcome: Outcome?
     /// The duplicate to update; nil means the first one.
     var updateTarget: UUID?
+    /// While "Save all" saves it.
+    var isSaving = false
     /// Identifies the run of failed saves this login was added in.
     private var failingSince: Date?
 
@@ -68,6 +70,7 @@ struct DraftCard: View {
         #endif
         .vkCard()
         .onChange(of: item.draft) { model.session.noteActivity() }
+        .disabled(item.isSaving)
         .errorAlert($errorMessage)
     }
 
@@ -228,8 +231,12 @@ struct SaveAllNewButton: View {
                 isSaving = true
                 // All of them or none: a second try then adds no login twice.
                 let open = items.filter { $0.outcome == nil }
+                for item in open { item.isSaving = true }
                 Task {
-                    defer { isSaving = false }
+                    defer {
+                        isSaving = false
+                        for item in open { item.isSaving = false }
+                    }
                     do {
                         for (index, login) in try await model.session.addNew(open.map(\.draft)) {
                             open[index].settle(.saved(login.displayTitle), in: model.session)

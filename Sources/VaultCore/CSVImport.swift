@@ -108,10 +108,16 @@ public struct ImportPreview: Sendable {
         public let existing: Credential
         /// What the row has that the login does not.
         public let differences: [ImportField]
-        /// False if updating would take from the login what another row of the file has, or if a row before this one
-        /// already updates it. The row can then only be added or skipped.
+        /// False if updating would take from the login what another row of the file has, if a row before this one
+        /// already updates it, or if it would not give the login the row's title. The row can then only be added or
+        /// skipped.
         public fileprivate(set) var canUpdate = true
         public var id: Int { number }
+
+        public var choices: [ConflictChoice] { ConflictChoice.allCases.filter { canUpdate || $0 != .update } }
+
+        /// What is done for `choice`: a row that cannot update is added instead.
+        public func allowed(_ choice: ConflictChoice) -> ConflictChoice { choices.contains(choice) ? choice : .add }
     }
 
     public let source: ImportSource
@@ -127,11 +133,9 @@ public struct ImportPreview: Sendable {
     public func batch(choices: [Int: ConflictChoice]) -> LoginBatch {
         var batch = LoginBatch(added: added.map(\.draft))
         for conflict in conflicts {
-            switch choices[conflict.number] ?? .add {
+            switch conflict.allowed(choices[conflict.number] ?? .add) {
             case .add: batch.added.append(conflict.draft)
-            case .update where conflict.canUpdate:
-                batch.updated.append(.init(id: conflict.existing.id, draft: conflict.draft))
-            case .update: batch.added.append(conflict.draft)
+            case .update: batch.updated.append(.init(id: conflict.existing.id, draft: conflict.draft))
             case .skip: break
             }
         }
@@ -188,7 +192,9 @@ extension CSVImport {
                                            differences: CredentialDraft(existing).lacks(row.draft, titleCounts: false)))
         }
         for index in preview.conflicts.indices {
-            preview.conflicts[index].canUpdate = kept.insert(preview.conflicts[index].existing.id).inserted
+            let conflict = preview.conflicts[index]
+            preview.conflicts[index].canUpdate = !conflict.differences.contains(.title)
+                && kept.insert(conflict.existing.id).inserted
         }
         return preview
     }

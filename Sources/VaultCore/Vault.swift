@@ -412,8 +412,7 @@ public final class UnlockedVault {
     /// A replaced password moves to the record's password history.
     public func update(_ id: UUID, to draft: CredentialDraft) throws {
         guard var c = self[id] else { throw VaultError.unknownRecord(id) }
-        c.apply(draft, stamp: clock.now())
-        if c != records[id] { store(c) }
+        if c.apply(draft, stamp: clock.now()) { store(c) }
     }
 
     /// Tombstones the record and wipes its secrets; the tombstone syncs to other devices.
@@ -440,9 +439,7 @@ public final class UnlockedVault {
         var updated: Set<UUID> = [], others: [Credential] = []
         for update in batch.updated {
             if var login = self[update.id], updated.insert(update.id).inserted {
-                let before = login
-                login.apply(update.draft.applied(to: login), stamp: clock.now())
-                if login != before { store(login) }
+                if login.apply(update.draft.applied(to: login), stamp: clock.now()) { store(login) }
             } else {
                 others.append(add(update.draft))
             }
@@ -457,15 +454,25 @@ public final class UnlockedVault {
 
     /// Takes in what a copy of this vault wrote to the vault file. It is on disk, so it is no unsaved change.
     public func adopt(_ saved: [SavedLogin]) {
-        let wasUnsaved = hasUnsavedChanges
+        var unsaved = hasUnsavedChanges
+        let told = sequence
         for entry in saved {
             let id = entry.login.id
             clock.observe(entry.login.lastModified)
-            records[id] = records[id].map { $0.merged(with: entry.login) } ?? entry.login
+            if let own = records[id] {
+                records[id] = own.merged(with: entry.login)
+            } else if entry.sequence <= told {
+                // A peer may have been told a number as high already: it gets a new one, which has to be saved.
+                store(entry.login)
+                unsaved = true
+                continue
+            } else {
+                records[id] = entry.login
+            }
             recordSequence[id] = max(entry.sequence, recordSequence[id] ?? 0)
             sequence = max(sequence, entry.sequence)
         }
-        hasUnsavedChanges = wasUnsaved
+        hasUnsavedChanges = unsaved
     }
 
     // MARK: Sync

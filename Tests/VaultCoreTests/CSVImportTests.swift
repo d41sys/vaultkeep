@@ -231,6 +231,28 @@ import Testing
         #expect(try self.preview(csv, vault).alreadySaved == [2, 3])
     }
 
+    /// Swift takes both spellings of the accented letter for the same, a website does not.
+    @Test func anUpdateStoresAPasswordAndUsernameInAnotherSpelling() throws {
+        let composed = "caf\u{E9}", combined = "cafe\u{301}"
+        let vault = try vault([CredentialDraft(title: "Cafe", urls: ["https://cafe.example"], username: composed,
+                                               password: composed)])
+        let csv = Self.header + "Cafe,https://cafe.example,\(composed),\(combined),\n"
+        try importing(csv, into: vault, choices: [2: .update])
+
+        #expect(vault.credentials.map { Array($0.password.value.utf8) } == [Array(combined.utf8)])
+        #expect(vault.credentials.first?.passwordHistory.map { Array($0.password.utf8) } == [Array(composed.utf8)])
+        #expect(try preview(csv, vault).alreadySaved == [2])
+    }
+
+    @Test func aRowWithOnlyAnotherTitleCannotUpdate() throws {
+        let vault = try vault([CredentialDraft(title: "Gate", urls: ["https://x.example"])])
+        let csv = Self.header + "Door,https://x.example,,,\n"
+        let preview = try importing(csv, into: vault, choices: [2: .update])
+
+        #expect(preview.conflicts.map(\.canUpdate) == [false])
+        #expect(vault.credentials.map(\.title.value).sorted() == ["Door", "Gate"])
+    }
+
     @Test func aRowThatRepeatsOneInConflictIsKnownAsItsRepeat() throws {
         let csv = Self.header + "GitHub,https://github.com/login,alice,new,\nGitHub,https://github.com/login,alice,new,\n"
         let preview = try preview(csv, vault([github()]))

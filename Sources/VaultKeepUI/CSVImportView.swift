@@ -43,6 +43,7 @@ struct CSVImportView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .preview(let preview):
             ImportPreviewList(preview: preview, saveError: importer.saveError.map(ErrorText.message(for:)),
+                              vaultChanged: importer.vaultChanged,
                               choices: Binding(get: { importer.choices }, set: { importer.choices = $0 }))
                 .disabled(importer.isSaving)
         case .imported(let report):
@@ -84,11 +85,16 @@ struct CSVImportView: View {
 struct ImportPreviewList: View {
     let preview: ImportPreview
     let saveError: String?
+    var vaultChanged = false
     @Binding var choices: [Int: ConflictChoice]
 
     var body: some View {
         // A list, not a form: it makes only the rows on screen, and there can be thousands of conflicts.
         List {
+            if vaultChanged {
+                Label("The vault changed, so nothing was imported yet. Check the list, then import again.",
+                      systemImage: "arrow.triangle.2.circlepath")
+            }
             if let saveError {
                 Label("Nothing was imported. \(saveError)", systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.red)
@@ -133,7 +139,7 @@ struct ImportPreviewList: View {
         }, set: { choice in
             guard let choice else { return }
             choices = Dictionary(uniqueKeysWithValues: preview.conflicts.map {
-                ($0.number, choice == .update && !$0.canUpdate ? .add : choice)
+                ($0.number, $0.allowed(choice))
             })
         })
     }
@@ -146,7 +152,7 @@ struct ImportPreviewList: View {
         return LabeledContent {
             Picker("For \(title), row \(conflict.number)", selection: Binding(
                 get: { choices[conflict.number] ?? .add }, set: { choices[conflict.number] = $0 })) {
-                ForEach(ConflictChoice.allCases.filter { conflict.canUpdate || $0 != .update }, id: \.self) {
+                ForEach(conflict.choices, id: \.self) {
                     Text($0.title).tag($0)
                 }
             }
@@ -159,7 +165,8 @@ struct ImportPreviewList: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Text(conflict.canUpdate ? "Different \(differs)"
-                     : "Different \(differs) · can only be added: the file has more for this login")
+                     : "Different \(differs) · can only be added: " + (conflict.differences.contains(.title)
+                        ? "an update keeps the saved title" : "the file has more for this login"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

@@ -291,6 +291,26 @@ import VaultPlatform
         #expect(try titlesOnDisk() == ["Example", "New", "Other"])
     }
 
+    /// The batch's logins get new numbers when the file has changed under them. A peer that was told a number before
+    /// must still be offered them.
+    @Test func loginsAreOfferedToAPeerAfterAnotherProcessSavedDuringTheImport() async throws {
+        let session = try await unlocked()
+        let marker = try #require(session.vault).sequence + 1
+        let store = folder.store
+        let imported = CredentialDraft(title: "New", urls: ["https://new.example"], username: "bob", password: "pw")
+
+        let done = try await session.apply { _ in
+            let other = try UnlockedVault.open(store.load(), password: TemporaryVaultFolder.password)
+            other.add(CredentialDraft(title: "Other", urls: ["https://other.example"], username: "bob", password: "pw"))
+            try store.save(other)
+            return (LoginBatch(added: [imported]), ())
+        }
+
+        let added = try #require(done?.added.first?.id)
+        #expect(try #require(session.vault).changes(since: marker).contains { $0.id == added })
+        #expect(try titlesOnDisk().sorted() == ["Example", "New", "Other"])
+    }
+
     @Test func fiveThousandLoginsAreSavedInOneGo() async throws {
         let session = try await unlocked()
         let drafts = (0..<5000).map {

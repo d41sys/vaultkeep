@@ -397,6 +397,8 @@ public final class VaultSession {
             return (LoginBatch(added: try new.map { try drafts[$0].cleaned() }), new)
         }
         guard let done else { return [] }
+        // Another process saved the others, which then show as saved.
+        if done.result.count < drafts.count, vault != nil { try reloadFromDisk() }
         return Array(zip(done.result, done.added))
     }
 
@@ -417,8 +419,9 @@ public final class VaultSession {
         try store.makeBackup(of: copy)
         let before = copy.sequence
         let added = copy.apply(batch)
-        let changed = copy.saved(since: before)
         try store.save(copy)
+        // After the save, which numbers the logins again if another process saved meanwhile.
+        let changed = copy.saved(since: before)
         return BatchOutcome(result: result, added: added, saved: changed)
     }
 

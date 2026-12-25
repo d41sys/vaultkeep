@@ -43,6 +43,8 @@ public final class CSVImporter {
     public private(set) var saveError: (any Error)?
     /// While the logins are being saved.
     public private(set) var isSaving = false
+    /// The last try to import saved nothing, because the vault had changed: the preview is a new one.
+    public private(set) var vaultChanged = false
     /// By row number; a conflict without one is added as new.
     public var choices: [Int: ConflictChoice] = [:]
 
@@ -64,7 +66,7 @@ public final class CSVImporter {
     public func close() {
         generation += 1
         phase = .idle
-        (file, contents, saveError, isSaving) = (nil, nil, nil, false)
+        (file, contents, saveError, isSaving, vaultChanged) = (nil, nil, nil, false, false)
         (fileName, fileState, choices, digest) = ("", .kept, [:], Data())
     }
 
@@ -110,7 +112,7 @@ public final class CSVImporter {
         guard case .preview(let shown) = phase, !isSaving, let contents, revision == session.revision else { return }
         let generation = generation, choices = choices
         isSaving = true
-        saveError = nil
+        (saveError, vaultChanged) = (nil, false)
         do {
             // Compared again with what the file holds: another process may have saved some of these logins.
             let done = try await session.apply { vault -> (LoginBatch, (added: Int, updated: Int))? in
@@ -136,6 +138,7 @@ public final class CSVImporter {
                 try session.reloadFromDisk()
                 revision = -1
                 await compare()
+                vaultChanged = true
             }
         } catch {
             guard generation == self.generation else { return }
