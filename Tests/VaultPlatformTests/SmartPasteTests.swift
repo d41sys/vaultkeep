@@ -35,7 +35,14 @@ import VaultCore
         for end in [", login carol, password hunter2", " login carol", ";pass:hunter2", " (password: hunter2)", ":hunter2", "\nlogin carol"] {
             #expect(SmartPasteParser.wholeSecret(link, in: "2fa: \(link)\(end)") == link, "\(end)")
         }
-        // Where the link ends is not clear, so nothing is guessed.
+        // Where the link ends is not clear, so nothing is guessed and the rules' link gets a card of its own.
+        for query in ["&digits=8", "&algorithm=MD5", "&amp;digits=8", "&digits =8"] {
+            let long = "\(link)&issuer=My Company\(query)"
+            #expect(SmartPasteParser.wholeSecret("JBSWY3DPEHPK3PXP", in: long) == "JBSWY3DPEHPK3PXP")
+            let model = [CredentialDraft(username: "alice", totpSecret: "JBSWY3DPEHPK3PXP")]
+            #expect(SmartPasteParser.keepingSecrets(of: PasteParser.parse(long), in: model).count == 2)
+        }
+        #expect(SmartPasteParser.wholeSecret("JBSWY3DPEHPK3PXP", in: "\(link)\nhttps://a.com/?b=1&c=2") == link)
         #expect(SmartPasteParser.wholeSecret("JBSWY3DPEHPK3PXP", in: "\(link)&issuer=A!&digits=8 x") == "JBSWY3DPEHPK3PXP")
     }
 

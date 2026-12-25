@@ -4,9 +4,9 @@ import Foundation
 /// The app shows every result for confirmation before saving; nothing here is saved automatically.
 public enum PasteParser {
     /// The otpauth links in the text that surely end where they seem to: at a space after the "?", with only punctuation
-    /// before it. The names before the "?" may have spaces.
+    /// before it and no more parameters after it ("&issuer=My Company&digits=8"). The names before the "?" may have spaces.
     public static func clearLinks(in text: String) -> [String] {
-        let link = #/(?i)otpauth:\/\/[\w%\/:@.+~\ -]*\?(?:&amp;|:\/\/|[\w%&=?\/@.+~-])*[\w%=\/~-](?=[.,:;)\]}>"']*(?:\s|$))/#
+        let link = #/(?i)otpauth:\/\/[\w%\/:@.+~\ -]*\?(?:&amp;|:\/\/|[\w%&=?\/@.+~-])*[\w%=\/~-](?=[.,:;)\]}>"']*(?:\s|$))(?!.*&(?:amp;)?\w+\s*=)/#
         return text.matches(of: link).map { String($0.output) }
     }
 
