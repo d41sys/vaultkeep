@@ -247,9 +247,10 @@ extension CSVImport {
             held.insert(row.draft, as: .row(row.number))
             // As `UnlockedVault.duplicates(of:)` looks at it; what gets saved stays as the file has it.
             let draft = (try? row.draft.cleaned()) ?? row.draft
-            let matches = UnlockedVault.closestFirst(
-                UnlockedVault.duplicates(of: draft, among: candidates.candidates(for: draft)).sorted { $0.precedes($1) },
-                to: row.draft.username)
+            // The username decides before the website: an update writes the row's over the login's.
+            let matches = UnlockedVault.byCloseness(
+                UnlockedVault.duplicates(of: draft, among: candidates.candidates(for: draft)),
+                to: row.draft.username).first?.sorted { $0.precedes($1) } ?? []
             let sameWebsite = matches.first { !Set($0.urls.value).isDisjoint(with: row.draft.urls) }
             guard let existing = sameWebsite ?? matches.first else {
                 preview.added.append(.init(number: row.number, draft: row.draft))

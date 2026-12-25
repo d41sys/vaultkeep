@@ -64,13 +64,13 @@ extension UnlockedVault {
     /// part of the host ("GitHub" for github.com), but not the last part. A login with all the same values is one too.
     /// An update goes to the first one if nobody chooses, so those with the closest username come first.
     public func duplicates(of draft: CredentialDraft) -> [Credential] {
-        Self.closestFirst(Self.duplicates(of: (try? draft.cleaned()) ?? draft, among: credentials), to: draft.username)
+        Self.byCloseness(Self.duplicates(of: (try? draft.cleaned()) ?? draft, among: credentials), to: draft.username)
+            .flatMap(\.self)
     }
 
-    /// `duplicates` with those first that have this very username, then those that differ only in the spaces around it,
-    /// then those in another case. Otherwise the order stays.
-    static func closestFirst(_ duplicates: [Credential], to username: String) -> [Credential] {
-        guard duplicates.count > 1 else { return duplicates }
+    /// `duplicates` in groups: those with this very username, those that differ only in the spaces around it, and those
+    /// in another case. No group is empty.
+    static func byCloseness(_ duplicates: [Credential], to username: String) -> [[Credential]] {
         let trimmed = username.trimmingCharacters(in: .whitespacesAndNewlines)
         var exact: [Credential] = [], spaced: [Credential] = [], others: [Credential] = []
         for login in duplicates {
@@ -83,7 +83,7 @@ extension UnlockedVault {
                 others.append(login)
             }
         }
-        return exact + spaced + others
+        return [exact, spaced, others].filter { !$0.isEmpty }
     }
 
     /// The indices of the drafts that adding them all in order would save: they can be saved, and duplicate neither a
