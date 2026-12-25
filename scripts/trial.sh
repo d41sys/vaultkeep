@@ -15,12 +15,14 @@
 # The command and the browser follow the app if VAULTKEEP_TRIAL_DIRECTORY is set to that folder, by its absolute path.
 # A Chrome started with that and --user-data-dir="$VAULTKEEP_TRIAL_DIRECTORY/Google/Chrome" finds the registration.
 # Debug builds only: a release build does not know the variable.
+#
+# For scripts: TRIAL_NAME=<name> uses .build/trial-<name> instead, and NO_OPEN=1 leaves opening the app to the caller.
 set -eu
 
 LOGINS=${1:-10}
 case $LOGINS in *[!0-9]*) echo "usage: sh scripts/trial.sh [number of logins]" >&2; exit 2 ;; esac
 cd "$(dirname "$0")/.."
-VAULTKEEP_TRIAL_DIRECTORY="$(pwd)/.build/trial-$LOGINS"
+VAULTKEEP_TRIAL_DIRECTORY="$(pwd)/.build/trial-${TRIAL_NAME:-$LOGINS}"
 export VAULTKEEP_TRIAL_DIRECTORY
 APP="$VAULTKEEP_TRIAL_DIRECTORY/VaultKeep.app"
 
@@ -65,6 +67,6 @@ if [ "$LOGINS" -gt 0 ] && [ ! -e "$VAULTKEEP_TRIAL_DIRECTORY/VaultKeep/vault.vau
   "$BIN/TrialVault" "$LOGINS"
 fi
 # As a new process: another trial may be running, and macOS takes the two for the same app.
-open -n "$APP"
+[ "${NO_OPEN:-0}" = 1 ] || open -n "$APP"
 echo "app:             $APP"
 echo "command:         VAULTKEEP_TRIAL_DIRECTORY='$VAULTKEEP_TRIAL_DIRECTORY' '$APP/Contents/Helpers/vaultkeep' status"
