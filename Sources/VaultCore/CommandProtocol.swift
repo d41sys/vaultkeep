@@ -137,6 +137,8 @@ public enum CommandError: Error, Codable, Equatable, Sendable {
     case saveFailed
     /// The one-time-code secret given cannot be used.
     case invalidTOTP
+    /// The approval prompt cannot name all the websites.
+    case tooManyWebsites
     /// The change would leave no title, username or password.
     case emptyLogin
 }

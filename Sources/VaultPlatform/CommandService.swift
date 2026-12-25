@@ -42,15 +42,15 @@ public struct ApprovalRequest: Equatable, Sendable {
         "Copy the \(words(field)) of \(naming(name)) to the clipboard"
     }
 
-    static func adding(_ draft: CredentialDraft) -> String {
+    static func adding(_ draft: CredentialDraft) throws(CommandError) -> String {
         var action = "Add the login \(quoted(draft.title))"
         if !draft.username.isEmpty { action += " with the username \(quoted(draft.username))" }
         // Where Chrome will offer the login.
-        if !draft.urls.isEmpty { action += ", for the websites \(websites(draft.urls))" }
+        if !draft.urls.isEmpty { action += ", for the websites \(try websites(draft.urls))" }
         return action
     }
 
-    static func editing(_ changes: LoginChanges, of name: LoginName) -> String {
+    static func editing(_ changes: LoginChanges, of name: LoginName) throws(CommandError) -> String {
         let given: [LoginField?] = [
             changes.title.map { _ in .title }, changes.username.map { _ in .username },
             changes.password.map { _ in .password }, changes.urls.map { _ in .urls },
@@ -60,8 +60,8 @@ public struct ApprovalRequest: Equatable, Sendable {
         let fields = given.compactMap { $0 }.map(words).formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))
         var action = "Change the \(fields) of \(naming(name))"
         // Where Chrome will offer the login from now on.
-        let urls = (changes.urls ?? []).filter { !$0.isEmpty }
-        if !urls.isEmpty { action += ". New websites: \(websites(urls))" }
+        let urls = (changes.urls ?? []).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if !urls.isEmpty { action += ". New websites: \(try websites(urls))" }
         return action
     }
 
@@ -85,11 +85,23 @@ public struct ApprovalRequest: Equatable, Sendable {
         return words
     }
 
-    /// Each website as Chrome will compare it, so that nothing in front of the host or behind it can push it, or the
-    /// next website, out of view. A host fits the limit whole.
-    private static func websites(_ urls: [String]) -> String {
-        let shown = urls.prefix(5).map { quoted(URLMatcher.site($0)?.origin ?? $0, limit: 300) }.joined(separator: ", ")
-        return urls.count > 5 ? "\(shown) and \(urls.count - 5) more" : shown
+    /// Every address Chrome can offer the login on, as it compares them, so that no text can push one out of view.
+    /// Refuses what would not leave the rest of the prompt on screen.
+    private static func websites(_ urls: [String]) throws(CommandError) -> String {
+        var origins: [String] = [], others = 0
+        for url in urls {
+            // No host is longer than the limit, or has a character that is not shown as it is.
+            guard let origin = URLMatcher.site(url)?.origin, quoted(origin, limit: 300) == "“\(origin)”" else {
+                others += 1
+                continue
+            }
+            if !origins.contains(origin) { origins.append(origin) }
+        }
+        var parts = origins.map { "“\($0)”" }
+        if others > 0 { parts.append(others == 1 ? "1 address that is no website" : "\(others) addresses that are no websites") }
+        let shown = parts.joined(separator: ", ")
+        guard shown.unicodeScalars.count <= 1000 else { throw .tooManyWebsites }
+        return shown
     }
 
     /// Words the caller chose: short enough to leave the rest of the prompt in view, and unable to close the quotes
@@ -449,10 +461,10 @@ public final class CommandService {
             case .add(let changes, let allowDuplicate):
                 // Before the user is asked: it needs nothing from the vault.
                 let draft = try changes.applied(to: CredentialDraft())
-                try await authorize(ApprovalRequest.adding(draft), from: peer)
+                try await authorize(try ApprovalRequest.adding(draft), from: peer)
                 return try add(draft, allowDuplicate: allowDuplicate)
             case .edit(let name, let changes):
-                try await authorize(ApprovalRequest.editing(changes, of: titled(name)), from: peer)
+                try await authorize(try ApprovalRequest.editing(changes, of: titled(name)), from: peer)
                 return try edit(name, changes)
             }
         } catch let error as CommandError {

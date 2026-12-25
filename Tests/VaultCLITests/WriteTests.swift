@@ -57,6 +57,31 @@ private func run(_ app: RunningApp, _ arguments: [String], input: String) async 
         #expect(app.asked.last?.action == "Add the login “Shop”, for the websites “https://shop.test”, “https://evil.test”")
     }
 
+    @Test func addressesChromeNeverOpensTakeNoRoomInThePrompt() async throws {
+        let app = try await appWithSampleLogins()
+        let decoys = (0..<20).flatMap { ["--url", $0 % 2 == 0 ? "ftp://" + String(repeating: "”", count: 294) : "shop.test/\($0)"] }
+
+        let result = try await app.vaultkeep(["edit", "Bank", "--url", "https://a”b.test"] + decoys + ["--url", "evil.test"])
+        #expect(result.exitCode == 0)
+        #expect(app.asked.last?.action == "Change the websites of the login “Bank”. New websites: “https://shop.test”, "
+            + "“https://evil.test”, 11 addresses that are no websites")
+    }
+
+    @Test(arguments: [["add", "--title", "Shop", "--generate"], ["edit", "Bank"]])
+    func moreWebsitesThanThePromptCanNameAreRefused(command: [String]) async throws {
+        let app = try await appWithSampleLogins()
+        let before = try app.titlesOnDisk(), asked = app.asked.count
+        let many = (0..<60).flatMap { ["--url", "https://website-number-\($0).test"] }
+
+        let result = try await app.vaultkeep(command + many)
+
+        #expect(result.exitCode == 64)
+        #expect(result.text == "")
+        #expect(app.asked.count == asked)
+        #expect(try app.titlesOnDisk() == before)
+        #expect(try login("Bank", in: app).urls.value.count < 60)
+    }
+
     @Test(arguments: [("--password-stdin", " pa ss \n\n", " pa ss \n"),
                       ("--notes-stdin", "one\ntwo\n", "one\ntwo"),
                       ("--totp-stdin", "JBSWY3DPEHPK3PXP\n", "JBSWY3DPEHPK3PXP")])
