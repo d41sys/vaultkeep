@@ -4,7 +4,7 @@
 import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { until } from './until.mjs';
+import { inTime, until } from './until.mjs';
 
 /** The ID Chrome gives an unpacked extension whose manifest has a "key". */
 function extensionID(extension) {
@@ -40,7 +40,7 @@ export class Chrome {
     chrome.closed = new Promise((resolve) => { chrome.#process.once('exit', resolve); });
     chrome.closed.then(() => {
       chrome.isClosed = true;
-      for (const { reject } of chrome.#waiting.values()) reject(new Error(`Chrome ended: ${errors}`));
+      for (const { reject } of chrome.#waiting.values()) reject(new Error(`Chrome ended, or hung and was ended: ${errors}`));
       chrome.#waiting.clear();
     });
     let rest = Buffer.alloc(0);
@@ -71,10 +71,10 @@ export class Chrome {
   send(method, params = {}, sessionId = undefined) {
     if (this.isClosed) throw new Error('Chrome is not running');
     const id = ++this.#lastID;
-    return new Promise((resolve, reject) => {
+    return inTime(new Promise((resolve, reject) => {
       this.#waiting.set(id, { method, resolve, reject });
       this.#process.stdio[3].write(`${JSON.stringify({ id, method, params, sessionId })}\0`);
-    });
+    }), this.#process);
   }
 
   async #attach(targetId) {
@@ -164,7 +164,10 @@ class Page {
   value(name) { return this.eval(`document.querySelector('[name=${name}]').value`); }
 
   async sees(text) {
-    await until(async () => (await this.text()).includes(text), async () => `expected "${text}", but it says: ${(await this.text()).slice(0, 300)}`);
+    await until(async () => {
+      if (!this.isOpen) throw new Error(`it closed instead of saying "${text}"`);
+      return (await this.text()).includes(text);
+    }, async () => `expected "${text}", but it says: ${(await this.text()).slice(0, 300)}`);
   }
 
   /** Every element, also in closed shadow roots: [{ backendNodeId, name, classes, text }]. */
@@ -219,10 +222,10 @@ class Page {
     await this.send('Input.insertText', { text });
   }
 
-  async press(key, code, keyCode) {
-    await this.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code, windowsVirtualKeyCode: keyCode });
-    await this.send('Input.dispatchKeyEvent', { type: 'char', key, code, text: '\r', windowsVirtualKeyCode: keyCode });
-    await this.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode });
+  async pressEnter() {
+    const key = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 };
+    await this.send('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', ...key });
+    await this.send('Input.dispatchKeyEvent', { type: 'keyUp', ...key });
   }
 
   /** What VaultKeep's menu in the page lists, by opening it from the button in the field `name`. */
@@ -244,10 +247,6 @@ class Page {
   async pick(text) {
     await new Promise((resolve) => { setTimeout(resolve, 400); });
     await this.#click((e) => e.attributes.class === 'item' && e.text.includes(text), `VaultKeep's menu has no "${text}"`);
-  }
-
-  async hasIcon() {
-    return (await this.#elements()).some((e) => e.attributes.class === 'icon' && !('hidden' in e.attributes));
   }
 
   async dark(on) {

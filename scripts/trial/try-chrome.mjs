@@ -80,17 +80,23 @@ async function step(name, run) {
     failed += 1;
     console.log(`FAIL  ${name}\n      ${error.message}`);
     await picture(`failed-${passed + failed}`).catch(() => {});
-    // What this step left open must not make the next one fail.
-    for (const button of ['Not now', 'Deny']) {
-      if (app.isClosed || !(await app.read()).some((e) => e.label === button)) continue;
-      await app.click(button).catch(() => {});
-    }
-    await chrome.closeExtensionPages();
+    await tidy().catch(() => {});
   }
 }
 
+/** What a failed step left behind must not make the next one fail. */
+async function tidy() {
+  await chrome.closeExtensionPages();
+  await app.confirms(true);
+  await app.asked();
+  for (const button of ['Not now', 'Deny']) {
+    if ((await app.read()).some((e) => e.label === button)) await app.click(button);
+  }
+  await unlock();
+}
+
 async function unlock() {
-  await app.find('VaultKeep is locked');
+  if ((await app.read()).some((e) => e.label === 'Lock the vault')) return;
   await app.click('Master password', { role: 'AXTextField' });
   await app.type(`${masterPassword}\r`);
   await app.find('Search logins and tools…');
@@ -139,9 +145,10 @@ async function fillAndSubmit(login) {
   await noPrompt();
 }
 
+/** Clicks `button`, or presses Enter if there is none. */
 async function submit(button, fields) {
   site.submitted();
-  await page.clickButton(button);
+  await (button ? page.clickButton(button) : page.pressEnter());
   await page.sees('Thank you');
   expect(site.submitted(), [fields], 'what the site received');
 }
@@ -153,11 +160,11 @@ async function noPrompt() {
 }
 
 /** Submits a login typed by hand and waits for the app to ask about it. */
-async function typeAndSubmit(login) {
+async function typeAndSubmit(login, button = 'Sign in') {
   await visit(`${login.url}/login`);
   await page.type('username', login.username);
   await page.type('password', login.password);
-  await submit('Sign in', { username: login.username, password: login.password });
+  await submit(button, { username: login.username, password: login.password });
   await app.find('Save this login?');
   await app.find(`${login.url}/login`);
 }
@@ -281,8 +288,8 @@ async function steps() {
     await fillAndSubmit(shop);
   });
 
-  await step('"Not now" saves nothing and is not reported as a failure', async () => {
-    await typeAndSubmit({ ...shop, username: 'someone-else' });
+  await step('Enter submits too; "Not now" saves nothing and is not reported as a failure', async () => {
+    await typeAndSubmit({ ...shop, username: 'someone-else' }, null);
     await app.click('Not now');
     await promptCloses();
     expect(await badge(), '', 'the count on the toolbar button');

@@ -8,3 +8,12 @@ export async function until(check, failure, seconds = 10) {
     await new Promise((resolve) => { setTimeout(resolve, 100); });
   }
 }
+
+/**
+ * Ends `process` if it has not answered within 20 seconds: one that hangs must fail the steps that need it, not keep
+ * each of them waiting.
+ */
+export function inTime(answer, process) {
+  const timer = setTimeout(() => process.kill('SIGKILL'), 20_000);
+  return answer.finally(() => clearTimeout(timer));
+}

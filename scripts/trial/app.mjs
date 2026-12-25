@@ -2,7 +2,7 @@
 
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { until } from './until.mjs';
+import { inTime, until } from './until.mjs';
 
 export class App {
   #process;
@@ -33,18 +33,18 @@ export class App {
       for (const resolve of app.#waiting.values()) resolve(undefined);
       app.#waiting.clear();
     });
-    if (await loaded !== 'loaded') throw new Error(`the app did not start: ${errors}`);
+    if (await inTime(loaded, app.#process) !== 'loaded') throw new Error(`the app did not start: ${errors}`);
     return app;
   }
 
   async #ask(command, argument = null) {
     if (this.isClosed) throw new Error('the app is not running');
     const id = ++this.#lastID;
-    const result = await new Promise((resolve) => {
+    const result = await inTime(new Promise((resolve) => {
       this.#waiting.set(id, resolve);
       this.#process.stdio[3].write(`${JSON.stringify({ id, do: command, with: argument })}\n`);
-    });
-    if (result === undefined) throw new Error('the app ended');
+    }), this.#process);
+    if (result === undefined) throw new Error('the app ended, or hung and was ended');
     return result;
   }
 
