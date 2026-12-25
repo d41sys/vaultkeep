@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { base64ToBytes, bytesToBase64, canonicalResponse, signRequest } from '../lib/protocol.js';
+import { base64ToBytes, bytesToBase64, canonicalResponse, connectCode, signRequest } from '../lib/protocol.js';
 
 /** chrome.storage area backed by a plain object, so tests can read what was written and wipe it. */
 function area() {
@@ -63,18 +63,72 @@ function browser(app, local = area(), session = area()) {
       async setBadgeText({ text }) { this.badge = text; },
       async setBadgeBackgroundColor() {},
     },
-    runtime: { id: 'ext', onInstalled: { addListener() {} }, sendNativeMessage: (_host, request) => app.respond(request) },
+    runtime: {
+      id: 'ext',
+      getURL: (path) => `chrome-extension://ext/${path}`,
+      onInstalled: { addListener() {} },
+      onConnect: { addListener(listener) { this.open = listener; } },
+      sendNativeMessage: (_host, request) => app.respond(request),
+      /** A native port: the app answers, unless the worker has disconnected by then. */
+      connectNative() {
+        const port = {
+          ...events('onMessage', 'onDisconnect'),
+          disconnected: false,
+          disconnect() { this.disconnected = true; },
+          postMessage(request) {
+            app.respond(request).then((response) => { if (!port.disconnected) port.onMessage.emit(response); });
+          },
+        };
+        this.native = port;
+        return port;
+      },
+    },
   };
+}
+
+/** The `addListener` side of a port, and `emit` for the test. */
+function events(...names) {
+  return Object.fromEntries(names.map((name) => {
+    const listeners = [];
+    return [name, { addListener: (l) => listeners.push(l), emit: (...args) => listeners.forEach((l) => l(...args)) }];
+  }));
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+/** Opens a port as the connect window does. `posted` collects what the worker sends it. */
+function openConnectWindow(chrome, url = chrome.runtime.getURL('connect.html')) {
+  const posted = [];
+  let open = true;
+  const port = {
+    name: 'connect',
+    sender: { id: chrome.runtime.id, url },
+    ...events('onDisconnect'),
+    postMessage(message) {
+      assert.ok(open, 'posted to a closed window');
+      posted.push(message);
+    },
+  };
+  chrome.runtime.onConnect.open(port);
+  return { posted, close: () => { open = false; port.onDisconnect.emit(); } };
+}
+
+/** Connects through the window and returns what it was told. */
+async function connect(chrome) {
+  const window = openConnectWindow(chrome);
+  for (let i = 0; i < 200 && !window.posted.some((m) => !m.code); i++) await settle();
+  return window.posted;
 }
 
 test('the signing key stays in session storage and each browser launch needs a new approval', async () => {
   const app = fakeApp();
   const local = area();
   const firstSession = area();
-  let send = await startWorker(browser(app, local, firstSession));
+  let chrome = browser(app, local, firstSession);
+  let send = await startWorker(chrome);
 
   assert.deepEqual(await send({ type: 'status' }), { ok: true, result: { associated: false } });
-  assert.equal((await send({ type: 'associate' })).ok, true);
+  assert.deepEqual((await connect(chrome)).at(-1), { connected: true });
   assert.deepEqual(await send({ type: 'status' }), { ok: true, result: { associated: true, state: 'unlocked' } });
 
   const clientID = local.data.clientID;
@@ -89,9 +143,10 @@ test('the signing key stays in session storage and each browser launch needs a n
 
   // The browser restarts: session storage is empty, local storage survives.
   const secondSession = area();
-  send = await startWorker(browser(app, local, secondSession));
+  chrome = browser(app, local, secondSession);
+  send = await startWorker(chrome);
   assert.deepEqual(await send({ type: 'status' }), { ok: true, result: { associated: false } });
-  assert.equal((await send({ type: 'associate' })).ok, true);
+  assert.deepEqual((await connect(chrome)).at(-1), { connected: true });
   assert.equal(local.data.clientID, clientID);
   assert.notEqual(secondSession.data.key, firstKey);
   assert.equal(app.keys.get(clientID), secondSession.data.key);
@@ -105,7 +160,7 @@ test('a generated password is asked for with the page it is for, when there is a
   const tabs = { 1: 'https://popup.example/signup', 2: 'chrome://newtab/' };
   chrome.tabs = { get: async (id) => ({ url: tabs[id] }) };
   const send = await startWorker(chrome);
-  await send({ type: 'associate' });
+  await connect(chrome);
   const page = { id: 'ext', tab: { id: 1, url: 'https://shop.example/' }, frameId: 3, url: 'https://pay.example/register' };
 
   await send({ type: 'generate' }, page);
@@ -133,7 +188,7 @@ async function connected() {
   const session = area();
   const chrome = browser(app, area(), session);
   const send = await startWorker(chrome);
-  await send({ type: 'associate' });
+  await connect(chrome);
   const unsaved = async () => (await send({ type: 'unsaved-list' })).result.map(({ host, username, reason }) => ({ host, username, reason }));
   return { app, chrome, session, send, unsaved };
 }
@@ -242,7 +297,7 @@ test('the popup copies through the app, for the address of its tab, and has it c
   const chrome = browser(app);
   chrome.tabs = { get: async () => ({ url: 'https://shop.example/login' }) };
   const send = await startWorker(chrome);
-  await send({ type: 'associate' });
+  await connect(chrome);
 
   assert.equal((await send({ type: 'popup-copy', tabId: 1, id: 'id-1', field: 'password', url: 'https://evil.example/' })).ok, true);
   assert.deepEqual(app.seen.slice(1), ['copy']);
@@ -256,7 +311,7 @@ test('a page cannot make the app copy', async () => {
   const app = fakeApp();
   const chrome = browser(app);
   const send = await startWorker(chrome);
-  await send({ type: 'associate' });
+  await connect(chrome);
   const page = { id: 'ext', tab: { id: 1, url: 'https://shop.example/' }, frameId: 0, url: 'https://shop.example/' };
 
   assert.deepEqual(await send({ type: 'generate', copy: true }, page), { ok: false, error: 'bad-request' });
@@ -271,7 +326,7 @@ test('copying while the app cannot be reached answers with an error', async () =
   const chrome = browser(app);
   chrome.tabs = { get: async () => ({ url: 'https://shop.example/' }) };
   const send = await startWorker(chrome);
-  await send({ type: 'associate' });
+  await connect(chrome);
   app.respond = async () => ({ error: 'app-not-running' });
 
   assert.deepEqual(await send({ type: 'popup-copy', tabId: 1, id: 'id-1', field: 'password' }),
@@ -296,4 +351,66 @@ test('a huge username is cut, and a list that cannot be written does not stop sa
   session.set = async () => { throw new Error('QUOTA_BYTES quota exceeded'); };
   app.save = async () => ({ result: 'saved' });
   assert.deepEqual(await send(save(), page()), { ok: true, result: { result: 'saved' } });
+});
+
+test('the connect window shows the code of the key it sends to the app', async () => {
+  const app = fakeApp();
+  const session = area();
+  const chrome = browser(app, area(), session);
+  await startWorker(chrome);
+
+  const posted = await connect(chrome);
+
+  const code = await connectCode(base64ToBytes(session.data.key), chrome.storage.local.data.clientID);
+  assert.deepEqual(posted, [{ code }, { connected: true }]);
+});
+
+test('closing the connect window gives the request up, and a later answer connects nothing', async () => {
+  const app = fakeApp();
+  const chrome = browser(app);
+  let answer;
+  app.respond = () => new Promise((resolve) => { answer = resolve; });
+  const send = await startWorker(chrome);
+  const window = openConnectWindow(chrome);
+  while (!answer) await settle();
+
+  window.close();
+  assert.equal(chrome.runtime.native.disconnected, true);
+  // A reply that was already on its way.
+  chrome.runtime.native.onMessage.emit({ payload: '{}', mac: '' });
+  answer({ payload: '{}', mac: '' });
+  await settle();
+
+  assert.deepEqual(await send({ type: 'status' }), { ok: true, result: { associated: false } });
+});
+
+test('a refused, failed or unanswered connect request is reported to the window', async () => {
+  for (const error of ['denied', 'locked', 'busy', 'app-not-running']) {
+    const app = fakeApp();
+    const chrome = browser(app);
+    app.respond = async () => ({ error });
+    const send = await startWorker(chrome);
+
+    assert.deepEqual((await connect(chrome)).at(-1), { error });
+    assert.deepEqual(await send({ type: 'status' }), { ok: true, result: { associated: false } });
+  }
+  const chrome = browser(fakeApp());
+  await startWorker(chrome);
+  chrome.runtime.connectNative = () => {
+    const port = { ...events('onMessage', 'onDisconnect'), disconnect() {}, postMessage() { queueMicrotask(() => port.onDisconnect.emit()); } };
+    return port;
+  };
+  assert.deepEqual((await connect(chrome)).at(-1), { error: 'host-not-installed' });
+});
+
+test('only the connect window can ask to connect', async () => {
+  const app = fakeApp();
+  const chrome = browser(app);
+  await startWorker(chrome);
+
+  const window = openConnectWindow(chrome, 'https://evil.example/connect.html');
+  await settle();
+
+  assert.deepEqual(window.posted, []);
+  assert.deepEqual(app.seen, []);
 });

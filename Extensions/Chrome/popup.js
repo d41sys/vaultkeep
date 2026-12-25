@@ -4,12 +4,10 @@ const MESSAGES = {
   'app-not-running': 'Open VaultKeep on this Mac to use your passwords.',
   'host-not-installed': 'Chrome is not set up for VaultKeep. In VaultKeep, open Settings, Browser, and click Connect Chrome.',
   'locked': 'VaultKeep is locked. Unlock it in the app.',
-  'denied': 'Connection was declined in VaultKeep.',
   'unknown-client': 'This browser is no longer connected to VaultKeep.',
   'unsupported-page': 'VaultKeep works on http and https pages only.',
   'no-fields': 'No login fields found on this page.',
   'save-failed': 'VaultKeep could not save the password, so none was generated.',
-  'busy': 'Answer the prompt that is open in VaultKeep first, then connect.',
   'copy-failed': 'VaultKeep could not put it on the clipboard. Copy it in the app.',
   'not-found': 'That login is no longer saved for this site.',
 };
@@ -163,16 +161,16 @@ async function load() {
   }
 }
 
+// Approving happens in the app, which takes the focus and would close this popup: a small window of its own stays.
 $('connect').addEventListener('click', async () => {
-  $('connect').disabled = true;
-  $('message').textContent = 'Approve the connection in VaultKeep…';
   try {
-    await ask({ type: 'associate' });
-    await load();
+    const url = chrome.runtime.getURL('connect.html');
+    const [open] = await chrome.runtime.getContexts({ documentUrls: [url] });
+    if (open) await chrome.windows.update(open.windowId, { focused: true });
+    else await chrome.windows.create({ url, type: 'popup', width: 380, height: 300 });
+    window.close();
   } catch (e) {
     say(e.message);
-  } finally {
-    $('connect').disabled = false;
   }
 });
 

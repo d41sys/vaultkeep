@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  VaultKeepError, base64ToBytes, bytesToBase64, canonicalResponse, randomToken, signRequest, verifyResponse,
+  VaultKeepError, base64ToBytes, bytesToBase64, canonicalResponse, connectCode, randomToken, signRequest, verifyResponse,
 } from '../lib/protocol.js';
 
 // Same vector as AuthenticationTests.macMatchesTheExtensionsSigningVector in Tests/VaultBrowserTests.
@@ -53,4 +53,11 @@ test('random tokens are base64url and satisfy the app length limits', () => {
   assert.match(a, /^[A-Za-z0-9_-]{24}$/);
   assert.notEqual(a, b);
   assert.match(randomToken(16), /^[A-Za-z0-9_-]{22}$/);
+});
+
+// Same inputs and expected values as AuthenticationTests.theConnectCodeMatchesTheExtensions.
+test('computes the connect code the app shows', async () => {
+  assert.equal(await connectCode(key, 'client-1'), '933817');
+  assert.equal(await connectCode(key, 'client-231'), '002526');
+  assert.equal(await connectCode(new Uint8Array(32).fill(7), 'client-1'), '717088');
 });
