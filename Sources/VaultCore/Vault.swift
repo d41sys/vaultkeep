@@ -23,6 +23,19 @@ public struct PasswordChange: Sendable {
     let new: Versioned<PasswordWrappedKey>
 }
 
+/// Changes that are saved together or not at all: an import, or "Save all" on the paste screen.
+public struct LoginBatch: Sendable {
+    public struct Update: Sendable {
+        public var id: UUID
+        public var draft: CredentialDraft
+    }
+
+    public var added: [CredentialDraft]
+    public var updated: [Update] = []
+
+    public init(added: [CredentialDraft] = []) { self.added = added }
+}
+
 /// What a new device needs to join an existing vault. Only ever sent over a paired, encrypted channel.
 public struct VaultIdentity: Codable, Sendable {
     public var vaultID: UUID
@@ -409,6 +422,33 @@ public final class UnlockedVault {
         sequence += 1
         recordSequence[c.id] = sequence
         hasUnsavedChanges = true
+    }
+
+    // MARK: Batches
+
+    /// Makes all the changes in `batch`, then runs `save`. If that throws, the logins are as they were before. Returns
+    /// the logins that were added. A login is updated once: a second update of it, or one of a login that is gone, is
+    /// added as a new one, so that no value is lost.
+    @discardableResult
+    public func apply(_ batch: LoginBatch, save: () throws -> Void) throws -> [Credential] {
+        let before = (records, recordSequence, hasUnsavedChanges)
+        do {
+            var added: [Credential] = [], updated: Set<UUID> = []
+            for update in batch.updated {
+                if let login = self[update.id], updated.insert(update.id).inserted {
+                    try self.update(update.id, to: update.draft.applied(to: login))
+                } else {
+                    added.append(add(update.draft))
+                }
+            }
+            added = batch.added.map { add($0) } + added
+            try save()
+            return added
+        } catch {
+            // The change counter stays where it is: a number that was given out is not given to another change.
+            (records, recordSequence, hasUnsavedChanges) = before
+            throw error
+        }
     }
 
     // MARK: Sync

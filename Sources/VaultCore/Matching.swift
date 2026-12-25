@@ -77,7 +77,7 @@ extension UnlockedVault {
         }.map(\.id))
     }
 
-    private static func duplicates(of draft: CredentialDraft, among credentials: [Credential]) -> [Credential] {
+    static func duplicates(of draft: CredentialDraft, among credentials: [Credential]) -> [Credential] {
         let user = draft.username.lowercased()
         let draftHosts = Set(draft.urls.compactMap { URLMatcher.site($0)?.host })
         return credentials.filter { c in

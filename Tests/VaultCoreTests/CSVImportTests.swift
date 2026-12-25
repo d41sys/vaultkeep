@@ -1,0 +1,272 @@
+import Foundation
+import Testing
+@testable import VaultCore
+
+/// Every file here is written by hand from the documented formats, with made-up data. None is a real export.
+@Suite struct CSVImportTests {
+    private static let kdf = KDFParams(memoryKiB: 8, iterations: 1, parallelism: 1, salt: Data(repeating: 1, count: 16))
+    private static let header = "name,url,username,password,note\n"
+
+    private func vault(_ drafts: [CredentialDraft] = []) throws -> UnlockedVault {
+        let vault = try UnlockedVault.create(password: "pw", kdf: Self.kdf)
+        for draft in drafts { vault.add(draft) }
+        return vault
+    }
+
+    private func preview(_ csv: String, _ vault: UnlockedVault) throws -> ImportPreview {
+        try CSVImport(Data(csv.utf8)).preview(against: vault.credentials)
+    }
+
+    /// Imports with the given choices, and returns the preview that was shown.
+    @discardableResult
+    private func importing(_ csv: String, into vault: UnlockedVault,
+                           choices: [Int: ConflictChoice] = [:]) throws -> ImportPreview {
+        let preview = try preview(csv, vault)
+        try vault.apply(preview.batch(choices: choices)) {}
+        return preview
+    }
+
+    private func github(password: String = "old") -> CredentialDraft {
+        CredentialDraft(title: "GitHub", urls: ["https://github.com/login"], username: "alice", password: password)
+    }
+
+    // MARK: Reading
+
+    @Test func valuesSurviveUnchanged() throws {
+        let password = "  =SUM(1),\"two\"\nlines  "
+        let csv = Self.header + "Example,https://example.com/a?b=1,bob ,\"  =SUM(1),\"\"two\"\"\nlines  \",\"first\r\nsecond\"\n"
+        let vault = try vault()
+        try importing(csv, into: vault)
+
+        let login = try #require(vault.credentials.first)
+        #expect(login.password.value == password)
+        #expect(login.username.value == "bob ")
+        #expect(login.notes.value == "first\r\nsecond")
+        #expect(login.urls.value == ["https://example.com/a?b=1"])
+    }
+
+    @Test(arguments: ["\n", "\r\n", "\r\r\n"])
+    func everyLineEndingIsRead(end: String) throws {
+        let csv = ["name,url,username,password", "A,https://a.example,a,1", "", "B,https://b.example,b,\"2\""]
+            .joined(separator: end) + end
+        let preview = try preview("\u{FEFF}" + csv, vault())
+
+        #expect(preview.added.map(\.draft.password) == ["1", "2"])
+        #expect(preview.unreadable.isEmpty)
+    }
+
+    @Test func rowsOfTheWrongLengthAreReportedByNumberAndNotShifted() throws {
+        let csv = Self.header
+            + "A,https://a.example,a,\"1\nstill row two\",\n"
+            + "B,https://b.example,b,2,x,extra\n"
+            + ",,,,\n"
+            + "C,https://c.example,c\n"
+            + "D,https://d.example,d,4,\n"
+        let preview = try preview(csv, vault())
+
+        #expect(preview.added.map(\.draft.title) == ["A", "D"])
+        #expect(preview.unreadable == [3, 5])
+    }
+
+    @Test func aFileWithoutNotesAndInAnotherColumnOrderIsRead() throws {
+        let preview = try preview("Password,Name,URL,Username\npw,Example,https://example.com,bob\n", vault())
+
+        #expect(preview.added.map(\.draft) == [
+            CredentialDraft(title: "Example", urls: ["https://example.com"], username: "bob", password: "pw"),
+        ])
+        #expect(preview.source.name == "Chrome")
+    }
+
+    @Test func aLoginWithoutANameIsNamedAfterItsWebsite() throws {
+        let preview = try preview(Self.header + ",https://www.example.com/x,bob,pw,\n", vault())
+
+        #expect(preview.added.map(\.draft.title) == ["example.com"])
+    }
+
+    @Test(arguments: [
+        ("", ImportError.empty),
+        ("\u{FEFF}\r\n\n", ImportError.empty),
+        ("name,url,username,password\n", ImportError.noLogins),
+        ("name,url,username,password,note\nA,b,c,\"open\n", ImportError.badQuotes(row: 2)),
+        ("name,url,username,password\nA,b,c,\"d\"e\n", ImportError.badQuotes(row: 2)),
+        ("title,username,password\nA,b,c\n", ImportError.unknownColumns),
+        ("name,url,username,password,totp\nA,b,c,d,e\n", ImportError.unknownColumns),
+        ("name,url,username,password,password\nA,b,c,d,e\n", ImportError.unknownColumns),
+        ("A,https://a.example,bob,pw\n", ImportError.unknownColumns),
+        ("name,url,username,password\nA,b,c,d\u{0}\n", ImportError.notText),
+    ])
+    func aFileThatCannotBeImportedIsRefused(csv: String, error: ImportError) {
+        #expect(throws: error) { try CSVImport(Data(csv.utf8)) }
+    }
+
+    @Test func textThatIsNotUTF8IsRefused() {
+        var latin1 = Data((Self.header + "A,https://a.example,bob,p").utf8)
+        latin1.append(0xE9)
+        #expect(throws: ImportError.notText) { try CSVImport(latin1) }
+        #expect(throws: ImportError.notText) { try CSVImport(Data((Self.header).data(using: .utf16)!)) }
+    }
+
+    @Test func filesOverTheLimitsAreRefused() throws {
+        #expect(throws: ImportError.tooLarge) { try CSVImport(Data(count: CSVImport.byteLimit + 1)) }
+        let rows = String(repeating: "A,https://a.example,bob,pw,\n", count: CSVImport.rowLimit)
+        #expect(try CSVImport(Data((Self.header + rows).utf8)).rowCount == CSVImport.rowLimit)
+        #expect(throws: ImportError.tooManyRows) { try CSVImport(Data((Self.header + rows + "a,b,c,d,\n").utf8)) }
+    }
+
+    // MARK: Already saved
+
+    @Test func importingTheSameFileTwiceAddsNothingTheSecondTime() throws {
+        let csv = Self.header
+            + "GitHub,https://github.com/login,alice,pw,work\n"
+            + "Router,http://192.168.0.1,,pw2,\n"
+            + ",android://abc@com.example.app/,alice,pw3,\n"
+            + ",,,only a password,\n"
+        let vault = try vault()
+        let first = try importing(csv, into: vault)
+        let second = try preview(csv, vault)
+
+        #expect(first.added.count == 4)
+        #expect(second.added.isEmpty)
+        #expect(second.conflicts.isEmpty)
+        #expect(second.alreadySaved == [2, 3, 4, 5])
+    }
+
+    @Test func aRowTheFileRepeatsIsAddedOnceButAnotherTitleIsKept() throws {
+        let csv = Self.header
+            + "Mail,https://example.com,bob,pw,n\n"
+            + "Mail,https://example.com,bob,pw,n\n"
+            + "Mail,https://example.com,bob,pw,\n"
+            + "Other name,https://example.com,bob,pw,n\n"
+        let preview = try preview(csv, vault())
+
+        #expect(preview.added.map(\.number) == [2, 5])
+        #expect(preview.alreadySaved == [3, 4])
+    }
+
+    @Test func aRenamedLoginIsNotAddedAgain() throws {
+        let vault = try vault([CredentialDraft(title: "My GitHub", urls: ["https://github.com/login"],
+                                               username: "alice", password: "old", notes: "kept")])
+
+        #expect(try preview(Self.header + "github.com,https://github.com/login,alice,old,\n", vault).alreadySaved == [2])
+    }
+
+    /// A row with neither a username nor a password, e.g. a note, is told apart by its title.
+    @Test func anotherTitleCountsWithoutUsernameAndPassword() throws {
+        let vault = try vault([CredentialDraft(title: "Alarm", notes: "1234")])
+        let preview = try preview(Self.header + "Safe,,,,1234\nAlarm,,,,1234\n", vault)
+
+        #expect(preview.added.map(\.number) == [2])
+        #expect(preview.alreadySaved == [3])
+    }
+
+    // MARK: Conflicts
+
+    @Test(arguments: [
+        ("GitHub,https://github.com/login,alice,new,", [ImportField.password]),
+        ("GitHub,https://github.com/login,alice,old,a note", [ImportField.notes]),
+        ("GitHub,https://github.com/other,alice,old,", [ImportField.url]),
+        ("GitHub,https://github.com/login,Alice,old,", [ImportField.username]),
+    ])
+    func aRowThatDiffersFromASavedLoginIsAConflict(row: String, differences: [ImportField]) throws {
+        let vault = try vault([github()])
+        let preview = try preview(Self.header + row + "\n", vault)
+
+        #expect(preview.added.isEmpty)
+        #expect(preview.alreadySaved.isEmpty)
+        #expect(preview.conflicts.map(\.differences) == [differences])
+        #expect(preview.conflicts.first?.existing.title.value == "GitHub")
+    }
+
+    @Test func aConflictIsAddedAsANewLoginByDefault() throws {
+        let vault = try vault([github()])
+        try importing(Self.header + "GitHub,https://github.com/login,alice,new,\n", into: vault)
+
+        #expect(vault.credentials.map(\.password.value).sorted() == ["new", "old"])
+    }
+
+    @Test func updatingKeepsTheOldPasswordAndSkippingChangesNothing() throws {
+        let vault = try vault([github(), CredentialDraft(title: "Mail", urls: ["https://mail.example"],
+                                                         username: "bob", password: "kept")])
+        let csv = Self.header + "GitHub,https://github.com/login,alice,new,a note\n"
+            + "Mail,https://mail.example,bob,other,\n"
+        try importing(csv, into: vault, choices: [2: .update, 3: .skip])
+
+        #expect(vault.credentials.map(\.password.value) == ["new", "kept"])
+        #expect(vault.credentials[0].passwordHistory.map(\.password) == ["old"])
+        #expect(vault.credentials[0].notes.value == "a note")
+        #expect(vault.credentials[1].passwordHistory.isEmpty)
+        #expect(try preview(csv, vault).alreadySaved == [2])
+    }
+
+    @Test func anUpdatedLoginWithNotesIsNotFoundInConflictAgain() throws {
+        var saved = github()
+        saved.notes = "mine"
+        let vault = try vault([saved])
+        let csv = Self.header + "GitHub,https://github.com/login,alice,new,theirs\n"
+        try importing(csv, into: vault, choices: [2: .update])
+
+        #expect(vault.credentials[0].notes.value == "mine\n\ntheirs")
+        #expect(try preview(csv, vault).alreadySaved == [2])
+    }
+
+    /// The second row must not push the first one's password into the history.
+    @Test func twoRowsDoNotUpdateTheSameLogin() throws {
+        let vault = try vault([github()])
+        let csv = Self.header + "GitHub,https://github.com/login,alice,one,\nGitHub,https://github.com/login,alice,two,\n"
+        try importing(csv, into: vault, choices: [2: .update, 3: .update])
+
+        #expect(vault.credentials.map(\.password.value).sorted() == ["one", "two"])
+        #expect(try preview(csv, vault).added.isEmpty)
+        #expect(try preview(csv, vault).conflicts.isEmpty)
+    }
+
+    @Test func aWebsiteMatchesAcrossSubdomains() throws {
+        let vault = try vault([CredentialDraft(title: "Example", urls: ["example.com"], username: "bob", password: "a")])
+        let csv = Self.header + "x,https://login.example.com,bob,b,\ny,https://example.org,bob,b,\n"
+        let preview = try preview(csv, vault)
+
+        #expect(preview.conflicts.map(\.number) == [2])
+        #expect(preview.added.map(\.number) == [3])
+    }
+
+    // MARK: Saving
+
+    @Test func ifTheSaveFailsNoneOfTheLoginsStay() throws {
+        struct DiskFull: Error {}
+        let vault = try vault([github()])
+        vault.markSaved()
+        let before = vault.credentials
+        let preview = try preview(Self.header + "GitHub,https://github.com/login,alice,new,\nB,https://b.example,b,2,\n",
+                                  vault)
+
+        #expect(throws: DiskFull.self) { try vault.apply(preview.batch(choices: [2: .update])) { throw DiskFull() } }
+
+        #expect(vault.credentials == before)
+        #expect(vault.changes(since: 0).map(\.id) == before.map(\.id))
+        #expect(!vault.hasUnsavedChanges)
+    }
+
+    // MARK: Speed
+
+    @Test func readingAndComparingFiveThousandAgainstFiveThousandIsQuick() throws {
+        // Much to match: one username and one password everywhere, and every row a conflict or new.
+        let vault = try vault((0..<5000).map {
+            CredentialDraft(title: "Site \($0)", urls: ["https://site\($0).example.com/login"],
+                            username: "me@example.com", password: "password")
+        })
+        let rows = (0..<5000).map {
+            "Site \($0),https://site\($0 * 2).example.com/login,me@example.com,password,note \($0)\n"
+        }
+        let data = Data((Self.header + rows.joined()).utf8)
+        let logins = vault.credentials
+
+        let start = ContinuousClock.now
+        let preview = try CSVImport(data).preview(against: logins)
+        let elapsed = ContinuousClock.now - start
+
+        #expect(preview.conflicts.count == 2500)
+        #expect(preview.added.count == 2500)
+        print("5,000 rows against 5,000 logins: \(elapsed)")
+        #expect(elapsed < .seconds(10))
+    }
+}
