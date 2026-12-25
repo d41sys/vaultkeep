@@ -42,7 +42,19 @@ private func run(_ app: RunningApp, _ arguments: [String], input: String) async 
         #expect(!result.errorText.contains(saved.password.value))
         #expect(try app.titlesOnDisk().contains("Shop"))
         #expect(app.asked.last?.action
-                == "Add the login “Shop” with the username “me”, for the websites “shop.test https://pay.shop.test”")
+                == "Add the login “Shop” with the username “me”, for the websites “https://shop.test”, “https://pay.shop.test”")
+    }
+
+    /// Chrome offers the login on each of them, so none may be pushed out of view by what stands before it.
+    @Test func thePromptNamesTheHostOfEveryWebsite() async throws {
+        let app = try await appWithSampleLogins()
+        let long = String(repeating: "a", count: 400)
+
+        let result = try await app.vaultkeep("add", "--title", "Shop", "--url", "https://shop.test/\(long)",
+                                             "--url", "https://shop.test\(long)@evil.test/", "--generate")
+
+        #expect(result.exitCode == 0)
+        #expect(app.asked.last?.action == "Add the login “Shop”, for the websites “https://shop.test”, “https://evil.test”")
     }
 
     @Test(arguments: [("--password-stdin", " pa ss \n\n", " pa ss \n"),
@@ -220,7 +232,7 @@ private func run(_ app: RunningApp, _ arguments: [String], input: String) async 
         #expect(try app.titlesOnDisk().contains("Savings"))
         #expect(app.asked.last?.action
                 == "Change the title, username, websites, tags and notes of the login “Bank” with the username “ann”. "
-                + "New websites: “savings.test”")
+                + "New websites: “https://savings.test”")
     }
 
     @Test func emptyValuesAndTheClearOptionsClear() async throws {
