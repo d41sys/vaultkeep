@@ -1,0 +1,311 @@
+import Foundation
+
+/// Why a file is refused as a whole.
+public enum ImportError: Error, Equatable, Sendable {
+    case tooLarge
+    case tooManyRows
+    /// Not UTF-8 text.
+    case notText
+    /// A quote that is never closed, or text after a closing quote.
+    case badQuotes(row: Int)
+    case empty
+    /// Column names and nothing else.
+    case noLogins
+    /// The column names are not those of a known source. A file without a header row ends up here too.
+    case unknownColumns
+}
+
+/// What a column of an import file holds.
+public enum ImportField: CaseIterable, Sendable {
+    case title, url, username, password, notes
+}
+
+/// A program VaultKeep can import from: which of its columns holds what.
+public struct ImportSource: Equatable, Sendable {
+    public let name: String
+    /// The column names, in lower case.
+    let columns: [ImportField: String]
+    /// The fields whose column some versions of the program do not write.
+    let optional: Set<ImportField>
+
+    static let chrome = ImportSource(
+        name: "Chrome",
+        columns: [.title: "name", .url: "url", .username: "username", .password: "password", .notes: "note"],
+        optional: [.notes])
+
+    public static let all = [chrome]
+
+    /// Where each field is, or nil if these are not this source's column names: all of them, each once, and no other.
+    func positions(in header: [String]) -> [ImportField: Int]? {
+        let names = header.map { $0.lowercased() }
+        var positions: [ImportField: Int] = [:]
+        for (field, name) in columns {
+            if let position = names.firstIndex(of: name) {
+                positions[field] = position
+            } else if !optional.contains(field) {
+                return nil
+            }
+        }
+        return positions.count == names.count ? positions : nil
+    }
+}
+
+/// The logins of a CSV file, read but not yet compared with a vault.
+public struct CSVImport: Sendable {
+    public static let byteLimit = 20 * 1024 * 1024
+    public static let rowLimit = 20_000
+
+    public let source: ImportSource
+    let rows: [ImportPreview.Addition]
+    /// The numbers of the rows that have more or fewer cells than there are columns.
+    let unreadable: [Int]
+
+    public var rowCount: Int { rows.count + unreadable.count }
+
+    public init(_ data: Data) throws(ImportError) {
+        guard data.count <= Self.byteLimit else { throw .tooLarge }
+        func recognise(_ header: [String]) -> (ImportSource, [ImportField: Int])? {
+            ImportSource.all.lazy.compactMap { source in source.positions(in: header).map { (source, $0) } }.first
+        }
+        // The column names are looked at before the rest, so that a file of another format is called that, and not
+        // one with a broken row.
+        var records = try CSV.records(of: data, limit: Self.rowLimit + 1) { header throws(ImportError) in
+            guard recognise(header) != nil else { throw .unknownColumns }
+        }[...]
+        guard let header = records.popFirst()?.cells, let (source, positions) = recognise(header) else { throw .empty }
+        guard !records.isEmpty else { throw .noLogins }
+        self.source = source
+        var rows: [ImportPreview.Addition] = [], unreadable: [Int] = []
+        for record in records {
+            guard record.cells.count == header.count else {
+                unreadable.append(record.number)
+                continue
+            }
+            func value(_ field: ImportField) -> String { positions[field].map { record.cells[$0] } ?? "" }
+            let url = value(.url)
+            var draft = CredentialDraft(title: value(.title), urls: url.isEmpty ? [] : [url], username: value(.username),
+                                        password: value(.password), notes: value(.notes))
+            if draft.title.isEmpty, let host = URLMatcher.site(url)?.host { draft.title = host }
+            rows.append(.init(number: record.number, draft: draft))
+        }
+        self.rows = rows
+        self.unreadable = unreadable
+    }
+}
+
+/// What importing a file into a vault would do.
+public struct ImportPreview: Sendable {
+    public struct Addition: Sendable {
+        public let number: Int
+        public let draft: CredentialDraft
+    }
+
+    /// A row that the duplicate check matches with a saved login, which it is not the same as.
+    public struct Conflict: Identifiable, Sendable {
+        public let number: Int
+        public let draft: CredentialDraft
+        /// The login an update would change.
+        public let existing: Credential
+        /// What the row has that the login does not.
+        public let differences: [ImportField]
+        /// False if updating would take from the login what another row of the file has, if a row before this one
+        /// already updates it, or if it would not give the login the row's title. The row can then only be added or
+        /// skipped.
+        public fileprivate(set) var canUpdate = true
+        public var id: Int { number }
+
+        public var choices: [ConflictChoice] { ConflictChoice.allCases.filter { canUpdate || $0 != .update } }
+
+        /// What is done for `choice`: a row that cannot update is added instead.
+        public func allowed(_ choice: ConflictChoice) -> ConflictChoice { choices.contains(choice) ? choice : .add }
+    }
+
+    public let source: ImportSource
+    public fileprivate(set) var added: [Addition] = []
+    public fileprivate(set) var conflicts: [Conflict] = []
+    /// The numbers of the rows that are skipped because nothing would be lost.
+    public fileprivate(set) var alreadySaved: [Int] = []
+    /// Of those, the ones that only repeat a row in conflict, by that row's number: they are lost if it is skipped.
+    public fileprivate(set) var repeats: [Int: [Int]] = [:]
+    public let unreadable: [Int]
+
+    /// Conflicts without a choice are added as new logins.
+    public func batch(choices: [Int: ConflictChoice]) -> LoginBatch {
+        var batch = LoginBatch(added: added.map(\.draft))
+        for conflict in conflicts {
+            switch conflict.allowed(choices[conflict.number] ?? .add) {
+            case .add: batch.added.append(conflict.draft)
+            case .update: batch.updated.append(.init(id: conflict.existing.id, draft: conflict.draft))
+            case .skip: break
+            }
+        }
+        return batch
+    }
+
+    /// Whether every row would be treated as in `other`.
+    public func saysTheSame(as other: ImportPreview) -> Bool {
+        added.map(\.number) == other.added.map(\.number) && alreadySaved == other.alreadySaved
+            && conflicts.elementsEqual(other.conflicts) {
+                $0.number == $1.number && $0.existing.id == $1.existing.id && $0.canUpdate == $1.canUpdate
+            }
+    }
+}
+
+public enum ConflictChoice: CaseIterable, Sendable {
+    case add, update, skip
+}
+
+extension CSVImport {
+    /// Compares with `logins`, the vault's. Takes them rather than the vault, so that it can run off the main actor.
+    public func preview(against logins: [Credential]) -> ImportPreview {
+        var preview = ImportPreview(source: source, unreadable: unreadable)
+        var held = HeldValues(), candidates = DuplicateIndex()
+        for login in logins {
+            held.insert(CredentialDraft(login), as: .login(login.id))
+            candidates.insert(login)
+        }
+        // The logins that rows of the file have as they are saved now.
+        var kept: Set<UUID> = []
+        var inConflict: Set<Int> = []
+        for row in rows {
+            if let holder = held.holder(of: row.draft) {
+                preview.alreadySaved.append(row.number)
+                switch holder {
+                case .login(let id): kept.insert(id)
+                case .row(let number):
+                    if inConflict.contains(number) { preview.repeats[number, default: []].append(row.number) }
+                }
+                continue
+            }
+            held.insert(row.draft, as: .row(row.number))
+            // As `UnlockedVault.duplicates(of:)` looks at it; what gets saved stays as the file has it.
+            let draft = (try? row.draft.cleaned()) ?? row.draft
+            let matches = UnlockedVault.duplicates(of: draft, among: candidates.candidates(for: draft))
+                .sorted { $0.precedes($1) }
+            let sameWebsite = matches.first { !Set($0.urls.value).isDisjoint(with: row.draft.urls) }
+            guard let existing = sameWebsite ?? matches.first else {
+                preview.added.append(.init(number: row.number, draft: row.draft))
+                continue
+            }
+            inConflict.insert(row.number)
+            preview.conflicts.append(.init(number: row.number, draft: row.draft, existing: existing,
+                                           differences: CredentialDraft(existing).lacks(row.draft, titleCounts: false)))
+        }
+        for index in preview.conflicts.indices {
+            let conflict = preview.conflicts[index]
+            preview.conflicts[index].canUpdate = !conflict.differences.contains(.title)
+                && kept.insert(conflict.existing.id).inserted
+        }
+        return preview
+    }
+}
+
+private extension CredentialDraft {
+    /// The fields of `row` whose value this login does not have. Skipping the row loses nothing if there are none.
+    /// Another title alone does not count, unless the title is all that tells such a row apart: `titleCounts`, or the
+    /// row has neither a username nor a password.
+    func lacks(_ row: CredentialDraft, titleCounts: Bool) -> [ImportField] {
+        var fields: [ImportField] = []
+        if titleCounts || row.username.isEmpty && row.password.isEmpty, !row.title.isEmpty, row.title != title {
+            fields.append(.title)
+        }
+        if !row.urls.allSatisfy(urls.contains) { fields.append(.url) }
+        if !row.username.isEmpty, !row.username.utf8.elementsEqual(username.utf8) { fields.append(.username) }
+        // By bytes: Swift takes two spellings of an accented letter for the same, a website does not.
+        if !row.password.isEmpty, !row.password.utf8.elementsEqual(password.utf8) { fields.append(.password) }
+        if !notes.holdsNotes(row.notes) { fields.append(.notes) }
+        return fields
+    }
+}
+
+/// The values of the vault's logins and of the rows read so far, found by one of them.
+private struct HeldValues {
+    enum Holder {
+        case login(UUID)
+        case row(Int)
+    }
+
+    private var entries: [(draft: CredentialDraft, holder: Holder)] = []
+    private var byPassword: [String: [Int]] = [:], byUsername: [String: [Int]] = [:], byURL: [String: [Int]] = [:]
+    private var byTitle: [String: [Int]] = [:]
+
+    mutating func insert(_ draft: CredentialDraft, as holder: Holder) {
+        let index = entries.count
+        entries.append((draft, holder))
+        byPassword[draft.password, default: []].append(index)
+        byUsername[draft.username, default: []].append(index)
+        byTitle[draft.title, default: []].append(index)
+        for url in draft.urls { byURL[url, default: []].append(index) }
+    }
+
+    /// The first that has every value of `row`. The vault's logins were put in first.
+    func holder(of row: CredentialDraft) -> Holder? {
+        // Any of these lists has every entry that could hold the row. The shortest is taken: one password, username or
+        // website can be shared by thousands.
+        var lists: [[Int]] = row.urls.map { byURL[$0] ?? [] }
+        if !row.password.isEmpty { lists.append(byPassword[row.password] ?? []) }
+        if !row.username.isEmpty { lists.append(byUsername[row.username] ?? []) }
+        // Without either of those the title counts, so that thousands of notes are not each compared with all.
+        if row.password.isEmpty, row.username.isEmpty, !row.title.isEmpty { lists.append(byTitle[row.title] ?? []) }
+        let indices = lists.min { $0.count < $1.count } ?? Array(entries.indices)
+        for index in indices {
+            var isFromFile = false
+            if case .row = entries[index].holder { isFromFile = true }
+            if entries[index].draft.lacks(row, titleCounts: isFromFile).isEmpty { return entries[index].holder }
+        }
+        return nil
+    }
+}
+
+/// Narrows the logins the duplicate check has to look at. It must leave out none the check could match, which compares
+/// the username, and then the websites, or without a website the title with the title and the parts of the host.
+private struct DuplicateIndex {
+    /// By host, and by every domain the host is a subdomain of.
+    private var byHost: [String: [Credential]] = [:], bySubdomain: [String: [Credential]] = [:]
+    private var byName: [String: [Credential]] = [:]
+
+    mutating func insert(_ login: Credential) {
+        let user = login.username.value.lowercased()
+        var names: Set<String> = [login.title.value.lowercased()]
+        let hosts = Set(login.urls.value.compactMap { URLMatcher.site($0)?.host })
+        var domains: Set<String> = []
+        for host in hosts {
+            byHost["\(user)\n\(host)", default: []].append(login)
+            domains.formUnion(Self.parents(of: host))
+            names.insert(host)
+            names.formUnion(host.split(separator: ".").dropLast().map(String.init))
+        }
+        for domain in domains { bySubdomain["\(user)\n\(domain)", default: []].append(login) }
+        for name in names { byName["\(user)\n\(name)", default: []].append(login) }
+    }
+
+    func candidates(for draft: CredentialDraft) -> [Credential] {
+        let user = draft.username.lowercased()
+        let hosts = draft.urls.compactMap { URLMatcher.site($0)?.host }
+        var found: [UUID: Credential] = [:]
+        if hosts.isEmpty {
+            let title = draft.title.lowercased()
+            let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            for key in [title, name, name.hasPrefix("www.") ? String(name.dropFirst(4)) : name] {
+                for login in byName["\(user)\n\(key)"] ?? [] { found[login.id] = login }
+            }
+        }
+        for host in hosts {
+            let same = "\(user)\n\(host)"
+            var logins = (byHost[same] ?? []) + (bySubdomain[same] ?? [])
+            for domain in Self.parents(of: host) { logins += byHost["\(user)\n\(domain)"] ?? [] }
+            for login in logins { found[login.id] = login }
+        }
+        return Array(found.values)
+    }
+
+    /// The domains `host` is a subdomain of: "a.b.c" has "b.c" and "c".
+    private static func parents(of host: String) -> [String] {
+        var labels = host.split(separator: ".")[...], parents: [String] = []
+        while labels.count > 1 {
+            labels.removeFirst()
+            parents.append(labels.joined(separator: "."))
+        }
+        return parents
+    }
+}

@@ -1,5 +1,6 @@
 #if os(macOS)
 import SwiftUI
+import UniformTypeIdentifiers
 import VaultCore
 import VaultPlatform
 
@@ -30,6 +31,7 @@ struct MainView: View {
     @State private var selection: VaultItem.ID?
     @State private var editor: EditorTarget?
     @State private var isPairing = false
+    @State private var isPickingImport = false
     @State private var pendingDelete: Credential?
     @State private var showsActions = false
     @State private var errorMessage: String?
@@ -65,6 +67,19 @@ struct MainView: View {
                 }
                 .privacyCover()
             }
+            // Any file can be picked: one that is not a CSV export is refused with what is supported.
+            .fileImporter(isPresented: $isPickingImport, allowedContentTypes: [.data]) { result in
+                switch result {
+                case .success(let url):
+                    model.session.noteActivity()
+                    Task { await model.csvImport.open(url) }
+                case .failure(let error):
+                    errorMessage = ErrorText.message(for: error)
+                }
+            }
+            .sheet(isPresented: isImporting, onDismiss: focusSearch) {
+                CSVImportView(importer: model.csvImport, session: model.session)
+            }
             .confirmationDialog("Delete “\(pendingDelete?.displayTitle ?? "")”?",
                                 isPresented: isConfirmingDelete,
                                 titleVisibility: .visible, presenting: pendingDelete) { credential in
@@ -75,7 +90,13 @@ struct MainView: View {
             .errorAlert($errorMessage)
     }
 
-    private var hasOpenSheet: Bool { editor != nil || isPairing }
+    private var hasOpenSheet: Bool { editor != nil || isPairing || isPickingImport || isImporting.wrappedValue }
+
+    private var isImporting: Binding<Bool> {
+        Binding(get: {
+            if case .idle = model.csvImport.phase { false } else { true }
+        }, set: { if !$0 { model.csvImport.close() } })
+    }
 
     /// The menu bar stays usable while a sheet is open: nothing chosen there may close it or take its place.
     private var page: some View {
@@ -96,6 +117,11 @@ struct MainView: View {
             guard !hasOpenSheet else { return }
             goBack()
             focusSearch()
+        }
+        .onChange(of: model.importRequestCount) {
+            guard !hasOpenSheet else { return }
+            showsActions = false
+            isPickingImport = true
         }
         .onChange(of: model.openPasteRequestCount) {
             guard !hasOpenSheet else { return }
@@ -157,7 +183,7 @@ struct MainView: View {
         .onAppear { searchFocused = true }
         .onChange(of: model.loginCommandRequest) { _, request in
             // Every window sees the request; it is meant for the one in front, and not while a sheet covers it.
-            guard let request, controlActiveState == .key, editor == nil else { return }
+            guard let request, controlActiveState == .key, !hasOpenSheet else { return }
             run(request.command, on: current)
         }
     }
@@ -250,6 +276,7 @@ struct MainView: View {
                 }
             }
             Divider()
+            Button("Import…", systemImage: "square.and.arrow.down", action: model.requestImport)
             Button("Settings…", systemImage: "gearshape") { openSettings() }
             Button("Lock Vault", systemImage: "lock", action: model.lockVault)
         } label: {
@@ -270,8 +297,15 @@ struct MainView: View {
                                  onToggleFavorite: { toggleFavorite(credential) }, onCopy: confirmCopy)
                 .id(credential.id)
         case .tool(let tool):
-            VKMessage(title: tool.title, message: isVaultEmpty ? "Add your first login with ⌘N, or open this tool. \(tool.summary)"
-                                                              : tool.summary, systemImage: tool.systemImage)
+            VStack(spacing: VKSpace.xs) {
+                VKMessage(title: tool.title,
+                          message: isVaultEmpty ? "Add your first login with ⌘N, or open this tool. \(tool.summary)"
+                              : tool.summary, systemImage: tool.systemImage)
+                if isVaultEmpty {
+                    Button("Import from a CSV File…", action: model.requestImport)
+                        .buttonStyle(.vkSecondary)
+                }
+            }
         }
     }
 

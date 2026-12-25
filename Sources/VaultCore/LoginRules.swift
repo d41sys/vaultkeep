@@ -27,6 +27,20 @@ extension CredentialDraft {
         return d
     }
 
+    /// `existing` with this draft's non-empty values written over it; websites, tags, fields and notes are added.
+    public func applied(to existing: Credential) -> CredentialDraft {
+        var d = CredentialDraft(existing)
+        if d.title.isEmpty { d.title = title }
+        if !username.isEmpty { d.username = username }
+        if !password.isEmpty { d.password = password }
+        if !totpSecret.isEmpty { d.totpSecret = totpSecret }
+        d.urls += urls.filter { !d.urls.contains($0) }
+        d.tags += tags.filter { !d.tags.contains($0) }
+        for field in customFields { d.add(field) }
+        if !d.notes.holdsNotes(notes) { d.notes = d.notes.isEmpty ? notes : d.notes + "\n\n" + notes }
+        return d
+    }
+
     /// Adds the field unless the login has it, also under a numbered name. If another field has its name, it gets a
     /// number, so that each can be asked for by name.
     public mutating func add(_ field: CustomField) {
@@ -39,6 +53,13 @@ extension CredentialDraft {
         var number = 2
         while names.contains(new.name) { new.name = "\(field.name) \(number)"; number += 1 }
         customFields.append(new)
+    }
+}
+
+extension String {
+    /// Whether these notes are `other`, or contain it as a paragraph of its own, as `applied(to:)` adds it.
+    func holdsNotes(_ other: String) -> Bool {
+        other.isEmpty || self == other || "\n\n\(self)\n\n".contains("\n\n\(other)\n\n")
     }
 }
 

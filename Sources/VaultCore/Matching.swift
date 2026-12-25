@@ -97,7 +97,7 @@ extension UnlockedVault {
         }.map(\.id))
     }
 
-    private static func duplicates(of draft: CredentialDraft, among credentials: [Credential]) -> [Credential] {
+    static func duplicates(of draft: CredentialDraft, among credentials: [Credential]) -> [Credential] {
         let hosts = hosts(of: draft.urls)
         return credentials.filter {
             isSame(draft, at: hosts, title: $0.title.value, username: $0.username.value, urls: $0.urls.value)

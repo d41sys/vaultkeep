@@ -28,6 +28,18 @@ enum ErrorText {
         }
         #endif
         switch error {
+        case let error as ImportError:
+            let supported = "VaultKeep imports the CSV file exported by \(ImportSource.all.map(\.name).formatted(.list(type: .or)))."
+            switch error {
+            case .tooLarge, .tooManyRows:
+                return "This file is too large. \(supported) The limit is \(CSVImport.byteLimit / 1_048_576) MB and \(CSVImport.rowLimit.formatted()) rows."
+            case .notText: return "This is not a UTF-8 text file. \(supported)"
+            case .badQuotes(let row):
+                return "Row \(row) has a quotation mark that is not closed or not doubled, so the file cannot be read reliably."
+            case .empty: return "The file is empty. \(supported)"
+            case .noLogins: return "The file has column names and no logins."
+            case .unknownColumns: return "These are not the columns of a supported export. \(supported)"
+            }
         case let error as DraftError:
             switch error {
             case .empty: return "Enter at least a title, a username or a password."
@@ -226,20 +238,6 @@ extension [Credential] {
 }
 
 extension CredentialDraft {
-    /// `existing` with this draft's non-empty values written over it; websites, tags, fields and notes are added.
-    func applied(to existing: Credential) -> CredentialDraft {
-        var d = CredentialDraft(existing)
-        if d.title.isEmpty { d.title = title }
-        if !username.isEmpty { d.username = username }
-        if !password.isEmpty { d.password = password }
-        if !totpSecret.isEmpty { d.totpSecret = totpSecret }
-        d.urls += urls.filter { !d.urls.contains($0) }
-        d.tags += tags.filter { !d.tags.contains($0) }
-        for field in customFields { d.add(field) }
-        if !notes.isEmpty, !d.notes.contains(notes) { d.notes = d.notes.isEmpty ? notes : d.notes + "\n\n" + notes }
-        return d
-    }
-
     /// Three-way merge for an edit form: `live` with every field the user changed (`edited` differs from
     /// `original`) replaced by this draft's value. Fields the user left alone keep whatever `live` holds now, so
     /// changes that arrived while the form was open are not reverted.
