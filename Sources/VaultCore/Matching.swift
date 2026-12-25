@@ -69,13 +69,17 @@ extension UnlockedVault {
     /// The indices of the drafts that adding them all in order would save: they can be saved, and duplicate neither a
     /// login of the vault nor one of the drafts before them.
     public func newLogins(among drafts: [CredentialDraft]) -> [Int] {
-        var added: [CredentialDraft] = []
+        let byUser = Dictionary(grouping: credentials) { $0.username.value.lowercased() }
+        var added: [String: [CredentialDraft]] = [:]
         return drafts.indices.filter { i in
-            guard let draft = try? drafts[i].cleaned(), duplicates(of: draft).isEmpty else { return false }
-            let hosts = Self.hosts(of: draft.urls)
-            guard !added.contains(where: { $0 == draft || Self.isSame(draft, at: hosts, title: $0.title, username: $0.username, urls: $0.urls) })
+            guard let draft = try? drafts[i].cleaned() else { return false }
+            let user = draft.username.lowercased(), hosts = Self.hosts(of: draft.urls)
+            guard Self.duplicates(of: draft, among: byUser[user] ?? []).isEmpty,
+                  !added[user, default: []].contains(where: {
+                      $0 == draft || Self.isSame(draft, at: hosts, title: $0.title, username: $0.username, urls: $0.urls)
+                  })
             else { return false }
-            added.append(draft)
+            added[user, default: []].append(draft)
             return true
         }
     }
@@ -112,8 +116,10 @@ extension UnlockedVault {
         }
         let name = draft.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !name.isEmpty else { return false }
+        // `hosts` have no "www." either.
+        let host = name.hasPrefix("www.") ? String(name.dropFirst(4)) : name
         return name == title.lowercased()
-            || hosts.contains { $0 == name || $0.split(separator: ".").dropLast().contains { $0 == name } }
+            || hosts.contains { $0 == host || $0.split(separator: ".").dropLast().contains { $0 == name } }
     }
 
     /// Remembers that the user picked this login for `url` (self-learning AutoFill). No-op if it already matches.

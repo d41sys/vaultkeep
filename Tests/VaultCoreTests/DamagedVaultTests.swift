@@ -377,17 +377,24 @@ class TemporaryStoreTests {
     }
 
     /// What a reader sees at any moment is what an interruption at that moment would leave behind.
-    @Test func theFileIsAtEveryMomentTheOldOrTheNewOneComplete() async throws {
+    @Test func theFileIsAtEveryMomentTheOldOrTheNewOneComplete() throws {
         let small = try makeVault("One")
         let large = try #require(try small.openCopy(small.serialized()))
         for i in 0..<300 { large.add(CredentialDraft(title: "\(i)", notes: String(repeating: "x", count: 2000))) }
         try store.save(small)
         let (store, key) = (store, small.vaultKeyData)
         let seen = Mutex(Set<Int>()), done = Mutex(false)
-        let reader = Task.detached {
-            while !done.withLock({ $0 }) {
-                let count = try UnlockedVault.open(store.load(), vaultKey: key).credentials.count
-                seen.withLock { _ = $0.insert(count) }
+        let failure = Mutex<(any Error)?>(nil), finished = DispatchSemaphore(value: 0)
+        // Not a task: the tests keep Swift's few task threads busy, and a task might not run before the deadline.
+        Thread.detachNewThread {
+            defer { finished.signal() }
+            do {
+                while !done.withLock({ $0 }) {
+                    let count = try UnlockedVault.open(store.load(), vaultKey: key).credentials.count
+                    seen.withLock { _ = $0.insert(count) }
+                }
+            } catch {
+                failure.withLock { $0 = error }
             }
         }
 
@@ -400,7 +407,8 @@ class TemporaryStoreTests {
         }
         done.withLock { $0 = true }
 
-        try await reader.value
+        finished.wait()
+        if let error = failure.withLock({ $0 }) { throw error }
         #expect(seen.withLock { $0 } == [1, 301])
     }
 
