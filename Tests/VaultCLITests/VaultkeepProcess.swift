@@ -64,11 +64,15 @@ func vaultkeep(_ arguments: [String], input: Data = Data(), socket: String = "/n
 
 enum StandardOutput: Sendable { case file, terminal, unwritable }
 
-/// A pseudo-terminal that passes on the bytes unchanged. It holds what is written until it is read, which is enough
-/// for the few lines of a test.
-private struct Terminal {
-    private let screen: FileHandle
+/// A pseudo-terminal that passes on the bytes unchanged. It is read while the program writes: it holds only a little,
+/// and a program waits for room.
+private final class Terminal: @unchecked Sendable {
+    private let screen: Int32
     let program: FileHandle
+    private let queue = DispatchQueue(label: "vaultkeep-terminal")
+    private let source: DispatchSourceRead
+    /// Only touched on `queue`.
+    private var data = Data()
 
     init() throws {
         var screen: Int32 = 0, program: Int32 = 0
@@ -76,18 +80,31 @@ private struct Terminal {
         cfmakeraw(&mode)
         guard openpty(&screen, &program, nil, &mode, nil) == 0 else { throw NoTerminal() }
         _ = fcntl(screen, F_SETFL, O_NONBLOCK)
-        self.screen = FileHandle(fileDescriptor: screen, closeOnDealloc: true)
+        self.screen = screen
         self.program = FileHandle(fileDescriptor: program, closeOnDealloc: true)
+        source = DispatchSource.makeReadSource(fileDescriptor: screen, queue: queue)
+        source.setEventHandler { [weak self] in self?.drain() }
+        source.setCancelHandler { close(screen) }
+        source.activate()
     }
 
-    /// What the program wrote. Read while our end of it is still open, so that nothing is discarded.
-    func shown() throws -> Data {
-        var data = Data()
+    deinit { source.cancel() }
+
+    private func drain() {
         var buffer = [UInt8](repeating: 0, count: 4096)
         while true {
-            let count = read(screen.fileDescriptor, &buffer, buffer.count)
-            guard count > 0 else { return data }
+            let count = read(screen, &buffer, buffer.count)
+            guard count > 0 else { return }
             data.append(contentsOf: buffer.prefix(count))
+        }
+    }
+
+    /// What the program wrote, all of it once the program has ended. Our end of the terminal is still open then, so
+    /// that nothing is discarded.
+    func shown() -> Data {
+        queue.sync {
+            drain()
+            return data
         }
     }
 }
