@@ -150,15 +150,28 @@ struct LoginRow<Trailing: View>: View {
         let account = credential.username.value.isEmpty ? credential.primaryHost ?? "" : credential.username.value
         HStack(spacing: VKSpace.xs) {
             MonogramAvatar(title: credential.displayTitle, seed: credential.avatarSeed, size: .small)
-            Text(credential.displayTitle)
-                .layoutPriority(1)
-            if account != credential.displayTitle {
-                Text(account)
-                    .fontWeight(.regular)
-                    .foregroundStyle(.secondary)
-                    .truncationMode(.middle)
+            Group {
+                if account.isEmpty || account == credential.displayTitle {
+                    Text(credential.displayTitle)
+                } else {
+                    // Beside a long title the account would be a sliver, so then the title stands alone.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: VKSpace.xs) {
+                            Text(credential.displayTitle)
+                                .layoutPriority(1)
+                            Text(account)
+                                .fontWeight(.regular)
+                                .foregroundStyle(.secondary)
+                                .truncationMode(.middle)
+                                .frame(minWidth: VKLayout.rowAccountMinWidth, idealWidth: VKLayout.rowAccountMinWidth,
+                                       maxWidth: .infinity, alignment: .leading)
+                        }
+                        Text(credential.displayTitle)
+                            .accessibilityLabel("\(credential.displayTitle), \(account)")
+                    }
+                }
             }
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
             trailing
                 .font(.caption)
                 .foregroundStyle(.secondary)
