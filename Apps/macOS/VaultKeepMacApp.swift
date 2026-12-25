@@ -8,6 +8,8 @@ struct VaultKeepMacApp: App {
     @State private var model: AppModel
 
     init() {
+        // A tab would be a second main window.
+        NSWindow.allowsAutomaticWindowTabbing = false
         let model = AppModel()
         // Starts the browser socket, and sync if it is on, right away: Chrome and the menu bar item work without a
         // window.
