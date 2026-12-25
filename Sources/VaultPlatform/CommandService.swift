@@ -35,7 +35,15 @@ public struct ApprovalRequest: Equatable, Sendable {
     }
 
     static func reading(_ field: LoginField, of name: LoginName) -> String {
-        let what = switch field {
+        "Read the \(words(field)) of \(naming(name))"
+    }
+
+    static func copying(_ field: LoginField, of name: LoginName) -> String {
+        "Copy the \(words(field)) of \(naming(name)) to the clipboard"
+    }
+
+    private static func words(_ field: LoginField) -> String {
+        switch field {
         case .title: "title"
         case .username: "username"
         case .password: "password"
@@ -46,7 +54,6 @@ public struct ApprovalRequest: Equatable, Sendable {
         case .totpSecret: "one-time-code secret"
         case .custom(let field): "custom field \(quoted(field))"
         }
-        return "Read the \(what) of \(naming(name))"
     }
 
     private static func naming(_ name: LoginName) -> String {
@@ -406,6 +413,9 @@ public final class CommandService {
             case .totp(let name):
                 try await authorize(ApprovalRequest.reading(.totp, of: titled(name)), from: peer)
                 return .code(try login(name).currentCode())
+            case .copy(let name, let field):
+                try await authorize(ApprovalRequest.copying(field, of: titled(name)), from: peer)
+                return try copy(field, of: name)
             }
         } catch let error as CommandError {
             return .failed(error)
@@ -425,6 +435,14 @@ public final class CommandService {
     private func login(_ name: LoginName) throws(CommandError) -> Credential {
         guard let vault = session.vault else { throw .vaultLocked }
         return try vault.credentials.login(name)
+    }
+
+    /// Not user activity, unlike a copy button: a script must not keep the vault open this way.
+    private func copy(_ field: LoginField, of name: LoginName) throws(CommandError) -> CommandResponse {
+        // A list is copied as `get --field` prints it, one value per line.
+        let value = try login(name).values(of: field).joined(separator: "\n")
+        guard session.clipboard.copy(value) else { throw .copyFailed }
+        return .copied
     }
 
     private func list(query: String?, url: String?) throws(CommandError) -> CommandResponse {

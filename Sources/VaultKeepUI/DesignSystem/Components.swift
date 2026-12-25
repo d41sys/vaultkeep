@@ -283,7 +283,8 @@ struct ExperimentalPill: View {
 /// Icon copy button with 28x28 pt Mac hit area, hover fill, and brief green checkmark feedback.
 struct CopyFeedbackButton: View {
     let label: String
-    let action: () -> Void
+    /// Copies, and says whether that worked.
+    let action: () -> Bool
     @State private var copied = false
     @State private var resetTask: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -307,7 +308,7 @@ struct CopyFeedbackButton: View {
     }
 
     private func performCopy() {
-        action()
+        guard action() else { return }
         withAnimation(VKMotion.quick(reduceMotion: reduceMotion)) {
             copied = true
         }
@@ -327,7 +328,7 @@ struct CopyFeedbackButton: View {
 struct CopyActionPill: View {
     let title: String
     let systemImage: String
-    let action: () -> Void
+    let action: () -> Bool
     @State private var copied = false
     @State private var resetTask: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -347,7 +348,7 @@ struct CopyActionPill: View {
     }
 
     private func performCopy() {
-        action()
+        guard action() else { return }
         withAnimation(VKMotion.quick(reduceMotion: reduceMotion)) {
             copied = true
         }

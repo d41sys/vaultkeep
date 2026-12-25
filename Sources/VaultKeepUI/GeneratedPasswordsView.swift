@@ -36,7 +36,7 @@ struct GeneratedPasswordsView: View {
 struct GeneratedPasswordsList: View {
     let passwords: [GeneratedPassword]
     let reveal: () -> Void
-    let copy: (GeneratedPassword) -> Void
+    let copy: (GeneratedPassword) -> Bool
     let save: (GeneratedPassword) -> Void
 
     var body: some View {
@@ -57,7 +57,7 @@ struct GeneratedPasswordsList: View {
 private struct GeneratedPasswordRow: View {
     let entry: GeneratedPassword
     let reveal: () -> Void
-    let copy: () -> Void
+    let copy: () -> Bool
     let save: () -> Void
     @State private var revealed = false
 

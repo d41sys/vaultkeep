@@ -76,6 +76,7 @@ public struct QuickSearchView: View {
     @State private var query = ""
     @State private var copied: String?
     @State private var copiedResetTask: Task<Void, Never>?
+    @State private var copyFailed = false
     @State private var isUnlocking = false
     @State private var errorMessage: String?
     @FocusState private var searchFocused: Bool
@@ -214,6 +215,13 @@ public struct QuickSearchView: View {
             .frame(height: 320)
         }
 
+        if copyFailed {
+            Label("Could not copy", systemImage: "exclamationmark.triangle.fill")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.orange)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+
         if let copied {
             HStack(spacing: 6) {
                 Image(systemName: "checkmark.circle.fill")
@@ -332,12 +340,12 @@ public struct QuickSearchView: View {
     }
 
     private func copy(_ value: String, what: String) {
-        model.copy(value)
-        copied = what
+        copyFailed = !model.copy(value)
+        copied = copyFailed ? nil : what
         copiedResetTask?.cancel()
         copiedResetTask = Task {
             try? await Task.sleep(for: .seconds(2.2))
-            if !Task.isCancelled { copied = nil }
+            if !Task.isCancelled { (copied, copyFailed) = (nil, false) }
         }
     }
 
@@ -461,13 +469,13 @@ struct AssociationPrompt: View {
 
 struct SavePrompt: View {
     let request: BrowserSaveRequest
-    let onCopy: (String) -> Void
+    let onCopy: (String) -> Bool
     let answer: (BrowserSaveDecision) -> Void
     @State private var draft: CredentialDraft
     @State private var updateTarget: UUID?
     @State private var errorMessage: String?
 
-    init(request: BrowserSaveRequest, onCopy: @escaping (String) -> Void,
+    init(request: BrowserSaveRequest, onCopy: @escaping (String) -> Bool,
          answer: @escaping (BrowserSaveDecision) -> Void) {
         self.request = request
         self.onCopy = onCopy
