@@ -33,6 +33,12 @@ struct VaultKeepMacApp: App {
                 .keyboardShortcut("n", modifiers: .command)
             }
 
+            CommandGroup(replacing: .importExport) {
+                Button("Import…") {
+                    model.requestImport()
+                }
+            }
+
             CommandMenu("Vault") {
                 Button("Find Logins") {
                     model.requestFocusSearch()

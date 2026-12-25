@@ -51,6 +51,8 @@ public final class AppModel {
     #if os(macOS)
     public let browser: BrowserCoordinator
     public let commands: CommandCoordinator
+    let csvImport: CSVImporter
+    private(set) var importRequestCount = 0
     /// Command triggers observed by the active macOS main window (so ⌘N, ⌘F, ⇧⌘P work reliably from the menu bar).
     public var newLoginRequestCount = 0
     public var focusSearchRequestCount = 0
@@ -101,6 +103,7 @@ public final class AppModel {
         #if os(macOS)
         browser = BrowserCoordinator(session: session, keychainAccessGroup: configuration.keychainAccessGroup,
                                      onChange: { [weak sync] in sync?.vaultDidChange() })
+        csvImport = CSVImporter(session: session)
         commands = CommandCoordinator(session: session, socketPath: SocketLocation.serverPath(
             CommandProtocol.socketFileName, override: CommandProtocol.socketPathEnvironmentKey,
             appGroupID: configuration.appGroup))
@@ -146,6 +149,11 @@ public final class AppModel {
     public func requestOpenPaste() {
         guard session.vault != nil else { return }
         openPasteRequestCount &+= 1
+    }
+
+    public func requestImport() {
+        guard session.vault != nil else { return }
+        importRequestCount &+= 1
     }
 
     func request(_ command: LoginCommand) {
