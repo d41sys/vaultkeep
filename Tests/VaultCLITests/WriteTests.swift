@@ -41,7 +41,8 @@ private func run(_ app: RunningApp, _ arguments: [String], input: String) async 
         #expect(saved.password.value.allSatisfy { $0.isLetter || $0.isNumber })
         #expect(!result.errorText.contains(saved.password.value))
         #expect(try app.titlesOnDisk().contains("Shop"))
-        #expect(app.asked.last?.action == "Add the login “Shop” with the username “me”")
+        #expect(app.asked.last?.action
+                == "Add the login “Shop” with the username “me”, for the websites “shop.test https://pay.shop.test”")
     }
 
     @Test(arguments: [("--password-stdin", " pa ss \n\n", " pa ss \n"),
@@ -218,7 +219,8 @@ private func run(_ app: RunningApp, _ arguments: [String], input: String) async 
         #expect(after.customFields.value.count == 2)
         #expect(try app.titlesOnDisk().contains("Savings"))
         #expect(app.asked.last?.action
-                == "Change the title, username, websites, tags and notes of the login “Bank” with the username “ann”")
+                == "Change the title, username, websites, tags and notes of the login “Bank” with the username “ann”. "
+                + "New websites: “savings.test”")
     }
 
     @Test func emptyValuesAndTheClearOptionsClear() async throws {
@@ -318,6 +320,18 @@ private func run(_ app: RunningApp, _ arguments: [String], input: String) async 
         let result = try await app.vaultkeep(["edit"] + name + ["--new-title", "Other"])
 
         #expect(result.exitCode == code)
+        #expect(result.text == "")
+        #expect(try everything(in: app) == before)
+    }
+
+    @Test func clearingTheOnlyNameOfALoginIsWrongUsageAlsoWithAWebsite() async throws {
+        let app = try await appWithSampleLogins()
+        let id = try app.session.add(CredentialDraft(username: "only")).id
+        let before = try everything(in: app)
+
+        let result = try await app.vaultkeep("edit", id.uuidString, "--new-username", "", "--url", "shop.test")
+
+        #expect(result.exitCode == 64)
         #expect(result.text == "")
         #expect(try everything(in: app) == before)
     }

@@ -38,7 +38,7 @@ struct SecretOptions: ParsableArguments {
                                               what: "one-time-code secret", noTerminal: "Pipe it to the command.")
             // Trimmed to nothing, it would remove the secret.
             guard !isBlank(secret) else {
-                throw ValidationError("There is no one-time-code secret on standard input.")
+                throw ValidationError("No one-time-code secret was given. Nothing was changed.")
             }
             changes.totpSecret = secret
         }

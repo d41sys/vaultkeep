@@ -92,6 +92,11 @@ public struct LoginChanges: Codable, Equatable, Sendable {
         if urls != nil { changed.urls = clean.urls }
         if tags != nil { changed.tags = clean.tags }
         if totpSecret != nil { changed.totpSecret = clean.totpSecret }
+        // The check above can pass on a title taken from a website, which is not taken over unless one was given.
+        // Only clearing the username can leave a login with none of the three.
+        if username != nil, changed.title.isEmpty, changed.username.isEmpty, changed.password.isEmpty {
+            throw .emptyLogin
+        }
         return changed
     }
 }

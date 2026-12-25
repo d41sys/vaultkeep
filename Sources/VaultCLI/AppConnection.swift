@@ -80,7 +80,8 @@ enum AppConnection {
         case .copyFailed:
             fail("VaultKeep could not write to the clipboard.", code: 1)
         case .saveFailed:
-            fail("VaultKeep could not save the vault. The change is held in the app, but it is not on disk yet. "
+            // Also for a duplicate of a login that an earlier save left in memory, so not "this change".
+            fail("VaultKeep could not save the vault. Changes are held in the app, but are not on disk yet. "
                  + "See the app.", code: 1)
         case .duplicate(let logins):
             fail("This login is already saved. Change it with vaultkeep edit, or add another with --allow-duplicate:",

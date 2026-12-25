@@ -45,6 +45,8 @@ public struct ApprovalRequest: Equatable, Sendable {
     static func adding(_ draft: CredentialDraft) -> String {
         var action = "Add the login \(quoted(draft.title))"
         if !draft.username.isEmpty { action += " with the username \(quoted(draft.username))" }
+        // Where Chrome will offer the login.
+        if !draft.urls.isEmpty { action += ", for the websites \(quoted(draft.urls.joined(separator: " ")))" }
         return action
     }
 
@@ -56,7 +58,11 @@ public struct ApprovalRequest: Equatable, Sendable {
             changes.totpSecret.map { _ in .totpSecret },
         ]
         let fields = given.compactMap { $0 }.map(words).formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))
-        return "Change the \(fields) of \(naming(name))"
+        var action = "Change the \(fields) of \(naming(name))"
+        // Where Chrome will offer the login from now on.
+        let urls = (changes.urls ?? []).filter { !$0.isEmpty }
+        if !urls.isEmpty { action += ". New websites: \(quoted(urls.joined(separator: " ")))" }
+        return action
     }
 
     private static func words(_ field: LoginField) -> String {
