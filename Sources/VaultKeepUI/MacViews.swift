@@ -350,7 +350,7 @@ struct AssociationPrompt: View {
             }
 
             VStack(alignment: .leading, spacing: VKSpace.xxs) {
-                Text("Extension ID")
+                Text("Client ID")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                 Text(request.clientID)
@@ -370,9 +370,9 @@ struct AssociationPrompt: View {
                 Button("Deny", role: .cancel) { answer(false) }
                     .buttonStyle(.vkSecondary)
                     .keyboardShortcut(.cancelAction)
+                // No default button: this window comes to the front while the user may be typing elsewhere.
                 Button("Approve") { answer(true) }
                     .buttonStyle(.vkPrimary)
-                    .keyboardShortcut(.defaultAction)
             }
         }
         .padding(VKSpace.lg)

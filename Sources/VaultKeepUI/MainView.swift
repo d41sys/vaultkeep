@@ -39,6 +39,33 @@ struct MainView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        page
+            .ignoresSafeArea(.container, edges: .top)
+            .navigationTitle(tool?.title ?? filter.title)
+            .onChange(of: tool) { model.session.noteActivity() }
+            .onChange(of: selection) { model.session.noteActivity() }
+            .onChange(of: filter) { model.session.noteActivity() }
+            .sheet(item: $editor, onDismiss: focusSearch) { target in
+                Group {
+                    switch target {
+                    case .new: CredentialEditorView(model: model, existing: nil, onSaved: show)
+                    case .edit(let credential): CredentialEditorView(model: model, existing: credential, onSaved: show)
+                    }
+                }
+                .privacyCover()
+            }
+            .confirmationDialog("Delete “\(pendingDelete?.displayTitle ?? "")”?",
+                                isPresented: isConfirmingDelete,
+                                titleVisibility: .visible, presenting: pendingDelete) { credential in
+                Button("Delete", role: .destructive) { delete(credential) }
+            } message: { _ in
+                Text("The login is also removed from your paired devices.")
+            }
+            .errorAlert($errorMessage)
+    }
+
+    /// The menu bar stays usable while a login is edited: nothing chosen there may replace the open editor.
+    private var page: some View {
         Group {
             switch tool {
             case nil: searchPage
@@ -47,37 +74,19 @@ struct MainView: View {
             case .devices: DevicesView(model: model, onBack: goBack)
             }
         }
-        .ignoresSafeArea(.container, edges: .top)
-        .navigationTitle(tool?.title ?? filter.title)
-        .onChange(of: model.newLoginRequestCount) { editor = .new }
+        .onChange(of: model.newLoginRequestCount) {
+            guard editor == nil else { return }
+            editor = .new
+        }
         .onChange(of: model.focusSearchRequestCount) {
+            guard editor == nil else { return }
             goBack()
             focusSearch()
         }
-        .onChange(of: model.openPasteRequestCount) { open(.paste) }
-        .onChange(of: tool) { model.session.noteActivity() }
-        .onChange(of: selection) { model.session.noteActivity() }
-        .onChange(of: filter) {
-            selection = nil
-            model.session.noteActivity()
+        .onChange(of: model.openPasteRequestCount) {
+            guard editor == nil else { return }
+            open(.paste)
         }
-        .sheet(item: $editor, onDismiss: focusSearch) { target in
-            Group {
-                switch target {
-                case .new: CredentialEditorView(model: model, existing: nil, onSaved: show)
-                case .edit(let credential): CredentialEditorView(model: model, existing: credential, onSaved: show)
-                }
-            }
-            .privacyCover()
-        }
-        .confirmationDialog("Delete “\(pendingDelete?.displayTitle ?? "")”?",
-                            isPresented: isConfirmingDelete,
-                            titleVisibility: .visible, presenting: pendingDelete) { credential in
-            Button("Delete", role: .destructive) { delete(credential) }
-        } message: { _ in
-            Text("The login is also removed from your paired devices.")
-        }
-        .errorAlert($errorMessage)
     }
 
     private var isConfirmingDelete: Binding<Bool> {
@@ -126,7 +135,7 @@ struct MainView: View {
         .onAppear { searchFocused = true }
         .onChange(of: model.loginCommandRequest) { _, request in
             // Every window sees the request; it is meant for the one in front, and not while a sheet covers it.
-            guard let request, controlActiveState == .key else { return }
+            guard let request, controlActiveState == .key, editor == nil else { return }
             run(request.command, on: current)
         }
     }

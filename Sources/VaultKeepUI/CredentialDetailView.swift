@@ -43,7 +43,6 @@ struct CredentialDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 header(c)
-                VKRowDivider()
                 account(c)
                 websites(c)
                 customFields(c)
@@ -96,6 +95,7 @@ struct CredentialDetailView: View {
 
     @ViewBuilder
     private func account(_ c: Credential) -> some View {
+        if !c.username.value.isEmpty || !c.password.value.isEmpty || !c.totpSecret.value.isEmpty { VKRowDivider() }
         if !c.username.value.isEmpty {
             VKMetadataRow(label: "Username") {
                 Text(c.username.value).textSelection(.enabled)
