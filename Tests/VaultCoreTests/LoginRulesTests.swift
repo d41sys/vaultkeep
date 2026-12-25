@@ -2,6 +2,104 @@ import Foundation
 import Testing
 @testable import VaultCore
 
+/// Labels are never searched for inside a web address (S9).
+@Suite struct PastedAddressTests {
+    @Test(arguments: [
+        "https://shop.example/login?id=42", "http://10.0.0.5:8443/ui?user=x&pass=y", "HTTPS://a.com/#id=1&email=me@x.com",
+        "https://a.com/;user=1", "shop.example/login?id=42", "www.shop.example/login?id=42", "192.168.1.1/login?id=42",
+        "10.0.0.5:8443/ui?user=x&pass=y", "localhost:3000/login?id=42", "router/login?id=42",
+        "my.app:8443/login?id=42", "my_app:8443/login?id=42", "localhost:8080/app;jsessionid=1A2B?id=42",
+        "localhost:8080/app;v=1?user=x&pass=y", "<https://a.com/a,b?id=42>", "<portal.example.id:8443/login>", "\"my_app:8443/x?id=42\"", "<my.app:8443>", "\"https://a.com/x;v=1?id=42\"", "my-app:3000/login?id=42", "portal.example.id:8443/login", "      router/login?id=42", "https://kibana.example/app/discover#/?_a=(index:logs,user:bob,id:42)",
+    ])
+    func anAddressStaysWhole(address: String) {
+        let site = ["url: \(address)", "username: alice", "password: x"]
+        for separator in ["\n", " "] {
+            let drafts = PasteParser.parse(site.joined(separator: separator))
+            #expect(drafts.count == 1 && drafts.first?.username == "alice" && drafts.first?.password == "x", "\(drafts)")
+            #expect(drafts.first?.urls.count == 1 && drafts.first?.urls.first?.hasSuffix(address.trimmingCharacters(in: .whitespaces)) == true, "\(drafts)")
+        }
+        #expect(PasteParser.parse("url: \(address)").isEmpty)
+    }
+
+    @Test func anAddressWithoutItsLabelStaysWhole() {
+        #expect(PasteParser.parse("https://shop.example/login?id=42 user: bob").map(\.username) == ["bob"])
+        #expect(PasteParser.parse("shop.example/login?id=42 user: bob").map(\.username) == ["bob"])
+    }
+
+    @Test func usernamesAndPasswordsAreNoAddresses() {
+        for (text, username, password) in [
+            ("user=corp.local/alice;pass=pw", "corp.local/alice;", "pw"), ("pass=ab.cd/ef;user=alice", "alice", "ab.cd/ef;"),
+            ("pass:ab.cd/x?9;user:alice;site:github.com", "alice;", "ab.cd/x?9;"), ("user: a.b/c?d pass: e.f/g?h", "a.b/c?d", "e.f/g?h"),
+        ] {
+            let drafts = PasteParser.parse(text)
+            #expect(drafts.map(\.username) == [username] && drafts.map(\.password) == [password], "\(text) → \(drafts)")
+        }
+    }
+
+    @Test func aLabelThatStartsInAnAddressAndEndsBehindItIsOne() {
+        #expect(PasteParser.parse("url: https://a.com/user id: bob pass: pw").map(\.username) == ["bob"])
+        for text in ["url: https://a.com/settings/2fa secret: JBSWY3DPEHPK3PXP user: bob pass: pw", "https://a.com/otp secret: JBSWY3DPEHPK3PXP pass: pw"] {
+            #expect(PasteParser.parse(text).map(\.totpSecret) == ["JBSWY3DPEHPK3PXP"], "\(text)")
+        }
+        #expect(PasteParser.parse("https://a.com/settings/2fa: JBSWY3DPEHPK3PXP user: bob pass: pw").map(\.totpSecret) == ["JBSWY3DPEHPK3PXP"])
+        #expect(PasteParser.parse("url: https://a.com/?q=1;user: me").map(\.username) == ["me"])
+        #expect(PasteParser.parse("url: https://a.com/?q=1;user= me").map(\.username) == ["me"])
+        #expect(PasteParser.parse("url: https://a.com/?q=1;user =me").map(\.username) == ["me"])
+        #expect(PasteParser.parse("url: my.app:8443;user:me").map(\.username) == ["me"])
+        #expect(PasteParser.parse("url: a.com otpauth://totp/App?secret=JBSWY3DPEHPK3PXP&digits=6;user=me").map(\.username) == ["me"])
+        #expect(PasteParser.parse("pass=pw;https://a.com/x;user=bob").map(\.username) == ["bob"])
+    }
+
+    @Test func aBlankWebsiteTakesNoOtherField() {
+        for text in ["user: bob url: pass: hunter2", "url: user: bob pass: hunter2", "url:user:bob pass:hunter2", "user=bob site=pass=hunter2"] {
+            let drafts = PasteParser.parse(text)
+            #expect(drafts.map(\.username) == ["bob"] && drafts.map(\.password) == ["hunter2"] && drafts.first?.urls == [], "\(text) → \(drafts)")
+        }
+        #expect(PasteParser.parse("user: bob url: \"pass: hunter2").map(\.password) == ["hunter2"])
+        #expect(PasteParser.parse("user: bob pass: x url: 2fa secret: JBSWY3DPEHPK3PXP").map(\.totpSecret) == ["JBSWY3DPEHPK3PXP"])
+        #expect(PasteParser.parse("url: site: router/login?id=4 user: bob").map(\.username) == ["bob"])
+        // Was read without end.
+        #expect(PasteParser.parse("pass:2url:user:bob").map(\.username) == ["bob"])
+    }
+
+    @Test(arguments: ["2fa secret:", "otp secret=", "secret key:", "2fa =", "totp:"])
+    func aSecretInAListIsNotTakenForAPartOfTheAddress(label: String) {
+        for address in ["https://a.com", "url:https://a.com/?q=1", "a.com/x?q=1"] {
+            let drafts = PasteParser.parse("\(address);user:me;\(label)JBSWY3DPEHPK3PXP")
+            #expect(drafts.map(\.username) == ["me;"] && drafts.map(\.totpSecret) == ["JBSWY3DPEHPK3PXP"], "\(drafts)")
+        }
+        #expect(PasteParser.parse("https://a.com;user:me;pass = pw").map(\.password) == ["pw"])
+        for list in ["site: https://a.com;user:me", "site: https://a.com;user=me", "site: https://a.com/x;user:me"] {
+            #expect(PasteParser.parse("\(list)\npass: pw").map(\.username) == ["me"], "\(list)")
+        }
+    }
+
+    /// "https://a.com;user:me;pass:pw" is a list. Its password must not be shown as a part of the address.
+    @Test(arguments: [";", ",", "|"], [":", "="])
+    func aListWithoutSpacesIsRead(separator: String, equals: String) throws {
+        let fields = ["url\(equals)https://a.com/?q=1", "user\(equals)alice", "pass\(equals)hunter2"]
+        for order in [[0, 1, 2], [1, 0, 2], [2, 0, 1], [2, 1, 0], [0, 2, 1], [1, 2, 0]] {
+            let text = order.map { fields[$0] }.joined(separator: separator)
+            let draft = try #require(PasteParser.parse(text).first)
+            #expect(draft.username.hasPrefix("alice") && draft.password.hasPrefix("hunter2"), "\(text) → \(draft)")
+            #expect(draft.urls.count == 1 && draft.urls[0].hasPrefix("https://a.com/?q=1") && draft.urls[0].count <= 19, "\(draft.urls)")
+        }
+        for text in ["url\(equals)https://a.com/x\(separator)user\(equals)alice", "url\(equals) https://a.com/?q=1\(separator)user \(equals) alice"] {
+            #expect(PasteParser.parse(text).map(\.username) == ["alice"], "\(text)")
+        }
+    }
+
+    @Test(arguments: ["App", "Login", "Site", "Email"])
+    func aLabelWordInALinkIsNoLabel(name: String) {
+        let link = "otpauth://totp/\(name):alice?secret=JBSWY3DPEHPK3PXP&issuer=\(name)"
+        #expect(PasteParser.parse("2fa: \(link)") == [CredentialDraft(totpSecret: link)])
+        #expect(PasteParser.parse("GitHub 2fa: \(link) user: bob pass: pw")
+            == [CredentialDraft(title: "GitHub", username: "bob", password: "pw", totpSecret: link)])
+        let list = PasteParser.parse("user:bob;2fa:\(link);pass:pw")
+        #expect(list.first?.username == "bob;" && list.first?.password == "pw")
+    }
+}
+
 @Suite struct OneTimeCodeSecretTests {
     private static let seed = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ" // "12345678901234567890"
 
