@@ -15,8 +15,15 @@ import Testing
 
     private func table(_ csv: String) throws -> CSVTable { try CSVTable(Data(csv.utf8)) }
 
+    /// As after the user has said that the first row names the columns.
+    private func confirmed(_ uses: [ColumnUse]) -> ColumnAssignment {
+        var assignment = ColumnAssignment(uses: uses)
+        assignment.firstRowIsNames = true
+        return assignment
+    }
+
     private func preview(_ csv: String, _ uses: [ColumnUse], _ vault: UnlockedVault) throws -> ImportPreview {
-        try CSVImport(table(csv), assignment: ColumnAssignment(uses: uses)).preview(against: vault.credentials)
+        try CSVImport(table(csv), assignment: confirmed(uses)).preview(against: vault.credentials)
     }
 
     private func github(totp: String = "") -> CredentialDraft {
@@ -27,8 +34,8 @@ import Testing
     // MARK: Which files open the screen
 
     @Test(arguments: [
-        "title,username,password", "Web Site,Login Name,Password", "Titel,Benutzername,Kennwort",
-        "account,pin,password", "name,url,username,password,totp",
+        "title,username,password", "Web Site,Login Name,Password", "Benutzername,Kennwort",
+        "name,url,username,password,pin",
     ])
     func aRowOfKnownNamesIsTakenForColumnNames(header: String) throws {
         let table = try table(header + "\n" + String(repeating: "x,", count: header.split(separator: ",").count - 1) + "x\n")
@@ -39,7 +46,7 @@ import Testing
     /// Names VaultKeep does not know, or a first login: only the user can tell.
     @Test(arguments: [
         "Service,User ID,Passphrase", "Namn,Webbplats,Användarnamn,Lösenord", "GitHub,alice,password",
-        "My bank,login,hunter2",
+        "My bank,login,hunter2", "Router,user,password", "account,pin,password",
     ])
     func anUnclearFirstRowIsImportedOnlyOnceTheUserSaysItNamesTheColumns(first: String) throws {
         let table = try table(first + "\nA,b,c" + (first.hasPrefix("Namn") ? ",d" : "") + "\n")
@@ -146,12 +153,29 @@ import Testing
         let names = (1...98).map { "extra\($0)" }
         let csv = (["title", "password"] + names).joined(separator: ",") + "\nA,pw," + names.joined(separator: ",") + "\n"
         let table = try table(csv)
-        let preview = try CSVImport(table, assignment: ColumnAssignment(suggestedFor: table.columns))
+        let preview = try CSVImport(table, assignment: confirmed(ColumnAssignment(suggestedFor: table.columns).uses))
             .preview(against: [])
         #expect(preview.added.first?.draft.customFields.map(\.value) == names)
     }
 
     // MARK: Already saved, and updating
+
+    /// Without a website the title is all that says which account a row is.
+    @Test func aRowWithoutAWebsiteIsNotTakenForAnotherAccountWithTheSamePassword() throws {
+        let csv = "title,user,password\nSpotify,alice,pw\nGitHub,alice,pw\n"
+        let preview = try preview(csv, [.field(.title), .field(.username), .field(.password)], vault([github()]))
+        #expect(preview.added.map(\.draft.title) == ["Spotify"])
+        #expect(preview.alreadySaved == [3])
+    }
+
+    @Test func aRowWithValuesOnlyInLeftOutColumnsIsNoLogin() throws {
+        let csv = "title,password,junk\n,,x\nGitHub,new,y\n"
+        let vault = try vault([github()])
+        let preview = try preview(csv, [.field(.title), .field(.password), .leftOut], vault)
+        #expect(preview.empty == [2])
+        #expect(preview.alreadySaved.isEmpty)
+        #expect(preview.added.map(\.number) + preview.conflicts.map(\.number) == [3])
+    }
 
     @Test func theSameCodeWrittenAnotherWayIsAlreadySaved() throws {
         let csv = "title,website,user,password,code\nGitHub,https://github.com,alice,pw,jbsw y3dp ehpk 3pxp\n"

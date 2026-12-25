@@ -33,10 +33,6 @@ struct CSVImportView: View {
         }
     }
 
-    private func asksAboutFirstRow(_ table: CSVTable) -> Bool {
-        !table.namesAreKnown && !importer.assignment.firstRowIsNames
-    }
-
     @ViewBuilder
     private var content: some View {
         switch importer.phase {
@@ -49,8 +45,10 @@ struct CSVImportView: View {
             VKMessage(title: importer.fileName, message: ErrorText.message(for: error), systemImage: "doc.badge.ellipsis")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .assigning(let table):
-            if asksAboutFirstRow(table) {
-                FirstRowQuestion(table: table)
+            if table.asksAboutFirstRow(importer.assignment) {
+                FirstRowQuestion(table: table) { isNames in
+                    if isNames { importer.assignment.firstRowIsNames = true } else { importer.refuseFirstRow() }
+                }
             } else {
                 AssignColumnsList(table: table,
                                   assignment: Binding(get: { importer.assignment },
@@ -74,14 +72,8 @@ struct CSVImportView: View {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel", role: .cancel) { importer.close() }
             }
-            if asksAboutFirstRow(table) {
-                ToolbarItem(placement: .destructiveAction) {
-                    Button("It Is a Login") { importer.refuseFirstRow() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("They Are Column Names") { importer.assignment.firstRowIsNames = true }
-                }
-            } else {
+            // The question about the first row has its own buttons, so that Return answers nothing.
+            if !table.asksAboutFirstRow(importer.assignment) {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Continue") { Task { await importer.assign() } }
                         .disabled(importer.assignment.problem != nil)
@@ -146,6 +138,9 @@ struct ImportPreviewList: View {
                 LabeledContent("Not readable", value: preview.unreadable.count, format: .number)
                 if !preview.unreadable.isEmpty {
                     note("Not imported, because they have more or fewer cells than there are columns: \(rows(preview.unreadable)).")
+                }
+                if !preview.empty.isEmpty {
+                    note("Nothing to import, because their values are only in columns you left out: \(rows(preview.empty)).")
                 }
                 if !preview.unusableCodes.isEmpty {
                     note("Not a usable one-time code, so kept as a secret custom field: \(rows(preview.unusableCodes)).")

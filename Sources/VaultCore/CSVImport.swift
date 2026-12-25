@@ -68,12 +68,14 @@ public struct CSVImport: Sendable {
     let rows: [ImportPreview.Addition]
     /// The numbers of the rows that have more or fewer cells than there are columns.
     let unreadable: [Int]
+    /// The numbers of the rows whose only values are in columns that are left out.
+    let empty: [Int]
     /// The columns whose values are kept in secret custom fields, and those that are not imported.
     let keptColumns: [String], leftOut: [String]
     /// The numbers of the rows whose one-time-code value cannot be used.
     let unusableCodes: [Int]
 
-    public var rowCount: Int { rows.count + unreadable.count }
+    public var rowCount: Int { rows.count + unreadable.count + empty.count }
 
     public init(_ data: Data) throws(ImportError) {
         try self.init(CSVTable(data))
@@ -87,7 +89,7 @@ public struct CSVImport: Sendable {
 
     /// The logins of a file whose columns were assigned by hand.
     public init(_ table: CSVTable, assignment: ColumnAssignment) throws(ColumnAssignment.Problem) {
-        if !table.namesAreKnown, !assignment.firstRowIsNames { throw .unconfirmedNames }
+        if table.asksAboutFirstRow(assignment) { throw .unconfirmedNames }
         if let problem = assignment.problem { throw problem }
         var positions: [ImportField: Int] = [:], kept: [Int] = [], leftOut: [String] = []
         for (column, use) in assignment.uses.enumerated() {
@@ -102,7 +104,7 @@ public struct CSVImport: Sendable {
 
     private init(_ table: CSVTable, source: ImportSource?, positions: [ImportField: Int], keeping kept: [Int],
                  leftOut: [String]) {
-        var rows: [ImportPreview.Addition] = [], unreadable: [Int] = [], unusableCodes: [Int] = []
+        var rows: [ImportPreview.Addition] = [], unreadable: [Int] = [], empty: [Int] = [], unusableCodes: [Int] = []
         var filled: Set<Int> = []
         for record in table.records {
             guard record.cells.count == table.columns.count else {
@@ -129,11 +131,16 @@ public struct CSVImport: Sendable {
                     draft.totpSecret = record.cells[column]
                 }
             }
+            guard draft != CredentialDraft() else {
+                empty.append(record.number)
+                continue
+            }
             rows.append(.init(number: record.number, draft: draft))
         }
         self.source = source
         self.rows = rows
         self.unreadable = unreadable
+        self.empty = empty
         self.unusableCodes = unusableCodes
         keptColumns = kept.filter(filled.contains).map { table.columns[$0] }
         self.leftOut = leftOut
@@ -173,6 +180,8 @@ public struct ImportPreview: Sendable {
     public let keptColumns: [String], leftOut: [String]
     /// The numbers of the rows whose one-time-code value cannot be used and goes into a secret custom field.
     public let unusableCodes: [Int]
+    /// The numbers of the rows whose only values are in columns that are left out.
+    public let empty: [Int]
     public fileprivate(set) var added: [Addition] = []
     public fileprivate(set) var conflicts: [Conflict] = []
     /// The numbers of the rows that are skipped because nothing would be lost.
@@ -211,7 +220,7 @@ extension CSVImport {
     /// Compares with `logins`, the vault's. Takes them rather than the vault, so that it can run off the main actor.
     public func preview(against logins: [Credential]) -> ImportPreview {
         var preview = ImportPreview(source: source, keptColumns: keptColumns, leftOut: leftOut,
-                                    unusableCodes: unusableCodes, unreadable: unreadable)
+                                    unusableCodes: unusableCodes, empty: empty, unreadable: unreadable)
         var held = HeldValues(), candidates = DuplicateIndex()
         for login in logins {
             held.insert(CredentialDraft(login), as: .login(login.id))
@@ -257,11 +266,12 @@ extension CSVImport {
 
 private extension CredentialDraft {
     /// The fields of `row` whose value this login does not have. Skipping the row loses nothing if there are none.
-    /// Another title alone does not count, unless the title is all that tells such a row apart: `titleCounts`, or the
-    /// row has neither a username nor a password.
+    /// Another title alone does not count, unless the title is what tells such a row apart: `titleCounts`, or the row
+    /// has no website, or neither a username nor a password.
     func lacks(_ row: CredentialDraft, titleCounts: Bool) -> [ImportField] {
         var fields: [ImportField] = []
-        if titleCounts || row.username.isEmpty && row.password.isEmpty, !row.title.isEmpty, row.title != title {
+        if titleCounts || row.urls.isEmpty || row.username.isEmpty && row.password.isEmpty, !row.title.isEmpty,
+           row.title != title {
             fields.append(.title)
         }
         if !row.urls.allSatisfy(urls.contains) { fields.append(.url) }

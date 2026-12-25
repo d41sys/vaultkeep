@@ -31,8 +31,10 @@ struct AssignColumnsList: View {
 
     private func row(_ column: Int) -> some View {
         let name = table.columns[column]
+        // Cancel and a lock empty the assignment while the row may still be on screen.
+        let use = assignment.uses.indices.contains(column) ? assignment.uses[column] : .secretField
         return LabeledContent {
-            Picker("What “\(name)” holds", selection: $assignment.uses[column]) {
+            Picker("What “\(name)” holds", selection: $assignment.uses.element(column, default: .secretField)) {
                 Text("Secret custom field").tag(ColumnUse.secretField)
                 Text("Leave out").tag(ColumnUse.leftOut)
                 Divider()
@@ -44,10 +46,10 @@ struct AssignColumnsList: View {
             VStack(alignment: .leading, spacing: VKSpace.hair) {
                 Text(name)
                 HStack(spacing: VKSpace.xxs) {
-                    Text(samples(of: column))
+                    Text(samples(of: column, as: use))
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    if assignment.uses[column].samples == .onRequest {
+                    if use.samples == .onRequest {
                         RevealButton(label: "values of \(name)", isRevealed: Binding(
                             get: { revealed.contains(column) },
                             set: { if $0 { revealed.insert(column) } else { revealed.remove(column) } }))
@@ -60,8 +62,8 @@ struct AssignColumnsList: View {
         }
     }
 
-    private func samples(of column: Int) -> String {
-        let shown = switch assignment.uses[column].samples {
+    private func samples(of column: Int, as use: ColumnUse) -> String {
+        let shown = switch use.samples {
         case .shown: true
         case .onRequest: revealed.contains(column)
         case .hidden: false
@@ -88,6 +90,8 @@ struct AssignColumnsList: View {
 /// password, so it is hidden until asked for.
 struct FirstRowQuestion: View {
     let table: CSVTable
+    /// Whether the row names the columns.
+    let onAnswer: (Bool) -> Void
     @State private var isShown = false
 
     var body: some View {
@@ -105,6 +109,14 @@ struct FirstRowQuestion: View {
                     }
                 } else {
                     Button("Show First Row") { isShown = true }
+                        .buttonStyle(.vkSecondary)
+                }
+            }
+            Section {
+                VKButtonRow { _ in
+                    Button("They Are Column Names") { onAnswer(true) }
+                        .buttonStyle(.vkSecondary)
+                    Button("It Is a Login") { onAnswer(false) }
                         .buttonStyle(.vkSecondary)
                 }
             }

@@ -4,8 +4,9 @@ import Foundation
 public struct CSVTable: Sendable {
     /// The names of the columns, each one different: a repeated name gets a number, an empty one its position.
     public let columns: [String]
-    /// Whether enough of the names are ones VaultKeep knows. If not, the first row may be a login, and only the user
-    /// can tell.
+    /// Whether enough of the names are ones VaultKeep knows: all of them, or three. Two can turn up in a login, as in
+    /// "Router,user,password".
+    /// If not, the first row may be a login, and only the user can tell.
     public let namesAreKnown: Bool
     /// The rows below the names.
     let records: [CSV.Record]
@@ -20,7 +21,7 @@ public struct CSVTable: Sendable {
         guard let header = records.popFirst()?.cells else { throw .empty }
         guard !records.isEmpty else { throw .noLogins }
         let known = header.count(where: { ColumnAssignment.field(named: $0) != nil })
-        namesAreKnown = known >= 2
+        namesAreKnown = known >= 3 || known == header.count
         var taken: Set<String> = []
         columns = header.enumerated().map { index, cell in
             let blank = cell.allSatisfy(\.isWhitespace)
@@ -33,6 +34,11 @@ public struct CSVTable: Sendable {
             return name
         }
         self.records = Array(records)
+    }
+
+    /// Whether the user still has to say that the first row names the columns.
+    public func asksAboutFirstRow(_ assignment: ColumnAssignment) -> Bool {
+        !namesAreKnown && !assignment.firstRowIsNames
     }
 
     /// The source whose column names these are. Nil if the columns have to be assigned by hand.
