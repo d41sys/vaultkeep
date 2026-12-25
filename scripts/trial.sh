@@ -53,5 +53,6 @@ plutil -replace CFBundleDisplayName -string "VaultKeep Trial" "$PLIST"
 if [ "$LOGINS" -gt 0 ] && [ ! -e "$VAULTKEEP_TRIAL_DIRECTORY/VaultKeep/vault.vaultkeep" ]; then
   "$BIN/TrialVault" "$LOGINS"
 fi
-open "$APP"
+# As a new process: another trial may be running, and macOS takes the two for the same app.
+open -n "$APP"
 echo "command:         VAULTKEEP_TRIAL_DIRECTORY='$VAULTKEEP_TRIAL_DIRECTORY' '$APP/Contents/Helpers/vaultkeep' status"
