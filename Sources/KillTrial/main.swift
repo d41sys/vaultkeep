@@ -172,14 +172,14 @@ func unfinishedFiles(in store: VaultStore) throws -> Set<String> {
 
 @MainActor func killWhileSaving(times: Int) async throws {
     let store = openSession().store
-    var contents = Contents(masterPassword: "trial")
+    var contents = Contents(masterPassword: UUID().uuidString)
     do {
         let session = openSession()
         try await session.createVault(password: contents.masterPassword, enableBiometrics: false, kdf: quickKDF())
         for number in 1...300 {
-            let change = (title: "Login \(number)", password: "Made-up-\(number)")
-            session.vault?.add(CredentialDraft(title: change.title, username: "mai", password: change.password))
-            contents = contents.applying(.add(title: change.title, password: change.password))
+            let title = "Login \(number)", secret = UUID().uuidString
+            session.vault?.add(CredentialDraft(title: title, username: "mai", password: secret))
+            contents = contents.applying(.add(title: title, password: secret))
         }
         try session.save()
     }
