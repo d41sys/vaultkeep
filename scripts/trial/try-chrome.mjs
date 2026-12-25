@@ -17,10 +17,11 @@ const takesPictures = process.env.PICTURES === '1';
 
 // The invented vault of Sources/TrialVault.
 const masterPassword = 'trial';
-const forum = { url: 'http://forum.test', title: 'Old Forum', username: 'mai', password: `Made-up-8-${8 * 7919}` };
-const mail = { url: 'https://mail.northwind.example', title: 'Northwind Mail', username: 'mai.tran@example.com', password: 'Made-up-0-0-2' };
+const invented = (index) => `Made-up-${index}-${index * 7919}`;
+const forum = { url: 'http://forum.test', title: 'Old Forum', username: 'mai', password: invented(8) };
+const mail = { url: 'https://mail.northwind.example', title: 'Northwind Mail', username: 'mai.tran@example.com', password: `${invented(0)}-2` };
 const codeSecret = Buffer.from('48656c6c6f21deadbeef', 'hex'); // JBSWY3DPEHPK3PXP
-const shop = { url: 'https://shop.example', title: 'shop.example', username: 'linh', password: 'made-up-for-the-shop' };
+const shop = { url: 'https://shop.example', title: 'shop.example', username: 'linh', password: crypto.randomUUID() };
 const club = { url: 'https://club.example', title: 'club.example', username: 'linh@example.com' };
 
 /** Name, size and time of every browser host registration of the user's own browsers. Opens none of them. */
@@ -280,7 +281,7 @@ async function steps() {
   });
 
   await step('A changed password updates the login', async () => {
-    shop.password = 'made-up-and-changed';
+    shop.password = crypto.randomUUID();
     await typeAndSubmit(shop);
     await look('update');
     await app.click('Update');
@@ -332,7 +333,7 @@ async function steps() {
     await app.menu('Lock Vault');
     await visit(`${shop.url}/login`);
     expect(await page.openMenu('username'), ['Unlock VaultKeep to fill passwords.'], 'the menu');
-    const lost = { username: 'typed-while-locked', password: 'made-up-while-locked' };
+    const lost = { username: 'typed-while-locked', password: crypto.randomUUID() };
     await visit(`${shop.url}/login`);
     await page.type('username', lost.username);
     await page.type('password', lost.password);
