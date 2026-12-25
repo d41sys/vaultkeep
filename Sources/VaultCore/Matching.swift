@@ -59,7 +59,8 @@ extension UnlockedVault {
         .map(\.0)
     }
 
-    /// Existing logins a new draft would duplicate: same username (case-insensitive) on an overlapping site. Of a
+    /// Existing logins a new draft would duplicate: same username (whatever its case and the spaces around it) on an overlapping
+    /// site. Of a
     /// draft without a site the title counts instead: it is the login's title, its host or a part of the host
     /// ("GitHub" for github.com), but not the last part. A login with all the same values is one too.
     public func duplicates(of draft: CredentialDraft) -> [Credential] {
@@ -76,7 +77,7 @@ extension UnlockedVault {
             let user = draft.username.usernameKey, hosts = Self.hosts(of: draft.urls)
             guard Self.duplicates(of: draft, among: byUser[user] ?? []).isEmpty,
                   !added[user, default: []].contains(where: {
-                      $0 == draft || Self.isSame(draft, at: hosts, title: $0.title, username: $0.username, urls: $0.urls)
+                      Self.hasSameValues($0, draft) || Self.isSame(draft, at: hosts, title: $0.title, username: $0.username, urls: $0.urls)
                   })
             else { return false }
             added[user, default: []].append(draft)
@@ -101,14 +102,16 @@ extension UnlockedVault {
         let hosts = hosts(of: draft.urls)
         return credentials.filter {
             if isSame(draft, at: hosts, title: $0.title.value, username: $0.username.value, urls: $0.urls.value) { return true }
-            // All the same values, of which the username may be stored with spaces that `draft` had trimmed.
-            guard $0.username.value.usernameKey == draft.username.usernameKey else { return false }
-            var saved = CredentialDraft($0)
-            saved.username = saved.username.trimmingCharacters(in: .whitespacesAndNewlines)
-            var new = draft
-            new.username = new.username.trimmingCharacters(in: .whitespacesAndNewlines)
-            return saved == new
+            return $0.username.value.usernameKey == draft.username.usernameKey && hasSameValues(CredentialDraft($0), draft)
         }
+    }
+
+    /// Whether all values are the same, but for the case of the username and the spaces around it.
+    private static func hasSameValues(_ a: CredentialDraft, _ b: CredentialDraft) -> Bool {
+        guard a.username.usernameKey == b.username.usernameKey else { return false }
+        var a = a
+        a.username = b.username
+        return a == b
     }
 
     private static func hosts(of urls: [String]) -> Set<String> { Set(urls.compactMap { URLMatcher.site($0)?.host }) }

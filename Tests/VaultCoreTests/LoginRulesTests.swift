@@ -441,12 +441,25 @@ import Testing
     @Test func aBareLoginStoredWithSpacesIsFoundByItsValues() throws {
         let (vault, login) = try vault(urls: [], title: "")
 
-        #expect(vault.duplicates(of: CredentialDraft(username: "Bob ", password: "old")).map(\.id) == [login.id])
+        for username in ["Bob ", "bob"] {
+            let draft = CredentialDraft(username: username, password: "old")
+            #expect(vault.duplicates(of: draft).map(\.id) == [login.id])
+            #expect(vault.newLogins(among: [draft]).isEmpty)
+        }
+        #expect(vault.duplicates(of: CredentialDraft(username: "bob", password: "other")).isEmpty)
+    }
+
+    @Test func twoBareDraftsThatDifferInCaseAndSpacesAreOneNewLogin() throws {
+        let (vault, _) = try vault()
+        let drafts = ["Carol", "carol "].map { CredentialDraft(username: $0, password: "pw") }
+
+        #expect(vault.newLogins(among: drafts) == [0])
     }
 
     @Test func aBackupOfALoginStoredWithSpacesIsStillHad() throws {
         let (vault, _) = try vault()
-        let (other, _) = try self.vault(urls: ["https://mail.com"])
+        let other = try UnlockedVault.create(password: "pw", kdf: fastKDF())
+        other.add(CredentialDraft(title: "Mail", urls: ["https://mail.com"], username: "bob", password: "old"))
 
         #expect(vault.stillHas(other.credentials) == Set(other.credentials.map(\.id)))
     }
