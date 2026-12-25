@@ -95,11 +95,12 @@ public final class CSVImporter {
             let revision = session.revision
             let preview = await Self.preview(contents, against: vault.credentials)
             guard generation == self.generation, revision == session.revision else { continue }
-            // A choice was made for one login. It does not carry over to another.
+            // A choice was made for one login. It does not carry over to another, or to a row that can no longer do it.
             if case .preview(let shown) = phase {
                 let before = Dictionary(uniqueKeysWithValues: shown.conflicts.map { ($0.number, $0.existing.id) })
                 let now = Dictionary(uniqueKeysWithValues: preview.conflicts.map { ($0.number, $0.existing.id) })
                 choices = choices.filter { before[$0.key] == now[$0.key] }
+                for conflict in preview.conflicts { choices[conflict.number] = choices[conflict.number].map(conflict.allowed) }
             }
             self.revision = revision
             phase = .preview(preview)

@@ -375,7 +375,8 @@ public final class VaultSession {
         let outcome: BatchOutcome<Result>?
         do {
             outcome = try await Self.saveBatch(store: store, key: key, changes)
-        } catch let error where error as? VaultError == .damaged || (error as? CocoaError)?.code == .fileReadNoSuchFile {
+        } catch let error where [.damaged, .wrongPasswordOrCorrupted].contains(error as? VaultError)
+            || (error as? CocoaError)?.code == .fileReadNoSuchFile {
             // A damaged or missing file is written again from memory first.
             try ensureSaved()
             outcome = try await Self.saveBatch(store: store, key: key, changes)
@@ -398,7 +399,7 @@ public final class VaultSession {
         }
         guard let done else { return [] }
         // Another process saved the others, which then show as saved.
-        if done.result.count < drafts.count, vault != nil { try reloadFromDisk() }
+        if done.result.count < drafts.count, vault != nil { try? reloadFromDisk() }
         return Array(zip(done.result, done.added))
     }
 

@@ -243,12 +243,13 @@ struct ImportReportForm: View {
     }
 }
 
-/// "row 3", "rows 3, 5 and 9", cut off after twenty.
+/// "row 3", "rows 3, 5–9 and 12". Every number is named: the file may be deleted on the strength of this list.
 private func rows(_ numbers: [Int]) -> String {
-    let shown = numbers.prefix(20).map { $0.formatted(.number.grouping(.never)) }
-    let more = numbers.count - shown.count
-    return (numbers.count == 1 ? "row " : "rows ")
-        + (more > 0 ? shown.joined(separator: ", ") + " and \(more) more" : shown.formatted(.list(type: .and)))
+    let runs = IndexSet(numbers).rangeView.map { run in
+        let first = run.lowerBound.formatted(.number.grouping(.never))
+        return run.count == 1 ? first : first + "–" + (run.upperBound - 1).formatted(.number.grouping(.never))
+    }
+    return (numbers.count == 1 ? "row " : "rows ") + runs.formatted(.list(type: .and))
 }
 
 private extension ConflictChoice {
