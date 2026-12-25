@@ -116,8 +116,7 @@ import VaultPlatform
     /// Starts the import and returns once it is saving, which it goes on doing while `lock` is held.
     private func startImporting(_ importer: CSVImporter) async throws -> Task<Void, Never> {
         let importing = Task { await importer.importLogins() }
-        let deadline = ContinuousClock.now + .seconds(10)
-        while !importer.isSaving, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<2000 where !importer.isSaving { try await Task.sleep(for: .milliseconds(5)) }
         try #require(importer.isSaving)
         return importing
     }
