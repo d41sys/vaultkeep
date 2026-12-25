@@ -4,7 +4,7 @@ import Testing
 @testable import VaultCore
 
 /// Cheap KDF so tests run fast; production uses KDFParams.standard().
-private func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations: 1, parallelism: 1, salt: randomBytes(16)) }
+func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations: 1, parallelism: 1, salt: randomBytes(16)) }
 
 @Suite struct CryptoTests {
     @Test func argon2idMatchesReferenceVector() throws {
