@@ -65,6 +65,11 @@ enum AppConnection {
             fail("Not approved in VaultKeep.", code: 12)
         case .approvalOpen:
             fail("VaultKeep is already asking about another command. Answer that first and try again.", code: 12)
+        case .approvalTimedOut:
+            fail("Not approved: nobody answered in VaultKeep in time.", code: 12)
+        case .paused:
+            fail("VaultKeep is not asking for approval for a minute, after a request was refused or left unanswered. "
+                 + "Try again later, or end the pause in VaultKeep's Settings, under Command Line.", code: 12)
         case .unidentifiedCaller:
             fail("Refused: VaultKeep could not tell which terminal is asking.", code: 12)
         }
