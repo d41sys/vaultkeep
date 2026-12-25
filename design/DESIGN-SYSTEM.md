@@ -28,7 +28,7 @@ The Mac app follows a launcher: one window, one search field that keeps the keyb
 | `KeyCaps.swift` | `KeyCaps`: a shortcut drawn as one cap per key |
 | `MetadataRow.swift` | `VKMetadataRow`, `VKRowDivider`: label at one end, value and its buttons at the other |
 | `Field.swift` | `.vkField()`: filled text field, with an optional button inside its trailing edge |
-| `Buttons.swift` | `.vkPrimary`, `.vkSecondary`, `VKBarButtonStyle`, `VKIconButton`, `RevealButton` |
+| `Buttons.swift` | `.vkPrimary`, `.vkSecondary`, `VKButtonRow` (side by side, or stacked where the words do not fit), `VKBarButtonStyle`, `VKIconButton`, `RevealButton` |
 | `Components.swift` | `VKMessage` (empty states), `VKNotice`, `MonogramAvatar`, `VaultShieldEmblem`, `TagPill`, `ExperimentalPill`, `CopyFeedbackButton`, `.vkCard()`, `.vkHoverFill()` |
 
 ## Rules
