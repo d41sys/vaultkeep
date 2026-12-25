@@ -80,6 +80,17 @@ export class App {
 
   async type(text) { await this.#ask('type', text); }
 
+  /** Whether something on screen has this text, right now. */
+  async shows(text) { return (await this.read()).some((e) => e.label === text || e.value === text); }
+
+  /** Opens the invented vault of Sources/TrialVault, if it is locked. */
+  async unlock() {
+    if (await this.shows('Lock the vault')) return;
+    await this.click('Master password', { role: 'AXTextField' });
+    await this.type('trial\r');
+    await this.find('Search logins and tools…');
+  }
+
   async menu(title) {
     if (!await this.#ask('menu', title)) throw new Error(`no menu command "${title}"`);
   }

@@ -3,73 +3,33 @@
 //
 //   node scripts/trial/try-chrome.mjs, in the root of the repository
 
-import { createHmac } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { App } from './app.mjs';
 import { Chrome } from './chrome.mjs';
-import { isStopping, lockFolder, start, stopAll } from './processes.mjs';
 import { openSite } from './site.mjs';
+import { Trial, currentCode, expect, invented, pause } from './trial.mjs';
 import { until } from './until.mjs';
 
-const directory = `${process.cwd()}/.build/trial-chrome`;
-const driver = `${directory}/driver.dylib`;
 const extension = `${process.cwd()}/Extensions/Chrome`;
-const pictures = `${directory}/pictures`;
-const takesPictures = process.env.PICTURES === '1';
+const trial = new Trial('chrome', ['Google', 'site.key', 'site.crt']);
+const { directory, driver } = trial;
+const step = (name, run) => trial.step(name, run);
+const look = (name) => trial.look(name);
 
 // The invented vault of Sources/TrialVault.
-const masterPassword = 'trial';
-const invented = (index) => `Made-up-${index}-${index * 7919}`;
 const forum = { url: 'http://forum.test', title: 'Old Forum', username: 'mai', password: invented(8) };
 const mail = { url: 'https://mail.northwind.example', title: 'Northwind Mail', username: 'mai.tran@example.com', password: `${invented(0)}-2` };
-const codeSecret = Buffer.from('48656c6c6f21deadbeef', 'hex'); // JBSWY3DPEHPK3PXP
 const shop = { url: 'https://shop.example', title: 'shop.example', username: 'linh', password: crypto.randomUUID() };
 const club = { url: 'https://club.example', title: 'club.example', username: 'linh@example.com' };
-
-/** Name, size and time of every browser host registration of the user's own browsers. Opens none of them. */
-function registrations() {
-  const browsers = ['Google/Chrome', 'Google/Chrome Beta', 'Google/Chrome Dev', 'Google/Chrome Canary', 'Google/Chrome for Testing',
-    'Chromium', 'BraveSoftware/Brave-Browser', 'Microsoft Edge', 'Vivaldi', 'Arc/User Data'];
-  return browsers.flatMap((browser) => {
-    const folder = `${homedir()}/Library/Application Support/${browser}/NativeMessagingHosts`;
-    if (!existsSync(folder)) return [`${folder}: none`];
-    return [folder, ...readdirSync(folder).map((name) => `${folder}/${name}`)].map((path) => {
-      const { size, mtimeMs, ino } = statSync(path);
-      return `${path}: ${size} ${mtimeMs} ${ino}`;
-    });
-  }).join('\n');
-}
-
-function expect(actual, wanted, what) {
-  const [a, w] = [JSON.stringify(actual), JSON.stringify(wanted)];
-  if (a !== w) throw new Error(`${what}: expected ${w}, got ${a}`);
-}
-
-const pause = (seconds) => new Promise((resolve) => { setTimeout(resolve, seconds * 1000); });
 
 let app;
 let chrome;
 let site;
 let page;
-let failed = 0;
-/** Never comes: once stopping, the script only waits for its end. */
-const stopped = new Promise(() => {});
-let passed = 0;
 
-async function picture(name, dark = false) {
-  mkdirSync(pictures, { recursive: true });
-  const path = `${pictures}/${name}-${dark ? 'dark' : 'light'}`;
+trial.pictureMore = async (path, dark) => {
   if (page?.isOpen) { await page.dark(dark); await page.picture(`${path}-chrome.png`); }
-  if (app && !app.isClosed) { await app.dark(dark); await pause(0.3); await app.pictures(`${path}-app`); }
-}
-
-/** With PICTURES=1: what is on screen now, light and dark. */
-async function look(name) {
-  if (!takesPictures) return;
-  await picture(name, true);
-  await picture(name);
-}
+};
 
 /** Opens `url` in the tab this step uses. */
 async function visit(url) {
@@ -77,42 +37,15 @@ async function visit(url) {
   page = await chrome.tab(url);
 }
 
-/** Runs one step and prints how it went. Returns whether it worked. */
-async function step(name, run) {
-  try {
-    await run();
-    if (isStopping()) await stopped;
-    passed += 1;
-    console.log(`PASS  ${name}`);
-    return true;
-  } catch (error) {
-    // It failed because the app and Chrome were ended under it.
-    if (isStopping()) await stopped;
-    failed += 1;
-    console.log(`FAIL  ${name}\n      ${error.message}`);
-    await picture(`failed-${passed + failed}`).catch(() => {});
-    await tidy().catch(() => {});
-    return false;
-  }
-}
-
-/** What a failed step left behind must not make the next one fail. */
-async function tidy() {
+trial.tidy = async () => {
   await chrome.closeExtensionPages();
   await app.confirms(true);
   await app.asked();
   for (const button of ['Not now', 'Deny']) {
-    if ((await app.read()).some((e) => e.label === button)) await app.click(button);
+    if (await app.shows(button)) await app.click(button);
   }
-  await unlock();
-}
-
-async function unlock() {
-  if ((await app.read()).some((e) => e.label === 'Lock the vault')) return;
-  await app.click('Master password', { role: 'AXTextField' });
-  await app.type(`${masterPassword}\r`);
-  await app.find('Search logins and tools…');
-}
+  await app.unlock();
+};
 
 /** Clicks Connect in the toolbar popup and returns the window that opens. */
 async function connect() {
@@ -187,16 +120,9 @@ async function promptCloses() {
 
 const badge = () => chrome.worker('chrome.action.getBadgeText({})');
 
-function currentCode() {
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
-  const mac = createHmac('sha1', codeSecret).update(counter).digest();
-  return String((mac.readUInt32BE(mac[19] & 15) & 0x7fffffff) % 1_000_000).padStart(6, '0');
-}
-
 async function steps() {
   await step('Chrome says how to set it up while the app is not registered', async () => {
-    await unlock();
+    await app.unlock();
     const connection = await connect();
     await connection.sees('Chrome is not set up for VaultKeep. In VaultKeep, open Settings, Browser, and click Connect Chrome.');
     await connection.close();
@@ -217,7 +143,7 @@ async function steps() {
     const connection = await connect();
     await connection.sees('VaultKeep is locked. Unlock it, then try again.');
     await connection.close();
-    await unlock();
+    await app.unlock();
   });
 
   await step('A refused connection leaves Chrome unconnected', async () => {
@@ -360,7 +286,7 @@ async function steps() {
   });
 
   await step('Once unlocked, Chrome is still connected, without another approval', async () => {
-    await unlock();
+    await app.unlock();
     await fillAndSubmit(shop);
     expect(await app.asked(), [], 'what the system was asked to confirm since Chrome was connected');
   });
@@ -373,8 +299,8 @@ async function steps() {
   });
 
   await step('After a restart of the app and a new approval, saved logins are still there', async () => {
-    app = await App.open(directory, driver);
-    await unlock();
+    app = trial.app = await App.open(directory, driver);
+    await app.unlock();
     // An unsigned build does not keep approvals. The first answer of the app tells the extension.
     const popup = await chrome.popup();
     await until(async () => /no longer connected|Connect this browser/.test(await popup.text()), 'the popup does not say that Chrome is not connected');
@@ -386,69 +312,17 @@ async function steps() {
   });
 }
 
-/** The vault, settings, browser profile and what else a run leaves, so that every run starts the same. */
-function clean() {
-  const names = ['VaultKeep', 'Google', 'settings.plist', 'site.key', 'site.crt',
-    // From a build that was stopped.
-    ...readdirSync(directory).filter((name) => name.startsWith('bundle.'))];
-  for (const name of names) rmSync(`${directory}/${name}`, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-}
+trial.close = async () => {
+  await chrome?.quit();
+  site?.close();
+};
 
-/** Builds the app with its vault, and the driver. Returns whether that worked; if not, it has printed why. */
-async function build() {
-  const log = openSync(`${directory}/build.log`, 'w');
-  const run = async (program, ...args) => {
-    const code = await start(program, args, {
-      env: { ...process.env, NO_OPEN: '1', TRIAL_NAME: 'chrome' }, stdio: ['ignore', log, log],
-    }).closed;
-    if (isStopping()) await stopped;
-    return code;
-  };
-  const code = await run('/bin/sh', 'scripts/trial.sh', '10')
-    || await run('clang', '-fobjc-arc', '-Wall', '-dynamiclib', '-framework', 'AppKit', '-framework', 'LocalAuthentication',
-      '-o', driver, 'scripts/trial/driver.m');
-  closeSync(log);
-  if (code !== 0) console.error(`${readFileSync(`${directory}/build.log`, 'utf8')}\nthe build failed (${code})`);
-  return code === 0;
-}
-
-/** Ends the run before its time, with the exit code a shell gives for that signal. */
-async function stop(signalNumber) {
-  await stopAll();
-  clean();
-  process.exit(128 + signalNumber);
-}
-
-// Before anything that changes the folder, which may be another run's.
-mkdirSync(directory, { recursive: true });
-if (!lockFolder(directory)) {
-  console.error('this trial is running already');
-  process.exit(1);
-}
-for (const [name, number] of [['SIGHUP', 1], ['SIGINT', 2], ['SIGTERM', 15]]) process.on(name, () => stop(number));
-// Nobody reads on, as with `| head`: the same as SIGPIPE, which Node ignores.
-for (const output of [process.stdout, process.stderr]) output.on('error', () => stop(13));
-
-const before = registrations();
-clean();
-rmSync(pictures, { recursive: true, force: true });
-if (!await build()) {
-  clean();
-  process.exit(1);
-}
-const started = await step('The app and Chrome start', async () => {
-  site = await openSite(directory);
-  app = await App.open(directory, driver);
-  chrome = await Chrome.open({ path: process.env.CHROME_FOR_TESTING, directory, extension, site });
+await trial.run(async () => {
+  const started = await step('The app and Chrome start', async () => {
+    site = await openSite(directory);
+    app = trial.app = await App.open(directory, driver);
+    chrome = await Chrome.open({ path: process.env.CHROME_FOR_TESTING, directory, extension, site });
+  });
+  if (!started) return 'the others need the app and Chrome';
+  await steps();
 });
-if (started) await steps();
-await chrome?.quit();
-await app?.quit();
-site?.close();
-await step('The registrations of your own browsers are as they were', async () => { expect(registrations(), before, 'registrations'); });
-await stopAll();
-clean();
-
-console.log(`\n${passed} of ${passed + failed} steps passed${started ? '' : '; the others need the app and Chrome'}`);
-if (existsSync(pictures)) console.log(`pictures: ${pictures}`);
-process.exit(failed ? 1 : 0);
