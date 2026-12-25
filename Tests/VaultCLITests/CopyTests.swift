@@ -62,12 +62,14 @@ private func copied(_ app: RunningApp) -> String? { app.pasteboard.string(forTyp
                       (["Bank", "--reveal"], 64), (["Bank", "--vault", "x"], 64)])
     func aNameOrFieldThatDoesNotMeanOneValueLeavesTheClipboardAlone(arguments: [String], code: Int) async throws {
         let app = try await appWithSampleLogins()
+        app.pasteboard.clearContents()
+        app.pasteboard.setString("shopping list", forType: .string)
 
         let result = try await app.vaultkeep(["copy"] + arguments)
 
         #expect(result.exitCode == code)
         #expect(result.text == "")
-        #expect(copied(app) == nil)
+        #expect(copied(app) == "shopping list")
         for secret in sampleSecrets { #expect(!result.errorText.contains(secret)) }
     }
 
@@ -79,6 +81,21 @@ private func copied(_ app: RunningApp) -> String? { app.pasteboard.string(forTyp
         app.session.lock()
         #expect(try await app.vaultkeep("copy", "Bank").exitCode == 11)
         #expect(copied(app) == nil)
+    }
+
+    /// Unlike a copy button in the app.
+    @Test func copyingIsNotUseOfTheApp() async throws {
+        let app = try await appWithSampleLogins()
+        #expect(try await app.vaultkeep("copy", "Bank").exitCode == 0)
+        app.session.autoLockInterval = nil
+        try await Task.sleep(for: .seconds(2))
+
+        #expect(try await app.vaultkeep("copy", "Bank").exitCode == 0)
+
+        // Two idle seconds have passed since the vault was last used, though not since the copy.
+        app.session.autoLockInterval = .seconds(2)
+        app.session.lockIfIdle()
+        #expect(app.session.vault == nil)
     }
 
     @Test func aClipboardThatRefusesTheWriteIsReported() async throws {
