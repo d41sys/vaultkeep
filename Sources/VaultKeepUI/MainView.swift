@@ -108,23 +108,24 @@ struct MainView: View {
             case .devices: DevicesView(model: model, onBack: goBack, isPairing: $isPairing)
             }
         }
-        .onChange(of: model.newLoginRequestCount) {
-            guard !hasOpenSheet else { return }
+        // `initial`: a menu command chosen with no window open waits for this view.
+        .onChange(of: model.windowRequests.count, initial: true, carryOutMenuRequest)
+    }
+
+    /// Taken even while a sheet is open, so that it does not come back once the sheet closes.
+    private func carryOutMenuRequest() {
+        guard let request = model.windowRequests.take(), !hasOpenSheet else { return }
+        switch request {
+        case .newLogin:
             showsActions = false
             editor = .new
-        }
-        .onChange(of: model.focusSearchRequestCount) {
-            guard !hasOpenSheet else { return }
+        case .findLogins:
             goBack()
             focusSearch()
-        }
-        .onChange(of: model.importRequestCount) {
-            guard !hasOpenSheet else { return }
+        case .importFile:
             showsActions = false
             isPickingImport = true
-        }
-        .onChange(of: model.openPasteRequestCount) {
-            guard !hasOpenSheet else { return }
+        case .paste:
             open(.paste)
         }
     }

@@ -270,6 +270,15 @@ public final class VaultSession {
         return failure
     }
 
+    /// Whether there is a lasting problem with the vault file that the user has not seen to.
+    public var hasSaveNotice: Bool {
+        failedSave != nil || lostChanges != nil || keptDamagedCopy != nil
+    }
+
+    /// While `apply` is writing a batch of logins, which goes on if the vault locks meanwhile.
+    public var isSavingBatch: Bool { batchesBeingSaved > 0 }
+    @ObservationIgnored private var batchesBeingSaved = 0
+
     public func dismissLostChanges() {
         lostChanges = nil
     }
@@ -291,6 +300,12 @@ public final class VaultSession {
     }
 
     // MARK: Auto-lock
+
+    /// The idle time the user picks. Picking is using the app: a shorter one must not be over at once.
+    public func chooseAutoLockInterval(_ interval: Duration?) {
+        noteActivity()
+        autoLockInterval = interval
+    }
 
     /// Call on user interaction; restarts the idle interval.
     public func noteActivity() {
@@ -373,6 +388,8 @@ public final class VaultSession {
         try saveUnsavedChanges()
         let store = store, key = vault.vaultKeyData, lockCountAtStart = lockCount
         let outcome: BatchOutcome<Result>?
+        batchesBeingSaved += 1
+        defer { batchesBeingSaved -= 1 }
         do {
             outcome = try await Self.saveBatch(store: store, key: key, changes)
         } catch let error where [.damaged, .wrongPasswordOrCorrupted].contains(error as? VaultError)
