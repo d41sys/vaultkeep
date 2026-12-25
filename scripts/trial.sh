@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds the Mac app and opens it with an invented vault, for trying it out and for screenshots. It touches nothing of
-# yours: no vault, settings, Keychain item or browser registration.
+# yours: no vault, settings, Keychain item or browser registration. Only the clipboard is shared: what you copy in the app
+# replaces what was on it.
 #
 #   sh scripts/trial.sh [number of logins]      default: 10; 0 starts without a vault
 #
