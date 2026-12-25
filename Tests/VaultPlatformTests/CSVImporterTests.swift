@@ -3,9 +3,10 @@ import Testing
 @testable import VaultCore
 import VaultPlatform
 
-/// The files are written by hand with made-up data.
+/// The files are written by hand with made-up data. One test at a time: several let a save wait, each on one of the
+/// few threads Swift runs tasks on, and together they could take them all.
 @MainActor
-@Suite(.timeLimit(.minutes(2))) struct CSVImporterTests {
+@Suite(.serialized, .timeLimit(.minutes(2))) struct CSVImporterTests {
     let folder = TemporaryVaultFolder()
     let downloads = FileManager.default.temporaryDirectory.appending(path: "CSVImporterTests-\(UUID().uuidString)")
 
