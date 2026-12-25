@@ -39,13 +39,36 @@ public enum CommandProtocol {
 public enum CommandRequest: Codable, Equatable, Sendable {
     case status
     case lock
+    /// Logins whose title, username, websites or tags contain `query`, and that Chrome would offer on `url`. A
+    /// missing one does not filter.
+    case list(query: String?, url: String?)
 }
 
 public enum CommandResponse: Codable, Equatable, Sendable {
     case status(CommandStatus)
     /// The vault is locked, or there was none to lock.
     case locked
+    case logins([CommandLogin])
+    /// Not the answer: the app is asking the user, and the answer follows.
+    case waitingForApproval
     case failed(CommandError)
+}
+
+/// A login as `list` shows it: nothing secret. Its keys are what `--json` prints.
+public struct CommandLogin: Codable, Equatable, Sendable {
+    public var id: UUID
+    public var title: String
+    public var username: String
+    public var urls: [String]
+    public var tags: [String]
+
+    public init(_ credential: Credential) {
+        id = credential.id
+        title = credential.title.value
+        username = credential.username.value
+        urls = credential.urls.value
+        tags = credential.tags.value
+    }
 }
 
 /// The answer to `status`. Its keys are what `vaultkeep status --json` prints.
@@ -72,4 +95,12 @@ public enum CommandError: Error, Codable, Equatable, Sendable {
     case messageTooLarge
     /// Changes are only in memory, so the vault was not locked.
     case notSaved
+    case vaultLocked
+    case noVault
+    /// The user refused, the system did not authenticate them, or the request ended while they were asked.
+    case refused
+    /// The user is being asked about another request.
+    case approvalOpen
+    /// The system did not say which terminal session is asking.
+    case unidentifiedCaller
 }

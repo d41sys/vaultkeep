@@ -39,13 +39,48 @@ struct CommandLineSettings: View {
         } header: {
             Label("Command Line", systemImage: "terminal")
         } footer: {
-            Text("Lets the vaultkeep command in a terminal see whether the vault is locked, and lock it. While this is off, nothing listens for it.")
+            Text("Lets the vaultkeep command in a terminal list your logins once you approve that terminal, and lock the vault. While this is off, nothing listens for it.")
         }
+
+        CommandGrantsSection(model: model)
 
         Section {
             AutoLockPicker(model: model)
         } footer: {
             Text("Locking the vault ends every terminal approval. Commands run in a terminal do not put off the automatic lock.")
+        }
+    }
+}
+
+/// The terminals that have an approval, each of which the user can take back.
+private struct CommandGrantsSection: View {
+    let model: AppModel
+
+    var body: some View {
+        Section {
+            if model.commands.grants.isEmpty {
+                Text("No terminal is approved.")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(model.commands.grants) { grant in
+                LabeledContent {
+                    Button("Revoke") { model.commands.revoke(grant.id) }
+                } label: {
+                    Text(verbatim: grant.app ?? "No terminal app")
+                    Text(verbatim: "\(grant.program), approved at \(grant.approvedAt.formatted(date: .omitted, time: .shortened))")
+                }
+            }
+        } header: {
+            Label("Approved Terminals", systemImage: "checkmark.shield")
+        } footer: {
+            Text("An approval ends after 10 minutes without use, and after 12 hours in any case.")
+        }
+        // Time ends a grant without anything changing that the view would notice.
+        .task {
+            while !Task.isCancelled {
+                model.commands.dropEndedGrants()
+                try? await Task.sleep(for: .seconds(5))
+            }
         }
     }
 }

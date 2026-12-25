@@ -5,11 +5,19 @@ import Observation
 import VaultCore
 
 /// Mac only: serves the `vaultkeep` tool through a `LocalSocketServer` for as long as the user has command-line
-/// access turned on. While it is off there is no socket.
+/// access turned on, and holds the prompt the UI shows for it. While access is off there is no socket.
 @MainActor
 @Observable
 public final class CommandCoordinator {
     private static let accessKey = "VaultKeepCommandLineAccess"
+
+    public struct PendingApproval: Identifiable {
+        public let id: UUID
+        public let request: ApprovalRequest
+        /// Allow was clicked, and the system is asking who did.
+        public fileprivate(set) var isAuthenticating = false
+        fileprivate let reply: CheckedContinuation<Bool, Never>
+    }
 
     /// Off until the user turns it on. Kept in `defaults`.
     public var isAccessEnabled: Bool {
@@ -19,27 +27,38 @@ public final class CommandCoordinator {
         }
     }
     public private(set) var serverError: String?
+    /// The terminal waiting for the user's answer.
+    public private(set) var pendingApproval: PendingApproval?
 
-    @ObservationIgnored private let service: CommandService
+    @ObservationIgnored private var service: CommandService!
     @ObservationIgnored private let socketPath: String
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let authentication: DeviceOwnerAuthentication
+    @ObservationIgnored private var authenticating: Task<Void, Never>?
     @ObservationIgnored private var server: LocalSocketServer?
 
-    public init(session: VaultSession, socketPath: String, defaults: UserDefaults = .standard) {
-        service = CommandService(session: session)
+    public init(session: VaultSession, socketPath: String, defaults: UserDefaults = .standard,
+                authentication: DeviceOwnerAuthentication = DeviceOwnerAuthentication(),
+                identify: @escaping @MainActor (LocalPeer) -> CallerIdentity? = {
+                    CallerIdentity.lookUp($0, ownCommandPaths: CallerIdentity.ownCommandPaths)
+                },
+                now: @escaping @MainActor () -> ContinuousClock.Instant = { .now }) {
         self.socketPath = socketPath
         self.defaults = defaults
+        self.authentication = authentication
         isAccessEnabled = defaults.bool(forKey: Self.accessKey)
+        service = CommandService(session: session, identify: identify,
+                                 approve: { [weak self] in await self?.ask($0) ?? false }, now: now)
     }
 
     /// Listens if access is on. Call again to retry after `serverError`.
     public func start() {
         guard isAccessEnabled, server == nil else { return }
-        let service = service
+        let service = service!
         let server = LocalSocketServer(
             path: socketPath, maxMessageLength: CommandProtocol.maxMessageLength,
             tooLargeReply: CommandProtocol.encode(CommandResponse.failed(.messageTooLarge))
-        ) { message, _ in await service.handle(message) }
+        ) { message, peer in await service.handle(message, from: peer) }
         do {
             try server.start()
             self.server = server
@@ -50,9 +69,56 @@ public final class CommandCoordinator {
     }
 
     public func stop() {
+        service.endAllGrants()
         server?.stop()
         server = nil
         serverError = nil
+    }
+
+    // MARK: Grants
+
+    public var grants: [CommandGrant] { service.activeGrants }
+    public func revoke(_ id: CommandGrant.ID) { service.revoke(id) }
+    public func dropEndedGrants() { service.dropEndedGrants() }
+
+    // MARK: Prompt
+
+    /// The user's answer to the prompt `id`. Allowing still needs the system to confirm who they are. An answer to a
+    /// prompt that has closed does nothing.
+    public func answer(_ id: PendingApproval.ID, allow: Bool) {
+        guard let pending = pendingApproval, pending.id == id else { return }
+        guard allow else { return finish(id, allowed: false) }
+        guard !pending.isAuthenticating else { return }
+        pendingApproval?.isAuthenticating = true
+        let reason = pending.request.coversSession
+            ? "let this terminal session read and change your logins"
+            : "answer one vaultkeep command"
+        authenticating = Task { [authentication] in
+            let allowed = await authentication.confirm(reason)
+            finish(id, allowed: allowed)
+        }
+    }
+
+    private func ask(_ request: ApprovalRequest) async -> Bool {
+        // The service asks one question at a time, but a cancelled one may still be on its way out.
+        if let id = pendingApproval?.id { finish(id, allowed: false) }
+        let id = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { reply in
+                if Task.isCancelled { return reply.resume(returning: false) }
+                pendingApproval = PendingApproval(id: id, request: request, reply: reply)
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.finish(id, allowed: false) }
+        }
+    }
+
+    private func finish(_ id: PendingApproval.ID, allowed: Bool) {
+        guard let pending = pendingApproval, pending.id == id else { return }
+        authenticating?.cancel()
+        authenticating = nil
+        pendingApproval = nil
+        pending.reply.resume(returning: allowed)
     }
 }
 #endif
