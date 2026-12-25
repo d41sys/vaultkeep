@@ -185,7 +185,7 @@ struct ChangeMasterPasswordView: View {
 
     private func warning(_ message: String) -> some View {
         Label(message, systemImage: "exclamationmark.triangle.fill")
-            .foregroundStyle(.red)
+            .foregroundStyle(VKTextColor.danger)
     }
 
     private func change() {

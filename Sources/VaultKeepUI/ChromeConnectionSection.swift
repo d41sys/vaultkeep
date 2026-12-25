@@ -20,7 +20,7 @@ struct ChromeConnectionSection: View {
             if !written.isEmpty {
                 VStack(alignment: .leading, spacing: VKSpace.xxs) {
                     Label("Installed for:", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+                        .foregroundStyle(VKTextColor.success)
                     ForEach(written, id: \.self) { url in
                         Text(url.path(percentEncoded: false))
                             .font(.caption.monospaced())

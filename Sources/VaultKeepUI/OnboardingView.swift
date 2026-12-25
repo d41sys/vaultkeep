@@ -130,7 +130,7 @@ struct CreateVaultView: View {
                         } else if !confirmation.isEmpty, password != confirmation {
                             Label("The passwords do not match.", systemImage: "exclamationmark.circle.fill")
                                 .font(.callout)
-                                .foregroundStyle(.red)
+                                .foregroundStyle(VKTextColor.danger)
                         }
                     }
 
@@ -185,7 +185,7 @@ struct CreateVaultView: View {
                 } else if !confirmation.isEmpty, password != confirmation {
                     Text("The passwords do not match.")
                         .font(.caption)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(VKTextColor.danger)
                 }
             } header: {
                 Text("Master password")
@@ -311,8 +311,14 @@ struct UnlockView: View {
             VStack(spacing: VKSpace.xxs) {
                 Text("VaultKeep is locked")
                     .font(.title2.weight(.semibold))
-                Text("Enter your master password to unlock your vault.")
-                    .foregroundStyle(.secondary)
+                // In place of the hint, so that the field stays where it is.
+                if let errorMessage {
+                    Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(VKTextColor.danger)
+                } else {
+                    Text("Enter your master password to unlock your vault.")
+                        .foregroundStyle(.secondary)
+                }
             }
             .multilineTextAlignment(.center)
 

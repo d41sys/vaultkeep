@@ -30,7 +30,7 @@ struct CommandLineSettings: View {
         Section {
             if let serverError = model.commands.serverError {
                 Label("Command-line access problem: \(serverError)", systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red)
+                    .foregroundStyle(VKTextColor.danger)
             }
             Toggle("Command-line access", isOn: Binding(
                 get: { model.commands.isAccessEnabled },

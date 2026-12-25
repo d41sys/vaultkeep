@@ -285,7 +285,7 @@ struct PasswordGeneratorView: View {
                         .padding(.vertical, VKSpace.xxs)
                     if let problem {
                         Label(problem, systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(VKTextColor.warning)
                     } else {
                         StrengthMeter(password: generated)
                     }

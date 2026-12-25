@@ -78,15 +78,15 @@ struct DraftCard: View {
              .updated(let title) where item.isUnsaved(in: model.session):
             Label("“\(title)” is not saved yet", systemImage: "exclamationmark.triangle.fill")
                 .font(.callout.weight(.medium))
-                .foregroundStyle(.orange)
+                .foregroundStyle(VKTextColor.warning)
         case .saved(let title):
             Label("Saved “\(title)”", systemImage: "checkmark.circle.fill")
                 .font(.callout.weight(.medium))
-                .foregroundStyle(.green)
+                .foregroundStyle(VKTextColor.success)
         case .updated(let title):
             Label("Updated “\(title)”", systemImage: "arrow.triangle.2.circlepath.circle.fill")
                 .font(.callout.weight(.medium))
-                .foregroundStyle(.green)
+                .foregroundStyle(VKTextColor.success)
         case .discarded:
             let label = Label("Discarded", systemImage: "xmark.circle")
                 .font(.callout)
@@ -158,7 +158,7 @@ struct DraftCard: View {
                 Label(duplicates.count == 1 ? "Already in your vault" : "\(duplicates.count) similar logins in your vault",
                       systemImage: "exclamationmark.triangle.fill")
                     .font(.callout.weight(.medium))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(VKTextColor.warning)
                 if duplicates.count > 1 {
                     Picker("Update", selection: Binding(
                         get: { item.updateTarget ?? duplicates[0].id },

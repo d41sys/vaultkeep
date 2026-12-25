@@ -61,3 +61,24 @@ enum VKSurface {
         highContrastDark: (1.00, 0.72, 0.24, 0.62)
     )
 }
+
+/// Status colors for words. The system's own green, orange, yellow and red are too light to read on a light window;
+/// they stay for symbols, bars and rings.
+enum VKTextColor {
+    static let success: Color = .vkDynamic(
+        light: (0.08, 0.46, 0.20, 1), dark: (0.19, 0.82, 0.35, 1),
+        highContrastLight: (0.04, 0.36, 0.14, 1), highContrastDark: (0.30, 0.90, 0.45, 1)
+    )
+    static let caution: Color = .vkDynamic(
+        light: (0.50, 0.38, 0.00, 1), dark: (1.00, 0.84, 0.04, 1),
+        highContrastLight: (0.40, 0.30, 0.00, 1), highContrastDark: (1.00, 0.88, 0.25, 1)
+    )
+    static let warning: Color = .vkDynamic(
+        light: (0.66, 0.31, 0.00, 1), dark: (1.00, 0.62, 0.04, 1),
+        highContrastLight: (0.54, 0.24, 0.00, 1), highContrastDark: (1.00, 0.70, 0.25, 1)
+    )
+    static let danger: Color = .vkDynamic(
+        light: (0.80, 0.11, 0.12, 1), dark: (1.00, 0.41, 0.38, 1),
+        highContrastLight: (0.66, 0.05, 0.06, 1), highContrastDark: (1.00, 0.55, 0.52, 1)
+    )
+}

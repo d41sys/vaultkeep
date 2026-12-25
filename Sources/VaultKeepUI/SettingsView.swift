@@ -222,7 +222,7 @@ public struct SettingsView: View {
             if let error = model.session.autoFillError {
                 Label("AutoFill suggestions could not be updated: \(ErrorText.message(for: error))",
                       systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(VKTextColor.warning)
             }
         } header: {
             HStack(spacing: VKSpace.xs) {
@@ -238,7 +238,7 @@ public struct SettingsView: View {
         Section {
             if let serverError = model.browser.serverError {
                 Label("Browser connection problem: \(serverError)", systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red)
+                    .foregroundStyle(VKTextColor.danger)
             }
             if model.browser.clients.isEmpty {
                 Text("No browser extensions are connected.")

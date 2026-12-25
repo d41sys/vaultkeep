@@ -208,7 +208,7 @@ struct UnusableSecretLabel: View {
 
     var body: some View {
         Label(text, systemImage: "exclamationmark.triangle.fill")
-            .foregroundStyle(.orange)
+            .foregroundStyle(VKTextColor.warning)
     }
 }
 
@@ -357,6 +357,15 @@ struct PasswordStrength {
         default: .green
         }
     }
+
+    var textColor: Color {
+        switch bits {
+        case ..<40: VKTextColor.danger
+        case ..<60: VKTextColor.warning
+        case ..<80: VKTextColor.caution
+        default: VKTextColor.success
+        }
+    }
 }
 
 struct StrengthMeter: View {
@@ -384,7 +393,7 @@ struct StrengthMeter: View {
             }
             Text("\(strength.label) · \(Int(strength.bits)) bits")
                 .font(.caption.monospacedDigit().weight(.medium))
-                .foregroundStyle(strength.color)
+                .foregroundStyle(strength.textColor)
                 .fixedSize()
         }
         .accessibilityElement(children: .combine)
@@ -557,7 +566,7 @@ struct TOTPCodeView: View {
                     Text("\(remaining)s")
                         .font(.callout.monospacedDigit())
                         .contentTransition(.numericText(countsDown: true))
-                        .foregroundStyle(isEnding ? .red : .secondary)
+                        .foregroundStyle(isEnding ? VKTextColor.danger : Color.secondary)
                         // Two digits' room, so that the code does not move at nine seconds.
                         .frame(minWidth: VKSpace.xl, alignment: .trailing)
                 }

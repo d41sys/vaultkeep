@@ -84,7 +84,7 @@ struct VKActionPanel: View {
                     .padding(.trailing, VKLayout.rowEndPadding(for: VKLayout.keyCap))
             }
         }
-        .foregroundStyle(action.isDestructive ? Color.red : Color.primary)
+        .foregroundStyle(action.isDestructive ? VKTextColor.danger : Color.primary)
     }
 
     private func run(_ action: VKAction) {

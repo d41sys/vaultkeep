@@ -67,7 +67,7 @@ struct DevicesView: View {
                     if let storageError = model.sync.storageError {
                         Label("Pairing data could not be read or saved: \(storageError)",
                               systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
+                            .foregroundStyle(VKTextColor.danger)
                             .padding(VKSpace.sm)
                     }
                     VKMetadataRow(label: model.sync.device.name, detail: syncStateText) {
@@ -125,7 +125,7 @@ struct DevicesView: View {
                     Section {
                         Label("Pairing data could not be read or saved: \(storageError)",
                               systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
+                            .foregroundStyle(VKTextColor.danger)
                     }
                 }
                 Section {
@@ -242,7 +242,7 @@ struct DeviceRow: View {
             if let error = status?.lastError {
                 Text(error)
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(VKTextColor.danger)
             }
         }
         .accessibilityElement(children: .combine)
@@ -307,12 +307,12 @@ struct PairingContent: View {
                 Section {
                     Label("Paired with \(name). Your vault now syncs between the two devices.",
                           systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+                        .foregroundStyle(VKTextColor.success)
                 }
             case .failed(let message):
                 Section {
                     Label(message, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
+                        .foregroundStyle(VKTextColor.danger)
                     Button("Try again") {
                         model.sync.cancelPairing()
                         if mode == .host { host() }
@@ -370,8 +370,8 @@ struct PairingContent: View {
                 }
             } label: {
                 Label(copiedCode ? "Copied code" : "Copy code",
-                      systemImage: copiedCode ? "checkmark" : "doc.on.doc")
-                    .foregroundStyle(copiedCode ? Color.green : Color.accentColor)
+                      systemImage: copiedCode ? "checkmark" : "document.on.document")
+                    .foregroundStyle(copiedCode ? VKTextColor.success : Color.accentColor)
             }
         }
     }

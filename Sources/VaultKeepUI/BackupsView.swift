@@ -81,7 +81,7 @@ struct BackupsForm: View {
                 Text(hint)
                 if let copiedMessage {
                     Label(copiedMessage, systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+                        .foregroundStyle(VKTextColor.success)
                 }
             }
         }
@@ -232,7 +232,7 @@ private struct BackupSheet: View {
                     Text("This backup is of a different vault. Enter the master password it was made with.")
                     if let passwordError {
                         Label(passwordError, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
+                            .foregroundStyle(VKTextColor.danger)
                     }
                 }
             }
