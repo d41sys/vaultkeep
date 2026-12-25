@@ -35,9 +35,15 @@ public struct ApprovalRequest: Equatable, Sendable {
         // Counted in scalars: one character can carry any number of combining marks.
         var shown = String(String.UnicodeScalarView(text.unicodeScalars.prefix(100)))
         if shown.unicodeScalars.count < text.unicodeScalars.count { shown += "…" }
-        shown = TerminalText.escaped(shown)
-            .replacingOccurrences(of: "“", with: "\\u{201C}")
-            .replacingOccurrences(of: "”", with: "\\u{201D}")
+        // By scalar, so that a mark combined with a quote does not hide it.
+        shown = TerminalText.escaped(shown).unicodeScalars.reduce(into: "") { result, scalar in
+            // Also the dingbats that only look like quotation marks.
+            if scalar.properties.isQuotationMark || (0x275B...0x2760).contains(scalar.value) {
+                result += "\\u{\(String(scalar.value, radix: 16, uppercase: true))}"
+            } else {
+                result.unicodeScalars.append(scalar)
+            }
+        }
         return "“\(shown)”"
     }
 }

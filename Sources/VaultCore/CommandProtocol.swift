@@ -99,7 +99,7 @@ public enum CommandError: Error, Codable, Equatable, Sendable {
     case noVault
     /// The user refused, the system did not authenticate them, or the request ended while they were asked.
     case refused
-    /// Another terminal is being asked about.
+    /// The user is being asked about another request.
     case approvalOpen
     /// The system did not say which terminal session is asking.
     case unidentifiedCaller

@@ -64,7 +64,7 @@ enum AppConnection {
         case .refused:
             fail("Not approved in VaultKeep.", code: 12)
         case .approvalOpen:
-            fail("VaultKeep is already asking about another terminal. Answer that first and try again.", code: 12)
+            fail("VaultKeep is already asking about another command. Answer that first and try again.", code: 12)
         case .unidentifiedCaller:
             fail("Refused: VaultKeep could not tell which terminal is asking.", code: 12)
         }

@@ -395,6 +395,10 @@ private let secrets = ["hunter2-secret", "note-secret", "JBSWY3DPEHPK3PXP", "pin
         _ = try await app.vaultkeep("list", "x” for the website “bank.com")
         #expect(app.asked.last?.action
             == "List your logins matching “x\\u{201D} for the website \\u{201C}bank.com”")
+        // Look-alikes, and a quote with a mark combined into it.
+        _ = try await app.vaultkeep("list", "x❞❝\"”\u{FE0F}")
+        #expect(app.asked.last?.action
+            == "List your logins matching “x\\u{275E}\\u{275D}\\u{22}\\u{201D}\u{FE0F}”")
     }
 
     /// The one test with the real operating system. A shell of its own stands for a terminal tab.
