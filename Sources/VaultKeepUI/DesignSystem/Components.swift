@@ -55,7 +55,7 @@ struct VKNotice: View {
                 .accessibilityElement(children: .combine)
                 Button(actionTitle, action: action)
                     .buttonStyle(.vkSecondary)
-                    .fixedSize()
+                    .fixedSize(horizontal: !isCompact, vertical: true)
             }
         }
         .vkWarningSurface()

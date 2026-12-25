@@ -14,12 +14,16 @@ struct VKButtonStyle: ButtonStyle {
         let isPrimary = isPrimary && isEnabled
         configuration.label
             .font(.body.weight(.medium))
-            .lineLimit(1)
+            // Large text wraps: cut words do not say what the button does.
+            .multilineTextAlignment(.center)
             .foregroundStyle(isPrimary ? accent.onAccentColor
                              : configuration.role == .destructive ? Color.red : Color.primary)
             .padding(.horizontal, VKSpace.md)
+            .padding(.vertical, VKSpace.xs)
             .frame(maxWidth: fillsWidth ? .infinity : nil)
             .frame(minHeight: VKLayout.fieldHeight)
+            // Without this a crowded stack squeezes the button to its minimum height and cuts the words.
+            .fixedSize(horizontal: false, vertical: true)
             .background {
                 if isPrimary {
                     shape.fill(accent.swatchColor.gradient)
@@ -39,6 +43,18 @@ extension ButtonStyle where Self == VKButtonStyle {
     static var vkSecondary: VKButtonStyle { VKButtonStyle() }
     static func vk(isPrimary: Bool, fillsWidth: Bool) -> VKButtonStyle {
         VKButtonStyle(isPrimary: isPrimary, fillsWidth: fillsWidth)
+    }
+}
+
+/// Buttons side by side, or under each other over the full width where their words do not fit.
+struct VKButtonRow<Buttons: View>: View {
+    @ViewBuilder let buttons: (_ fillsWidth: Bool) -> Buttons
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: VKSpace.xs) { buttons(false) }
+            VStack(spacing: VKSpace.xs) { buttons(true) }
+        }
     }
 }
 

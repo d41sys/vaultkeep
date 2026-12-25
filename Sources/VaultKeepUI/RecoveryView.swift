@@ -176,14 +176,14 @@ struct BackupRecoveryForm: View {
                     .background(VKSurface.subtle)
                     .clipShape(RoundedRectangle(cornerRadius: VKRadius.md))
             }
-            HStack(spacing: VKSpace.xs) {
+            VKButtonRow { fillsWidth in
                 Button("Back") {
                     errorMessage = nil
                     model.session.closeBackup()
                 }
-                .buttonStyle(.vkSecondary)
+                .buttonStyle(.vk(isPrimary: false, fillsWidth: fillsWidth))
                 Button("Replace Vault…") { asksToReplace = true }
-                    .buttonStyle(.vkPrimary)
+                    .buttonStyle(.vk(isPrimary: true, fillsWidth: fillsWidth))
                     .keyboardShortcut(.defaultAction)
             }
         }
