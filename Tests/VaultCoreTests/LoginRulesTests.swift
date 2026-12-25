@@ -154,6 +154,17 @@ import Testing
         #expect(unnamed.map(\.username) == [""] && unnamed.first.map(unused) == [link])
     }
 
+    @Test func theAccountOfARefusedLinkIsNoTitle() {
+        let link = "otpauth://totp/GitHub:alice?secret=\(Self.seed)&algorithm=MD5"
+        #expect(PasteParser.parse("Alice\nhunter2\n\(link)")
+            == [CredentialDraft(title: "GitHub", username: "Alice", password: "hunter2", totpSecret: link)])
+        for gap in ["\n", "\n\n"] {
+            let drafts = PasteParser.parse("alice\nhunter2\n\(link)\(gap)2fa: JBSWY3DPEHPK3PXP")
+            #expect(drafts.map { [$0.title, $0.username, $0.password, $0.totpSecret] } == [["GitHub", "alice", "hunter2", "JBSWY3DPEHPK3PXP"]])
+            #expect(drafts.first.map(unused) == [link])
+        }
+    }
+
     @Test func aLoginWithOnlyAPasswordTakesTheNamesOfTheLinkBelow() {
         let link = "otpauth://totp/GitHub:alice?secret=\(Self.seed)&algorithm=MD5"
         #expect(PasteParser.parse("pass: pw\n\n\(link)")

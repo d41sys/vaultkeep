@@ -40,9 +40,12 @@ public enum SmartPasteParser {
         // "Authenticator: Google" is no secret, though the rules take it for one. A real key has 16 characters or more.
         func isSecret(_ s: String) -> Bool { TOTP.isOTPAuthLink(s) || (TOTP(s) != nil && plain(s).count >= 16) }
         let kept = Set(drafts.map { plain($0.totpSecret) })
-        // Where words follow a link on its line, the rules take them into it. The model's link is the same one.
+        // Where words follow a link on its line, the rules take them into it. The model's link is the same one, unless
+        // it lacks parameters.
         func isKept(_ s: String) -> Bool {
-            kept.contains(s) || kept.contains { TOTP.isOTPAuthLink($0) && s.hasPrefix($0) && s.dropFirst($0.count).first != "&" }
+            kept.contains(s) || kept.contains {
+                TOTP.isOTPAuthLink($0) && s.hasPrefix($0) && !s.dropFirst($0.count).contains(#/&(?:amp;)?\w+=/#)
+            }
         }
         return drafts + ruleDrafts.compactMap { rule in
             let missing = secrets(of: rule).filter { isSecret($0) && !isKept(plain($0)) }

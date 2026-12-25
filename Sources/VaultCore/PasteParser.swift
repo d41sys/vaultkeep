@@ -79,8 +79,15 @@ public enum PasteParser {
         /// The draft, with the names from its refused link where the paste gives none. Not if a secret that works took
         /// the link's place, or the paste names another user: the link may be of another account.
         var named: CredentialDraft {
-            guard let refusedLink, TOTP(draft.totpSecret) == nil, draft.username.isEmpty else { return draft }
+            guard let refusedLink, draft.username.isEmpty else { return draft }
             var d = draft
+            // The line above the password was left for the title, because the link named the account. It is that account.
+            if !d.password.isEmpty, let account = refusedLink.account, d.title.lowercased() == account.lowercased() {
+                d.username = d.title
+                d.title = refusedLink.issuer ?? ""
+                return d
+            }
+            guard TOTP(draft.totpSecret) == nil else { return draft }
             if d.title.isEmpty { d.title = refusedLink.issuer ?? "" }
             d.username = refusedLink.account ?? ""
             return d

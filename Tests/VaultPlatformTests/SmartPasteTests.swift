@@ -39,8 +39,10 @@ import VaultCore
         for query in ["&digits=8", "&algorithm=MD5", "&amp;digits=8", "&digits =8"] {
             let long = "\(link)&issuer=My Company\(query)"
             #expect(SmartPasteParser.wholeSecret("JBSWY3DPEHPK3PXP", in: long) == "JBSWY3DPEHPK3PXP")
-            let model = [CredentialDraft(username: "alice", totpSecret: "JBSWY3DPEHPK3PXP")]
-            #expect(SmartPasteParser.keepingSecrets(of: PasteParser.parse(long), in: model).count == 2)
+            for part in ["JBSWY3DPEHPK3PXP", link, "\(link)&issuer=My"] {
+                let model = [CredentialDraft(username: "alice", totpSecret: part)]
+                #expect(SmartPasteParser.keepingSecrets(of: PasteParser.parse(long), in: model).count == 2, "\(part)")
+            }
         }
         #expect(SmartPasteParser.wholeSecret("JBSWY3DPEHPK3PXP", in: "\(link)\nhttps://a.com/?b=1&c=2") == link)
         #expect(SmartPasteParser.wholeSecret("JBSWY3DPEHPK3PXP", in: "\(link)&issuer=A!&digits=8 x") == "JBSWY3DPEHPK3PXP")
