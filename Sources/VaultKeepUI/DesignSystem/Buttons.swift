@@ -19,7 +19,7 @@ struct VKButtonStyle: ButtonStyle {
                              : configuration.role == .destructive ? Color.red : Color.primary)
             .padding(.horizontal, VKSpace.md)
             .frame(maxWidth: fillsWidth ? .infinity : nil)
-            .frame(height: VKLayout.fieldHeight)
+            .frame(minHeight: VKLayout.fieldHeight)
             .background {
                 if isPrimary {
                     shape.fill(accent.swatchColor.gradient)

@@ -12,6 +12,7 @@ struct CredentialDetailView: View {
     var onCopy: (String) -> Void = { _ in }
 
     @Environment(\.openURL) private var openURL
+    @Environment(\.vkAccent) private var accent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var revealPassword = false
     @State private var revealedFields: Set<Int> = []
@@ -140,7 +141,7 @@ struct CredentialDetailView: View {
                         openURL(target)
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(.tint)
+                    .foregroundStyle(accent.accentTextColor)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .help("Open \(url)")

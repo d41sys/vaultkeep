@@ -18,7 +18,9 @@ struct VKMetadataRow<Value: View, Accessory: View>: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .lineLimit(1)
+            // Two lines before it is cut, and then in the middle: the end of a website is what tells it apart.
+            .lineLimit(2)
+            .truncationMode(.middle)
             HStack(spacing: VKSpace.xxs) {
                 value
                     .multilineTextAlignment(.trailing)

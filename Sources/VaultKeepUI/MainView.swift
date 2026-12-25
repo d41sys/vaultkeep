@@ -120,7 +120,8 @@ struct MainView: View {
                     HStack(spacing: 0) {
                         VKSelectableList(rows: VKSelectableRows(sections: sections, selection: current.id, onSelect: select,
                                                                 onOpen: { self.actions(for: $0).first?.perform() }) { item, _ in
-                            VaultItemRow(item: item)
+                            // Where no section says it.
+                            VaultItemRow(item: item, marksFavorite: filter != .favorites && sections.first?.title != "Favorites")
                         } menu: { item in
                             VKActionMenuItems(actions: self.actions(for: item))
                         })
@@ -369,7 +370,7 @@ struct MainView: View {
         if command == .showActions, item != nil {
             toggleActions()
         } else if case .login(let credential) = item, let action = action(command, for: credential) {
-            showsActions = false
+            if showsActions { closeActions() }
             action.perform()
         } else {
             NSSound.beep()

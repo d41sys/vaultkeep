@@ -173,7 +173,6 @@ struct DraftCard: View {
                         .buttonStyle(.vkSecondary)
                 }
             }
-            .vkWarningSurface()
         }
     }
 

@@ -15,16 +15,14 @@ extension View {
 
 // MARK: - Warning Surface and Notice
 
-extension View {
+private extension View {
     /// The amber surface for something the user should act on.
     func vkWarningSurface() -> some View {
-        padding(VKSpace.sm)
+        let shape = RoundedRectangle(cornerRadius: VKRadius.xl)
+        return padding(VKSpace.sm)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(VKSurface.warningFill, in: RoundedRectangle(cornerRadius: VKRadius.md))
-            .overlay {
-                RoundedRectangle(cornerRadius: VKRadius.md)
-                    .strokeBorder(VKSurface.warningBorder, lineWidth: 1)
-            }
+            .background(VKSurface.warningFill, in: shape)
+            .overlay { shape.strokeBorder(VKSurface.warningBorder, lineWidth: 1) }
     }
 }
 

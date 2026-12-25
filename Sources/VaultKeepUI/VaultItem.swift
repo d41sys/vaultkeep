@@ -109,11 +109,17 @@ enum VaultItem: Identifiable {
 
 struct VaultItemRow: View {
     let item: VaultItem
+    let marksFavorite: Bool
 
     var body: some View {
         switch item {
         case .login(let credential):
             LoginRow(credential: credential) {
+                if marksFavorite, credential.favorite.value {
+                    Image(systemName: "star.fill")
+                        .help("Favorite")
+                        .accessibilityLabel("Favorite")
+                }
                 if credential.totp != nil {
                     Image(systemName: "clock")
                         .help("Has one-time code")

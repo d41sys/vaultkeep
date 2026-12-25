@@ -29,7 +29,7 @@ The Mac app follows a launcher: one window, one search field that keeps the keyb
 | `MetadataRow.swift` | `VKMetadataRow`, `VKRowDivider`: label at one end, value and its buttons at the other |
 | `Field.swift` | `.vkField()`: filled text field, with an optional button inside its trailing edge |
 | `Buttons.swift` | `.vkPrimary`, `.vkSecondary`, `VKBarButtonStyle`, `VKIconButton`, `RevealButton` |
-| `Components.swift` | `VKMessage` (empty states), `VKNotice`, `MonogramAvatar`, `VaultShieldEmblem`, `TagPill`, `ExperimentalPill`, `CopyFeedbackButton`, `.vkCard()`, `.vkWarningSurface()`, `.vkHoverFill()` |
+| `Components.swift` | `VKMessage` (empty states), `VKNotice`, `MonogramAvatar`, `VaultShieldEmblem`, `TagPill`, `ExperimentalPill`, `CopyFeedbackButton`, `.vkCard()`, `.vkHoverFill()` |
 
 ## Rules
 
