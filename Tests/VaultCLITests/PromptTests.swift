@@ -126,7 +126,8 @@ private final class BareService {
             }
             let result = try await command.value
             #expect(result.exitCode == exitCode)
-            #expect(result.errorText.contains("Waiting for approval"))
+            // Turning access off can close the socket before the line is sent.
+            if end != .accessOff { #expect(result.errorText.contains("Waiting for approval")) }
             #expect(result.text.isEmpty == (end != .allowed))
         }
         try await until { app.commands.pendingApproval == nil }
@@ -180,6 +181,29 @@ private final class BareService {
 
         #expect(try await second.value.exitCode == 0)
         #expect(app.commands.grants.count == 1)
+    }
+
+    /// Each waiting command holds one of the socket's few connections.
+    @Test func waitingCommandsLeaveRoomForOthers() async throws {
+        let app = try await appWithLogins()
+        app.user = .allows
+        app.caller = RunningApp.terminal(2000)
+        #expect(try await app.vaultkeep("list").exitCode == 0)
+
+        app.user = .ignores
+        app.caller = RunningApp.terminal(1000)
+        var waiting: [Task<CLIResult, Error>] = []
+        for _ in 1...CommandService.maxWaiting { waiting.append(try await app.startCommand("list")) }
+        let oneMore = try await app.vaultkeep("list")
+        #expect(oneMore.exitCode == 12)
+        #expect(!oneMore.errorText.contains("Waiting"))
+        app.caller = RunningApp.terminal(3000)
+        #expect(try await app.vaultkeep("list").exitCode == 12)
+        app.caller = RunningApp.terminal(2000)
+        #expect(try await app.vaultkeep("list").exitCode == 0)
+        #expect(try await app.vaultkeep("lock").exitCode == 0)
+
+        for command in waiting { #expect(try await command.value.exitCode == 11) }
     }
 
     @Test func aPauseLastsAMinuteWhateverSessionAsks() async throws {

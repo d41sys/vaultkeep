@@ -132,6 +132,9 @@ public final class CommandService {
     public static let pauseLength: Duration = .seconds(60)
     /// Two abandoned prompts closer together than this start a pause.
     public static let abandonmentWindow: Duration = .seconds(60)
+    /// How many requests may wait for one prompt. Each holds a connection, and there must be some left for `lock`
+    /// and for approved sessions.
+    public static let maxWaiting = LocalSocketServer.maxConnections / 2
 
     @ObservationIgnored private let session: VaultSession
     @ObservationIgnored private let identify: @MainActor (LocalPeer) -> CallerIdentity?
@@ -229,7 +232,8 @@ public final class CommandService {
 
         // Only a terminal session of its own waits for the question that is open: what launchd started is not one
         // program, and each of those asks for itself.
-        if let prompt, prompt.caller.session != caller.session || caller.session.isLaunchd { throw .approvalOpen }
+        if let prompt, prompt.caller.session != caller.session || caller.session.isLaunchd
+            || prompt.waiters.count >= Self.maxWaiting { throw .approvalOpen }
         if prompt == nil, pausedUntil != nil { throw .paused }
         // Gone before it could be asked for.
         if Task.isCancelled { throw .refused }
