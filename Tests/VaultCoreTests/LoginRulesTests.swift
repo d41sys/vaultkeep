@@ -9,7 +9,7 @@ import Testing
         "https://a.com/;user=1", "shop.example/login?id=42", "www.shop.example/login?id=42", "192.168.1.1/login?id=42",
         "10.0.0.5:8443/ui?user=x&pass=y", "localhost:3000/login?id=42", "router/login?id=42",
         "my.app:8443/login?id=42", "my_app:8443/login?id=42", "localhost:8080/app;jsessionid=1A2B?id=42",
-        "localhost:8080/app;v=1?user=x&pass=y", "<https://a.com/a,b?id=42>", "\"https://a.com/x;v=1?id=42\"", "my-app:3000/login?id=42", "portal.example.id:8443/login", "      router/login?id=42", "https://kibana.example/app/discover#/?_a=(index:logs,user:bob,id:42)",
+        "localhost:8080/app;v=1?user=x&pass=y", "<https://a.com/a,b?id=42>", "<portal.example.id:8443/login>", "\"my_app:8443/x?id=42\"", "<my.app:8443>", "\"https://a.com/x;v=1?id=42\"", "my-app:3000/login?id=42", "portal.example.id:8443/login", "      router/login?id=42", "https://kibana.example/app/discover#/?_a=(index:logs,user:bob,id:42)",
     ])
     func anAddressStaysWhole(address: String) {
         let site = ["url: \(address)", "username: alice", "password: x"]

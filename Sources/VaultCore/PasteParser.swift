@@ -218,7 +218,7 @@ public enum PasteParser {
     }()
 
     /// A host and its port, whose name may end like a label: "my.app:8443".
-    private static let hostAndPort = try! NSRegularExpression(pattern: #"^(?:[\p{L}\p{N}]+[._-]+)+[\p{L}\p{N}]+:\d{1,5}(?=[/?#;,|]|$)"#)
+    private static let hostAndPort = try! NSRegularExpression(pattern: #"^[<("'\[]?(?:[\p{L}\p{N}]+[._-]+)+[\p{L}\p{N}]+:\d{1,5}(?=[/?#;,|>)"'\]]|$)"#)
 
     /// The labels of a line, without those in an address: "?id=42" is a part of it.
     private static func labelMatches(in line: String) -> [NSTextCheckingResult] {
