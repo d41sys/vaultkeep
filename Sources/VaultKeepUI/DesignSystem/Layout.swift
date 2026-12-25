@@ -10,7 +10,11 @@ enum VKLayout {
     static let rowIcon: CGFloat = 24
     static let sectionTitleHeight: CGFloat = 28
     static let metadataRowHeight: CGFloat = 40
+    #if os(macOS)
     static let fieldHeight: CGFloat = 36
+    #else
+    static let fieldHeight: CGFloat = 44
+    #endif
     static let formLabelWidth: CGFloat = 128
     static let keyCap: CGFloat = 20
     static let keyCapGap: CGFloat = 2

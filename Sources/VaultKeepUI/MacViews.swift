@@ -172,8 +172,9 @@ public struct QuickSearchView: View {
         return results.first { $0.id == selection } ?? results.first
     }
 
+    private var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
     private var results: [Credential] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let matches = trimmed.isEmpty ? model.credentials.filter(\.favorite.value) : model.credentials.matching(trimmed)
         return Array(matches.prefix(10))
     }
@@ -207,12 +208,12 @@ public struct QuickSearchView: View {
         Divider()
 
         if results.isEmpty {
-            VKMessage(title: query.isEmpty ? "No favorites yet" : "No matches",
-                      message: query.isEmpty ? "Type to search, or star logins to keep them here."
-                                             : "No login matches “\(query)”.",
-                      systemImage: query.isEmpty ? "star" : "magnifyingglass")
+            VKMessage(title: trimmed.isEmpty ? "No favorites yet" : "No matches",
+                      message: trimmed.isEmpty ? "Type to search, or star logins to keep them here."
+                                               : "No login matches “\(trimmed)”.",
+                      systemImage: trimmed.isEmpty ? "star" : "magnifyingglass")
         } else {
-            let rows = VKSelectableRows(sections: [VKRowSection(title: query.isEmpty ? "Favorites" : "Results", items: results)],
+            let rows = VKSelectableRows(sections: [VKRowSection(title: trimmed.isEmpty ? "Favorites" : "Results", items: results)],
                                         selection: current?.id, onSelect: {
                                             selection = $0.id
                                             model.session.noteActivity()

@@ -275,39 +275,33 @@ struct TagFlowLayout: Layout {
     var spacing: CGFloat = 8
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxWidth = proposal.width ?? .infinity
-        var x: CGFloat = 0
-        var y: CGFloat = 0
-        var rowHeight: CGFloat = 0
-
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x + size.width > maxWidth, x > 0 {
-                x = 0
-                y += rowHeight + spacing
-                rowHeight = 0
-            }
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-        }
-        return CGSize(width: min(maxWidth, max(x - spacing, 0)), height: y + rowHeight)
+        // As wide as the widest line, so that placing within this size breaks the lines at the same chips.
+        frames(of: subviews, width: proposal.width ?? .infinity).reduce(CGRect.zero) { $0.union($1) }.size
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX
-        var y = bounds.minY
-        var rowHeight: CGFloat = 0
+        // The bounds may be rounded down to a pixel.
+        for (subview, frame) in zip(subviews, frames(of: subviews, width: bounds.width + 0.5)) {
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                          proposal: ProposedViewSize(frame.size))
+        }
+    }
 
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x + size.width > bounds.maxX, x > bounds.minX {
-                x = bounds.minX
-                y += rowHeight + spacing
+    private func frames(of subviews: Subviews, width: CGFloat) -> [CGRect] {
+        var origin = CGPoint.zero
+        var rowHeight: CGFloat = 0
+        return subviews.map { subview in
+            var size = subview.sizeThatFits(.unspecified)
+            size.width = min(size.width, width)
+            if origin.x + size.width > width, origin.x > 0 {
+                origin = CGPoint(x: 0, y: origin.y + rowHeight + spacing)
                 rowHeight = 0
             }
-            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
+            defer {
+                origin.x += size.width + spacing
+                rowHeight = max(rowHeight, size.height)
+            }
+            return CGRect(origin: origin, size: size)
         }
     }
 }

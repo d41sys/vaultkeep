@@ -50,6 +50,8 @@ struct MainView: View {
             .onChange(of: selection) { model.session.noteActivity() }
             .onChange(of: filter) { model.session.noteActivity() }
             .onChange(of: search) { model.session.noteActivity() }
+            .onChange(of: showsActions) { model.session.noteActivity() }
+            .onChange(of: editor?.id) { model.session.noteActivity() }
             // Here, not on the menu: sync can remove a tag while a tool is open.
             .onChange(of: tags) {
                 if case .tag(let tag) = filter, !tags.contains(tag) { filter = .all }
@@ -112,6 +114,8 @@ struct MainView: View {
 
     // MARK: Search
 
+    private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
+
     private var tags: [String] {
         Set(model.credentials.flatMap(\.tags.value)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
@@ -123,8 +127,7 @@ struct MainView: View {
         let current = current(in: items)
         let actions = current.map(actions) ?? []
         // Where no section says it.
-        let marksFavorites = filter != .favorites
-            && (filter != .all || !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        let marksFavorites = filter != .favorites && (filter != .all || !query.isEmpty)
         return VStack(spacing: 0) {
             searchHeader(items: items, current: current)
             Group {
@@ -274,8 +277,8 @@ struct MainView: View {
 
     @ViewBuilder
     private var emptyMessage: some View {
-        if !search.isEmpty {
-            VKMessage(title: "No matches", message: "Nothing in \(filter.title) matches “\(search)”.",
+        if !query.isEmpty {
+            VKMessage(title: "No matches", message: "Nothing in \(filter.title) matches “\(query)”.",
                       systemImage: "magnifyingglass")
         } else {
             VKMessage(title: "No favorites yet", message: "Press ⇧⌘F on a login to pin it here and in the menu bar.",
@@ -385,6 +388,7 @@ struct MainView: View {
     }
 
     private func select(_ item: VaultItem) {
+        model.session.noteActivity()
         selection = item.id
         focusSearch()
         if case .tool(let tool) = item { open(tool) }
