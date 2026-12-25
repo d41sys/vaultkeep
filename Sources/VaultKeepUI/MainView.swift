@@ -48,11 +48,10 @@ struct MainView: View {
             .navigationTitle(tool?.title ?? filter.title)
             .onChange(of: tool) { model.session.noteActivity() }
             .onChange(of: selection) { model.session.noteActivity() }
-            .onChange(of: filter) { model.session.noteActivity() }
             .onChange(of: search) { model.session.noteActivity() }
             .onChange(of: showsActions) { model.session.noteActivity() }
             .onChange(of: editor?.id) { model.session.noteActivity() }
-            // Here, not on the menu: sync can remove a tag while a tool is open.
+            // Here, not on the menu: sync can remove a tag while a tool is open. That is not the user's activity.
             .onChange(of: tags) {
                 if case .tag(let tag) = filter, !tags.contains(tag) { filter = .all }
             }
@@ -212,6 +211,7 @@ struct MainView: View {
         let chosen = Binding(get: { filter }, set: {
             filter = $0
             selection = nil
+            model.session.noteActivity()
         })
         return Menu {
             Picker("Show", selection: chosen) {
@@ -345,13 +345,9 @@ struct MainView: View {
         let group: Int
         let perform: @MainActor () -> Void
         switch command {
-        case .copyPassword, .copyUsername:
-            let value = command == .copyPassword ? credential.password.value : credential.username.value
-            guard !value.isEmpty else { return nil }
-            (group, perform) = (0, { copy(value, command == .copyPassword ? "password" : "username") })
-        case .copyCode:
-            guard let totp = credential.totp else { return nil }
-            (group, perform) = (0, { copy(totp.code(), "one-time code") })
+        case .copyPassword, .copyUsername, .copyCode:
+            guard let source = command.source(in: credential) else { return nil }
+            (group, perform) = (0, { copy(source.value(), source.name) })
         case .openWebsite:
             guard let url = credential.urls.value.lazy.compactMap(openableURL).first else { return nil }
             (group, perform) = (0, {

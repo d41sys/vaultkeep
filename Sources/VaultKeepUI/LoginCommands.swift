@@ -1,5 +1,6 @@
 #if os(macOS)
 import SwiftUI
+import VaultCore
 
 /// What the menu bar, the action panel and the action bar can do with the login selected in the main window.
 enum LoginCommand: String, CaseIterable {
@@ -42,6 +43,17 @@ enum LoginCommand: String, CaseIterable {
         case .toggleFavorite: .init("f", modifiers: [.shift, .command])
         case .delete: .init("x", modifiers: .control)
         case .showActions: .init("k", modifiers: .command)
+        }
+    }
+
+    /// What a copy command copies: its name, and the value, made when it is copied because a code expires. Nil when the
+    /// login has none.
+    func source(in credential: Credential) -> (name: String, value: () -> String)? {
+        switch self {
+        case .copyPassword where !credential.password.value.isEmpty: ("password", { credential.password.value })
+        case .copyUsername where !credential.username.value.isEmpty: ("username", { credential.username.value })
+        case .copyCode: credential.totp.map { totp in ("one-time code", { totp.code() }) }
+        default: nil
         }
     }
 }
