@@ -212,6 +212,7 @@ struct SaveAllNewButton: View {
     let model: AppModel
     let items: [DraftItem]
     @State private var errorMessage: String?
+    @State private var isSaving = false
 
     private var newItems: [DraftItem] {
         _ = model.session.revision
@@ -223,15 +224,22 @@ struct SaveAllNewButton: View {
     var body: some View {
         let pending = newItems
         if pending.count > 1 {
-            Button("Save all \(pending.count) new logins") {
-                reportingErrors(to: $errorMessage) {
-                    // All of them or none: a second try then adds no login twice.
-                    let open = items.filter { $0.outcome == nil }
-                    for (index, login) in try model.session.addNew(open.map(\.draft)) {
-                        open[index].settle(.saved(login.displayTitle), in: model.session)
+            Button(isSaving ? "Saving…" : "Save all \(pending.count) new logins") {
+                isSaving = true
+                // All of them or none: a second try then adds no login twice.
+                let open = items.filter { $0.outcome == nil }
+                Task {
+                    defer { isSaving = false }
+                    do {
+                        for (index, login) in try await model.session.addNew(open.map(\.draft)) {
+                            open[index].settle(.saved(login.displayTitle), in: model.session)
+                        }
+                    } catch {
+                        errorMessage = ErrorText.message(for: error)
                     }
                 }
             }
+            .disabled(isSaving)
             .buttonStyle(.vkSecondary)
             .errorAlert($errorMessage)
         }

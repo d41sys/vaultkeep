@@ -132,7 +132,9 @@ struct ImportPreviewList: View {
             return all.count == 1 ? all.first : nil
         }, set: { choice in
             guard let choice else { return }
-            choices = Dictionary(uniqueKeysWithValues: preview.conflicts.map { ($0.number, choice) })
+            choices = Dictionary(uniqueKeysWithValues: preview.conflicts.map {
+                ($0.number, choice == .update && !$0.canUpdate ? .add : choice)
+            })
         })
     }
 
@@ -144,7 +146,9 @@ struct ImportPreviewList: View {
         return LabeledContent {
             Picker("For \(title), row \(conflict.number)", selection: Binding(
                 get: { choices[conflict.number] ?? .add }, set: { choices[conflict.number] = $0 })) {
-                ForEach(ConflictChoice.allCases, id: \.self) { Text($0.title).tag($0) }
+                ForEach(ConflictChoice.allCases.filter { conflict.canUpdate || $0 != .update }, id: \.self) {
+                    Text($0.title).tag($0)
+                }
             }
             .labelsHidden()
             .fixedSize()
@@ -154,11 +158,12 @@ struct ImportPreviewList: View {
                 Text(account.isEmpty ? "Row \(conflict.number)" : "\(account) · row \(conflict.number)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Text("Different \(differs)")
+                Text(conflict.canUpdate ? "Different \(differs)"
+                     : "Different \(differs) · can only be added: the file has more for this login")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            .lineLimit(1)
+            .lineLimit(2)
             .truncationMode(.middle)
         }
     }

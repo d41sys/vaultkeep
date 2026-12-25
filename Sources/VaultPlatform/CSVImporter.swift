@@ -41,7 +41,7 @@ public final class CSVImporter {
     public private(set) var fileState = FileState.kept
     /// Why the last attempt to save failed. Nothing was imported then.
     public private(set) var saveError: (any Error)?
-    /// While the logins are being saved, which blocks the window.
+    /// While the logins are being saved.
     public private(set) var isSaving = false
     /// By row number; a conflict without one is added as new.
     public var choices: [Int: ConflictChoice] = [:]
@@ -88,7 +88,7 @@ public final class CSVImporter {
     /// Makes the preview, and again when the vault changed since the last one.
     public func compare() async {
         let generation = generation
-        while generation == self.generation, let contents, let vault = session.vault {
+        while generation == self.generation, !isSaving, let contents, let vault = session.vault {
             if case .preview = phase, revision == session.revision { return }
             let revision = session.revision
             let preview = await Self.preview(contents, against: vault.credentials)
@@ -104,32 +104,45 @@ public final class CSVImporter {
         }
     }
 
-    /// Saves what the preview shows, in one batch. Saves nothing if the preview is behind the vault: `compare` then
-    /// shows what the import would do now.
+    /// Saves what the preview shows, in one batch. Saves nothing if the vault now calls for another preview, which is
+    /// shown instead.
     public func importLogins() async {
-        guard case .preview = phase, !isSaving else { return }
-        let generation = generation
+        guard case .preview(let shown) = phase, !isSaving, let contents, revision == session.revision else { return }
+        let generation = generation, choices = choices
         isSaving = true
-        // The save blocks the window, which first gets a moment to show that it is saving.
-        try? await Task.sleep(for: .milliseconds(50))
-        // A lock, or another file, in that moment: nothing of this one is saved.
-        guard generation == self.generation, case .preview(let preview) = phase else { return }
-        defer { isSaving = false }
         saveError = nil
         do {
-            // Another process may have saved some of these logins meanwhile.
-            try session.ensureSaved()
-            guard revision == session.revision else { return }
-            let batch = preview.batch(choices: choices)
-            let added = batch.added.isEmpty && batch.updated.isEmpty ? 0 : try session.apply(batch).count
-            phase = .imported(Report(
-                added: added, updated: batch.added.count + batch.updated.count - added,
-                alreadySaved: preview.alreadySaved.count,
-                skipped: preview.conflicts.map(\.number).filter { choices[$0] == .skip },
-                unreadable: preview.unreadable))
-            contents = nil
+            // Compared again with what the file holds: another process may have saved some of these logins.
+            let done = try await session.apply { vault -> (LoginBatch, (added: Int, updated: Int))? in
+                let preview = contents.preview(against: vault.credentials)
+                guard preview.saysTheSame(as: shown) else { return nil }
+                let batch = preview.batch(choices: choices)
+                return (batch, (added: batch.added.count, updated: batch.updated.count))
+            }
+            // A lock, or another file, meanwhile.
+            guard generation == self.generation else { return }
+            isSaving = false
+            if let done {
+                let others = done.added.count - done.result.added
+                let skipped = shown.conflicts.map(\.number).filter { choices[$0] == .skip }
+                // A row that repeats a skipped one is not in the vault either.
+                let repeats = skipped.flatMap { shown.repeats[$0] ?? [] }
+                phase = .imported(Report(
+                    added: done.added.count, updated: done.result.updated - others,
+                    alreadySaved: shown.alreadySaved.count - repeats.count,
+                    skipped: (skipped + repeats).sorted(), unreadable: shown.unreadable))
+                self.contents = nil
+            } else {
+                try session.reloadFromDisk()
+                revision = -1
+                await compare()
+            }
         } catch {
+            guard generation == self.generation else { return }
+            isSaving = false
             saveError = error
+            // `compare` holds back while saving, and the vault may have changed meanwhile.
+            await compare()
         }
     }
 

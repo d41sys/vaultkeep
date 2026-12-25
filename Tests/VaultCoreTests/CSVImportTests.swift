@@ -22,7 +22,7 @@ import Testing
     private func importing(_ csv: String, into vault: UnlockedVault,
                            choices: [Int: ConflictChoice] = [:]) throws -> ImportPreview {
         let preview = try preview(csv, vault)
-        try vault.apply(preview.batch(choices: choices)) {}
+        try vault.apply(preview.batch(choices: choices))
         return preview
     }
 
@@ -220,6 +220,31 @@ import Testing
         #expect(try preview(csv, vault).conflicts.isEmpty)
     }
 
+    /// Updating would push the old password into the history, and the file's other row would then count as new.
+    @Test func aLoginTheFileAlsoHasAsItIsIsNotUpdated() throws {
+        let vault = try vault([github()])
+        let csv = Self.header + "GitHub,https://github.com/login,alice,new,\nGitHub,https://github.com/login,alice,old,\n"
+        let preview = try importing(csv, into: vault, choices: [2: .update])
+
+        #expect(preview.conflicts.map(\.canUpdate) == [false])
+        #expect(vault.credentials.map(\.password.value).sorted() == ["new", "old"])
+        #expect(try self.preview(csv, vault).alreadySaved == [2, 3])
+    }
+
+    @Test func aRowThatRepeatsOneInConflictIsKnownAsItsRepeat() throws {
+        let csv = Self.header + "GitHub,https://github.com/login,alice,new,\nGitHub,https://github.com/login,alice,new,\n"
+        let preview = try preview(csv, vault([github()]))
+
+        #expect(preview.alreadySaved == [3])
+        #expect(preview.repeats == [2: [3]])
+    }
+
+    @Test(arguments: ["\"name\";\"url\";\"username\"\n\"a\";\"b\";\"c\"\n", "{\"a\":\"b\",\"c\":\"d\"}",
+                      "{\n  \"a\": \"b\"\n}\n", "name\turl\n\"a\"\t\"b\"\n"])
+    func aFileOfAnotherFormatIsNotCalledBroken(text: String) {
+        #expect(throws: ImportError.unknownColumns) { try CSVImport(Data(text.utf8)) }
+    }
+
     @Test func aWebsiteMatchesAcrossSubdomains() throws {
         let vault = try vault([CredentialDraft(title: "Example", urls: ["example.com"], username: "bob", password: "a")])
         let csv = Self.header + "x,https://login.example.com,bob,b,\ny,https://example.org,bob,b,\n"
@@ -269,23 +294,6 @@ import Testing
             matched += preview.conflicts.count
         }
         #expect(matched > 300)
-    }
-
-    // MARK: Saving
-
-    @Test func ifTheSaveFailsNoneOfTheLoginsStay() throws {
-        struct DiskFull: Error {}
-        let vault = try vault([github()])
-        vault.markSaved()
-        let before = vault.credentials
-        let preview = try preview(Self.header + "GitHub,https://github.com/login,alice,new,\nB,https://b.example,b,2,\n",
-                                  vault)
-
-        #expect(throws: DiskFull.self) { try vault.apply(preview.batch(choices: [2: .update])) { throw DiskFull() } }
-
-        #expect(vault.credentials == before)
-        #expect(vault.changes(since: 0).map(\.id) == before.map(\.id))
-        #expect(!vault.hasUnsavedChanges)
     }
 
     // MARK: Speed

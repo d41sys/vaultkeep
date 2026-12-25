@@ -5,7 +5,7 @@ import VaultPlatform
 
 /// The files are written by hand with made-up data.
 @MainActor
-@Suite struct CSVImporterTests {
+@Suite(.timeLimit(.minutes(2))) struct CSVImporterTests {
     let folder = TemporaryVaultFolder()
     let downloads = FileManager.default.temporaryDirectory.appending(path: "CSVImporterTests-\(UUID().uuidString)")
 
@@ -63,6 +63,8 @@ import VaultPlatform
         let session = try await unlocked()
         let importer = CSVImporter(session: session)
         await importer.open(try file("A,https://a.example,a,1,\nB,https://b.example,b,2,\n"))
+        // With the folder for backups there, the backup is made and the write of the vault fails.
+        try FileManager.default.createDirectory(at: folder.store.backupsURL, withIntermediateDirectories: true)
         try folder.setWritable(false)
 
         await importer.importLogins()
@@ -74,6 +76,10 @@ import VaultPlatform
 
         try folder.setWritable(true)
         #expect(try titlesOnDisk() == ["Example"])
+        #expect(try folder.store.backups().count == 1)
+        // Nothing of the failed try is left to save, also not after a reload.
+        try session.reloadFromDisk()
+        #expect(session.vault?.hasUnsavedChanges == false)
         await importer.importLogins()
         #expect(importer.saveError == nil)
         #expect(try titlesOnDisk() == ["A", "B", "Example"])
@@ -92,18 +98,78 @@ import VaultPlatform
         #expect(try titlesOnDisk() == ["Example"])
     }
 
-    @Test func aLockJustAsTheImportStartsWins() async throws {
+    /// Another writer holding the vault's lock stops a save before it writes anything, until `release`. It lets go by
+    /// itself after a while, so that a save that blocks the main actor fails a test instead of hanging it.
+    private final class HeldVaultLock: Sendable {
+        private let descriptor: Int32
+
+        init(_ url: URL) throws {
+            descriptor = open(url.path(percentEncoded: false), O_RDWR | O_CREAT, 0o600)
+            try #require(descriptor >= 0 && flock(descriptor, LOCK_EX) == 0)
+            DispatchQueue.global().asyncAfter(deadline: .now() + 20) { [descriptor] in _ = flock(descriptor, LOCK_UN) }
+        }
+
+        func release() { _ = flock(descriptor, LOCK_UN) }
+        deinit { close(descriptor) }
+    }
+
+    /// Starts the import and returns once it is saving, which it goes on doing while `lock` is held.
+    private func startImporting(_ importer: CSVImporter) async throws -> Task<Void, Never> {
+        let importing = Task { await importer.importLogins() }
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !importer.isSaving, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(importer.isSaving)
+        return importing
+    }
+
+    /// The user asked for the import. It is finished, whole, and the session stays locked.
+    @Test func aLockWhileTheImportIsSavedKeepsTheSessionLocked() async throws {
+        let session = try await unlocked()
+        let importer = CSVImporter(session: session)
+        await importer.open(try file("New,https://new.example,bob,pw,\nTwo,https://two.example,bob,pw,\n"))
+        let held = try HeldVaultLock(folder.store.lockURL)
+        let importing = try await startImporting(importer)
+
+        session.lock()
+        #expect(session.vault == nil)
+        #expect(try titlesOnDisk() == ["Example"])
+        held.release()
+        await importing.value
+
+        #expect(session.vault == nil)
+        #expect(!importer.isSaving)
+        #expect(try titlesOnDisk() == ["Example", "New", "Two"])
+    }
+
+    /// An import must not hold up the window while it is saved.
+    @Test func theMainActorStaysFreeWhileTheImportIsSaved() async throws {
         let session = try await unlocked()
         let importer = CSVImporter(session: session)
         await importer.open(try file())
+        let held = try HeldVaultLock(folder.store.lockURL)
+        let importing = try await startImporting(importer)
 
-        let importing = Task { await importer.importLogins() }
-        while !importer.isSaving { await Task.yield() }
-        session.lock()
+        // The main actor runs this while the save waits.
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(importer.isSaving)
+        held.release()
         await importing.value
 
-        #expect(try titlesOnDisk() == ["Example"])
-        #expect(!importer.isSaving)
+        #expect(report(importer)?.added == 1)
+        #expect(session.vault?.credentials.count == 2)
+        #expect(session.vault?.hasUnsavedChanges == false)
+    }
+
+    @Test func aDamagedVaultFileIsWrittenAgainBeforeTheImport() async throws {
+        let session = try await unlocked()
+        let importer = CSVImporter(session: session)
+        await importer.open(try file())
+        try Data("broken".utf8).write(to: folder.store.vaultURL)
+
+        await importer.importLogins()
+
+        #expect(importer.saveError == nil)
+        #expect(try titlesOnDisk() == ["Example", "New"])
     }
 
     @Test func aLockWhileTheFileIsReadWins() async throws {
@@ -219,7 +285,7 @@ import VaultPlatform
                       CredentialDraft(title: "Other", urls: ["https://other.example"], username: "bob", password: "pw")]
         try saveElsewhere(drafts[0])
 
-        let saved = try session.addNew(drafts)
+        let saved = try await session.addNew(drafts)
 
         #expect(saved.map(\.0) == [1])
         #expect(try titlesOnDisk() == ["Example", "New", "Other"])
@@ -230,7 +296,7 @@ import VaultPlatform
         let drafts = (0..<5000).map {
             CredentialDraft(title: "Site \($0)", urls: ["https://site\($0).example"], username: "bob", password: "pw\($0)")
         }
-        try session.apply(LoginBatch(added: drafts))
+        try await session.apply { _ in (LoginBatch(added: drafts), ()) }
         let importer = CSVImporter(session: session)
         let rows = (5000..<10000).map { "Site \($0),https://site\($0).example,bob,pw\($0),\n" }.joined()
         let url = try file(rows)

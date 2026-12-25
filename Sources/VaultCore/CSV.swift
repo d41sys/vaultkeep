@@ -11,7 +11,8 @@ enum CSV {
     }
 
     /// Records in which every cell is empty hold nothing and are left out. `data` must be UTF-8 without a NUL byte.
-    static func records(of data: Data, limit: Int) throws(ImportError) -> [Record] {
+    static func records(of data: Data, limit: Int,
+                        header: ([String]) throws(ImportError) -> Void) throws(ImportError) -> [Record] {
         // A NUL byte is valid UTF-8, but no export has one: it shows UTF-16 or a file that is not text.
         guard !data.contains(0), String(data: data, encoding: .utf8) != nil else { throw .notText }
         var bytes = [UInt8](data)[...]
@@ -28,7 +29,7 @@ enum CSV {
                 if i < end, bytes[i] == quote {
                     i += 1
                     while true {
-                        guard i < end else { throw .badQuotes(row: number) }
+                        guard i < end else { throw records.isEmpty ? .unknownColumns : .badQuotes(row: number) }
                         if bytes[i] == quote {
                             i += 1
                             guard i < end, bytes[i] == quote else { break }
@@ -38,7 +39,8 @@ enum CSV {
                     }
                     // Text after the closing quote: what the value is meant to be cannot be told.
                     guard i == end || bytes[i] == comma || bytes[i] == cr || bytes[i] == lf else {
-                        throw .badQuotes(row: number)
+                        // In the first row it shows that these are not the column names of a comma-separated file.
+                        throw records.isEmpty ? .unknownColumns : .badQuotes(row: number)
                     }
                 } else {
                     let start = i
@@ -53,6 +55,7 @@ enum CSV {
             if i < end, bytes[i] == lf { i += 1 }
             guard cells.contains(where: { !$0.isEmpty }) else { continue }
             guard records.count < limit else { throw .tooManyRows }
+            if records.isEmpty { try header(cells) }
             records.append(Record(number: number, cells: cells))
         }
         return records

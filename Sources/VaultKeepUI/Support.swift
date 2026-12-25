@@ -32,7 +32,7 @@ enum ErrorText {
             let supported = "VaultKeep imports the CSV file exported by \(ImportSource.all.map(\.name).formatted(.list(type: .or)))."
             switch error {
             case .tooLarge, .tooManyRows:
-                return "This file is too large. VaultKeep imports files of up to \(CSVImport.byteLimit / 1_048_576) MB and \(CSVImport.rowLimit.formatted()) rows."
+                return "This file is too large. \(supported) The limit is \(CSVImport.byteLimit / 1_048_576) MB and \(CSVImport.rowLimit.formatted()) rows."
             case .notText: return "This is not a UTF-8 text file. \(supported)"
             case .badQuotes(let row):
                 return "Row \(row) has a quotation mark that is not closed or not doubled, so the file cannot be read reliably."
