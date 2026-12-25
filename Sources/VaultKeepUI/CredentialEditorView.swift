@@ -318,6 +318,10 @@ struct PasswordGeneratorView: View {
                             // Rounded here: with a step the Mac draws a mark for each of the 57 lengths.
                             Slider(value: Binding(get: { settings.length }, set: { settings.length = $0.rounded() }),
                                    in: 8...64)
+                                // Without a step VoiceOver would move it by six characters at a time.
+                                .accessibilityRepresentation {
+                                    Slider(value: $settings.length, in: 8...64, step: 1) { Text("Length") }
+                                }
                         }
                         .monospacedDigit()
                         Toggle("Lowercase (a–z)", isOn: $settings.lowercase)
