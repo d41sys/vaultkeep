@@ -68,8 +68,8 @@ extension UnlockedVault {
             .flatMap(\.self)
     }
 
-    /// `duplicates` in groups: those with this very username, those that differ only in the spaces around it, and those
-    /// in another case. No group is empty.
+    /// `duplicates` in groups: those with this very username, those that differ only in the spaces around it, and the
+    /// others, in another case or Unicode spelling. No group is empty.
     static func byCloseness(_ duplicates: [Credential], to username: String) -> [[Credential]] {
         let trimmed = username.trimmingCharacters(in: .whitespacesAndNewlines)
         var exact: [Credential] = [], spaced: [Credential] = [], others: [Credential] = []
