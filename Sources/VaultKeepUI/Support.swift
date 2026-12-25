@@ -404,7 +404,7 @@ struct RevealableField: View {
                 SecureField(title, text: $text).plainTextEntry()
             }
         }
-        .vkField { RevealButton(isRevealed: $revealed) }
+        .vkField { RevealButton(label: title.lowercased(), isRevealed: $revealed) }
     }
 }
 

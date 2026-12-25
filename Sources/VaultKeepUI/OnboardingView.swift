@@ -322,7 +322,7 @@ struct UnlockView: View {
                         if isUnlocking {
                             ProgressView()
                                 .controlSize(.small)
-                                .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
+                                .frame(width: VKLayout.iconButton, height: VKLayout.iconButton)
                                 .accessibilityLabel("Unlocking")
                         } else {
                             VKIconButton(title: "Unlock", systemImage: "arrow.right",

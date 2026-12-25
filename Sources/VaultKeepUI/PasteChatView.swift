@@ -260,6 +260,7 @@ struct PasteChatView: View {
     @State private var conversation = PasteConversation()
     #endif
     @FocusState private var inputFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let bottomID = "bottom"
 
@@ -325,10 +326,10 @@ struct PasteChatView: View {
                     .frame(maxWidth: .infinity)
                 }
                 .onChange(of: conversation.entries.count) {
-                    withAnimation { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+                    withAnimation(VKMotion.ui(reduceMotion: reduceMotion)) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
                 }
                 .onChange(of: conversation.isParsing) {
-                    withAnimation { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+                    withAnimation(VKMotion.ui(reduceMotion: reduceMotion)) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
                 }
             }
 

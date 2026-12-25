@@ -213,7 +213,10 @@ public struct QuickSearchView: View {
                       systemImage: query.isEmpty ? "star" : "magnifyingglass")
         } else {
             let rows = VKSelectableRows(sections: [VKRowSection(title: query.isEmpty ? "Favorites" : "Results", items: results)],
-                                        selection: current?.id, onSelect: { selection = $0.id }) { credential, isHighlighted in
+                                        selection: current?.id, onSelect: {
+                                            selection = $0.id
+                                            model.session.noteActivity()
+                                        }) { credential, isHighlighted in
                 LoginRow(credential: credential) {
                     // On the highlighted row only; every row has them in its context menu.
                     if isHighlighted { copyButtons(credential) }

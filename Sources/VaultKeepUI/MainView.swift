@@ -49,6 +49,11 @@ struct MainView: View {
             .onChange(of: tool) { model.session.noteActivity() }
             .onChange(of: selection) { model.session.noteActivity() }
             .onChange(of: filter) { model.session.noteActivity() }
+            .onChange(of: search) { model.session.noteActivity() }
+            // Here, not on the menu: sync can remove a tag while a tool is open.
+            .onChange(of: tags) {
+                if case .tag(let tag) = filter, !tags.contains(tag) { filter = .all }
+            }
             .sheet(item: $editor, onDismiss: focusSearch) { target in
                 Group {
                     switch target {
@@ -107,21 +112,27 @@ struct MainView: View {
 
     // MARK: Search
 
+    private var tags: [String] {
+        Set(model.credentials.flatMap(\.tags.value)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
     private var searchPage: some View {
         let credentials = model.credentials
         let sections = VaultItem.sections(credentials, filter: filter, search: search)
         let items = sections.flatMap(\.items)
         let current = current(in: items)
         let actions = current.map(actions) ?? []
+        // Where no section says it.
+        let marksFavorites = filter != .favorites
+            && (filter != .all || !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         return VStack(spacing: 0) {
-            searchHeader(credentials: credentials, items: items, current: current)
+            searchHeader(items: items, current: current)
             Group {
                 if let current {
                     HStack(spacing: 0) {
                         VKSelectableList(rows: VKSelectableRows(sections: sections, selection: current.id, onSelect: select,
                                                                 onOpen: { self.actions(for: $0).first?.perform() }) { item, _ in
-                            // Where no section says it.
-                            VaultItemRow(item: item, marksFavorite: filter != .favorites && sections.first?.title != "Favorites")
+                            VaultItemRow(item: item, marksFavorite: marksFavorites)
                         } menu: { item in
                             VKActionMenuItems(actions: self.actions(for: item))
                         })
@@ -157,13 +168,12 @@ struct MainView: View {
         return items.first
     }
 
-    private func searchHeader(credentials: [Credential], items: [VaultItem], current: VaultItem?) -> some View {
+    private func searchHeader(items: [VaultItem], current: VaultItem?) -> some View {
         VKHeader {
             TextField("Search logins and tools…", text: Binding(get: { search }, set: {
                 guard $0 != search else { return }
                 search = $0
                 selection = nil
-                model.session.noteActivity()
             }))
             .textFieldStyle(.plain)
             .font(.title3)
@@ -187,15 +197,15 @@ struct MainView: View {
                     focusSearch()
                 }
             }
-            filterMenu(credentials)
+            filterMenu
             VKIconButton(title: "New login", systemImage: "plus", shortcut: .init("n", modifiers: .command)) { editor = .new }
             VKIconButton(title: "Lock the vault", systemImage: "lock", shortcut: .init("l", modifiers: [.control, .command]),
                          action: model.lockVault)
         }
     }
 
-    private func filterMenu(_ credentials: [Credential]) -> some View {
-        let tags = Set(credentials.flatMap(\.tags.value)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    private var filterMenu: some View {
+        let tags = tags
         let chosen = Binding(get: { filter }, set: {
             filter = $0
             selection = nil
@@ -227,9 +237,6 @@ struct MainView: View {
         .fixedSize()
         .help("Choose which logins to show")
         .accessibilityLabel("Showing \(filter.title)")
-        .onChange(of: tags) {
-            if case .tag(let tag) = filter, !tags.contains(tag) { filter = .all }
-        }
     }
 
     private var appMenu: some View {
