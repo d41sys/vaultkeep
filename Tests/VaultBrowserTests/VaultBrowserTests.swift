@@ -344,6 +344,35 @@ final class ConnectAttempt {
         #expect(h.provider.vault!.credentials[0].password.value == "same" && h.provider.saves == 0)
     }
 
+    /// "é" as one character and as two compare equal as text, but a website gets the bytes.
+    @Test func aPasswordInAnotherUnicodeSpellingIsOfferedAsAChange() async throws {
+        let h = try Harness([login("Mail", ["https://mail.com"], password: "caf\u{E9}")]) { req in
+            .update(req.duplicates[0].id, username: req.draft.username, password: req.draft.password)
+        }
+        let result = try await h.send(.saveLogin, BrowserPayload.SaveLogin(url: "https://mail.com", username: "alice",
+                                                                          password: "cafe\u{301}"), as: BrowserResult.SaveLogin.self)
+        #expect(result.result == .updated)
+        #expect(Array(h.provider.vault!.credentials[0].password.value.utf8) == Array("cafe\u{301}".utf8))
+    }
+
+    @Test func saveLoginOffersToUpdateALoginStoredWithSpacesInItsUsername() async throws {
+        var seen: [BrowserSaveRequest] = []
+        let h = try Harness([login("Mail", ["https://mail.com"], user: "bob ", password: "old")]) { req in
+            seen.append(req)
+            return .update(req.duplicates[0].id, username: req.draft.username, password: req.draft.password)
+        }
+        let same = try await h.send(.saveLogin, BrowserPayload.SaveLogin(url: "https://mail.com", username: "bob ", password: "old"),
+                                    as: BrowserResult.SaveLogin.self)
+        #expect(same.result == .unchanged && seen.isEmpty)
+
+        let result = try await h.send(.saveLogin, BrowserPayload.SaveLogin(url: "https://mail.com", username: "bob ",
+                                                                          password: "new"), as: BrowserResult.SaveLogin.self)
+
+        #expect(result.result == .updated)
+        #expect(h.provider.vault!.credentials.map(\.username.value) == ["bob "])
+        #expect(h.provider.vault!.credentials.map(\.password.value) == ["new"])
+    }
+
     /// After a failed save the login is in memory. Sending it again must not report it as saved already.
     @Test func sendingALoginAgainAfterAFailedSaveSavesIt() async throws {
         let h = try Harness { .save($0.draft) }
@@ -622,9 +651,7 @@ final class ConnectAttempt {
         close(stdinPipe[1])
 
         let (input, output) = (stdinPipe[0], stdoutPipe[1])
-        let status = await Task.detached {
-            NativeMessagingRelay.run(input: input, output: output, socketPaths: [path])
-        }.value
+        let status = try await blocking { NativeMessagingRelay.run(input: input, output: output, socketPaths: [path]) }
         close(output)
         #expect(status == 0)
 
@@ -671,7 +698,7 @@ final class ConnectAttempt {
         var stdinPipe: [Int32] = [0, 0], stdoutPipe: [Int32] = [0, 0]
         #expect(pipe(&stdinPipe) == 0 && pipe(&stdoutPipe) == 0)
         let (input, output) = (stdinPipe[0], stdoutPipe[1])
-        let relay = Task.detached { NativeMessagingRelay.run(input: input, output: output, socketPaths: [path]) }
+        async let relay = blocking { NativeMessagingRelay.run(input: input, output: output, socketPaths: [path]) }
         try FrameChannel(fd: stdinPipe[1], maxLength: BrowserConfiguration.maxMessageLength).writeFrame(Data("{}".utf8))
         for await _ in started { break }
         close(stdinPipe[1])
@@ -680,7 +707,7 @@ final class ConnectAttempt {
             #expect(wasCancelled)
             break
         }
-        _ = await relay.value
+        _ = try await relay
         close(stdinPipe[0]); close(stdoutPipe[0]); close(stdoutPipe[1])
     }
 

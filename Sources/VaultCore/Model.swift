@@ -123,14 +123,23 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
     }
 
     /// Applies a local edit. Only changed fields get the new stamp, so concurrent edits to other fields survive.
-    mutating func apply(_ draft: CredentialDraft, stamp s: Stamp) {
-        func set<V>(_ field: inout Versioned<V>, _ value: V) {
-            if field.value != value { field = .init(value: value, stamp: s) }
+    /// Returns whether anything changed. A username or password in another Unicode spelling is a change, which `==`
+    /// does not see: a website gets the bytes.
+    mutating func apply(_ draft: CredentialDraft, stamp s: Stamp) -> Bool {
+        var changed = false
+        func set<V>(_ field: inout Versioned<V>, _ value: V, isSame: (V, V) -> Bool) {
+            guard !isSame(field.value, value) else { return }
+            field = .init(value: value, stamp: s)
+            changed = true
         }
-        if password.value != draft.password { archive(password) }
-        set(&title, draft.title); set(&urls, draft.urls); set(&username, draft.username)
-        set(&password, draft.password); set(&notes, draft.notes); set(&totpSecret, draft.totpSecret)
-        set(&customFields, draft.customFields); set(&tags, draft.tags); set(&favorite, draft.favorite)
+        func set<V: Equatable>(_ field: inout Versioned<V>, _ value: V) { set(&field, value, isSame: ==) }
+        if !password.value.hasSameBytes(as: draft.password) { archive(password) }
+        set(&title, draft.title); set(&urls, draft.urls); set(&username, draft.username) { $0.hasSameBytes(as: $1) }
+        set(&password, draft.password) { $0.hasSameBytes(as: $1) }
+        set(&notes, draft.notes)
+        set(&totpSecret, draft.totpSecret); set(&customFields, draft.customFields); set(&tags, draft.tags)
+        set(&favorite, draft.favorite)
+        return changed
     }
 
     /// Tombstones the record and wipes every secret, including history.

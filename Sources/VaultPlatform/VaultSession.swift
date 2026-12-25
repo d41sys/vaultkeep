@@ -127,6 +127,8 @@ public final class VaultSession {
     /// Counts locks, also those made while the session is locked. Unlocking takes time, so every way of
     /// unlocking notes the count when it starts and passes it to `finishUnlock`.
     @ObservationIgnored public private(set) var lockCount = 0
+    /// Counts the batches `apply` wrote, so that an unlock can tell that one was written while it ran.
+    @ObservationIgnored private var batchesSaved = 0
     @ObservationIgnored private var lastActivity = ContinuousClock.now
     @ObservationIgnored private var autoLockTask: Task<Void, Never>?
     @ObservationIgnored private var autoFillTask: Task<Void, Never>?
@@ -182,6 +184,7 @@ public final class VaultSession {
     /// Key derivation runs off the main actor. Throws `SessionError.locked` if `lock()` was called meanwhile.
     public func unlock(password: String) async throws {
         let lockCountAtStart = lockCount
+        let batchesAtStart = batchesSaved
         let data = try loadVaultData()
         let vault: UnlockedVault
         do {
@@ -194,6 +197,7 @@ public final class VaultSession {
             throw error
         }
         guard finishUnlock(vault, lockCountAtStart: lockCountAtStart) else { throw SessionError.locked }
+        if batchesSaved != batchesAtStart { takeInSavedBatch() }
     }
 
     /// Shows the biometric prompt with `reason`. On `BiometricError.keyInvalidated` the stored key is gone or
@@ -201,6 +205,7 @@ public final class VaultSession {
     /// Throws `SessionError.locked` if `lock()` was called meanwhile, also while the prompt was showing.
     public func unlockWithBiometrics(reason: String) async throws {
         let lockCountAtStart = lockCount
+        let batchesAtStart = batchesSaved
         let data = try loadVaultData()
         let vault: UnlockedVault
         do {
@@ -223,6 +228,7 @@ public final class VaultSession {
             throw BiometricError.keyDoesNotFit
         }
         guard finishUnlock(vault, lockCountAtStart: lockCountAtStart) else { throw SessionError.locked }
+        if batchesSaved != batchesAtStart { takeInSavedBatch() }
     }
 
     func onLock(_ handler: @escaping () -> Void) {
@@ -270,6 +276,15 @@ public final class VaultSession {
         return failure
     }
 
+    /// Whether there is a lasting problem with the vault file that the user has not seen to.
+    public var hasSaveNotice: Bool {
+        failedSave != nil || lostChanges != nil || keptDamagedCopy != nil
+    }
+
+    /// While `apply` is writing a batch of logins, which goes on if the vault locks meanwhile.
+    public var isSavingBatch: Bool { batchesBeingSaved > 0 }
+    @ObservationIgnored private var batchesBeingSaved = 0
+
     public func dismissLostChanges() {
         lostChanges = nil
     }
@@ -291,6 +306,12 @@ public final class VaultSession {
     }
 
     // MARK: Auto-lock
+
+    /// The idle time the user picks. Picking is using the app: a shorter one must not be over at once.
+    public func chooseAutoLockInterval(_ interval: Duration?) {
+        noteActivity()
+        autoLockInterval = interval
+    }
 
     /// Call on user interaction; restarts the idle interval.
     public func noteActivity() {
@@ -354,6 +375,91 @@ public final class VaultSession {
         try unlockedVault().learn(url: url, for: id)
         noteActivity()
         try? save()
+    }
+
+    /// Saves many changes at once, for an import: a backup first, then one save, all off the main actor, so that the
+    /// window stays responsive. Returns the logins that were added. Throws if it cannot be done, and then none of the
+    /// changes are in the vault.
+    ///
+    /// `changes` gets the vault as the file holds it right before the save, with what other processes wrote, and makes
+    /// the batch and whatever the caller wants back. If it returns nil, nothing is saved. A lock while this runs does
+    /// not stop the save, and the session stays locked.
+    @discardableResult
+    public func apply<Result: Sendable>(
+        _ changes: @escaping @Sendable (UnlockedVault) throws -> (LoginBatch, Result)?
+    ) async throws -> (result: Result, added: [Credential])? {
+        let vault = try unlockedVault()
+        noteActivity()
+        // The copy is made from the file, which must have everything this session has.
+        try saveUnsavedChanges()
+        let store = store, key = vault.vaultKeyData
+        let outcome: BatchOutcome<Result>?
+        batchesBeingSaved += 1
+        defer { batchesBeingSaved -= 1 }
+        do {
+            outcome = try await Self.saveBatch(store: store, key: key, changes)
+        } catch let error where [.damaged, .wrongPasswordOrCorrupted].contains(error as? VaultError)
+            || (error as? CocoaError)?.code == .fileReadNoSuchFile {
+            // A damaged or missing file is written again from memory first.
+            try ensureSaved()
+            outcome = try await Self.saveBatch(store: store, key: key, changes)
+        }
+        guard let outcome else { return nil }
+        if !outcome.saved.isEmpty {
+            batchesSaved += 1
+            if self.vault === vault {
+                vault.adopt(outcome.saved)
+                revision += 1
+                publishAutoFill(vault)
+            } else {
+                takeInSavedBatch()
+            }
+        }
+        return (outcome.result, outcome.added)
+    }
+
+    /// For a session unlocked again since the batch started, which may have read the file from before it.
+    private func takeInSavedBatch() {
+        guard vault != nil else { return }
+        // If this fails, the logins are on disk, and the next save or reload brings them in.
+        try? reloadFromDisk()
+        if let vault { publishAutoFill(vault) }
+    }
+
+    /// "Save all": saves in one batch those of `drafts` that are new to the vault as it is right before the save.
+    /// Returns each saved login with the index of its draft.
+    public func addNew(_ drafts: [CredentialDraft]) async throws -> [(Int, Credential)] {
+        let done = try await apply { vault in
+            let new = vault.newLogins(among: drafts)
+            return (LoginBatch(added: try new.map { try drafts[$0].cleaned() }), new)
+        }
+        guard let done else { return [] }
+        // Another process saved the others, which then show as saved.
+        if done.result.count < drafts.count, vault != nil { try? reloadFromDisk() }
+        return Array(zip(done.result, done.added))
+    }
+
+    private struct BatchOutcome<Result: Sendable>: Sendable {
+        let result: Result
+        let added: [Credential]
+        let saved: [SavedLogin]
+    }
+
+    private nonisolated static func saveBatch<Result: Sendable>(
+        store: VaultStore, key: Data, _ changes: @Sendable (UnlockedVault) throws -> (LoginBatch, Result)?
+    ) async throws -> BatchOutcome<Result>? {
+        let copy = try UnlockedVault.open(store.load(), vaultKey: key)
+        guard let (batch, result) = try changes(copy) else { return nil }
+        guard !batch.added.isEmpty || !batch.updated.isEmpty else {
+            return BatchOutcome(result: result, added: [], saved: [])
+        }
+        try store.makeBackup(of: copy)
+        let before = copy.sequence
+        let added = copy.apply(batch)
+        try store.save(copy)
+        // After the save, which numbers the logins again if another process saved meanwhile.
+        let changed = copy.saved(since: before)
+        return BatchOutcome(result: result, added: added, saved: changed)
     }
 
     /// Merges changes another process (the AutoFill extension) saved, writes the vault and republishes AutoFill

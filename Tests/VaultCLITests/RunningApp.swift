@@ -175,8 +175,9 @@ final class RunningApp {
         try await vaultkeep(arguments)
     }
 
-    func vaultkeep(_ arguments: [String], standardOutput: StandardOutput = .file) async throws -> CLIResult {
-        try await VaultCLITests.vaultkeep(arguments, socket: socket, standardOutput: standardOutput)
+    func vaultkeep(_ arguments: [String], input: Data = Data(),
+                   standardOutput: StandardOutput = .file) async throws -> CLIResult {
+        try await VaultCLITests.vaultkeep(arguments, input: input, socket: socket, standardOutput: standardOutput)
     }
 }
 

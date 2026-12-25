@@ -28,6 +28,19 @@ enum ErrorText {
         }
         #endif
         switch error {
+        case let error as ImportError:
+            let supported = "VaultKeep imports the CSV file exported by \(ImportSource.all.map(\.name).formatted(.list(type: .or))), and other CSV files whose first row names the columns."
+            switch error {
+            case .tooLarge, .tooManyRows:
+                return "This file is too large. \(supported) The limit is \(CSVImport.byteLimit / 1_048_576) MB and \(CSVImport.rowLimit.formatted()) rows."
+            case .notText: return "This is not a UTF-8 text file. \(supported)"
+            case .badQuotes(let row):
+                return "Row \(row) has a quotation mark that is not closed or not doubled, so the file cannot be read reliably."
+            case .empty: return "The file is empty. \(supported)"
+            case .noLogins: return "The file has column names and no logins."
+            case .unknownColumns, .noHeader:
+                return "This file does not start with a row of column names, such as “title,website,username,password”, with its values separated by commas. \(supported)"
+            }
         case let error as DraftError:
             switch error {
             case .empty: return "Enter at least a title, a username or a password."
@@ -59,7 +72,11 @@ enum ErrorText {
         case let error as SyncError:
             return message(for: error)
         case is SyncCoordinator.SyncIsOff:
+            #if os(macOS)
+            return "Sync is off. Turn it on in Devices & Sync first."
+            #else
             return "Sync is off. Turn it on in Devices first."
+            #endif
         case let error as PasswordGenerator.Failure:
             switch error {
             case .invalidLength: return "Choose a length of at least 1."
@@ -226,29 +243,17 @@ extension [Credential] {
 }
 
 extension CredentialDraft {
-    /// `existing` with this draft's non-empty values written over it; websites, tags, fields and notes are added.
-    func applied(to existing: Credential) -> CredentialDraft {
-        var d = CredentialDraft(existing)
-        if d.title.isEmpty { d.title = title }
-        if !username.isEmpty { d.username = username }
-        if !password.isEmpty { d.password = password }
-        if !totpSecret.isEmpty { d.totpSecret = totpSecret }
-        d.urls += urls.filter { !d.urls.contains($0) }
-        d.tags += tags.filter { !d.tags.contains($0) }
-        for field in customFields { d.add(field) }
-        if !notes.isEmpty, !d.notes.contains(notes) { d.notes = d.notes.isEmpty ? notes : d.notes + "\n\n" + notes }
-        return d
-    }
-
     /// Three-way merge for an edit form: `live` with every field the user changed (`edited` differs from
     /// `original`) replaced by this draft's value. Fields the user left alone keep whatever `live` holds now, so
     /// changes that arrived while the form was open are not reverted.
     func rebased(edited: CredentialDraft, original: CredentialDraft, onto live: CredentialDraft) -> CredentialDraft {
         var result = live
-        func take<V: Equatable>(_ field: WritableKeyPath<CredentialDraft, V>) {
-            if edited[keyPath: field] != original[keyPath: field] { result[keyPath: field] = self[keyPath: field] }
+        func take<V>(_ field: WritableKeyPath<CredentialDraft, V>, isSame: (V, V) -> Bool) {
+            if !isSame(edited[keyPath: field], original[keyPath: field]) { result[keyPath: field] = self[keyPath: field] }
         }
-        take(\.title); take(\.urls); take(\.username); take(\.password); take(\.notes)
+        func take<V: Equatable>(_ field: WritableKeyPath<CredentialDraft, V>) { take(field, isSame: ==) }
+        take(\.title); take(\.urls); take(\.notes)
+        take(\.username) { $0.hasSameBytes(as: $1) }; take(\.password) { $0.hasSameBytes(as: $1) }
         take(\.totpSecret); take(\.customFields); take(\.tags); take(\.favorite)
         return result
     }
@@ -291,11 +296,11 @@ enum Biometry {
         }
     }
 
-    /// Set when the device has biometrics but this build cannot use them (no keychain entitlement, i.e. an
-    /// unsigned development build). Shown instead of the toggle, so the option never fails after the fact.
+    /// Set when the device has biometrics but this build cannot use them (no keychain entitlement: it is not
+    /// signed for one). Shown instead of the toggle, so the option never fails after the fact.
     static var unavailableInThisBuild: String? {
         guard !BiometricKeyStore.hasKeychainEntitlement, BiometricKeyStore.isBiometryHardwareReady else { return nil }
-        return "\(name) unlock needs the signed VaultKeep app. This development build is not signed with a keychain entitlement, so it unlocks with the master password only."
+        return "\(name) unlock needs the signed VaultKeep app. This build is not signed with a keychain entitlement, so it unlocks with the master password only."
     }
 }
 
