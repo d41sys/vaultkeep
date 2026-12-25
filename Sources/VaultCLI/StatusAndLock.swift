@@ -13,9 +13,7 @@ struct Status: ParsableCommand {
     func run() throws {
         guard case .status(let status) = try AppConnection.send(.status) else { throw AppConnection.unexpectedAnswer() }
         if json {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = .sortedKeys
-            print(String(decoding: try encoder.encode(status), as: UTF8.self))
+            try Output.json(status)
         } else {
             print("Vault: \(status.vault.rawValue)")
             print("Terminal approved: \(status.grant ? "yes" : "no")")

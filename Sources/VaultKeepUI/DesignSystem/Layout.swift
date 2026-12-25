@@ -26,6 +26,7 @@ enum VKLayout {
     static let backupSheetHeight: CGFloat = 440
     static let recoveryListHeight: CGFloat = 180
     static let passwordSheetWidth: CGFloat = 460
+    static let promptWidth: CGFloat = 460
     static let menuBarWidth: CGFloat = 372
     static let menuBarScrollHeight: CGFloat = 264
 

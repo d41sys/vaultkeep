@@ -64,6 +64,16 @@ struct VaultKeepMacApp: App {
         .windowResizability(.contentSize)
         .defaultLaunchBehavior(.suppressed)
 
+        Window("Terminal Access", id: MacWindowID.commandApproval) {
+            CommandApprovalView(model: model)
+                .vkThemed(model.theme)
+        }
+        .windowResizability(.contentSize)
+        // Above the terminal that is waiting: the app may not be let to the front.
+        .windowLevel(.floating)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+
         Settings {
             SettingsView(model: model)
                 .vkThemed(model.theme)
@@ -78,6 +88,7 @@ struct VaultKeepMacApp: App {
             Image(systemName: model.hasSaveNotice ? "exclamationmark.shield"
                               : model.session.vault == nil ? "lock.shield" : "lock.open")
                 .presentsBrowserRequests(model)
+                .presentsCommandApprovals(model)
                 .presentsFailedBrowserSaves(model)
                 .accessibilityLabel(model.hasSaveNotice ? "VaultKeep, changes not saved"
                                     : model.session.vault == nil ? "VaultKeep, locked" : "VaultKeep, unlocked")
@@ -102,6 +113,7 @@ private struct MainWindow: View {
         RootView(model: model)
             .handlesCredentialExchange(model)
             .presentsBrowserRequests(model)
+            .presentsCommandApprovals(model)
             .frame(minWidth: MacWindowSize.minimum.width, minHeight: MacWindowSize.minimum.height)
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { model.activate() }

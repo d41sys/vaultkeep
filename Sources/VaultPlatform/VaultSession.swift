@@ -108,6 +108,8 @@ public final class VaultSession {
     /// Runs before the vault file is replaced with a backup: what was synced from other devices has to be asked for
     /// again.
     @ObservationIgnored var willReplaceVaultFile: (() -> Void)?
+    /// Runs at every lock, for what was allowed only while the vault was open.
+    @ObservationIgnored var didLock: (() -> Void)?
 
     @ObservationIgnored public let store: VaultStore
     @ObservationIgnored public let biometrics: any BiometricKeyStoring
@@ -254,6 +256,7 @@ public final class VaultSession {
         autoLockTask = nil
         clipboard.clearIfUnchanged()
         closeBackup()
+        didLock?()
         guard case .unlocked = state else { return nil }
         if saving { try? ensureSaved() }
         let failure = failedSave
