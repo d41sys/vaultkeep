@@ -210,23 +210,31 @@ public enum PasteParser {
 
     /// A web address or a one-time-code link, up to the next white space. Without "https://" an address has a dotted name
     /// and a path or parameters, or it follows its label ("site: router/login?id=42").
-    private static let address = try! NSRegularExpression(
-        pattern: #"(?i)(?:(?:https?|otpauth)://|(?<![\p{L}\p{N}@.-])(?:www\.|(?:[\p{L}\p{N}-]+\.)+(?:\p{L}{2,}|\d+)(?::\d+)?[/?#]))\S*"#
-            + #"|(?<=(?<![\p{L}\p{N}])(?:url|website|site|link|domain|web)\s{0,3}[:=]\s{0,3})[^\s;,|?]+(?:\?\S*)?"#)
+    /// The first group is the address after its label, the second is one without.
+    private static let address: NSRegularExpression = {
+        let known = #"(?:(?:https?|otpauth)://|(?<![\p{L}\p{N}@.-])(?:www\.|(?:[\p{L}\p{N}-]+\.)+(?:\p{L}{2,}|\d+)(?::\d+)?[/?#]))\S*"#
+        return try! NSRegularExpression(pattern: "(?i)(?<![\\p{L}\\p{N}])(?:url|website|site|link|domain|web)\\s*[:=]\\s*"
+            + "(\(known)|[^\\s;,|?]+(?:\\?\\S*)?)|(\(known))")
+    }()
+
+    /// A host and its port, whose name may end like a label: "my.app:8443".
+    private static let hostAndPort = try! NSRegularExpression(pattern: #"^(?:[\p{L}\p{N}]+[.-]+)+[\p{L}\p{N}]+:\d{1,5}(?=[/?#]|$)"#)
 
     /// The labels of a line, without those in an address: "?id=42" is a part of it.
     private static func labelMatches(in line: String) -> [NSTextCheckingResult] {
         let ns = line as NSString
         var matches = inlineLabel.matches(in: line, range: NSRange(location: 0, length: ns.length))
         var from = 0
-        while !matches.isEmpty, let found = address.firstMatch(
-            in: line, options: .withTransparentBounds, range: NSRange(location: from, length: ns.length - from))?.range {
+        while !matches.isEmpty, let match = address.firstMatch(
+            in: line, options: .withTransparentBounds, range: NSRange(location: from, length: ns.length - from)) {
+            let found = match.range(at: match.range(at: 1).location == NSNotFound ? 2 : 1)
             let own = matches.last { NSMaxRange($0.range) <= found.location }?.range
             let inside = matches.map(\.range).filter { NSLocationInRange($0.location, found) }
             if let first = inside.first,
-               !ns.substring(with: NSRange(location: found.location, length: first.location - found.location)).contains(where: { "/?#".contains($0) }) {
+               !ns.substring(with: NSRange(location: found.location, length: first.location - found.location)).contains(where: { "/?#".contains($0) }),
+               hostAndPort.firstMatch(in: line, range: found) == nil {
                 // "url: pass: hunter2": the website is blank, and a label before any path or parameters is one.
-                from = NSMaxRange(first)
+                from = first.location
                 continue
             }
             if let own, isCredentialValue(ns.substring(with: NSRange(location: own.location, length: found.location - own.location))),

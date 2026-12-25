@@ -287,7 +287,8 @@ func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations: 1, para
         let other = try UnlockedVault.create(password: "p", kdf: fastKDF())
         let lost = other.add(CredentialDraft(title: "GitHub", username: "me@x.com", password: "old"))
         let same = other.add(CredentialDraft(urls: ["https://github.com"], username: "me@x.com", password: "old"))
-        #expect(v.stillHas([lost, same]) == [same.id])
+        let app = other.add(CredentialDraft(title: "GitHub", urls: ["androidapp://com.github.android"], username: "me@x.com", password: "old"))
+        #expect(v.stillHas([lost, same, app]) == [same.id])
 
         let work = v.add(CredentialDraft(title: "Work", urls: ["https://www.accounts.google.co.uk/x"], username: "me@x.com"))
         for title in ["work", "Google", "accounts", "accounts.google.co.uk"] {

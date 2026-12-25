@@ -71,8 +71,9 @@ extension UnlockedVault {
     public func newLogins(among drafts: [CredentialDraft]) -> [Int] {
         var added: [CredentialDraft] = []
         return drafts.indices.filter { i in
-            guard let draft = try? drafts[i].cleaned(), duplicates(of: draft).isEmpty,
-                  !added.contains(where: { $0 == draft || Self.isSame(draft, title: $0.title, username: $0.username, urls: $0.urls) })
+            guard let draft = try? drafts[i].cleaned(), duplicates(of: draft).isEmpty else { return false }
+            let hosts = Self.hosts(of: draft.urls)
+            guard !added.contains(where: { $0 == draft || Self.isSame(draft, at: hosts, title: $0.title, username: $0.username, urls: $0.urls) })
             else { return false }
             added.append(draft)
             return true
@@ -87,23 +88,25 @@ extension UnlockedVault {
             if self[other.id] != nil { return true }
             var candidates = byUser[other.username.value.lowercased()] ?? []
             // A login must not count as still here because a part of another one's website has its title.
-            if other.urls.value.isEmpty { candidates = candidates.filter(\.urls.value.isEmpty) }
+            if Self.hosts(of: other.urls.value).isEmpty { candidates = candidates.filter { Self.hosts(of: $0.urls.value).isEmpty } }
             return !Self.duplicates(of: CredentialDraft(other), among: candidates).isEmpty
         }.map(\.id))
     }
 
     private static func duplicates(of draft: CredentialDraft, among credentials: [Credential]) -> [Credential] {
-        credentials.filter {
-            isSame(draft, title: $0.title.value, username: $0.username.value, urls: $0.urls.value)
+        let hosts = hosts(of: draft.urls)
+        return credentials.filter {
+            isSame(draft, at: hosts, title: $0.title.value, username: $0.username.value, urls: $0.urls.value)
                 || ($0.username.value == draft.username && CredentialDraft($0) == draft)
         }
     }
 
-    /// Whether the title, username and websites of `draft` are those of the same login as these.
-    private static func isSame(_ draft: CredentialDraft, title: String, username: String, urls: [String]) -> Bool {
+    private static func hosts(of urls: [String]) -> Set<String> { Set(urls.compactMap { URLMatcher.site($0)?.host }) }
+
+    /// Whether `draft`, whose websites have the hosts `draftHosts`, is the login with this title, username and websites.
+    private static func isSame(_ draft: CredentialDraft, at draftHosts: Set<String>, title: String, username: String, urls: [String]) -> Bool {
         guard username.lowercased() == draft.username.lowercased() else { return false }
-        let hosts = Set(urls.compactMap { URLMatcher.site($0)?.host })
-        let draftHosts = Set(draft.urls.compactMap { URLMatcher.site($0)?.host })
+        let hosts = hosts(of: urls)
         guard draftHosts.isEmpty else {
             return hosts.contains { h in draftHosts.contains { $0 == h || $0.hasSuffix("." + h) || h.hasSuffix("." + $0) } }
         }

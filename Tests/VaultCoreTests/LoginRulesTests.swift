@@ -7,14 +7,15 @@ import Testing
     @Test(arguments: [
         "https://shop.example/login?id=42", "http://10.0.0.5:8443/ui?user=x&pass=y", "HTTPS://a.com/#id=1&email=me@x.com",
         "https://a.com/;user=1", "shop.example/login?id=42", "www.shop.example/login?id=42", "192.168.1.1/login?id=42",
-        "10.0.0.5:8443/ui?user=x&pass=y", "localhost:3000/login?id=42", "router/login?id=42", "https://kibana.example/app/discover#/?_a=(index:logs,user:bob,id:42)",
+        "10.0.0.5:8443/ui?user=x&pass=y", "localhost:3000/login?id=42", "router/login?id=42",
+        "my.app:8443/login?id=42", "my-app:3000/login?id=42", "portal.example.id:8443/login", "      router/login?id=42", "https://kibana.example/app/discover#/?_a=(index:logs,user:bob,id:42)",
     ])
     func anAddressStaysWhole(address: String) {
         let site = ["url: \(address)", "username: alice", "password: x"]
         for separator in ["\n", " "] {
             let drafts = PasteParser.parse(site.joined(separator: separator))
             #expect(drafts.count == 1 && drafts.first?.username == "alice" && drafts.first?.password == "x", "\(drafts)")
-            #expect(drafts.first?.urls.count == 1 && drafts.first?.urls.first?.hasSuffix(address) == true, "\(drafts)")
+            #expect(drafts.first?.urls.count == 1 && drafts.first?.urls.first?.hasSuffix(address.trimmingCharacters(in: .whitespaces)) == true, "\(drafts)")
         }
         #expect(PasteParser.parse("url: \(address)").isEmpty)
     }
@@ -41,6 +42,7 @@ import Testing
         }
         #expect(PasteParser.parse("user: bob url: \"pass: hunter2").map(\.password) == ["hunter2"])
         #expect(PasteParser.parse("user: bob pass: x url: 2fa secret: JBSWY3DPEHPK3PXP").map(\.totpSecret) == ["JBSWY3DPEHPK3PXP"])
+        #expect(PasteParser.parse("url: site: router/login?id=4 user: bob").map(\.username) == ["bob"])
         // Was read without end.
         #expect(PasteParser.parse("pass:2url:user:bob").map(\.username) == ["bob"])
     }
