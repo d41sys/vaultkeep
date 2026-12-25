@@ -273,11 +273,11 @@ func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations: 1, para
         let gh = v.add(CredentialDraft(title: "GitHub", urls: ["https://github.com"], username: "Me@x.com", password: "a"))
         #expect(v.duplicates(of: CredentialDraft(urls: ["https://gist.github.com"], username: "me@x.com")).map(\.id) == [gh.id])
         #expect(v.duplicates(of: CredentialDraft(urls: ["https://github.com"], username: "other")).isEmpty)
-        for title in ["github", " GitHub", "github.com"] {
+        for title in ["github", " GitHub", "github.com", "www.github.com"] {
             #expect(v.duplicates(of: CredentialDraft(title: title, username: "me@x.com")).map(\.id) == [gh.id], "\(title)")
         }
         #expect(v.duplicates(of: CredentialDraft(title: "github", username: "me@x.com ")).map(\.id) == [gh.id], "as it is saved")
-        for title in ["", "com", "git", "gist.github.com"] {
+        for title in ["", "com", "git", "gist.github.com", "www", "www.github"] {
             #expect(v.duplicates(of: CredentialDraft(title: title, username: "me@x.com")).isEmpty, "\(title)")
         }
         #expect(v.duplicates(of: CredentialDraft(title: "github", username: "other")).isEmpty)

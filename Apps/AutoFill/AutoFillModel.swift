@@ -261,7 +261,8 @@ final class AutoFillModel {
         if let vault = session.vault { _ = try? await AutoFillIdentities.rebuild(from: vault.credentials) }
     }
 
-    /// The login a save would update instead of adding: same username on an overlapping site.
+    /// The login a save would update instead of adding: same username on an overlapping site, or without a
+    /// site, the same username and title.
     func existingLogin(for draft: SavePasswordDraft) -> Credential? {
         session.vault?.duplicates(of: draft.credentialDraft).first
     }
