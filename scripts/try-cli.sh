@@ -1,8 +1,8 @@
 #!/bin/sh
 # Tries the vaultkeep command in a terminal, with the app and without it, and prints PASS or FAIL for every step: turning
 # access on, approving and refusing a terminal, every command, every exit code, and reading a vault file with --vault.
-# Takes about two minutes after the build, one of them waiting for a prompt to close by itself. The app's windows come to
-# the front while it runs.
+# Takes about a minute and a half after the build, one minute of it waiting for a prompt to close by itself. The app's
+# windows come to the front while it runs.
 #
 #   sh scripts/try-cli.sh                  exit code 1 if a step failed
 #   PICTURES=1 sh scripts/try-cli.sh       also takes pictures, light and dark, in .build/trial-cli/pictures

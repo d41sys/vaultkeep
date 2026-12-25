@@ -21,7 +21,7 @@ set -eu
 
 cd "$(dirname "$0")/.."
 TRIAL="$(pwd)/.build/trial-chrome"
-# Also the app of an earlier run, opened by hand. Two runs at the same time are told apart by a lock in try-chrome.mjs.
+# Also the app of an earlier run, opened by hand. Two runs at the same time are told apart by a lock in trial.mjs.
 RUNNING=$(ps -axo command=)
 case $RUNNING in *"$TRIAL/"*) echo "this trial is running already" >&2; exit 1 ;; esac
 

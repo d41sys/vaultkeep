@@ -2,7 +2,7 @@
 // it worked, takes pictures, and leaves nothing running and nothing behind.
 
 import { createHmac } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isStopping, lockFolder, start, stopAll } from './processes.mjs';
 
@@ -112,6 +112,8 @@ export class Trial {
     const names = ['VaultKeep', 'settings.plist', ...this.#leaves,
       // From a build that was stopped.
       ...readdirSync(this.directory).filter((name) => name.startsWith('bundle.'))];
+    // A step may have been stopped while it kept the app from saving.
+    if (existsSync(`${this.directory}/VaultKeep`)) chmodSync(`${this.directory}/VaultKeep`, 0o700);
     for (const name of names) rmSync(`${this.directory}/${name}`, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 
