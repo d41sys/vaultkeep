@@ -244,10 +244,12 @@ extension CredentialDraft {
     /// changes that arrived while the form was open are not reverted.
     func rebased(edited: CredentialDraft, original: CredentialDraft, onto live: CredentialDraft) -> CredentialDraft {
         var result = live
-        func take<V: Equatable>(_ field: WritableKeyPath<CredentialDraft, V>) {
-            if edited[keyPath: field] != original[keyPath: field] { result[keyPath: field] = self[keyPath: field] }
+        func take<V>(_ field: WritableKeyPath<CredentialDraft, V>, isSame: (V, V) -> Bool) {
+            if !isSame(edited[keyPath: field], original[keyPath: field]) { result[keyPath: field] = self[keyPath: field] }
         }
-        take(\.title); take(\.urls); take(\.username); take(\.password); take(\.notes)
+        func take<V: Equatable>(_ field: WritableKeyPath<CredentialDraft, V>) { take(field, isSame: ==) }
+        take(\.title); take(\.urls); take(\.notes)
+        take(\.username) { $0.hasSameBytes(as: $1) }; take(\.password) { $0.hasSameBytes(as: $1) }
         take(\.totpSecret); take(\.customFields); take(\.tags); take(\.favorite)
         return result
     }

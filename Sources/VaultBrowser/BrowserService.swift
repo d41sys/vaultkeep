@@ -253,7 +253,7 @@ public final class BrowserService {
         guard let vault = provider.vault else { throw .locked }
         let draft = CredentialDraft(title: site.host, urls: [origin], username: p.username, password: p.password)
         let duplicates = vault.duplicates(of: draft)
-        if let same = duplicates.first(where: { $0.password.value == p.password }) {
+        if let same = duplicates.first(where: { $0.password.value.hasSameBytes(as: p.password) }) {
             // An earlier save may have failed and left this login only in memory.
             if vault.hasUnsavedChanges {
                 do { try provider.vaultDidChange() } catch { throw .unsavedChanges }

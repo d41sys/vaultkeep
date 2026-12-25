@@ -520,13 +520,14 @@ public final class CommandService {
         let login = try vault.credentials.login(name)
         let saved = CredentialDraft(login)
         let draft = try changes.applied(to: saved)
-        if draft != saved {
+        let changed = draft.differs(from: saved)
+        if changed {
             // It cannot be gone: it was just found.
             guard (try? vault.update(login.id, to: draft)) != nil else { throw .noSuchLogin }
         }
         // Also with nothing new: an earlier save of these values may have failed.
         try save()
-        return .saved(login.id, changed: draft != saved)
+        return .saved(login.id, changed: changed)
     }
 
     private func save() throws(CommandError) {
