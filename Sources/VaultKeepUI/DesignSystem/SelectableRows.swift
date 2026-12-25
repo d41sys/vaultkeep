@@ -129,8 +129,9 @@ extension View {
     func vkMovesSelection<ID: Hashable>(from current: ID?, in ids: [ID], select: @escaping (ID) -> Void) -> some View {
         onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
             guard press.modifiers.isDisjoint(with: [.command, .option, .control, .shift]) else { return .ignored }
-            let index = current.flatMap(ids.firstIndex) ?? 0
-            let next = press.key == .downArrow ? index + 1 : index - 1
+            // From something that is not in the list, either arrow goes to its start.
+            let index = current.flatMap(ids.firstIndex)
+            let next = index.map { press.key == .downArrow ? $0 + 1 : $0 - 1 } ?? 0
             if ids.indices.contains(next) { select(ids[next]) }
             return .handled
         }

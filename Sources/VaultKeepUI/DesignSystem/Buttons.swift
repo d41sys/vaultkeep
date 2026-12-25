@@ -59,18 +59,20 @@ struct VKBarButtonStyle: ButtonStyle {
     }
 }
 
-/// A square button that shows only its symbol; the title is its tooltip and accessibility label.
+/// A square button that shows only its symbol. The title is its accessibility label and, with the shortcut, its tooltip.
+/// The shortcut is only named here: whatever handles the key binds it.
 struct VKIconButton: View {
     let title: String
     let systemImage: String
     var tint: Color = .secondary
+    var shortcut: KeyboardShortcut?
     let action: () -> Void
 
     var body: some View {
         Button(title, systemImage: systemImage, action: action)
             .labelStyle(.iconOnly)
             .buttonStyle(VKIconButtonStyle(tint: tint))
-            .help(title)
+            .help(shortcut.map { "\(title) (\($0.keyNames.joined()))" } ?? title)
     }
 }
 
@@ -83,7 +85,7 @@ private struct VKIconButtonStyle: ButtonStyle {
         configuration.label
             .font(.callout.weight(.medium))
             .foregroundStyle(tint)
-            .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
+            .frame(width: VKLayout.iconButton, height: VKLayout.iconButton)
             .vkHoverFill(cornerRadius: VKRadius.xs, isInteractive: isEnabled)
             .contentShape(Rectangle())
             .opacity(isEnabled ? 1 : 0.45)

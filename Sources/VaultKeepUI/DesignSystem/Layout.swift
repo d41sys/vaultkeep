@@ -34,4 +34,9 @@ enum VKLayout {
     static let editorHeight: CGFloat = 500
 
     static let macControlHitArea: CGFloat = 28
+    #if os(macOS)
+    static let iconButton = macControlHitArea
+    #else
+    static let iconButton: CGFloat = 44
+    #endif
 }

@@ -39,6 +39,14 @@ enum VKSurface {
         highContrastDark: (1.00, 1.00, 1.00, 0.280)
     )
 
+    /// Under a floating panel.
+    static let shadow: Color = .vkDynamic(
+        light: (0.00, 0.00, 0.00, 0.28),
+        dark: (0.00, 0.00, 0.00, 0.28),
+        highContrastLight: (0.00, 0.00, 0.00, 0.28),
+        highContrastDark: (0.00, 0.00, 0.00, 0.28)
+    )
+
     static let warningFill: Color = .vkDynamic(
         light: (0.95, 0.56, 0.06, 0.11),
         dark: (1.00, 0.65, 0.14, 0.14),

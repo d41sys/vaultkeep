@@ -248,17 +248,18 @@ final class PasteConversation {
 
     var entries: [Entry] = []
     var isParsing = false
+    /// What is typed and not read yet.
+    var input = ""
 }
 
 struct PasteChatView: View {
     let model: AppModel
     #if os(macOS)
-    let conversation: PasteConversation
+    @Bindable var conversation: PasteConversation
     let onBack: () -> Void
     #else
     @State private var conversation = PasteConversation()
     #endif
-    @State private var input = ""
     @FocusState private var inputFocused: Bool
 
     private static let bottomID = "bottom"
@@ -276,7 +277,7 @@ struct PasteChatView: View {
             // The text field handles Return; bound to the button, it would also be taken from the fields of a result.
             VKActionBar(actions: [VKAction(title: "Read Logins", systemImage: "text.viewfinder",
                                            shortcut: .init(.return, modifiers: []), isEnabled: canSubmit,
-                                           perform: { submit(input) })], bindsShortcuts: false) {
+                                           perform: { submit(conversation.input) })], bindsShortcuts: false) {
                 VKBarTitle(title: "Read on this Mac, forgotten when the vault locks", systemImage: VaultTool.paste.systemImage)
             }
         }
@@ -337,7 +338,7 @@ struct PasteChatView: View {
     }
 
     private var canSubmit: Bool {
-        !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !conversation.isParsing
+        !conversation.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !conversation.isParsing
     }
 
     private var welcomeCard: some View {
@@ -359,12 +360,12 @@ struct PasteChatView: View {
 
     private var composer: some View {
         HStack(alignment: .bottom, spacing: VKSpace.xs) {
-            TextField("Paste login details…", text: $input, axis: .vertical)
+            TextField("Paste login details…", text: $conversation.input, axis: .vertical)
                 .lineLimit(1...8)
                 .plainTextEntry()
                 .focused($inputFocused)
-                .onChange(of: input) { model.session.noteActivity() }
-                .onSubmit { submit(input) }
+                .onChange(of: conversation.input) { model.session.noteActivity() }
+                .onSubmit { submit(conversation.input) }
                 #if os(iOS)
                 .textFieldStyle(.roundedBorder)
                 #endif
@@ -379,7 +380,8 @@ struct PasteChatView: View {
                 }
 
             #if os(iOS)
-            Button("Read logins", systemImage: "arrow.up.circle.fill") { submit(input) }
+            Button("Read logins", systemImage: "arrow.up.circle.fill") { submit(conversation.input) }
+                .keyboardShortcut(.return, modifiers: .command)
                 .labelStyle(.iconOnly)
                 .font(.title2)
                 .buttonStyle(.borderless)
@@ -446,7 +448,7 @@ struct PasteChatView: View {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !conversation.isParsing else { return }
         model.session.noteActivity()
-        input = ""
+        conversation.input = ""
         conversation.entries.append(.init(kind: .pasted(trimmed)))
         conversation.isParsing = true
         let conversation = conversation

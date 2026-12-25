@@ -76,9 +76,10 @@ struct CredentialDetailView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             #if os(macOS)
             HStack(spacing: VKSpace.xxs) {
-                VKIconButton(title: "\(favoriteTitle(c)) (⇧⌘F)", systemImage: c.favorite.value ? "star.fill" : "star",
-                             tint: c.favorite.value ? .yellow : .secondary, action: onToggleFavorite)
-                VKIconButton(title: "Edit login (⌘E)", systemImage: "pencil", action: onEdit)
+                VKIconButton(title: favoriteTitle(c), systemImage: c.favorite.value ? "star.fill" : "star",
+                             tint: c.favorite.value ? .yellow : .secondary,
+                             shortcut: LoginCommand.toggleFavorite.shortcut, action: onToggleFavorite)
+                VKIconButton(title: "Edit login", systemImage: "pencil", shortcut: LoginCommand.edit.shortcut, action: onEdit)
             }
             #endif
         }

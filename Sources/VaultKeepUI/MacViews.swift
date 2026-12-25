@@ -192,7 +192,10 @@ public struct QuickSearchView: View {
                 }
                 // `self.current`: the field may keep this closure from before the selection moved.
                 .onSubmit { if let current = self.current { barActions(current).first?.perform() } }
-                .vkMovesSelection(from: current?.id, in: results.map(\.id)) { selection = $0 }
+                .vkMovesSelection(from: current?.id, in: results.map(\.id)) {
+                    selection = $0
+                    model.session.noteActivity()
+                }
             if !query.isEmpty {
                 VKIconButton(title: "Clear search", systemImage: "xmark.circle.fill") { query = "" }
             }
@@ -210,8 +213,7 @@ public struct QuickSearchView: View {
                       systemImage: query.isEmpty ? "star" : "magnifyingglass")
         } else {
             let rows = VKSelectableRows(sections: [VKRowSection(title: query.isEmpty ? "Favorites" : "Results", items: results)],
-                                        selection: current?.id, onSelect: { selection = $0.id },
-                                        onOpen: { barActions($0).first?.perform() }) { credential, isHighlighted in
+                                        selection: current?.id, onSelect: { selection = $0.id }) { credential, isHighlighted in
                 LoginRow(credential: credential) {
                     // On the highlighted row only; every row has them in its context menu.
                     if isHighlighted { copyButtons(credential) }

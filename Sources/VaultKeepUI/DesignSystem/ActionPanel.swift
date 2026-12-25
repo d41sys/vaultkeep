@@ -5,6 +5,8 @@ import SwiftUI
 struct VKActionPanel: View {
     let title: String
     let actions: [VKAction]
+    /// Runs when the user types or moves.
+    let onActivity: () -> Void
     let onClose: () -> Void
     @State private var query = ""
     @State private var selection: VKAction.ID?
@@ -49,12 +51,18 @@ struct VKActionPanel: View {
                 .frame(height: VKLayout.metadataRowHeight)
                 // `self.current`: the field may keep this closure from before the selection moved.
                 .onSubmit { if let current = self.current { run(current) } }
-                .vkMovesSelection(from: current?.id, in: ordered.map(\.id)) { selection = $0 }
+                .vkMovesSelection(from: current?.id, in: ordered.map(\.id)) {
+                    selection = $0
+                    onActivity()
+                }
                 .onKeyPress(.escape) {
                     onClose()
                     return .handled
                 }
-                .onChange(of: query) { selection = nil }
+                .onChange(of: query) {
+                    selection = nil
+                    onActivity()
+                }
         }
         .frame(width: VKLayout.actionPanelWidth)
         .vkFloatingPanel()
@@ -92,7 +100,7 @@ private extension View {
             .background(VKSurface.window, in: shape)
             .clipShape(shape)
             .overlay { shape.strokeBorder(VKSurface.hairline, lineWidth: 1) }
-            .shadow(color: .black.opacity(0.28), radius: 24, y: 10)
+            .shadow(color: VKSurface.shadow, radius: 24, y: 10)
     }
 }
 #endif

@@ -49,13 +49,16 @@ struct VKHeader<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        HStack(spacing: VKSpace.xxs) { content }
-            .padding(.leading, VKLayout.windowButtonsWidth)
-            .padding(.trailing, (VKLayout.headerHeight - VKLayout.macControlHitArea) / 2)
-            .frame(height: VKLayout.headerHeight)
-            .overlay(alignment: .bottom) { Divider() }
-            // `vkBelowHeader()` stops the drawing only: the scroll view still reaches up here and would take the clicks.
-            .zIndex(1)
+        VStack(spacing: 0) {
+            HStack(spacing: VKSpace.xxs) { content }
+                .padding(.leading, VKLayout.windowButtonsWidth)
+                .padding(.trailing, (VKLayout.headerHeight - VKLayout.macControlHitArea) / 2)
+                .frame(height: VKLayout.headerHeight)
+            // Below the strip, not over it: the buttons are as far from the line as from the top.
+            Divider()
+        }
+        // `vkBelowHeader()` stops the drawing only: the scroll view still reaches up here and would take the clicks.
+        .zIndex(1)
     }
 }
 
@@ -68,7 +71,7 @@ struct VKPageHeader<Trailing: View>: View {
 
     var body: some View {
         VKHeader {
-            VKIconButton(title: "Back (Esc)", systemImage: "chevron.left", action: onBack)
+            VKIconButton(title: "Back", systemImage: "chevron.left", shortcut: .cancelAction, action: onBack)
                 .keyboardShortcut(.cancelAction)
             Text(title)
                 .font(.title3.weight(.semibold))

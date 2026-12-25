@@ -312,6 +312,9 @@ struct UnlockView: View {
             VStack(spacing: VKSpace.xs) {
                 SecureField("Master password", text: $password)
                     .textContentType(.password)
+                    #if os(iOS)
+                    .textFieldStyle(.roundedBorder)
+                    #endif
                     .focused($passwordFocused)
                     .onSubmit(unlockWithPassword)
                     .disabled(isUnlocking)
@@ -322,8 +325,9 @@ struct UnlockView: View {
                                 .frame(width: VKLayout.macControlHitArea, height: VKLayout.macControlHitArea)
                                 .accessibilityLabel("Unlocking")
                         } else {
-                            VKIconButton(title: "Unlock (↵)", systemImage: "arrow.right",
-                                         tint: password.isEmpty ? .secondary : .primary, action: unlockWithPassword)
+                            VKIconButton(title: "Unlock", systemImage: "arrow.right",
+                                         tint: password.isEmpty ? .secondary : .primary, shortcut: .defaultAction,
+                                         action: unlockWithPassword)
                                 .disabled(password.isEmpty)
                         }
                     }

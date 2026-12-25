@@ -10,11 +10,14 @@ struct MainView: View {
 
     private enum EditorTarget: Identifiable {
         case new
+        /// A new login from a generated password. Unlike after `new`, the page it was chosen on stays.
+        case generated(CredentialDraft)
         case edit(Credential)
 
         var id: String {
             switch self {
             case .new: "new"
+            case .generated: "generated"
             case .edit(let credential): credential.id.uuidString
             }
         }
@@ -49,6 +52,7 @@ struct MainView: View {
                 Group {
                     switch target {
                     case .new: CredentialEditorView(model: model, existing: nil, onSaved: show)
+                    case .generated(let draft): CredentialEditorView(model: model, existing: nil, prefill: draft) { _ in }
                     case .edit(let credential): CredentialEditorView(model: model, existing: credential, onSaved: show)
                     }
                 }
@@ -70,12 +74,13 @@ struct MainView: View {
             switch tool {
             case nil: searchPage
             case .paste: PasteChatView(model: model, conversation: pasteConversation, onBack: goBack)
-            case .generated: GeneratedPasswordsView(model: model, onBack: goBack)
+            case .generated: GeneratedPasswordsView(model: model, onBack: goBack, onSave: { editor = .generated($0) })
             case .devices: DevicesView(model: model, onBack: goBack)
             }
         }
         .onChange(of: model.newLoginRequestCount) {
             guard editor == nil else { return }
+            showsActions = false
             editor = .new
         }
         .onChange(of: model.focusSearchRequestCount) {
@@ -140,9 +145,12 @@ struct MainView: View {
         }
     }
 
-    /// The first match until the user moves, so that Return always has a target.
+    /// The first match until the user moves, so that Return always has a target. A selected login stays when a change
+    /// takes it out of the list, so that the next key does not work on another one.
     private func current(in items: [VaultItem]) -> VaultItem? {
-        items.first { $0.id == selection } ?? items.first
+        if let selected = items.first(where: { $0.id == selection }) { return selected }
+        if case .login(let id) = selection, let credential = model.credential(id) { return .login(credential) }
+        return items.first
     }
 
     private func searchHeader(credentials: [Credential], items: [VaultItem], current: VaultItem?) -> some View {
@@ -169,29 +177,34 @@ struct MainView: View {
                 return .handled
             }
             if !search.isEmpty {
-                VKIconButton(title: "Clear search (Esc)", systemImage: "xmark.circle.fill") {
+                VKIconButton(title: "Clear search", systemImage: "xmark.circle.fill", shortcut: .cancelAction) {
                     search = ""
                     selection = nil
                     focusSearch()
                 }
             }
             filterMenu(credentials)
-            VKIconButton(title: "New login (⌘N)", systemImage: "plus") { editor = .new }
-            VKIconButton(title: "Lock the vault (⌃⌘L)", systemImage: "lock", action: model.lockVault)
+            VKIconButton(title: "New login", systemImage: "plus", shortcut: .init("n", modifiers: .command)) { editor = .new }
+            VKIconButton(title: "Lock the vault", systemImage: "lock", shortcut: .init("l", modifiers: [.control, .command]),
+                         action: model.lockVault)
         }
     }
 
     private func filterMenu(_ credentials: [Credential]) -> some View {
         let tags = Set(credentials.flatMap(\.tags.value)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        let chosen = Binding(get: { filter }, set: {
+            filter = $0
+            selection = nil
+        })
         return Menu {
-            Picker("Show", selection: $filter) {
+            Picker("Show", selection: chosen) {
                 Label("All Logins", systemImage: "key").tag(VaultFilter.all)
                 Label("Favorites", systemImage: "star").tag(VaultFilter.favorites)
             }
             .pickerStyle(.inline)
             .labelsHidden()
             if !tags.isEmpty {
-                Picker("Tags", selection: $filter) {
+                Picker("Tags", selection: chosen) {
                     ForEach(tags, id: \.self) { Label($0, systemImage: "tag").tag(VaultFilter.tag($0)) }
                 }
                 .pickerStyle(.inline)
@@ -271,11 +284,11 @@ struct MainView: View {
     private func actionPanel(title: String, actions: [VKAction]) -> some View {
         ZStack(alignment: .bottomTrailing) {
             if showsActions {
-                Color.clear
-                    .contentShape(Rectangle())
-                    .onTapGesture(perform: closeActions)
+                // A button: the window moves by its background and takes a click there before a tap gesture sees it.
+                Button(action: closeActions) { Color.clear.contentShape(Rectangle()) }
+                    .buttonStyle(.plain)
                     .accessibilityHidden(true)
-                VKActionPanel(title: title, actions: actions, onClose: closeActions)
+                VKActionPanel(title: title, actions: actions, onActivity: model.session.noteActivity, onClose: closeActions)
                     .padding(.trailing, VKSpace.inset)
                     .padding(.bottom, VKLayout.metadataRowHeight + VKSpace.inset)
                     .transition(.scale(scale: 0.96, anchor: .bottomTrailing).combined(with: .opacity))
@@ -394,6 +407,7 @@ struct MainView: View {
     private func confirmCopy(_ name: String) { status.show("Copied \(name)") }
 
     private func toggleFavorite(_ credential: Credential) {
+        selection = .login(credential.id)
         var draft = CredentialDraft(credential)
         draft.favorite.toggle()
         reportingErrors(to: $errorMessage) { try model.session.update(credential.id, to: draft) }

@@ -6,7 +6,8 @@ import VaultCore
 struct GeneratedPasswordsView: View {
     let model: AppModel
     let onBack: () -> Void
-    @State private var saving: GeneratedPassword?
+    /// Opens the editor with this draft.
+    let onSave: (CredentialDraft) -> Void
 
     private var passwords: [GeneratedPassword] {
         _ = model.session.revision
@@ -23,19 +24,15 @@ struct GeneratedPasswordsView: View {
                               systemImage: VaultTool.generated.systemImage)
                 } else {
                     GeneratedPasswordsList(passwords: passwords, reveal: { model.session.noteActivity() },
-                                           copy: { model.copy($0.password) }, save: { saving = $0 })
+                                           copy: { model.copy($0.password) }, save: { onSave($0.draft) })
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .vkBelowHeader()
             VKActionBar(actions: []) {
-                VKBarTitle(title: "The newest \(GeneratedPassword.limit) are kept, on this Mac only",
+                VKBarTitle(title: "The newest \(GeneratedPassword.limit) are kept on this Mac only, also after you save one",
                            systemImage: VaultTool.generated.systemImage)
             }
-        }
-        .sheet(item: $saving) { entry in
-            CredentialEditorView(model: model, existing: nil, prefill: entry.draft) { _ in }
-                .privacyCover()
         }
     }
 }

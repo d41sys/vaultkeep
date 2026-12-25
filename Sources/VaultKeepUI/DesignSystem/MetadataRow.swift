@@ -19,7 +19,6 @@ struct VKMetadataRow<Value: View, Accessory: View>: View {
                 }
             }
             .lineLimit(1)
-            .layoutPriority(1)
             HStack(spacing: VKSpace.xxs) {
                 value
                     .multilineTextAlignment(.trailing)
