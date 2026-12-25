@@ -216,9 +216,8 @@ struct SaveAllNewButton: View {
     private var newItems: [DraftItem] {
         _ = model.session.revision
         guard let vault = model.session.vault else { return [] }
-        return items.filter {
-            $0.outcome == nil && (try? $0.draft.cleaned()) != nil && vault.duplicates(of: $0.draft).isEmpty
-        }
+        let open = items.filter { $0.outcome == nil }
+        return vault.newLogins(among: open.map(\.draft)).map { open[$0] }
     }
 
     var body: some View {
