@@ -37,7 +37,7 @@ struct Get: ParsableCommand {
 
     @OptionGroup var target: LoginArguments
 
-@OptionGroup var source: SourceOptions
+    @OptionGroup var source: SourceOptions
 
     @Option(help: "Print only this field: \(LoginField.names).")
     var field: LoginField?

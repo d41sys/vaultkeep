@@ -60,6 +60,8 @@ enum AppConnection {
             fail("The vault was not locked: changes in VaultKeep could not be saved. See the app.", code: 1)
         case .vaultLocked:
             fail("The vault is locked. Unlock it in VaultKeep and try again.", code: 11)
+        case .needsRecovery:
+            fail("The vault needs recovery. Finish it in VaultKeep, or read a backup with --vault.", code: 11)
         case .noVault:
             fail("There is no vault yet. Create one in VaultKeep.", code: 11)
         case .refused:
