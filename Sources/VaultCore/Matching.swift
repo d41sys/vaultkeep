@@ -59,10 +59,9 @@ extension UnlockedVault {
         .map(\.0)
     }
 
-    /// Existing logins a new draft would duplicate: same username (whatever its case and the spaces around it) on an overlapping
-    /// site. Of a
-    /// draft without a site the title counts instead: it is the login's title, its host or a part of the host
-    /// ("GitHub" for github.com), but not the last part. A login with all the same values is one too.
+    /// Existing logins a new draft would duplicate: same username (whatever its case and the spaces around it) on an
+    /// overlapping site. Of a draft without a site the title counts instead: it is the login's title, its host or a
+    /// part of the host ("GitHub" for github.com), but not the last part. A login with all the same values is one too.
     public func duplicates(of draft: CredentialDraft) -> [Credential] {
         Self.duplicates(of: (try? draft.cleaned()) ?? draft, among: credentials)
     }
