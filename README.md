@@ -73,23 +73,25 @@ Repeat steps 4 and 5 after VaultKeep or Chrome restarts, or after the extension 
 
 ## Import your logins
 
-VaultKeep imports CSV files. It recognises the program a file came from by its column names, not by its file name.
+VaultKeep imports CSV files, UTF-8 text with commas between the values. It recognises a Chrome export by its column names, not by its file name.
 
 | File from | State |
 |---|---|
 | Chrome ([how to export](https://support.google.com/accounts/answer/10500247)) | Recognised. Not yet confirmed with a real export |
+| Anything else | You say what each column holds |
 
-Files from other programs are refused in this version.
+For any other CSV file, the first row must name the columns. You need a column for the password and one for the title or the website. Columns you do not assign are kept as secret custom fields, unless you choose to leave them out. If VaultKeep does not know the names, it asks whether the first row really names the columns.
 
 1. Unlock VaultKeep and choose File, Import, or Import from a CSV File in an empty vault.
-2. Choose the file. VaultKeep shows how many logins it will add, how many are already saved, which ones conflict with a saved login and which rows it cannot read.
-3. For each conflict, keep the default, which adds the file's login as a new one, or choose to update the saved login or skip it.
-4. Import. VaultKeep makes a backup first and saves all logins at once, or none.
-5. The CSV file still holds your passwords in plain text. Delete it, from VaultKeep or yourself.
+2. Choose the file. For a file VaultKeep does not recognise, check what each column holds and click Continue.
+3. VaultKeep shows how many logins it will add, how many are already saved, which ones conflict with a saved login and which rows it cannot read.
+4. For each conflict, keep the default, which adds the file's login as a new one, or skip it. Where it is offered, you can update the saved login instead.
+5. Import. VaultKeep makes a backup first and saves all logins at once, or none.
+6. The CSV file still holds your passwords in plain text. Delete it. VaultKeep offers to do that, and the file does not go to the Trash.
 
-A file must be UTF-8 text, at most 20 MB and 20,000 rows.
+A file can be at most 20 MB and 20,000 rows.
 
-You can also add logins one at a time, or paste text on the Paste screen and check what VaultKeep read before you save it.
+You can also add logins one at a time, or paste text on the Paste screen and check what VaultKeep read before you save it. Updating a saved login with pasted text never replaces its one-time code. A different pasted code is kept as a secret field.
 
 ## Command line
 

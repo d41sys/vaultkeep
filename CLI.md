@@ -49,7 +49,7 @@ Vault: unlocked
 Terminal approved: no
 ```
 
-The vault is `unlocked`, `locked` or `none` (no vault yet).
+The vault is `unlocked`, `locked` or `none` (no vault yet). A damaged or missing vault file that has to be restored from a backup also shows as `locked`. Other commands then exit with 11 and say that the vault needs recovery: finish it in VaultKeep, or read a backup with `--vault`.
 
 ## lock
 
@@ -135,6 +135,8 @@ Prints only the identifier of the new login. No option takes a secret as an argu
 
 Only one of `--password-stdin`, `--totp-stdin` and `--notes-stdin` can be used at a time. One newline at the end of standard input is removed. Empty input is wrong usage and nothing changes. A login that is already saved fails with code 15 and lists the existing ones on standard error.
 
+When VaultKeep asks you to approve `add` or `edit`, the prompt names every website you give. If there are too many to show, the command exits with 64 and nothing changes. Set them in the app instead.
+
 ## edit
 
 ```sh
@@ -155,7 +157,7 @@ Changes only the fields you give and prints the identifier. A replaced password 
 | `--password-prompt` | Ask for a new password |
 | `--password-stdin` | Read the password from standard input |
 | `--generate` | Make a password. Takes the options of `generate` |
-| `--totp-stdin` | Set the one-time-code secret from standard input |
+| `--totp-stdin` | Set the one-time-code secret from standard input. It replaces the saved one, which is not kept |
 | `--notes-stdin` | Set the notes from standard input |
 | `--clear-notes` | Remove the notes |
 | `--clear-totp` | Remove the one-time-code secret |
@@ -206,9 +208,9 @@ vaultkeep list --json | jq -r '.logins[].title'
 | Code | Meaning |
 |---|---|
 | 0 | Done |
-| 1 | Failed: not saved, the file is missing or unreadable, or the app and the command are different versions |
+| 1 | Failed: not saved, output or clipboard could not be written, the file is missing or unreadable, or the app and the command are different versions |
 | 10 | VaultKeep is not running, or command-line access is off |
-| 11 | The vault is locked, or there is no vault yet |
+| 11 | The vault is locked or needs recovery, or there is no vault yet |
 | 12 | Refused, the approval timed out, another approval is open, or prompts are paused |
 | 13 | No such login or field |
 | 14 | The name matches more than one login or field |

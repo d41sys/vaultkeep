@@ -138,6 +138,8 @@ jobs:
           CSV import recognises files from:
           - Chrome: not yet confirmed with a real export.
 
+          For any other CSV file whose first row names the columns, you say what each column holds.
+
           VaultKeep has not had an independent security audit. It does not protect against malware running as your
           user. Read SECURITY.md before you trust it with passwords, and keep another copy of them. README.md and
           CLI.md explain installing and use.
