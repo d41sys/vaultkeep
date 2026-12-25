@@ -95,6 +95,8 @@ public struct ApprovalRequest: Equatable, Sendable {
                 continue
             }
             if !origins.contains(origin) { origins.append(origin) }
+            // Far more than fit; no need to compare the rest.
+            guard origins.count <= 100 else { throw .tooManyWebsites }
         }
         var parts = origins.map { quoted($0, limit: .max) }
         if others > 0 { parts.append(others == 1 ? "1 address that is no website" : "\(others) addresses that are no websites") }
