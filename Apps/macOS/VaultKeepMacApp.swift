@@ -42,6 +42,7 @@ struct VaultKeepMacApp: App {
             // In place of the system's item, which only says that there is no help.
             CommandGroup(replacing: .help) {
                 Link("VaultKeep Help", destination: URL(string: "https://github.com/d41sys/vaultkeep#readme")!)
+                    .keyboardShortcut("?", modifiers: .command)
             }
 
             CommandMenu("Vault") {
