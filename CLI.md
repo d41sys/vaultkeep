@@ -49,7 +49,7 @@ Vault: unlocked
 Terminal approved: no
 ```
 
-The vault is `unlocked`, `locked` or `none` (no vault yet). A damaged or missing vault file that has to be restored from a backup also shows as `locked`. Other commands then exit with 11 and say that the vault needs recovery: finish it in VaultKeep, or read a backup with `--vault`.
+The vault is `unlocked`, `locked` or `none` (no vault yet). A damaged or missing vault file that has to be restored from a backup also shows as `locked`. Commands that need the vault then exit with 11 and say that the vault needs recovery: finish it in VaultKeep, or read a backup with `--vault`.
 
 ## lock
 
@@ -119,7 +119,7 @@ vaultkeep add --title "Example" --username ada@example.com --url https://example
 printf '%s\n' "$NEW_PASSWORD" | vaultkeep add --title "Other" --password-stdin
 ```
 
-Prints only the identifier of the new login. No option takes a secret as an argument. Without `--password-stdin` or `--generate`, it asks for the password twice without showing it.
+Prints only the identifier of the new login. No option takes a secret as an argument. Without `--password-stdin` or `--generate`, it asks for the password twice without showing it. Where there is no terminal to ask on, such as in a scheduled job, it exits with 64, so give one of the two options.
 
 | Option | Meaning |
 |---|---|
@@ -145,7 +145,7 @@ vaultkeep edit "Example" --generate
 printf '%s\n' "$NOTES" | vaultkeep edit "Example" --notes-stdin
 ```
 
-Changes only the fields you give and prints the identifier. A replaced password stays in the login's history. An edit that changes nothing succeeds and says so.
+Changes only the fields you give and prints the identifier. A replaced password stays in the login's history. An edit whose values are already saved succeeds and says that nothing changed. `edit` without any change option is wrong usage (code 64).
 
 | Option | Meaning |
 |---|---|
@@ -154,7 +154,7 @@ Changes only the fields you give and prints the identifier. A replaced password 
 | `--new-username <username>` | An empty value clears it |
 | `--url <url>` | Replaces all websites. Can be repeated. One empty value clears them |
 | `--tag <tag>` | Replaces all tags. Can be repeated. One empty value clears them |
-| `--password-prompt` | Ask for a new password |
+| `--password-prompt` | Ask for a new password, twice. Needs a terminal, else code 64 |
 | `--password-stdin` | Read the password from standard input |
 | `--generate` | Make a password. Takes the options of `generate` |
 | `--totp-stdin` | Set the one-time-code secret from standard input. It replaces the saved one, which is not kept |

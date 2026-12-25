@@ -130,7 +130,7 @@ jobs:
           cat > notes.md <<'EOF'
           **Preview, not notarized.** Apple has not checked this build. For Apple silicon Macs with macOS 15 or later.
 
-          The first release. Supported: the Mac app, filling and saving in Chrome, CSV import, and the `vaultkeep`
+          Supported: the Mac app, filling and saving in Chrome, CSV import, and the `vaultkeep`
           command line tool. Experimental: device sync, the iPhone app (source only) and Credential Exchange import.
           AutoFill and Touch ID unlock are not in this build, and you approve Chrome again after VaultKeep or Chrome
           restarts. Intel Macs can build from source, which is not tested.

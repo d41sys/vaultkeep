@@ -10,7 +10,12 @@ VaultKeep keeps the contents of the vault file and its backups secret without th
 
 The vault key is a random 256-bit key. It encrypts each login, and the list of generated passwords, with AES-256-GCM. The vault key is itself encrypted with a key derived from your master password with Argon2id (32 MiB of memory, 4 passes).
 
-Someone who gets the file can try to guess your master password on their own computer, so choose a long one. The file also shows, without the password, how many logins it holds, random identifiers and change counters.
+Someone who gets the file can try to guess your master password on their own computer, so choose a long one. Without the password, the file still shows:
+
+- how many logins it holds, counting deleted ones, and the approximate size of each;
+- roughly how many generated passwords it keeps;
+- roughly when it last changed;
+- random identifiers, change counters and the Argon2id settings.
 
 Changing the master password does not change the vault key. Anyone who has the old password and an older copy of the file can still open the current vault. Backups and other copies, such as Time Machine, open with the password they were made with.
 
@@ -34,7 +39,7 @@ Reading a file with `--vault` does not use the app or an approval. It needs the 
 
 ## Chrome
 
-The extension can ask only for logins saved for the site it is on. Before you approve a browser, compare the six digits in the browser and in VaultKeep. A preview build keeps the approval only until VaultKeep quits.
+The extension asks only for logins saved for the site of the page, so a web page cannot ask for another site's logins. The app cannot see the page: it trusts an approved browser to say which site that is. A tampered extension, or a program that got hold of its key, could ask for one site after another. Before you approve a browser, compare the six digits in the browser and in VaultKeep. A preview build keeps the approval only until VaultKeep quits.
 
 ## The network
 
