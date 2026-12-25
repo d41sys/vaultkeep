@@ -108,6 +108,10 @@ public enum CommandError: Error, Codable, Equatable, Sendable {
     case refused
     /// The user is being asked about another request.
     case approvalOpen
+    /// Nobody answered the prompt in time.
+    case approvalTimedOut
+    /// No prompt opens for a while, after one was refused or left unanswered.
+    case paused
     /// The system did not say which terminal session is asking.
     case unidentifiedCaller
     case noSuchLogin
