@@ -212,7 +212,7 @@ public enum PasteParser {
     /// and a path or parameters, or it follows its label ("site: router/login?id=42").
     private static let address = try! NSRegularExpression(
         pattern: #"(?i)(?:(?:https?|otpauth)://|(?<![\p{L}\p{N}@.-])(?:www\.|(?:[\p{L}\p{N}-]+\.)+(?:\p{L}{2,}|\d+)(?::\d+)?[/?#]))\S*"#
-            + #"|(?<=(?<!\p{L})(?:url|website|site|link|domain|web)\s{0,3}[:=]\s{0,3})[^\s;,|?]+(?:\?\S*)?"#)
+            + #"|(?<=(?<![\p{L}\p{N}])(?:url|website|site|link|domain|web)\s{0,3}[:=]\s{0,3})[^\s;,|?]+(?:\?\S*)?"#)
 
     /// The labels of a line, without those in an address: "?id=42" is a part of it.
     private static func labelMatches(in line: String) -> [NSTextCheckingResult] {
@@ -223,6 +223,12 @@ public enum PasteParser {
             in: line, options: .withTransparentBounds, range: NSRange(location: from, length: ns.length - from))?.range {
             let own = matches.last { NSMaxRange($0.range) <= found.location }?.range
             let inside = matches.map(\.range).filter { NSLocationInRange($0.location, found) }
+            if let first = inside.first,
+               !ns.substring(with: NSRange(location: found.location, length: first.location - found.location)).contains(where: { "/?#".contains($0) }) {
+                // "url: pass: hunter2": the website is blank, and a label before any path or parameters is one.
+                from = NSMaxRange(first)
+                continue
+            }
             if let own, isCredentialValue(ns.substring(with: NSRange(location: own.location, length: found.location - own.location))),
                !ns.substring(with: found).contains(#/^(?i)(?:https?|otpauth):/#) {
                 // "user=corp.local/alice" is no address.

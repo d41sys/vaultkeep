@@ -34,6 +34,17 @@ import Testing
         }
     }
 
+    @Test func aBlankWebsiteTakesNoOtherField() {
+        for text in ["user: bob url: pass: hunter2", "url: user: bob pass: hunter2", "url:user:bob pass:hunter2", "user=bob site=pass=hunter2"] {
+            let drafts = PasteParser.parse(text)
+            #expect(drafts.map(\.username) == ["bob"] && drafts.map(\.password) == ["hunter2"] && drafts.first?.urls == [], "\(text) → \(drafts)")
+        }
+        #expect(PasteParser.parse("user: bob url: \"pass: hunter2").map(\.password) == ["hunter2"])
+        #expect(PasteParser.parse("user: bob pass: x url: 2fa secret: JBSWY3DPEHPK3PXP").map(\.totpSecret) == ["JBSWY3DPEHPK3PXP"])
+        // Was read without end.
+        #expect(PasteParser.parse("pass:2url:user:bob").map(\.username) == ["bob"])
+    }
+
     @Test(arguments: ["2fa secret:", "otp secret=", "secret key:", "2fa =", "totp:"])
     func aSecretInAListIsNotTakenForAPartOfTheAddress(label: String) {
         for address in ["https://a.com", "url:https://a.com/?q=1", "a.com/x?q=1"] {
