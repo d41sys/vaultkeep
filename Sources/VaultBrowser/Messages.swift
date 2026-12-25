@@ -94,6 +94,15 @@ public struct BrowserRequest: Codable, Equatable, Sendable {
         [Self.protocolTag, "request", action.rawValue, clientID, nonce, String(timestamp), payload].joined(separator: "\n")
     }
 
+    /// The code shown in the app and in the extension while a browser is being connected: the first four bytes of
+    /// HMAC-SHA256(new key, `tag \n "code" \n clientID`), as a big-endian number, modulo a million.
+    public static func connectCode(clientID: String, key: Data) -> String {
+        let mac = HMAC<SHA256>.authenticationCode(for: Data("\(protocolTag)\ncode\n\(clientID)".utf8),
+                                                  using: SymmetricKey(data: key))
+        let digits = String(mac.prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) } % 1_000_000)
+        return String(repeating: "0", count: 6 - digits.count) + digits
+    }
+
     var isWellFormed: Bool {
         Self.isToken(clientID, lengths: 8...64) && Self.isToken(nonce, lengths: 16...128)
     }

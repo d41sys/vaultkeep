@@ -384,10 +384,14 @@ public struct BrowserRequestView: View {
     public var body: some View {
         Group {
             if let association = model.browser.pendingAssociation {
-                AssociationPrompt(request: association.request) { approved in
-                    model.browser.answerAssociation(approved)
+                AssociationPrompt(request: association.request,
+                                  isAuthenticating: association.isAuthenticating) { approved in
+                    model.browser.answerAssociation(association.id, allow: approved)
                     model.session.noteActivity()
                 }
+                // By ID, so that closing the window cannot answer a prompt other than the one it showed.
+                .id(association.id)
+                .onDisappear { model.browser.answerAssociation(association.id, allow: false) }
             } else if let save = model.browser.pendingSave {
                 SavePrompt(request: save.request, onCopy: { model.copy($0) }) { decision in
                     model.browser.answerSave(decision)
@@ -408,7 +412,6 @@ public struct BrowserRequestView: View {
             if idle { dismissWindow(id: MacWindowID.browserRequest) }
         }
         .onDisappear {
-            if model.browser.pendingAssociation != nil { model.browser.answerAssociation(false) }
             if model.browser.pendingSave != nil { model.browser.answerSave(.decline) }
         }
     }
@@ -416,6 +419,7 @@ public struct BrowserRequestView: View {
 
 struct AssociationPrompt: View {
     let request: BrowserAssociationRequest
+    let isAuthenticating: Bool
     let answer: (Bool) -> Void
 
     var body: some View {
@@ -431,28 +435,36 @@ struct AssociationPrompt: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("EXTENSION ID")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+            Text(verbatim: "\(request.code.prefix(3)) \(request.code.suffix(3))")
+                .font(.system(.largeTitle, design: .monospaced, weight: .semibold))
+                .frame(maxWidth: .infinity)
+                // Read as digits, not as two numbers.
+                .accessibilityLabel(Text(verbatim: request.code.map(String.init).joined(separator: " ")))
+
+            VStack(alignment: .leading, spacing: VKSpace.xxs) {
+                Text("Client ID")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
                 Text(request.clientID)
-                    .font(.caption.monospaced())
+                    .font(.callout.monospaced())
                     .textSelection(.enabled)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .vkCard(padding: 12)
 
-            Text("Approve only if you just clicked Connect in the VaultKeep browser extension.")
-                .font(.caption)
+            Text("Approve only if you just clicked Connect in the VaultKeep browser extension, and its window shows this code.")
+                .font(.callout)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
 
             HStack {
                 Spacer()
                 Button("Deny", role: .cancel) { answer(false) }
                     .keyboardShortcut(.cancelAction)
+                // No default button: this window comes to the front while the user may be typing elsewhere.
                 Button("Approve") { answer(true) }
                     .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
+                    .disabled(isAuthenticating)
             }
         }
         .padding(22)

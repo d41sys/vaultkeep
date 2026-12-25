@@ -165,7 +165,7 @@ public final class CommandService {
         self.approve = approve
         self.now = now
         self.sleep = sleep
-        session.didLock = { [weak self] in self?.endAllGrants() }
+        session.onLock { [weak self] in self?.endAllGrants() }
     }
 
     /// One request as it came over the socket, and the reply to send back.

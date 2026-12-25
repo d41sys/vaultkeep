@@ -30,6 +30,14 @@ public struct BrowserClient: Codable, Equatable, Identifiable, Sendable {
 public struct BrowserAssociationRequest: Equatable, Sendable {
     public var clientID: String
     public var name: String
+    /// Six digits the extension shows too, made from `clientID` and the new key. A program that does not know the
+    /// browser's key cannot ask with the same ones, so the user approves only what their own browser shows.
+    public var code: String
+
+    public init(clientID: String, name: String, key: Data) {
+        self.clientID = clientID; self.name = name
+        code = BrowserRequest.connectCode(clientID: clientID, key: key)
+    }
 }
 
 /// What the app shows before a login submitted in the browser is written to the vault.
@@ -83,7 +91,8 @@ public final class BrowserService {
 
     /// - Parameters:
     ///   - clients: previously approved clients, as last passed to `clientsDidChange`.
-    ///   - approveAssociation: asks the user whether to trust a new extension install.
+    ///   - approveAssociation: asks the user whether to trust a new extension install. Its task is cancelled when
+    ///     the browser stops waiting.
     ///   - confirmSave: asks the user whether to save or update a submitted login.
     ///   - clientsDidChange: persist the list (Keychain); called after an approval or revocation.
     public init(provider: any BrowserVaultProvider,
@@ -121,7 +130,7 @@ public final class BrowserService {
         if request.action == .associate {
             guard let p = try? decode(BrowserPayload.Associate.self, request.payload),
                   let k = Data(base64Encoded: p.key), k.count == 32,
-                  !p.name.isEmpty, p.name.count <= 100
+                  Self.isName(p.name)
             else { return .failure(.badRequest) }
             key = k
             association = p
@@ -173,13 +182,16 @@ public final class BrowserService {
 
     private func associate(_ clientID: String, _ p: BrowserPayload.Associate,
                            key: Data) async throws(BrowserErrorCode) -> BrowserResult.Associate {
+        guard provider.vault != nil else { throw .locked }
         if clients.contains(where: { $0.id == clientID && $0.key == key }) { return .init(clientID: clientID) }
-        guard !associationPending else { throw .denied }
-        // Its window would cover the save prompt, and closing it would answer both.
-        guard !savePending else { throw .busy }
+        // Its window would cover a save prompt, and closing it would answer both.
+        guard !associationPending && !savePending else { throw .busy }
         associationPending = true
         defer { associationPending = false }
-        guard await approveAssociation(BrowserAssociationRequest(clientID: clientID, name: p.name)) else { throw .denied }
+        let approved = await approveAssociation(BrowserAssociationRequest(clientID: clientID, name: p.name, key: key))
+        // The vault may have locked, or the browser stopped waiting, while the user was asked.
+        guard provider.vault != nil else { throw .locked }
+        guard approved, !Task.isCancelled else { throw .denied }
         clients.removeAll { $0.id == clientID }
         clients.append(BrowserClient(id: clientID, name: p.name, key: key, associatedAt: now()))
         clientsDidChange(clients)
@@ -291,6 +303,13 @@ public final class BrowserService {
         guard let c = vault[id], c.urls.value.contains(where: { URLMatcher.match(saved: $0, requested: url) != nil })
         else { throw .notFound }
         return c
+    }
+
+    /// Text that stays on its own line in a prompt: no line breaks, controls or direction overrides.
+    private static func isName(_ name: String) -> Bool {
+        !name.isEmpty && name.count <= 100 && name.unicodeScalars.allSatisfy {
+            ![.control, .format, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory)
+        }
     }
 
     /// `scheme://host[:port]` for an absolute http(s) URL, else nil.

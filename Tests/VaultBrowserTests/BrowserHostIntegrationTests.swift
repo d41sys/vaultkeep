@@ -148,7 +148,7 @@ private final class ChromeConnection: @unchecked Sendable {
         let associated = try await call(.associate, BrowserPayload.Associate(key: key.base64EncodedString(), name: "Chrome extension"),
                                         as: BrowserResult.Associate.self)
         #expect(associated.clientID == clientID)
-        #expect(prompts == [BrowserAssociationRequest(clientID: clientID, name: "Chrome extension")])
+        #expect(prompts == [BrowserAssociationRequest(clientID: clientID, name: "Chrome extension", key: key)])
         #expect(persisted.map(\.id) == [clientID])
 
         // Vault operations: get-logins, get-totp, generate-password, save-login.

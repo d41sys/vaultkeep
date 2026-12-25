@@ -70,6 +70,38 @@ func login(_ title: String, _ urls: [String], user: String = "alice", password: 
     CredentialDraft(title: title, urls: urls, username: user, password: password, totpSecret: totp)
 }
 
+/// One browser asking to be connected to a service with no clients yet. The user says yes, after `meanwhile`.
+@MainActor
+final class ConnectAttempt {
+    private(set) var service: BrowserService!
+    private(set) var prompts = 0
+    private let request: BrowserRequest?
+    private var task: Task<BrowserResponse, Never>?
+
+    init(_ h: Harness, name: String = "Chrome", meanwhile: @escaping @MainActor (Task<BrowserResponse, Never>) -> Void = { _ in }) {
+        request = try? Self.request(clientID: "client-002", name: name, at: h.now)
+        let now = h.now
+        service = BrowserService(provider: h.provider, approveAssociation: { [unowned self] _ in
+            prompts += 1
+            meanwhile(task!)
+            return true
+        }, confirmSave: { _ in .decline }, now: { now })
+    }
+
+    static func request(clientID: String, name: String = "Chrome", at date: Date) throws -> BrowserRequest {
+        let key = Data(repeating: 9, count: 32)
+        return try BrowserRequest.signed(.associate, clientID: clientID, key: key,
+                                         payload: BrowserPayload.Associate(key: key.base64EncodedString(), name: name), date: date)
+    }
+
+    func run() async -> BrowserResponse {
+        let (service, request) = (service!, request!)
+        let task = Task { await service.handle(request) }
+        self.task = task
+        return await task.value
+    }
+}
+
 // MARK: Authentication
 
 @MainActor @Suite struct AuthenticationTests {
@@ -85,6 +117,14 @@ func login(_ title: String, _ urls: [String], user: String = "alice", password: 
         #expect(response.mac == "aZyLccsxWm9iGE0ABfNuMPsWt5U+jO3xzf4Q+e6SmXY=")
     }
 
+    /// Same inputs and expected values as Extensions/Chrome/tests/protocol.test.js.
+    @Test(arguments: [("client-1", Data((1...32).map { UInt8($0) }), "933817"),
+                      ("client-231", Data((1...32).map { UInt8($0) }), "002526"),
+                      ("client-1", Data(repeating: 7, count: 32), "717088")])
+    func theConnectCodeMatchesTheExtensions(clientID: String, key: Data, code: String) {
+        #expect(BrowserAssociationRequest(clientID: clientID, name: "Chrome", key: key).code == code)
+    }
+
     @Test func associationApprovedStoresClientAndSignsWithNewKey() async throws {
         let h = try Harness()
         var prompts: [BrowserAssociationRequest] = []
@@ -97,7 +137,7 @@ func login(_ title: String, _ urls: [String], user: String = "alice", password: 
                                           date: h.now)
         let result = try await service.handle(r).result(BrowserResult.Associate.self, key: newKey, nonce: r.nonce)
         #expect(result.clientID == "new-client")
-        #expect(prompts == [BrowserAssociationRequest(clientID: "new-client", name: "Chrome on Mac")])
+        #expect(prompts == [BrowserAssociationRequest(clientID: "new-client", name: "Chrome on Mac", key: newKey)])
         #expect(persisted.map(\.id) == ["new-client"] && persisted.first?.key == newKey)
 
         let status = try BrowserRequest.signed(.status, clientID: "new-client", key: newKey, payload: BrowserPayload.Empty(), date: h.now)
@@ -119,6 +159,49 @@ func login(_ title: String, _ urls: [String], user: String = "alice", password: 
         let status = try BrowserRequest.signed(.status, clientID: "intruder", key: key, payload: BrowserPayload.Empty(), date: h.now)
         #expect(await h.service.handle(status).error == .unknownClient)
         #expect(h.service.clients.map(\.id) == ["client-1"])
+    }
+
+    @Test func connectingWithALockedVaultFailsAtOnce() async throws {
+        let h = try Harness(locked: true)
+        let connect = ConnectAttempt(h)
+        #expect(await connect.run().error == .locked)
+        #expect(connect.prompts == 0 && connect.service.clients.isEmpty)
+    }
+
+    /// The app can go on to say yes: the vault locked, or the browser gave up, while it was asking.
+    @Test func anApprovalThatComesTooLateStoresNothing() async throws {
+        let h = try Harness()
+        let locked = ConnectAttempt(h) { _ in h.provider.vault = nil }
+        #expect(await locked.run().error == .locked)
+        #expect(locked.service.clients.isEmpty)
+
+        h.provider.vault = try Harness().provider.vault
+        let abandoned = ConnectAttempt(h) { task in task.cancel() }
+        #expect(await abandoned.run().error == .denied)
+        #expect(abandoned.service.clients.isEmpty)
+    }
+
+    @Test func aSecondBrowserIsBusyWhileOneIsBeingApproved() async throws {
+        var reply: CheckedContinuation<Bool, Never>?
+        let h = try Harness()
+        let service = BrowserService(provider: h.provider, approveAssociation: { _ in await withCheckedContinuation { reply = $0 } },
+                                     confirmSave: { _ in .decline }, now: { h.now })
+        let first = try ConnectAttempt.request(clientID: "client-002", at: h.now)
+        let second = try ConnectAttempt.request(clientID: "client-003", at: h.now)
+        let waiting = Task { await service.handle(first) }
+        while reply == nil { await Task.yield() }
+        #expect(await service.handle(second).error == .busy)
+        reply?.resume(returning: false)
+        #expect(await waiting.value.error == .denied)
+    }
+
+    /// The name is shown in the prompt, where it must not add lines of its own.
+    @Test(arguments: ["Chrome\nCode: 123 456", "Chrome\u{202E}", "Chrome\u{2028}x"])
+    func aNameThatCouldReshapeThePromptIsRefused(name: String) async throws {
+        let h = try Harness()
+        let connect = ConnectAttempt(h, name: name)
+        #expect(await connect.run().error == .badRequest)
+        #expect(connect.prompts == 0)
     }
 
     @Test func rejectsBadMACStaleTimestampAndReplayedNonce() async throws {
@@ -568,6 +651,37 @@ func login(_ title: String, _ urls: [String], user: String = "alice", password: 
         #expect(status == 0)
         #expect(try FrameChannel(fd: stdoutPipe[0], maxLength: BrowserConfiguration.maxMessageLength).readFrame() == Data(#"{"error":"app-not-running"}"#.utf8))
         close(stdinPipe[0]); close(stdoutPipe[0])
+    }
+
+    /// Chrome closes the host's input when the extension gives up, for example because its window was closed.
+    @Test func closingTheBrowsersSideWhileTheAppDecidesCancelsTheRequest() async throws {
+        let path = Self.tempSocketPath()
+        defer { try? FileManager.default.removeItem(atPath: (path as NSString).deletingLastPathComponent) }
+        let (started, start) = AsyncStream.makeStream(of: Void.self)
+        let (cancelled, cancel) = AsyncStream.makeStream(of: Bool.self)
+        let server = LocalSocketServer.browser(path: path) { message in
+            start.yield()
+            try? await Task.sleep(for: .seconds(10))
+            cancel.yield(Task.isCancelled)
+            return message
+        }
+        try server.start()
+        defer { server.stop() }
+
+        var stdinPipe: [Int32] = [0, 0], stdoutPipe: [Int32] = [0, 0]
+        #expect(pipe(&stdinPipe) == 0 && pipe(&stdoutPipe) == 0)
+        let (input, output) = (stdinPipe[0], stdoutPipe[1])
+        let relay = Task.detached { NativeMessagingRelay.run(input: input, output: output, socketPaths: [path]) }
+        try FrameChannel(fd: stdinPipe[1], maxLength: BrowserConfiguration.maxMessageLength).writeFrame(Data("{}".utf8))
+        for await _ in started { break }
+        close(stdinPipe[1])
+
+        for await wasCancelled in cancelled {
+            #expect(wasCancelled)
+            break
+        }
+        _ = await relay.value
+        close(stdinPipe[0]); close(stdoutPipe[0]); close(stdoutPipe[1])
     }
 
     @Test func relayRejectsOversizeFrameFromBrowser() throws {

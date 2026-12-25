@@ -108,8 +108,8 @@ public final class VaultSession {
     /// Runs before the vault file is replaced with a backup: what was synced from other devices has to be asked for
     /// again.
     @ObservationIgnored var willReplaceVaultFile: (() -> Void)?
-    /// Runs at every lock, for what was allowed only while the vault was open.
-    @ObservationIgnored var didLock: (() -> Void)?
+    /// Run at every lock, for what was allowed only while the vault was open.
+    @ObservationIgnored private var lockHandlers: [() -> Void] = []
 
     @ObservationIgnored public let store: VaultStore
     @ObservationIgnored public let biometrics: any BiometricKeyStoring
@@ -225,6 +225,10 @@ public final class VaultSession {
         guard finishUnlock(vault, lockCountAtStart: lockCountAtStart) else { throw SessionError.locked }
     }
 
+    func onLock(_ handler: @escaping () -> Void) {
+        lockHandlers.append(handler)
+    }
+
     /// Locks whatever happens, for locks nobody can answer a question about (idle, sleep, screen lock). Tries to save
     /// unsaved changes first; if that fails they are lost, which `lostChanges` then says. Also makes an unlock that is
     /// still running end locked.
@@ -256,7 +260,7 @@ public final class VaultSession {
         autoLockTask = nil
         clipboard.clearIfUnchanged()
         closeBackup()
-        didLock?()
+        lockHandlers.forEach { $0() }
         guard case .unlocked = state else { return nil }
         if saving { try? ensureSaved() }
         let failure = failedSave
