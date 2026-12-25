@@ -12,6 +12,7 @@ struct CredentialEditorView: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var draft: CredentialDraft
+    @State private var newTag = ""
     @State private var showGenerator = false
     @State private var errorMessage: String?
 
@@ -100,7 +101,7 @@ struct CredentialEditorView: View {
                         }
                     }
                     Divider()
-                    row("Tags") { TagEditor(tags: $draft.tags) }
+                    row("Tags") { TagEditor(tags: $draft.tags, newTag: $newTag) }
                     row("Custom fields") { CustomFieldsEditor(fields: $draft.customFields) { model.copy($0) } }
                     row("Notes") {
                         TextField("Notes", text: $draft.notes, axis: .vertical)
@@ -125,6 +126,7 @@ struct CredentialEditorView: View {
                 .privacyCover()
         }
         .onChange(of: draft) { model.session.noteActivity() }
+        .onChange(of: newTag) { model.session.noteActivity() }
         .errorAlert($errorMessage)
     }
 
@@ -189,7 +191,7 @@ struct CredentialEditorView: View {
                 }
 
                 Section("Tags") {
-                    TagEditor(tags: $draft.tags)
+                    TagEditor(tags: $draft.tags, newTag: $newTag)
                 }
 
                 Section("Custom fields") {
@@ -221,11 +223,15 @@ struct CredentialEditorView: View {
                     .privacyCover()
             }
             .onChange(of: draft) { model.session.noteActivity() }
+            .onChange(of: newTag) { model.session.noteActivity() }
             .errorAlert($errorMessage)
         }
     }
 
     private func save() {
+        // A tag typed without Return is meant too.
+        draft.tags.addTag(newTag)
+        newTag = ""
         reportingErrors(to: $errorMessage) {
             let cleaned = try draft.cleaned(savedSecret: existingID == nil ? "" : original.totpSecret)
             let id: UUID
@@ -279,31 +285,26 @@ struct PasswordGeneratorView: View {
         NavigationStack {
             Form {
                 Section {
-                    Text(generated.isEmpty ? " " : generated)
+                    HStack(spacing: VKSpace.xxs) {
+                        ZStack(alignment: .leading) {
+                            // Room for the longest result, so that nothing below moves while the options change.
+                            Text(verbatim: " \n ")
+                                .hidden()
+                            Text(breakable(generated))
+                                .accessibilityLabel(generated)
+                        }
                         .font(.title3.monospaced())
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, VKSpace.xxs)
+                        VKIconButton(title: "Regenerate", systemImage: "arrow.clockwise", action: regenerate)
+                        CopyFeedbackButton(label: "password") { model.copy(generated) }
+                            .disabled(generated.isEmpty)
+                    }
                     if let problem {
                         Label(problem, systemImage: "exclamationmark.triangle")
                             .foregroundStyle(VKTextColor.warning)
                     } else {
                         StrengthMeter(password: generated)
                     }
-                    HStack {
-                        Button {
-                            regenerate()
-                        } label: {
-                            Label("Regenerate", systemImage: "arrow.clockwise")
-                        }
-                        Spacer()
-                        Button {
-                            model.copy(generated)
-                        } label: {
-                            Label("Copy", systemImage: "doc.on.doc")
-                        }
-                        .disabled(generated.isEmpty)
-                    }
-                    .buttonStyle(.borderless)
                 }
 
                 Section {
@@ -314,8 +315,11 @@ struct PasswordGeneratorView: View {
                     switch settings.kind {
                     case .characters:
                         LabeledContent("Length: \(Int(settings.length))") {
-                            Slider(value: $settings.length, in: 8...64, step: 1)
+                            // Rounded here: with a step the Mac draws a mark for each of the 57 lengths.
+                            Slider(value: Binding(get: { settings.length }, set: { settings.length = $0.rounded() }),
+                                   in: 8...64)
                         }
+                        .monospacedDigit()
                         Toggle("Lowercase (a–z)", isOn: $settings.lowercase)
                         Toggle("Uppercase (A–Z)", isOn: $settings.uppercase)
                         Toggle("Digits (0–9)", isOn: $settings.digits)
@@ -330,14 +334,17 @@ struct PasswordGeneratorView: View {
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle("Password generator")
+            #if os(macOS)
+            .fixedSize(horizontal: false, vertical: true)
+            #endif
+            .navigationTitle("Password Generator")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                 }
                 if let onUse {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Use password") {
+                        Button("Use Password") {
                             onUse(generated)
                             dismiss()
                         }
@@ -350,8 +357,13 @@ struct PasswordGeneratorView: View {
             .onChange(of: settings) { regenerate() }
         }
         #if os(macOS)
-        .frame(minWidth: 460, minHeight: 500)
+        .frame(width: VKLayout.passwordSheetWidth)
         #endif
+    }
+
+    /// Random characters fill each line: a line that ends early at a symbol would make the text a line longer.
+    private func breakable(_ password: String) -> String {
+        settings.kind == .characters ? password.map(String.init).joined(separator: "\u{200B}") : password
     }
 
     private func regenerate() {

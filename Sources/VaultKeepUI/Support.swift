@@ -454,26 +454,31 @@ private struct AddEntryButton: View {
 
 struct URLListEditor: View {
     @Binding var urls: [String]
+    @FocusState private var focused: Int?
 
     var body: some View {
         ForEach(Array(urls.indices), id: \.self) { index in
             TextField("https://example.com", text: $urls.element(index, default: ""))
                 .urlEntry()
+                .focused($focused, equals: index)
                 .vkField {
                     VKIconButton(title: "Remove website", systemImage: "minus.circle") {
                         if urls.indices.contains(index) { urls.remove(at: index) }
                     }
                 }
         }
-        AddEntryButton(title: "Add Website") { urls.append("") }
+        AddEntryButton(title: "Add Website") {
+            urls.append("")
+            // The new field takes the keyboard once it is there.
+            Task { focused = urls.indices.last }
+        }
     }
 }
 
 struct TagEditor: View {
     @Binding var tags: [String]
-    @State private var newTag = ""
-
-    private var trimmed: String { newTag.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// What is typed and not added yet. The form owns it, so that saving does not lose it.
+    @Binding var newTag: String
 
     var body: some View {
         if !tags.isEmpty {
@@ -487,20 +492,30 @@ struct TagEditor: View {
                     .accessibilityLabel("Remove tag \(tag)")
                 }
             }
+            #if os(macOS)
+            // Level with the label of the row, like a field.
+            .frame(minHeight: VKLayout.fieldHeight)
+            #endif
         }
         TextField("New tag, then Return", text: $newTag)
             .onSubmit(add)
             .vkField {
                 VKIconButton(title: "Add tag", systemImage: "plus", action: add)
-                    .disabled(trimmed.isEmpty)
+                    .disabled(newTag.allSatisfy(\.isWhitespace))
             }
     }
 
     private func add() {
-        let tag = trimmed
-        guard !tag.isEmpty else { return }
-        if !tags.contains(tag) { tags.append(tag) }
+        tags.addTag(newTag)
         newTag = ""
+    }
+}
+
+extension [String] {
+    /// Adds what was typed as a tag, unless it is blank or there already.
+    mutating func addTag(_ typed: String) {
+        let tag = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !tag.isEmpty, !contains(tag) { append(tag) }
     }
 }
 
@@ -508,6 +523,7 @@ struct CustomFieldsEditor: View {
     @Binding var fields: [CustomField]
     /// Called with text copied from a secret field.
     let onCopy: (String) -> Bool
+    @FocusState private var focused: Int?
 
     var body: some View {
         ForEach(Array(fields.indices), id: \.self) { index in
@@ -515,6 +531,7 @@ struct CustomFieldsEditor: View {
             VStack(alignment: .leading, spacing: VKSpace.xs) {
                 HStack(spacing: VKSpace.sm) {
                     TextField("Name", text: field.name)
+                        .focused($focused, equals: index)
                         .vkField {
                             VKIconButton(title: "Remove field", systemImage: "minus.circle") {
                                 if fields.indices.contains(index) { fields.remove(at: index) }
@@ -530,7 +547,10 @@ struct CustomFieldsEditor: View {
                 }
             }
         }
-        AddEntryButton(title: "Add Field") { fields.append(CustomField(name: "", value: "")) }
+        AddEntryButton(title: "Add Field") {
+            fields.append(CustomField(name: "", value: ""))
+            Task { focused = fields.indices.last }
+        }
     }
 }
 
