@@ -430,6 +430,32 @@ import Testing
         #expect(vault[login.id]?.username.value == "Bob ")
     }
 
+    /// An update goes to the first one, so that must be the login with this very username.
+    @Test(arguments: ["bob", "bob ", "Bob"])
+    func theLoginWithThisVeryUsernameComesFirst(username: String) throws {
+        let vault = try UnlockedVault.create(password: "pw", kdf: fastKDF())
+        for user in ["bob ", "Bob", "bob"] {
+            vault.add(CredentialDraft(title: "Mail", urls: ["https://mail.com"], username: user, password: "old"))
+        }
+
+        let found = vault.duplicates(of: CredentialDraft(urls: ["https://mail.com"], username: username, password: "new"))
+
+        #expect(found.first?.username.value == username)
+        #expect(found.count == 3)
+    }
+
+    /// Spaces are more often a slip than a different case is.
+    @Test func withoutThisVeryUsernameTheSameCaseComesFirst() throws {
+        let vault = try UnlockedVault.create(password: "pw", kdf: fastKDF())
+        for user in ["Bob", "bob "] {
+            vault.add(CredentialDraft(title: "Mail", urls: ["https://mail.com"], username: user, password: "old"))
+        }
+
+        let found = vault.duplicates(of: CredentialDraft(urls: ["https://mail.com"], username: "bob", password: "new"))
+
+        #expect(found.map(\.username.value) == ["bob ", "Bob"])
+    }
+
     @Test func twoDraftsThatDifferInSpacesAreOneNewLogin() throws {
         let (vault, _) = try vault()
         let drafts = ["carol", "carol "].map { CredentialDraft(urls: ["https://mail.com"], username: $0, password: "pw") }
