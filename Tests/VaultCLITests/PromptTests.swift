@@ -109,8 +109,8 @@ private final class BareService {
             app.commands.answer(prompt.id, allow: true)
         case .timedOut:
             app.wait(.seconds(59))
-            try await Task.sleep(for: .milliseconds(50))
-            #expect(app.commands.pendingApproval?.id == prompt.id)
+            // The prompt's timer was not woken.
+            #expect(app.sleeping == 1)
             app.wait(.seconds(1))
         case .clientsGone:
             first.cancel()

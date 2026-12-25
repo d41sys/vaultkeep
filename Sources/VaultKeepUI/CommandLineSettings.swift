@@ -90,7 +90,7 @@ private struct CommandGrantsSection: View {
 }
 
 /// Shown while no terminal can make the app ask.
-struct CommandPauseSection: View {
+private struct CommandPauseSection: View {
     let until: Date
     let end: () -> Void
 

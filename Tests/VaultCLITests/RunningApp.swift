@@ -48,6 +48,9 @@ final class RunningApp {
                        program: "/bin/zsh", app: "/Applications/Utilities/Terminal.app")
     }
 
+    /// How many are waiting for the clock.
+    var sleeping: Int { sleepers.count }
+
     private var now: ContinuousClock.Instant { start + elapsed }
 
     /// Moves the clock on.
