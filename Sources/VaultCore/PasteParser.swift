@@ -213,12 +213,12 @@ public enum PasteParser {
     /// The first group is the address after its label, the second is one without.
     private static let address: NSRegularExpression = {
         let known = #"(?:(?:https?|otpauth)://|(?<![\p{L}\p{N}@.-])(?:www\.|(?:[\p{L}\p{N}-]+\.)+(?:\p{L}{2,}|\d+)(?::\d+)?[/?#]))\S*"#
-        return try! NSRegularExpression(pattern: "(?i)(?<![\\p{L}\\p{N}])(?:url|website|site|link|domain|web)\\s*[:=]\\s*"
-            + "(\(known)|[^\\s;,|?]+(?:\\?\\S*)?)|(\(known))")
+        let names = labels.filter { $0.0 == .url }.flatMap(\.1).joined(separator: "|")
+        return try! NSRegularExpression(pattern: "(?i)(?<![\\p{L}\\p{N}])(?:\(names))\\s*[:=]\\s*(\\S+)|(\(known))")
     }()
 
     /// A host and its port, whose name may end like a label: "my.app:8443".
-    private static let hostAndPort = try! NSRegularExpression(pattern: #"^(?:[\p{L}\p{N}]+[._-]+)+[\p{L}\p{N}]+:\d{1,5}(?=[/?#]|$)"#)
+    private static let hostAndPort = try! NSRegularExpression(pattern: #"^(?:[\p{L}\p{N}]+[._-]+)+[\p{L}\p{N}]+:\d{1,5}(?=[/?#;,|]|$)"#)
 
     /// The labels of a line, without those in an address: "?id=42" is a part of it.
     private static func labelMatches(in line: String) -> [NSTextCheckingResult] {
@@ -244,10 +244,9 @@ public enum PasteParser {
                 continue
             }
             from = nextField(after: found, own: own, labels: inside, in: ns) ?? NSMaxRange(found)
-            // "https://a.com/2fa secret: ..." ends in a label, which stays one.
-            matches.removeAll {
-                found.location <= $0.range.location && $0.range.location < from && NSMaxRange($0.range) <= NSMaxRange(found)
-            }
+            // "https://a.com/2fa secret: ..." and "https://a.com/2fa: ..." end in a label, which stays one.
+            let end = ns.substring(with: found).hasSuffix(":") ? NSMaxRange(found) - 1 : NSMaxRange(found)
+            matches.removeAll { found.location <= $0.range.location && $0.range.location < from && NSMaxRange($0.range) <= end }
         }
         return matches
     }

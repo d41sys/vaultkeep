@@ -8,7 +8,8 @@ import Testing
         "https://shop.example/login?id=42", "http://10.0.0.5:8443/ui?user=x&pass=y", "HTTPS://a.com/#id=1&email=me@x.com",
         "https://a.com/;user=1", "shop.example/login?id=42", "www.shop.example/login?id=42", "192.168.1.1/login?id=42",
         "10.0.0.5:8443/ui?user=x&pass=y", "localhost:3000/login?id=42", "router/login?id=42",
-        "my.app:8443/login?id=42", "my_app:8443/login?id=42", "my-app:3000/login?id=42", "portal.example.id:8443/login", "      router/login?id=42", "https://kibana.example/app/discover#/?_a=(index:logs,user:bob,id:42)",
+        "my.app:8443/login?id=42", "my_app:8443/login?id=42", "localhost:8080/app;jsessionid=1A2B?id=42",
+        "localhost:8080/app;v=1?user=x&pass=y", "<https://a.com/a,b?id=42>", "\"https://a.com/x;v=1?id=42\"", "my-app:3000/login?id=42", "portal.example.id:8443/login", "      router/login?id=42", "https://kibana.example/app/discover#/?_a=(index:logs,user:bob,id:42)",
     ])
     func anAddressStaysWhole(address: String) {
         let site = ["url: \(address)", "username: alice", "password: x"]
@@ -40,6 +41,10 @@ import Testing
         for text in ["url: https://a.com/settings/2fa secret: JBSWY3DPEHPK3PXP user: bob pass: pw", "https://a.com/otp secret: JBSWY3DPEHPK3PXP pass: pw"] {
             #expect(PasteParser.parse(text).map(\.totpSecret) == ["JBSWY3DPEHPK3PXP"], "\(text)")
         }
+        #expect(PasteParser.parse("https://a.com/settings/2fa: JBSWY3DPEHPK3PXP user: bob pass: pw").map(\.totpSecret) == ["JBSWY3DPEHPK3PXP"])
+        #expect(PasteParser.parse("url: https://a.com/?q=1;user: me").map(\.username) == ["me"])
+        #expect(PasteParser.parse("url: my.app:8443;user:me").map(\.username) == ["me"])
+        #expect(PasteParser.parse("url: a.com otpauth://totp/App?secret=JBSWY3DPEHPK3PXP&digits=6;user=me").map(\.username) == ["me"])
         #expect(PasteParser.parse("pass=pw;https://a.com/x;user=bob").map(\.username) == ["bob"])
     }
 
