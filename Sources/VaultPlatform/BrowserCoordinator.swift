@@ -181,7 +181,7 @@ public final class BrowserCoordinator: BrowserVaultProvider {
             try clientStore.save(clients)
         } catch KeychainValue<[BrowserClient]>.Failure.keychain(errSecMissingEntitlement) {
             // Unsigned development build: the data-protection Keychain needs a signed app with a keychain access
-            // group. Approvals then last until the app quits; the extension pairs again on its next request.
+            // group. Approvals then last until the app quits; after that the user clicks Connect in the extension again.
         } catch {
             serverError = "\(error)"
         }

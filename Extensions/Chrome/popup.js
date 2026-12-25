@@ -4,7 +4,7 @@ const MESSAGES = {
   'app-not-running': 'Open VaultKeep on this Mac to use your passwords.',
   'host-not-installed': 'Chrome is not set up for VaultKeep. In VaultKeep, open Settings, Browser, and click Connect Chrome.',
   'locked': 'VaultKeep is locked. Unlock it in the app.',
-  'unknown-client': 'This browser is no longer connected to VaultKeep.',
+  'unknown-client': 'Connect this browser to VaultKeep. The app asks you to approve it each time the browser or VaultKeep restarts.',
   'unsupported-page': 'VaultKeep works on http and https pages only.',
   'no-fields': 'No login fields found on this page.',
   'save-failed': 'VaultKeep could not save the password, so none was generated.',
@@ -39,6 +39,7 @@ function say(code) {
   $('message').textContent = MESSAGES[code] ?? `VaultKeep is unavailable (${code}).`;
   $('message').hidden = false;
   $('toast').textContent = '';
+  if (code === 'unknown-client') $('connect').hidden = false;
 }
 
 function toast(text) {
@@ -142,13 +143,7 @@ async function load() {
   tabId = tab?.id;
   try {
     const status = await ask({ type: 'status' });
-    if (!status.associated) {
-      $('message').textContent = 'Connect this browser to VaultKeep. The app asks you to approve it each time the browser starts.';
-      $('message').hidden = false;
-      $('connect').hidden = false;
-      return;
-    }
-    $('connect').hidden = true;
+    if (!status.associated) return say('unknown-client');
     if (status.state === 'locked') return say('locked');
     const result = await ask({ type: 'popup-list', tabId });
     $('site').textContent = new URL(result.url).host;
