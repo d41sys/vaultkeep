@@ -43,6 +43,8 @@ import Testing
         }
         #expect(PasteParser.parse("https://a.com/settings/2fa: JBSWY3DPEHPK3PXP user: bob pass: pw").map(\.totpSecret) == ["JBSWY3DPEHPK3PXP"])
         #expect(PasteParser.parse("url: https://a.com/?q=1;user: me").map(\.username) == ["me"])
+        #expect(PasteParser.parse("url: https://a.com/?q=1;user= me").map(\.username) == ["me"])
+        #expect(PasteParser.parse("url: https://a.com/?q=1;user =me").map(\.username) == ["me"])
         #expect(PasteParser.parse("url: my.app:8443;user:me").map(\.username) == ["me"])
         #expect(PasteParser.parse("url: a.com otpauth://totp/App?secret=JBSWY3DPEHPK3PXP&digits=6;user=me").map(\.username) == ["me"])
         #expect(PasteParser.parse("pass=pw;https://a.com/x;user=bob").map(\.username) == ["bob"])
