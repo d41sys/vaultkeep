@@ -8,7 +8,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, 
 import { homedir } from 'node:os';
 import { App } from './app.mjs';
 import { Chrome } from './chrome.mjs';
-import { isStopping, start, stopAll } from './processes.mjs';
+import { isStopping, lockFolder, start, stopAll } from './processes.mjs';
 import { openSite } from './site.mjs';
 import { until } from './until.mjs';
 
@@ -388,7 +388,6 @@ async function steps() {
 
 /** The vault, settings, browser profile and what else a run leaves, so that every run starts the same. */
 function clean() {
-  if (!existsSync(directory)) return;
   const names = ['VaultKeep', 'Google', 'settings.plist', 'site.key', 'site.crt',
     // From a build that was stopped.
     ...readdirSync(directory).filter((name) => name.startsWith('bundle.'))];
@@ -413,17 +412,25 @@ async function build() {
   return code === 0;
 }
 
-for (const [name, number] of [['SIGHUP', 1], ['SIGINT', 2], ['SIGTERM', 15]]) {
-  process.on(name, async () => {
-    await stopAll();
-    clean();
-    process.exit(128 + number);
-  });
+/** Ends the run before its time, with the exit code a shell gives for that signal. */
+async function stop(signalNumber) {
+  await stopAll();
+  clean();
+  process.exit(128 + signalNumber);
 }
+
+// Before anything that changes the folder, which may be another run's.
+mkdirSync(directory, { recursive: true });
+if (!lockFolder(directory)) {
+  console.error('this trial is running already');
+  process.exit(1);
+}
+for (const [name, number] of [['SIGHUP', 1], ['SIGINT', 2], ['SIGTERM', 15]]) process.on(name, () => stop(number));
+// Nobody reads on, as with `| head`: the same as SIGPIPE, which Node ignores.
+for (const output of [process.stdout, process.stderr]) output.on('error', () => stop(13));
 
 const before = registrations();
 clean();
-mkdirSync(directory, { recursive: true });
 rmSync(pictures, { recursive: true, force: true });
 if (!await build()) {
   clean();

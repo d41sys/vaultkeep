@@ -6,8 +6,10 @@
 #   sh scripts/try-chrome.sh                  exit code 1 if a step failed
 #   PICTURES=1 sh scripts/try-chrome.sh       also takes pictures, light and dark, in .build/trial-chrome/pictures
 #
+# Only one run at a time in a checkout: another one is refused.
+#
 # Stopping it (Ctrl-C, kill) ends the app and Chrome and removes the vault and the profile. After kill -9 they end too, but
-# the next run does the removing, and a build that was going on runs to its end.
+# the next run does the removing, and a build that was going on runs to its end; until then another run is refused.
 #
 # Real: the debug app with an invented vault (see scripts/trial.sh), the extension, the browser host, and Chrome for
 # Testing with a new profile. It touches nothing of yours, not even the clipboard.
@@ -19,6 +21,7 @@ set -eu
 
 cd "$(dirname "$0")/.."
 TRIAL="$(pwd)/.build/trial-chrome"
+# Also the app of an earlier run, opened by hand. Two runs at the same time are told apart by a lock in try-chrome.mjs.
 RUNNING=$(ps -axo command=)
 case $RUNNING in *"$TRIAL/"*) echo "this trial is running already" >&2; exit 1 ;; esac
 

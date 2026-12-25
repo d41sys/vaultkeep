@@ -1,13 +1,30 @@
-// The programs a script starts, so that none of them outlives it.
+// The programs a script starts, so that none of them outlives it, and none gets in the way of another run.
 
 import { spawn } from 'node:child_process';
+import { constants, openSync } from 'node:fs';
 import { setTimeout as pause } from 'node:timers/promises';
 
 const running = new Set();
 let stopping = false;
+let lock;
 
 /** Whether `stopAll` was called: whatever fails from then on, fails because of that. */
 export const isStopping = () => stopping;
+
+/**
+ * Locks a folder for this script and everything it starts from then on. Returns whether that worked: not while another
+ * run has it. The system unlocks it when the last of them is gone, however they ended.
+ */
+export function lockFolder(path) {
+  const exclusively = 0x20; // O_EXLOCK of macOS, which Node has no name for
+  try {
+    lock = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | exclusively);
+    return true;
+  } catch (error) {
+    if (error.code === 'EAGAIN') return false;
+    throw error;
+  }
+}
 
 /**
  * Like `spawn`, but the child has a process group of its own, with everything it starts in it.
@@ -15,7 +32,8 @@ export const isStopping = () => stopping;
  */
 export function start(program, args, options) {
   if (stopping) throw new Error('stopping');
-  const child = spawn(program, args, { ...options, detached: true });
+  const stdio = lock === undefined ? options.stdio : [...options.stdio, lock];
+  const child = spawn(program, args, { ...options, stdio, detached: true });
   child.closed = new Promise((resolve) => {
     child.once('exit', (code, signalName) => resolve(code ?? signalName));
     child.once('error', (error) => resolve(error.message));
