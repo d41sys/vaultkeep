@@ -152,7 +152,9 @@ extension CSVImport {
                 continue
             }
             held.insert(row.draft, isFromFile: true)
-            let matches = UnlockedVault.duplicates(of: row.draft, among: candidates.candidates(for: row.draft))
+            // As `UnlockedVault.duplicates(of:)` looks at it; what gets saved stays as the file has it.
+            let draft = (try? row.draft.cleaned()) ?? row.draft
+            let matches = UnlockedVault.duplicates(of: draft, among: candidates.candidates(for: draft))
                 .sorted { $0.precedes($1) }
             let sameWebsite = matches.first { !Set($0.urls.value).isDisjoint(with: row.draft.urls) }
             guard let existing = sameWebsite ?? matches.first else {
@@ -214,7 +216,7 @@ private struct HeldValues {
 }
 
 /// Narrows the logins the duplicate check has to look at. It must leave out none the check could match, which compares
-/// the username, and then the websites, or without a website the title.
+/// the username, and then the websites, or without a website the title with the title and the parts of the host.
 private struct DuplicateIndex {
     /// By host, and by every domain the host is a subdomain of.
     private var byHost: [String: [Credential]] = [:], bySubdomain: [String: [Credential]] = [:]
@@ -222,7 +224,7 @@ private struct DuplicateIndex {
 
     mutating func insert(_ login: Credential) {
         let user = login.username.value.lowercased()
-        var names: Set<String> = [login.title.value.folding(options: .caseInsensitive, locale: nil)]
+        var names: Set<String> = [login.title.value.lowercased()]
         let hosts = Set(login.urls.value.compactMap { URLMatcher.site($0)?.host })
         var domains: Set<String> = []
         for host in hosts {
@@ -238,10 +240,14 @@ private struct DuplicateIndex {
     func candidates(for draft: CredentialDraft) -> [Credential] {
         let user = draft.username.lowercased()
         let hosts = draft.urls.compactMap { URLMatcher.site($0)?.host }
-        if hosts.isEmpty {
-            return byName["\(user)\n\(draft.title.folding(options: .caseInsensitive, locale: nil))"] ?? []
-        }
         var found: [UUID: Credential] = [:]
+        if hosts.isEmpty {
+            let title = draft.title.lowercased()
+            let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            for key in [title, name, name.hasPrefix("www.") ? String(name.dropFirst(4)) : name] {
+                for login in byName["\(user)\n\(key)"] ?? [] { found[login.id] = login }
+            }
+        }
         for host in hosts {
             let same = "\(user)\n\(host)"
             var logins = (byHost[same] ?? []) + (bySubdomain[same] ?? [])

@@ -229,6 +229,48 @@ import Testing
         #expect(preview.added.map(\.number) == [3])
     }
 
+    /// The import narrows what the duplicate check looks at, and must not leave out anything it would match.
+    @Test func aRowIsInConflictWheneverTheDuplicateCheckMatchesIt() throws {
+        struct Random: RandomNumberGenerator {
+            var state: UInt64 = 18
+            mutating func next() -> UInt64 {
+                state = state &* 6364136223846793005 &+ 1442695040888963407
+                return state >> 32 | state << 32
+            }
+        }
+        var random = Random()
+        func pick(_ values: [String]) -> String { values.randomElement(using: &random)! }
+        let titles = ["", "GitHub", "github", "github.com", "www.github.com", "WWW.GitHub.com", "Git", "login",
+                      "example", "com", "localhost", "a.example.com", " GitHub "]
+        let users = ["", "bob", "Bob", " bob ", "alice"]
+        let urls = ["", "https://github.com/x", "https://www.github.com", "gist.github.com", "https://login.example.com",
+                    "https://a.example.com", "example.com", "https://b.a.example.com", "http://localhost:8080",
+                    "http://app.localhost", "https://com", "android://key@com.github.app/", "not a website"]
+        func draft() -> CredentialDraft {
+            let url = pick(urls)
+            return CredentialDraft(title: pick(titles), urls: url.isEmpty ? [] : [url], username: pick(users),
+                                   password: pick(["", "pw", "other"]))
+        }
+        var matched = 0
+        for _ in 0..<300 {
+            let vault = try vault((0..<4).map { _ in draft() })
+            let rows = (0..<8).map { _ in draft() }
+            let csv = Self.header + rows.map {
+                "\($0.title),\($0.urls.first ?? ""),\($0.username),\($0.password),note\n"
+            }.joined()
+            let preview = try preview(csv, vault)
+
+            for addition in preview.added {
+                #expect(vault.duplicates(of: addition.draft).isEmpty, "\(addition.draft)")
+            }
+            for conflict in preview.conflicts {
+                #expect(vault.duplicates(of: conflict.draft).contains { $0.id == conflict.existing.id })
+            }
+            matched += preview.conflicts.count
+        }
+        #expect(matched > 300)
+    }
+
     // MARK: Saving
 
     @Test func ifTheSaveFailsNoneOfTheLoginsStay() throws {

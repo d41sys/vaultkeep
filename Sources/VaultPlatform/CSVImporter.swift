@@ -41,6 +41,8 @@ public final class CSVImporter {
     public private(set) var fileState = FileState.kept
     /// Why the last attempt to save failed. Nothing was imported then.
     public private(set) var saveError: (any Error)?
+    /// While the logins are being saved, which blocks the window.
+    public private(set) var isSaving = false
     /// By row number; a conflict without one is added as new.
     public var choices: [Int: ConflictChoice] = [:]
 
@@ -62,7 +64,7 @@ public final class CSVImporter {
     public func close() {
         generation += 1
         phase = .idle
-        (file, contents, saveError) = (nil, nil, nil)
+        (file, contents, saveError, isSaving) = (nil, nil, nil, false)
         (fileName, fileState, choices, digest) = ("", .kept, [:], Data())
     }
 
@@ -102,12 +104,23 @@ public final class CSVImporter {
         }
     }
 
-    /// Saves what the preview shows, in one batch. Does nothing while the preview is behind the vault.
-    public func importLogins() {
-        guard case .preview(let preview) = phase, revision == session.revision else { return }
+    /// Saves what the preview shows, in one batch. Saves nothing if the preview is behind the vault: `compare` then
+    /// shows what the import would do now.
+    public func importLogins() async {
+        guard case .preview = phase, !isSaving else { return }
+        let generation = generation
+        isSaving = true
+        // The save blocks the window, which first gets a moment to show that it is saving.
+        try? await Task.sleep(for: .milliseconds(50))
+        // A lock, or another file, in that moment: nothing of this one is saved.
+        guard generation == self.generation, case .preview(let preview) = phase else { return }
+        defer { isSaving = false }
         saveError = nil
-        let batch = preview.batch(choices: choices)
         do {
+            // Another process may have saved some of these logins meanwhile.
+            try session.ensureSaved()
+            guard revision == session.revision else { return }
+            let batch = preview.batch(choices: choices)
             let added = batch.added.isEmpty && batch.updated.isEmpty ? 0 : try session.apply(batch).count
             phase = .imported(Report(
                 added: added, updated: batch.added.count + batch.updated.count - added,

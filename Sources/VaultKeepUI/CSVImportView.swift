@@ -44,6 +44,7 @@ struct CSVImportView: View {
         case .preview(let preview):
             ImportPreviewList(preview: preview, saveError: importer.saveError.map(ErrorText.message(for:)),
                               choices: Binding(get: { importer.choices }, set: { importer.choices = $0 }))
+                .disabled(importer.isSaving)
         case .imported(let report):
             ImportReportForm(report: report, fileName: importer.fileName, fileState: importer.fileState,
                              onDelete: importer.deleteFile)
@@ -56,12 +57,16 @@ struct CSVImportView: View {
         case .preview(let preview):
             ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel", role: .cancel) { importer.close() }
+                    .disabled(importer.isSaving)
             }
             ToolbarItem(placement: .confirmationAction) {
                 let count = preview.added.count
                     + preview.conflicts.count(where: { importer.choices[$0.number] != .skip })
-                Button(count == 0 ? "Finish Without Importing" : count == 1 ? "Import 1 Login" : "Import \(count) Logins",
-                       action: importer.importLogins)
+                Button(importer.isSaving ? "Importing…" : count == 0 ? "Finish Without Importing"
+                       : count == 1 ? "Import 1 Login" : "Import \(count) Logins") {
+                    Task { await importer.importLogins() }
+                }
+                .disabled(importer.isSaving)
             }
         case .imported:
             ToolbarItem(placement: .confirmationAction) {

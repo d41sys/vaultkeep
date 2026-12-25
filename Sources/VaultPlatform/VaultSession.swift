@@ -375,6 +375,16 @@ public final class VaultSession {
         return added
     }
 
+    /// "Save all": saves in one batch those of `drafts` that are new to the vault as it is right before the save, which
+    /// can hold what another process wrote meanwhile. Returns each saved login with the index of its draft.
+    public func addNew(_ drafts: [CredentialDraft]) throws -> [(Int, Credential)] {
+        try ensureSaved()
+        let new = try unlockedVault().newLogins(among: drafts)
+        guard !new.isEmpty else { return [] }
+        let added = try apply(LoginBatch(added: new.map { try drafts[$0].cleaned() }))
+        return Array(zip(new, added))
+    }
+
     /// Merges changes another process (the AutoFill extension) saved, writes the vault and republishes AutoFill
     /// identities. Mutation helpers call this; call it yourself after changing `vault` directly (sync merges). It does
     /// not count as user activity, so merges from other devices never postpone auto-lock.

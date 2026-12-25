@@ -49,7 +49,7 @@ import VaultPlatform
         #expect(preview(importer)?.added.count == 1)
         #expect(try titlesOnDisk() == ["Example"])
 
-        importer.importLogins()
+        await importer.importLogins()
         #expect(report(importer)?.added == 1)
         #expect(try titlesOnDisk() == ["Example", "New"])
         #expect(try session.store.backups().count == backups + 1)
@@ -65,7 +65,7 @@ import VaultPlatform
         await importer.open(try file("A,https://a.example,a,1,\nB,https://b.example,b,2,\n"))
         try folder.setWritable(false)
 
-        importer.importLogins()
+        await importer.importLogins()
 
         #expect(importer.saveError != nil)
         #expect(session.vault?.credentials.map(\.title.value) == ["Example"])
@@ -74,7 +74,7 @@ import VaultPlatform
 
         try folder.setWritable(true)
         #expect(try titlesOnDisk() == ["Example"])
-        importer.importLogins()
+        await importer.importLogins()
         #expect(importer.saveError == nil)
         #expect(try titlesOnDisk() == ["A", "B", "Example"])
     }
@@ -88,8 +88,22 @@ import VaultPlatform
 
         guard case .idle = importer.phase else { return #expect(Bool(false), "the preview is still there") }
         try await session.unlock(password: TemporaryVaultFolder.password)
-        importer.importLogins()
+        await importer.importLogins()
         #expect(try titlesOnDisk() == ["Example"])
+    }
+
+    @Test func aLockJustAsTheImportStartsWins() async throws {
+        let session = try await unlocked()
+        let importer = CSVImporter(session: session)
+        await importer.open(try file())
+
+        let importing = Task { await importer.importLogins() }
+        while !importer.isSaving { await Task.yield() }
+        session.lock()
+        await importing.value
+
+        #expect(try titlesOnDisk() == ["Example"])
+        #expect(!importer.isSaving)
     }
 
     @Test func aLockWhileTheFileIsReadWins() async throws {
@@ -112,7 +126,7 @@ import VaultPlatform
         await importer.open(url)
         _ = try file("Later,https://later.example,bob,pw,\n")
 
-        importer.importLogins()
+        await importer.importLogins()
         importer.deleteFile()
 
         #expect(try titlesOnDisk() == ["Example", "New"])
@@ -127,7 +141,7 @@ import VaultPlatform
         await importer.open(url)
         try FileManager.default.removeItem(at: url)
 
-        importer.importLogins()
+        await importer.importLogins()
         importer.deleteFile()
 
         #expect(try titlesOnDisk() == ["Example", "New"])
@@ -142,7 +156,7 @@ import VaultPlatform
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: url)
 
         await importer.open(link)
-        importer.importLogins()
+        await importer.importLogins()
         importer.deleteFile()
 
         #expect(!exists(url))
@@ -171,12 +185,44 @@ import VaultPlatform
         try session.add(CredentialDraft(title: "New", urls: ["https://new.example"], username: "bob", password: "pw"))
 
         // Behind the vault, so nothing is saved.
-        importer.importLogins()
+        await importer.importLogins()
         #expect(report(importer) == nil)
 
         await importer.compare()
         #expect(preview(importer)?.added.isEmpty == true)
         #expect(preview(importer)?.alreadySaved == [2])
+    }
+
+    /// What another process wrote, which this session has not read yet.
+    private func saveElsewhere(_ draft: CredentialDraft) throws {
+        let other = try UnlockedVault.open(folder.store.load(), password: TemporaryVaultFolder.password)
+        other.add(draft)
+        try folder.store.save(other)
+    }
+
+    @Test func aLoginAnotherProcessJustSavedIsNotImportedAgain() async throws {
+        let session = try await unlocked()
+        let importer = CSVImporter(session: session)
+        await importer.open(try file())
+        try saveElsewhere(CredentialDraft(title: "New", urls: ["https://new.example"], username: "bob", password: "pw"))
+
+        await importer.importLogins()
+        #expect(report(importer) == nil)
+        await importer.compare()
+        #expect(preview(importer)?.alreadySaved == [2])
+        #expect(try titlesOnDisk() == ["Example", "New"])
+    }
+
+    @Test func saveAllSkipsWhatAnotherProcessJustSaved() async throws {
+        let session = try await unlocked()
+        let drafts = [CredentialDraft(title: "New", urls: ["https://new.example"], username: "bob", password: "pw"),
+                      CredentialDraft(title: "Other", urls: ["https://other.example"], username: "bob", password: "pw")]
+        try saveElsewhere(drafts[0])
+
+        let saved = try session.addNew(drafts)
+
+        #expect(saved.map(\.0) == [1])
+        #expect(try titlesOnDisk() == ["Example", "New", "Other"])
     }
 
     @Test func fiveThousandLoginsAreSavedInOneGo() async throws {
@@ -192,7 +238,7 @@ import VaultPlatform
         let start = ContinuousClock.now
         await importer.open(url)
         let read = ContinuousClock.now - start
-        importer.importLogins()
+        await importer.importLogins()
         let saved = ContinuousClock.now - start - read
 
         #expect(report(importer)?.added == 5000)
