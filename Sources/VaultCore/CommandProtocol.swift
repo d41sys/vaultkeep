@@ -112,6 +112,8 @@ public enum CommandError: Error, Codable, Equatable, Sendable {
     /// Changes are only in memory, so the vault was not locked.
     case notSaved
     case vaultLocked
+    /// The vault file is damaged or missing, so there is nothing to unlock until a backup is chosen.
+    case needsRecovery
     case noVault
     /// The user refused, the system did not authenticate them, or the request ended while they were asked.
     case refused

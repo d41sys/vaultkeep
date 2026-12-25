@@ -106,7 +106,7 @@ import VaultPlatform
         init(_ url: URL) throws {
             descriptor = open(url.path(percentEncoded: false), O_RDWR | O_CREAT, 0o600)
             try #require(descriptor >= 0 && flock(descriptor, LOCK_EX) == 0)
-            DispatchQueue.global().asyncAfter(deadline: .now() + 20) { [descriptor] in _ = flock(descriptor, LOCK_UN) }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 45) { [descriptor] in _ = flock(descriptor, LOCK_UN) }
         }
 
         func release() { _ = flock(descriptor, LOCK_UN) }
@@ -116,8 +116,7 @@ import VaultPlatform
     /// Starts the import and returns once it is saving, which it goes on doing while `lock` is held.
     private func startImporting(_ importer: CSVImporter) async throws -> Task<Void, Never> {
         let importing = Task { await importer.importLogins() }
-        let deadline = ContinuousClock.now + .seconds(10)
-        while !importer.isSaving, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<2000 where !importer.isSaving { try await Task.sleep(for: .milliseconds(5)) }
         try #require(importer.isSaving)
         return importing
     }
@@ -139,6 +138,45 @@ import VaultPlatform
         #expect(session.vault == nil)
         #expect(!importer.isSaving)
         #expect(try titlesOnDisk() == ["Example", "New", "Two"])
+    }
+
+    @Test func aSessionUnlockedAgainWhileTheImportIsSavedHasWhatWasImported() async throws {
+        let session = try await unlocked()
+        let importer = CSVImporter(session: session)
+        await importer.open(try file())
+        let held = try HeldVaultLock(folder.store.lockURL)
+        let importing = try await startImporting(importer)
+
+        session.lock()
+        try await session.unlock(password: TemporaryVaultFolder.password)
+        held.release()
+        await importing.value
+
+        #expect(session.vault?.credentials.map(\.title.value) == ["Example", "New"])
+        #expect(session.vault?.hasUnsavedChanges == false)
+    }
+
+    /// The unlock read the file before the import wrote it, and ends after.
+    @Test func anUnlockStillRunningWhenTheImportIsSavedEndsWithWhatWasImported() async throws {
+        try folder.saveExampleVault()
+        let keys = WaitingBiometricKeys()
+        let session = folder.session(biometrics: keys)
+        try await session.unlock(password: TemporaryVaultFolder.password)
+        try session.enableBiometrics()
+        let importer = CSVImporter(session: session)
+        await importer.open(try file())
+        let held = try HeldVaultLock(folder.store.lockURL)
+        let importing = try await startImporting(importer)
+        session.lock()
+        let unlocking = Task { try await session.unlockWithBiometrics(reason: "test") }
+        await keys.asked()
+
+        held.release()
+        await importing.value
+        keys.confirm()
+        try await unlocking.value
+
+        #expect(session.vault?.credentials.map(\.title.value) == ["Example", "New"])
     }
 
     /// An import must not hold up the window while it is saved.
@@ -330,4 +368,114 @@ import VaultPlatform
         #expect(report(importer)?.added == 5000)
         print("5,000 into 5,000: read and compared in \(read), saved in \(saved)")
     }
+
+    // MARK: Columns assigned by hand
+
+    private func otherFile(_ text: String = "title,website,user,password,junk\nNew,https://new.example,bob,pw,x\n")
+        throws -> URL {
+        let url = try file()
+        try Data(text.utf8).write(to: url)
+        return url
+    }
+
+    private func isAssigning(_ importer: CSVImporter) -> Bool {
+        if case .assigning = importer.phase { true } else { false }
+    }
+
+    @Test func aFileOfAnotherProgramIsAssignedPreviewedAndImported() async throws {
+        let session = try await unlocked()
+        let importer = CSVImporter(session: session)
+
+        await importer.open(try otherFile())
+        #expect(isAssigning(importer))
+        #expect(importer.assignment.uses == [
+            .field(.title), .field(.url), .field(.username), .field(.password), .secretField,
+        ])
+
+        await importer.assign()
+        #expect(preview(importer)?.keptColumns == ["junk"])
+
+        // Back, and the column is left out after all.
+        importer.back()
+        #expect(isAssigning(importer))
+        importer.assignment.uses[4] = .leftOut
+        await importer.assign()
+        #expect(preview(importer)?.leftOut == ["junk"])
+        #expect(preview(importer)?.keptColumns == [])
+
+        await importer.importLogins()
+        #expect(report(importer)?.added == 1)
+        #expect(report(importer)?.leftOut == ["junk"])
+        #expect(session.vault?.credentials.first { $0.title.value == "New" }?.customFields.value == [])
+    }
+
+    @Test func nothingHappensWithAnAssignmentThatCannotBeImported() async throws {
+        let session = try await unlocked()
+        let importer = CSVImporter(session: session)
+        await importer.open(try otherFile())
+        importer.assignment.uses[3] = .secretField
+
+        await importer.assign()
+
+        #expect(isAssigning(importer))
+    }
+
+    @Test func unknownColumnNamesWaitForTheUsersWordAndCanBeRefused() async throws {
+        let session = try await unlocked()
+        let importer = CSVImporter(session: session)
+        let url = try otherFile("Namn,Hemsida,Losen\nNew,new,pw\n")
+        await importer.open(url)
+        importer.assignment.uses = [.field(.title), .secretField, .field(.password)]
+
+        await importer.assign()
+        #expect(isAssigning(importer))
+
+        importer.refuseFirstRow()
+        guard case .refused(let error) = importer.phase else { return #expect(Bool(false), "not refused") }
+        #expect(error as? ImportError == .noHeader)
+
+        await importer.open(url)
+        importer.assignment.uses = [.field(.title), .secretField, .field(.password)]
+        importer.assignment.firstRowIsNames = true
+        await importer.assign()
+        #expect(preview(importer)?.added.count == 1)
+    }
+
+    @Test(arguments: [false, true])
+    func aLockDiscardsTheAssignment(afterPreview: Bool) async throws {
+        let session = try await unlocked()
+        let importer = CSVImporter(session: session)
+        await importer.open(try otherFile())
+        if afterPreview { await importer.assign() }
+
+        session.lock()
+        try await session.unlock(password: TemporaryVaultFolder.password)
+        importer.back()
+        await importer.assign()
+        await importer.importLogins()
+
+        guard case .idle = importer.phase else { return #expect(Bool(false), "the file is still open") }
+        #expect(importer.assignment == ColumnAssignment())
+        #expect(try titlesOnDisk() == ["Example"])
+    }
+}
+
+/// A user who confirms the Touch ID prompt only when `confirm` says so.
+private final class WaitingBiometricKeys: BiometricKeyStoring {
+    private let keys = InMemoryBiometricKeys()
+    private let prompt = AsyncStream.makeStream(of: Void.self)
+    private let answer = AsyncStream.makeStream(of: Void.self)
+
+    func store(_ key: Data, for vaultID: UUID) { keys.store(key, for: vaultID) }
+    func hasKey(for vaultID: UUID) -> Bool { keys.hasKey(for: vaultID) }
+    func delete(for vaultID: UUID) { keys.delete(for: vaultID) }
+    func load(for vaultID: UUID, reason: String) async throws(BiometricError) -> Data {
+        prompt.continuation.yield()
+        for await _ in answer.stream { break }
+        return try await keys.load(for: vaultID, reason: reason)
+    }
+
+    /// Returns once the prompt is showing.
+    func asked() async { for await _ in prompt.stream { break } }
+    func confirm() { answer.continuation.yield() }
 }

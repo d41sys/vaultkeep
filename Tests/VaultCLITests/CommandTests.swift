@@ -153,5 +153,21 @@ import VaultCore
         #expect(result.text == "")
         #expect(result.errorText.contains("unexpected answer"))
     }
+    @Test(arguments: [["list"], ["get", "Bank"], ["copy", "Bank"], ["add", "--title", "Shop", "--generate"],
+                      ["edit", "Bank", "--new-username", "carol"]])
+    @MainActor func aVaultThatNeedsRecoveryDoesNotAskToBeUnlocked(arguments: [String]) async throws {
+        let app = try RunningApp()
+        app.turnOnAccess()
+        try await app.createVault()
+        try Data("not a vault".utf8).write(to: app.vaultFile)
+        app.restart()
+
+        let result = try await app.vaultkeep(arguments)
+
+        #expect(result.exitCode == 11)
+        #expect(result.errorText.contains("recovery"))
+        #expect(result.errorText.contains("--vault"))
+        #expect(!result.errorText.contains("locked"))
+    }
 }
 #endif

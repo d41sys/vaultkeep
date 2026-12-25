@@ -52,11 +52,8 @@ public final class AppModel {
     public let browser: BrowserCoordinator
     public let commands: CommandCoordinator
     let csvImport: CSVImporter
-    private(set) var importRequestCount = 0
-    /// Command triggers observed by the active macOS main window (so ⌘N, ⌘F, ⇧⌘P work reliably from the menu bar).
-    public var newLoginRequestCount = 0
-    public var focusSearchRequestCount = 0
-    public var openPasteRequestCount = 0
+    /// What the menu bar asked of the main window.
+    let windowRequests: MainWindowRequests
     private(set) var loginCommandRequest: LoginCommandRequest?
     #else
     /// Shows the question before a lock that would lose changes.
@@ -66,7 +63,7 @@ public final class AppModel {
     /// Idle time before the vault locks itself; nil never. Kept in the app's defaults.
     public var autoLockInterval: Duration? = .seconds(300) {
         didSet {
-            session.autoLockInterval = autoLockInterval
+            session.chooseAutoLockInterval(autoLockInterval)
             UserDefaults.standard.set(autoLockInterval.map { Int($0.components.seconds) } ?? 0,
                                       forKey: Self.autoLockKey)
         }
@@ -104,6 +101,7 @@ public final class AppModel {
         browser = BrowserCoordinator(session: session, keychainAccessGroup: configuration.keychainAccessGroup,
                                      onChange: { [weak sync] in sync?.vaultDidChange() })
         csvImport = CSVImporter(session: session)
+        windowRequests = MainWindowRequests(session: session)
         commands = CommandCoordinator(session: session, socketPath: SocketLocation.serverPath(
             CommandProtocol.socketFileName, override: CommandProtocol.socketPathEnvironmentKey,
             appGroupID: configuration.appGroup))
@@ -136,25 +134,13 @@ public final class AppModel {
     }
 
     #if os(macOS)
-    public func requestNewLogin() {
-        guard session.vault != nil else { return }
-        newLoginRequestCount &+= 1
-    }
+    public func requestNewLogin() { windowRequests.make(.newLogin) }
 
-    public func requestFocusSearch() {
-        guard session.vault != nil else { return }
-        focusSearchRequestCount &+= 1
-    }
+    public func requestFocusSearch() { windowRequests.make(.findLogins) }
 
-    public func requestOpenPaste() {
-        guard session.vault != nil else { return }
-        openPasteRequestCount &+= 1
-    }
+    public func requestOpenPaste() { windowRequests.make(.paste) }
 
-    public func requestImport() {
-        guard session.vault != nil else { return }
-        importRequestCount &+= 1
-    }
+    public func requestImport() { windowRequests.make(.importFile) }
 
     func request(_ command: LoginCommand) {
         guard session.vault != nil else { return }

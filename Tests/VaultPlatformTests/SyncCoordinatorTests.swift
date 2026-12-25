@@ -540,9 +540,9 @@ private struct BreakingChannel: SyncChannel {
         _ = try await SyncEngine.sync(vault, over: secure, state: state) {}
     }
 
-    /// Lets the coordinator's own tasks run until `condition` holds, for at most 10 seconds.
+    /// Lets the coordinator's own tasks run until `condition` holds, for at most 1000 turns. Not a deadline:
+    /// on a busy machine it can pass before the main actor has given them a turn.
     private func settle(until condition: () -> Bool) async {
-        let deadline = ContinuousClock.now + .seconds(10)
-        while !condition(), .now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<1000 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
     }
 }

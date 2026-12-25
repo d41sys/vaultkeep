@@ -74,7 +74,7 @@ import Testing
         #expect(preview.added.map(\.draft) == [
             CredentialDraft(title: "Example", urls: ["https://example.com"], username: "bob", password: "pw"),
         ])
-        #expect(preview.source.name == "Chrome")
+        #expect(preview.source?.name == "Chrome")
     }
 
     @Test func aLoginWithoutANameIsNamedAfterItsWebsite() throws {
@@ -90,9 +90,10 @@ import Testing
         ("name,url,username,password,note\nA,b,c,\"open\n", ImportError.badQuotes(row: 2)),
         ("name,url,username,password\nA,b,c,\"d\"e\n", ImportError.badQuotes(row: 2)),
         ("title,username,password\nA,b,c\n", ImportError.unknownColumns),
+        ("title,username,password\nA,b,\"c\"d\n", ImportError.badQuotes(row: 2)),
         ("name,url,username,password,totp\nA,b,c,d,e\n", ImportError.unknownColumns),
         ("name,url,username,password,password\nA,b,c,d,e\n", ImportError.unknownColumns),
-        ("A,https://a.example,bob,pw\n", ImportError.unknownColumns),
+        ("A,https://a.example,bob,pw\n", ImportError.noHeader),
         ("name,url,username,password\nA,b,c,d\u{0}\n", ImportError.notText),
     ])
     func aFileThatCannotBeImportedIsRefused(csv: String, error: ImportError) {
@@ -264,7 +265,7 @@ import Testing
     @Test(arguments: ["\"name\";\"url\";\"username\"\n\"a\";\"b\";\"c\"\n", "{\"a\":\"b\",\"c\":\"d\"}",
                       "{\n  \"a\": \"b\"\n}\n", "name\turl\n\"a\"\t\"b\"\n"])
     func aFileOfAnotherFormatIsNotCalledBroken(text: String) {
-        #expect(throws: ImportError.unknownColumns) { try CSVImport(Data(text.utf8)) }
+        #expect(throws: ImportError.noHeader) { try CSVImport(Data(text.utf8)) }
     }
 
     @Test func aWebsiteMatchesAcrossSubdomains() throws {

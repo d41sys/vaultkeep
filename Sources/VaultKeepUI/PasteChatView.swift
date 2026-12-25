@@ -175,6 +175,11 @@ struct DraftCard: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
+                if let note = codeNote(updating: target(among: duplicates)) {
+                    Text(note)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 VKButtonRow { fillsWidth in
                     Button("Update existing") { update(duplicates) }
                         .buttonStyle(.vk(isPrimary: true, fillsWidth: fillsWidth))
@@ -192,6 +197,18 @@ struct DraftCard: View {
                                           : "\(credential.displayTitle) · \(credential.username.value)"
     }
 
+    private func target(among duplicates: [Credential]) -> Credential {
+        duplicates.first { $0.id == item.updateTarget } ?? duplicates[0]
+    }
+
+    /// Says so if "Update existing" would not make the pasted secret the login's one-time code.
+    private func codeNote(updating existing: Credential) -> String? {
+        let saved = existing.totpSecret.value
+        guard let pasted = try? item.draft.cleaned(savedSecret: saved), pasted.setsCodeAside(updating: existing) else { return nil }
+        return saved.isEmpty ? "Updating keeps this as a secret field: it does not look like a code."
+                             : "Updating keeps the saved code, and this one as a secret field."
+    }
+
     private func saveNew() {
         reportingErrors(to: $errorMessage) {
             let saved = try model.session.add(item.draft.cleaned())
@@ -200,11 +217,11 @@ struct DraftCard: View {
     }
 
     private func update(_ duplicates: [Credential]) {
-        let targetID = item.updateTarget.flatMap { id in duplicates.first { $0.id == id }?.id } ?? duplicates[0].id
+        let targetID = target(among: duplicates).id
         reportingErrors(to: $errorMessage) {
             guard let existing = model.credential(targetID) else { throw VaultError.unknownRecord(targetID) }
             let cleaned = try item.draft.cleaned(savedSecret: existing.totpSecret.value)
-            try model.session.update(targetID, to: cleaned.applied(to: existing))
+            try model.session.update(targetID, to: cleaned.pasted(over: existing))
             item.settle(.updated(existing.displayTitle), in: model.session)
         }
     }
