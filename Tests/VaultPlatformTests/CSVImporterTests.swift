@@ -1,0 +1,201 @@
+import Foundation
+import Testing
+@testable import VaultCore
+import VaultPlatform
+
+/// The files are written by hand with made-up data.
+@MainActor
+@Suite struct CSVImporterTests {
+    let folder = TemporaryVaultFolder()
+    let downloads = FileManager.default.temporaryDirectory.appending(path: "CSVImporterTests-\(UUID().uuidString)")
+
+    private func file(_ rows: String = "New,https://new.example,bob,pw,\n") throws -> URL {
+        try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+        let url = downloads.appending(path: "passwords.csv")
+        try Data(("name,url,username,password,note\n" + rows).utf8).write(to: url)
+        return url
+    }
+
+    private func unlocked() async throws -> VaultSession {
+        try folder.saveExampleVault()
+        let session = folder.session()
+        try await session.unlock(password: TemporaryVaultFolder.password)
+        return session
+    }
+
+    private func titlesOnDisk() throws -> [String] {
+        try UnlockedVault.open(folder.store.load(), password: TemporaryVaultFolder.password).credentials.map(\.title.value)
+    }
+
+    private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) }
+
+    private func preview(_ importer: CSVImporter) -> ImportPreview? {
+        if case .preview(let preview) = importer.phase { preview } else { nil }
+    }
+
+    private func report(_ importer: CSVImporter) -> CSVImporter.Report? {
+        if case .imported(let report) = importer.phase { report } else { nil }
+    }
+
+    @Test func aFileIsImportedAfterABackupAndThenDeleted() async throws {
+        let session = try await unlocked()
+        // A backup that was just made does not stand in for the one before an import.
+        try session.store.makeBackup(of: try #require(session.vault))
+        let backups = try session.store.backups().count
+        let importer = CSVImporter(session: session)
+        let url = try file()
+
+        await importer.open(url)
+        #expect(preview(importer)?.added.count == 1)
+        #expect(try titlesOnDisk() == ["Example"])
+
+        importer.importLogins()
+        #expect(report(importer)?.added == 1)
+        #expect(try titlesOnDisk() == ["Example", "New"])
+        #expect(try session.store.backups().count == backups + 1)
+        #expect(exists(url))
+
+        importer.deleteFile()
+        #expect(!exists(url))
+    }
+
+    @Test func ifTheSaveFailsNothingIsImportedAndItCanBeTriedAgain() async throws {
+        let session = try await unlocked()
+        let importer = CSVImporter(session: session)
+        await importer.open(try file("A,https://a.example,a,1,\nB,https://b.example,b,2,\n"))
+        try folder.setWritable(false)
+
+        importer.importLogins()
+
+        #expect(importer.saveError != nil)
+        #expect(session.vault?.credentials.map(\.title.value) == ["Example"])
+        #expect(session.failedSave == nil)
+        #expect(session.vault?.hasUnsavedChanges == false)
+
+        try folder.setWritable(true)
+        #expect(try titlesOnDisk() == ["Example"])
+        importer.importLogins()
+        #expect(importer.saveError == nil)
+        #expect(try titlesOnDisk() == ["A", "B", "Example"])
+    }
+
+    @Test func locksDiscardTheOpenPreview() async throws {
+        let session = try await unlocked()
+        let importer = CSVImporter(session: session)
+        await importer.open(try file())
+
+        session.lock()
+
+        guard case .idle = importer.phase else { return #expect(Bool(false), "the preview is still there") }
+        try await session.unlock(password: TemporaryVaultFolder.password)
+        importer.importLogins()
+        #expect(try titlesOnDisk() == ["Example"])
+    }
+
+    @Test func aLockWhileTheFileIsReadWins() async throws {
+        let session = try await unlocked()
+        let importer = CSVImporter(session: session)
+        let url = try file()
+
+        let reading = Task { await importer.open(url) }
+        await Task.yield()
+        session.lock()
+        await reading.value
+
+        guard case .idle = importer.phase else { return #expect(Bool(false), "a preview outlived the lock") }
+    }
+
+    @Test func theImportUsesWhatWasReadAndAChangedFileIsNotDeleted() async throws {
+        let session = try await unlocked()
+        let importer = CSVImporter(session: session)
+        let url = try file()
+        await importer.open(url)
+        _ = try file("Later,https://later.example,bob,pw,\n")
+
+        importer.importLogins()
+        importer.deleteFile()
+
+        #expect(try titlesOnDisk() == ["Example", "New"])
+        #expect(exists(url))
+        guard case .changed = importer.fileState else { return #expect(Bool(false), "not reported as changed") }
+    }
+
+    @Test func aFileThatIsGoneIsReportedAsGone() async throws {
+        let session = try await unlocked()
+        let importer = CSVImporter(session: session)
+        let url = try file()
+        await importer.open(url)
+        try FileManager.default.removeItem(at: url)
+
+        importer.importLogins()
+        importer.deleteFile()
+
+        #expect(try titlesOnDisk() == ["Example", "New"])
+        guard case .gone = importer.fileState else { return #expect(Bool(false), "not reported as gone") }
+    }
+
+    @Test func deletingALinkDeletesTheFileWithThePasswords() async throws {
+        let session = try await unlocked()
+        let importer = CSVImporter(session: session)
+        let url = try file()
+        let link = downloads.appending(path: "link.csv")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: url)
+
+        await importer.open(link)
+        importer.importLogins()
+        importer.deleteFile()
+
+        #expect(!exists(url))
+    }
+
+    @Test func aVeryLargeFileAndAFolderAreRefused() async throws {
+        let session = try await unlocked()
+        let importer = CSVImporter(session: session)
+        let url = try file()
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.truncate(atOffset: UInt64(CSVImport.byteLimit) + 1)
+        try handle.close()
+
+        await importer.open(url)
+        guard case .refused(let error) = importer.phase else { return #expect(Bool(false), "not refused") }
+        #expect(error as? ImportError == .tooLarge)
+
+        await importer.open(downloads)
+        guard case .refused = importer.phase else { return #expect(Bool(false), "a folder was not refused") }
+    }
+
+    @Test func thePreviewFollowsTheVault() async throws {
+        let session = try await unlocked()
+        let importer = CSVImporter(session: session)
+        await importer.open(try file())
+        try session.add(CredentialDraft(title: "New", urls: ["https://new.example"], username: "bob", password: "pw"))
+
+        // Behind the vault, so nothing is saved.
+        importer.importLogins()
+        #expect(report(importer) == nil)
+
+        await importer.compare()
+        #expect(preview(importer)?.added.isEmpty == true)
+        #expect(preview(importer)?.alreadySaved == [2])
+    }
+
+    @Test func fiveThousandLoginsAreSavedInOneGo() async throws {
+        let session = try await unlocked()
+        let drafts = (0..<5000).map {
+            CredentialDraft(title: "Site \($0)", urls: ["https://site\($0).example"], username: "bob", password: "pw\($0)")
+        }
+        try session.apply(LoginBatch(added: drafts))
+        let importer = CSVImporter(session: session)
+        let rows = (5000..<10000).map { "Site \($0),https://site\($0).example,bob,pw\($0),\n" }.joined()
+        let url = try file(rows)
+
+        let start = ContinuousClock.now
+        await importer.open(url)
+        let read = ContinuousClock.now - start
+        importer.importLogins()
+        let saved = ContinuousClock.now - start - read
+
+        #expect(report(importer)?.added == 5000)
+        print("5,000 into 5,000: read and compared in \(read), saved in \(saved)")
+    }
+}

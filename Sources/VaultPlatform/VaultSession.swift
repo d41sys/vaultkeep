@@ -356,6 +356,25 @@ public final class VaultSession {
         try? save()
     }
 
+    /// Saves many changes at once, for an import or "Save all": a backup first, then one save. Returns the logins that
+    /// were added. Throws if it cannot be done, and then none of the changes are in the vault.
+    @discardableResult
+    public func apply(_ batch: LoginBatch) throws -> [Credential] {
+        let vault = try unlockedVault()
+        noteActivity()
+        // What is already at risk is saved first, so that a failure from here on is the batch's alone. This also
+        // writes a damaged or missing file again, which the backup needs.
+        try ensureSaved()
+        try store.makeBackup(of: vault)
+        let added = try vault.apply(batch) {
+            try store.save(vault) { keptDamagedCopy = $0.lastPathComponent }
+        }
+        failedSave = nil
+        revision += 1
+        publishAutoFill(vault)
+        return added
+    }
+
     /// Merges changes another process (the AutoFill extension) saved, writes the vault and republishes AutoFill
     /// identities. Mutation helpers call this; call it yourself after changing `vault` directly (sync merges). It does
     /// not count as user activity, so merges from other devices never postpone auto-lock.
