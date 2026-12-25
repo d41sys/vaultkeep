@@ -23,7 +23,7 @@ The Mac app follows a launcher: one window, one search field that keeps the keyb
 | `WindowChrome.swift` | Mac: `.vkWindowChrome()` (one frosted surface under a hidden title bar), `.vkBelowHeader()` for everything that scrolls, `VKHeader`, `VKPageHeader` (back button, Esc) |
 | `SelectableRows.swift` | Mac: `VKSelectableRows`, `VKSelectableList`, `.vkMovesSelection` (arrow keys while a text field has the keyboard) |
 | `VKAction.swift` | `VKAction`: one value that feeds the action bar, the action panel and the context menu |
-| `ActionBar.swift` | Mac: `VKActionBar` along the bottom of every page and custom sheet, `VKStatusSwitcher` for “Copied password” |
+| `ActionBar.swift` | Mac: `VKActionBar` along the bottom of every page and custom sheet, `VKStatusSwitcher` for “Copied password” and, with `isFailure`, “Could not copy” |
 | `ActionPanel.swift` | Mac: `VKActionPanel`, every action for the selected login, opened with `⌘K` |
 | `KeyCaps.swift` | `KeyCaps`: a shortcut drawn as one cap per key |
 | `MetadataRow.swift` | `VKMetadataRow`, `VKRowDivider`: label at one end, value and its buttons at the other |

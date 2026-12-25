@@ -415,10 +415,13 @@ struct MainView: View {
     }
 
     private func copy(_ value: String, _ name: String) {
-        if model.copy(value) { confirmCopy(name) }
+        confirmCopy(model.copy(value) ? name : nil)
     }
 
-    private func confirmCopy(_ name: String) { status.show("Copied \(name)") }
+    /// Without a name the copy failed, which an alert says; an earlier "Copied" is no longer true then.
+    private func confirmCopy(_ name: String?) {
+        if let name { status.show("Copied \(name)") } else { status.clear() }
+    }
 
     private func toggleFavorite(_ credential: Credential) {
         selection = .login(credential.id)

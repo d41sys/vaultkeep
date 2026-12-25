@@ -80,6 +80,11 @@ final class VKStatus {
             if !Task.isCancelled { self.text = nil }
         }
     }
+
+    func clear() {
+        reset?.cancel()
+        text = nil
+    }
 }
 
 /// Shows `status` while it has something to say, and `content` otherwise.

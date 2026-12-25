@@ -8,8 +8,8 @@ struct CredentialDetailView: View {
     let id: UUID
     let onEdit: () -> Void
     let onToggleFavorite: () -> Void
-    /// Receives the name of what was copied.
-    var onCopy: (String) -> Void = { _ in }
+    /// Receives the name of what was copied, or nil when copying failed.
+    var onCopy: (String?) -> Void = { _ in }
 
     @Environment(\.openURL) private var openURL
     @Environment(\.vkAccent) private var accent
@@ -251,9 +251,9 @@ struct CredentialDetailView: View {
     }
 
     private func copy(_ value: String, _ name: String) -> Bool {
-        guard model.copy(value) else { return false }
-        onCopy(name)
-        return true
+        let copied = model.copy(value)
+        onCopy(copied ? name : nil)
+        return copied
     }
 
     private func membership<Element: Hashable>(of element: Element, in set: Binding<Set<Element>>) -> Binding<Bool> {
