@@ -119,7 +119,7 @@ import VaultCore
         let client = LocalSocketClient(paths: [app.socket], maxMessageLength: CommandProtocol.maxMessageLength)
         let newer = Data("{\"name\":\"vaultkeep-cli\",\"version\":2}\n{\"lock\":{}}".utf8)
 
-        let reply = try await Task.detached { try client.exchange(newer) }.value
+        let reply = try await blocking { try client.exchange(newer) }
 
         #expect(try CommandProtocol.decode(CommandResponse.self, from: reply) == .failed(.unsupportedVersion))
         #expect(app.session.vault != nil)

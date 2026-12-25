@@ -633,9 +633,7 @@ final class ConnectAttempt {
         close(stdinPipe[1])
 
         let (input, output) = (stdinPipe[0], stdoutPipe[1])
-        let status = await Task.detached {
-            NativeMessagingRelay.run(input: input, output: output, socketPaths: [path])
-        }.value
+        let status = try await blocking { NativeMessagingRelay.run(input: input, output: output, socketPaths: [path]) }
         close(output)
         #expect(status == 0)
 
@@ -682,7 +680,7 @@ final class ConnectAttempt {
         var stdinPipe: [Int32] = [0, 0], stdoutPipe: [Int32] = [0, 0]
         #expect(pipe(&stdinPipe) == 0 && pipe(&stdoutPipe) == 0)
         let (input, output) = (stdinPipe[0], stdoutPipe[1])
-        let relay = Task.detached { NativeMessagingRelay.run(input: input, output: output, socketPaths: [path]) }
+        async let relay = blocking { NativeMessagingRelay.run(input: input, output: output, socketPaths: [path]) }
         try FrameChannel(fd: stdinPipe[1], maxLength: BrowserConfiguration.maxMessageLength).writeFrame(Data("{}".utf8))
         for await _ in started { break }
         close(stdinPipe[1])
@@ -691,7 +689,7 @@ final class ConnectAttempt {
             #expect(wasCancelled)
             break
         }
-        _ = await relay.value
+        _ = try await relay
         close(stdinPipe[0]); close(stdoutPipe[0]); close(stdoutPipe[1])
     }
 
