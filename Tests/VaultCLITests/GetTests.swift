@@ -100,6 +100,26 @@ private func currentCodes() throws -> [String] {
         }
     }
 
+    @Test func thePromptNamesTheLoginAnIdentifierMeans() async throws {
+        let app = try await appWithLogins()
+
+        _ = try await app.vaultkeep("get", try id(of: "Bank", in: app), "--field", "password")
+
+        #expect(app.asked.last?.action == "Read the password of the login “Bank”")
+    }
+
+    /// An unset variable in a script must not name the one login without a title.
+    @Test(arguments: [["get", ""], ["totp", ""]]) func anEmptyNameIsWrongUsage(arguments: [String]) async throws {
+        let app = try await appWithLogins()
+        try app.session.add(CredentialDraft(username: "nameless", password: "nameless-secret"))
+
+        let result = try await app.vaultkeep(arguments)
+
+        #expect(result.exitCode == 64)
+        #expect(result.text == "")
+        #expect(app.asked.isEmpty)
+    }
+
     @Test func severalMatchesAreListedAndUsernameNarrowsThem() async throws {
         let app = try await appWithLogins()
 

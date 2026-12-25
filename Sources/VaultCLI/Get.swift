@@ -11,6 +11,10 @@ struct LoginArguments: ParsableArguments {
     var username: String?
 
     var name: LoginName { LoginName(login, username: username) }
+
+    func validate() throws {
+        if login.isEmpty { throw ValidationError("<login> is empty.") }
+    }
 }
 
 extension LoginField: ExpressibleByArgument {

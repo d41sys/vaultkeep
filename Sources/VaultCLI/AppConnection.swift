@@ -47,8 +47,7 @@ enum AppConnection {
         fail("VaultKeep gave an unexpected answer. Update VaultKeep.", code: 1)
     }
 
-    /// Words a failure on standard error and gives its exit code.
-    static func fail(_ error: CommandError) -> ExitCode {
+    private static func fail(_ error: CommandError) -> ExitCode {
         switch error {
         case .unsupportedVersion:
             fail("The app and the vaultkeep command are different versions. Update VaultKeep.", code: 1)
@@ -74,7 +73,7 @@ enum AppConnection {
         case .unidentifiedCaller:
             fail("Refused: VaultKeep could not tell which terminal is asking.", code: 12)
         case .noSuchLogin:
-            fail("No login has that title or identifier.", code: 13)
+            fail("No login matches. Name one by its full title or its identifier.", code: 13)
         case .noValue:
             fail("The login has no such field, or it is empty.", code: 13)
         case .unusableTOTP:

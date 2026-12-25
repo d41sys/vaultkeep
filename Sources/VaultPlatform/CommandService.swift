@@ -398,13 +398,13 @@ public final class CommandService {
                 try await authorize(ApprovalRequest.listing(query: query, url: url), from: peer)
                 return try list(query: query, url: url)
             case .get(let name, let reveal):
-                try await authorize(ApprovalRequest.showing(name, reveal: reveal), from: peer)
+                try await authorize(ApprovalRequest.showing(titled(name), reveal: reveal), from: peer)
                 return .login(try login(name).details(reveal: reveal))
             case .field(let name, let field):
-                try await authorize(ApprovalRequest.reading(field, of: name), from: peer)
+                try await authorize(ApprovalRequest.reading(field, of: titled(name)), from: peer)
                 return .values(try login(name).values(of: field))
             case .totp(let name):
-                try await authorize(ApprovalRequest.reading(.totp, of: name), from: peer)
+                try await authorize(ApprovalRequest.reading(.totp, of: titled(name)), from: peer)
                 return .code(try login(name).currentCode())
             }
         } catch let error as CommandError {
@@ -412,6 +412,13 @@ public final class CommandService {
         } catch {
             return .failed(.badRequest)
         }
+    }
+
+    /// `name` as the prompt shows it: an identifier says nothing to the user, so the login's title stands for it.
+    private func titled(_ name: LoginName) -> LoginName {
+        guard let id = UUID(uuidString: name.login), let title = session.vault?[id]?.title.value, !title.isEmpty
+        else { return name }
+        return LoginName(title, username: name.username)
     }
 
     private func login(_ name: LoginName) throws(CommandError) -> Credential {
