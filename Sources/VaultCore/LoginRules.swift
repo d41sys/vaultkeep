@@ -28,17 +28,40 @@ extension CredentialDraft {
     }
 
     /// `existing` with this draft's non-empty values written over it; websites, tags, fields and notes are added.
+    /// A saved one-time-code secret is never replaced, as no history is kept of it: see `setsCodeAside(updating:)`.
     public func applied(to existing: Credential) -> CredentialDraft {
         var d = CredentialDraft(existing)
         if d.title.isEmpty { d.title = title }
         if !username.isEmpty { d.username = username }
         if !password.isEmpty { d.password = password }
-        if !totpSecret.isEmpty { d.totpSecret = totpSecret }
+        if setsCodeAside(updating: existing) {
+            d.add(CustomField(name: "Unused one-time code secret", value: totpSecret, isSecret: true))
+        } else if d.totpSecret.isEmpty {
+            d.totpSecret = totpSecret
+        }
         d.urls += urls.filter { !d.urls.contains($0) }
         d.tags += tags.filter { !d.tags.contains($0) }
         for field in customFields { d.add(field) }
         if !d.notes.holdsNotes(notes) { d.notes = d.notes.isEmpty ? notes : d.notes + "\n\n" + notes }
         return d
+    }
+
+    /// Whether `applied(to:)` keeps this draft's one-time-code secret as a secret field instead of as the code:
+    /// the login has another one, or has none and the text may be a word that only happens to be base32, like
+    /// "enabled". Then it has to be a link, or as long as the shortest secrets services give out (80 bits).
+    public func setsCodeAside(updating existing: Credential) -> Bool {
+        let saved = existing.totpSecret.value
+        guard !totpSecret.isEmpty, !totpSecret.hasSameBytes(as: saved) else { return false }
+        let code = TOTP(totpSecret)
+        guard saved.isEmpty else { return code == nil || code != TOTP(saved) }
+        guard let code else { return true }
+        return !(TOTP.isOTPAuthLink(totpSecret) || code.isSteam || code.secret.count >= 10)
+    }
+
+    /// Whether this draft holds anything else than `other`. Unlike `!=` it sees a username or password in another
+    /// Unicode spelling.
+    public func differs(from other: CredentialDraft) -> Bool {
+        self != other || !username.hasSameBytes(as: other.username) || !password.hasSameBytes(as: other.password)
     }
 
     /// Adds the field unless the login has it, also under a numbered name. If another field has its name, it gets a
@@ -56,13 +79,17 @@ extension CredentialDraft {
     func holds(_ field: CustomField) -> Bool {
         func isNumbered(_ name: String) -> Bool { name.hasPrefix(field.name + " ") && Int(name.dropFirst(field.name.count + 1)) != nil }
         return customFields.contains {
-            $0.value.utf8.elementsEqual(field.value.utf8) && $0.isSecret == field.isSecret
+            $0.value.hasSameBytes(as: field.value) && $0.isSecret == field.isSecret
                 && ($0.name == field.name || isNumbered($0.name))
         }
     }
 }
 
 extension String {
+    /// Whether both are the same bytes. `==` also takes two Unicode spellings of a text for the same, but a website
+    /// gets the bytes of a username or password.
+    public func hasSameBytes(as other: String) -> Bool { utf8.elementsEqual(other.utf8) }
+
     /// Whether these notes are `other`, or contain it as a paragraph of its own, as `applied(to:)` adds it.
     func holdsNotes(_ other: String) -> Bool {
         other.isEmpty || self == other || "\n\n\(self)\n\n".contains("\n\n\(other)\n\n")

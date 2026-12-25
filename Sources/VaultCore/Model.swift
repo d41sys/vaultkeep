@@ -133,10 +133,10 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
             changed = true
         }
         func set<V: Equatable>(_ field: inout Versioned<V>, _ value: V) { set(&field, value, isSame: ==) }
-        func sameBytes(_ a: String, _ b: String) -> Bool { a.utf8.elementsEqual(b.utf8) }
-        if !sameBytes(password.value, draft.password) { archive(password) }
-        set(&title, draft.title); set(&urls, draft.urls); set(&username, draft.username, isSame: sameBytes)
-        set(&password, draft.password, isSame: sameBytes); set(&notes, draft.notes)
+        if !password.value.hasSameBytes(as: draft.password) { archive(password) }
+        set(&title, draft.title); set(&urls, draft.urls); set(&username, draft.username) { $0.hasSameBytes(as: $1) }
+        set(&password, draft.password) { $0.hasSameBytes(as: $1) }
+        set(&notes, draft.notes)
         set(&totpSecret, draft.totpSecret); set(&customFields, draft.customFields); set(&tags, draft.tags)
         set(&favorite, draft.favorite)
         return changed
