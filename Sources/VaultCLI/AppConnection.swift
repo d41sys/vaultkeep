@@ -60,6 +60,8 @@ enum AppConnection {
             fail("The vault was not locked: changes in VaultKeep could not be saved. See the app.", code: 1)
         case .vaultLocked:
             fail("The vault is locked. Unlock it in VaultKeep and try again.", code: 11)
+        case .needsRecovery:
+            fail("The vault needs recovery. Finish it in VaultKeep, or read a backup with --vault.", code: 11)
         case .noVault:
             fail("There is no vault yet. Create one in VaultKeep.", code: 11)
         case .refused:
@@ -79,6 +81,20 @@ enum AppConnection {
             fail("The login has no such field, or it is empty.", code: 13)
         case .copyFailed:
             fail("VaultKeep could not write to the clipboard.", code: 1)
+        case .saveFailed:
+            // Also for a duplicate of a login that an earlier save left in memory, so not "this change".
+            fail("VaultKeep could not save the vault. Changes are held in the app, but are not on disk yet. "
+                 + "See the app.", code: 1)
+        case .duplicate(let logins):
+            fail("This login is already saved. Change it with vaultkeep edit, or add another with --allow-duplicate:",
+                 candidates: logins, code: 15)
+        case .invalidTOTP:
+            fail("The one-time-code secret cannot be used. Nothing was changed.", code: 64)
+        case .tooManyWebsites:
+            fail("The websites are too many or too long to show when VaultKeep asks for approval. Nothing was changed. "
+                 + "Set them in the app.", code: 64)
+        case .emptyLogin:
+            fail("The login would have no title, username or password. Nothing was changed.", code: 64)
         case .unusableTOTP:
             fail("The login's one-time-code secret cannot be used.", code: 13)
         case .severalFields:

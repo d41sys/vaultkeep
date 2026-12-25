@@ -67,6 +67,32 @@ import Testing
         #expect(left.count == 2 && left.contains(made.url.lastPathComponent))
     }
 
+    @Test func aBackupDatedInTheFutureDoesNotStopNewOnes() throws {
+        let vault = try makeVault()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        try store.save(vault, now: now)
+        // The clock is a year ahead, then set right.
+        try store.save(vault, now: now.addingTimeInterval(365 * 86400))
+
+        for minutes in [1.0, 2.0, 20.0] { try store.save(vault, now: now.addingTimeInterval(minutes * 60)) }
+
+        #expect(try store.datedBackups().map { $0.date.timeIntervalSince(now) / 60 } == [365.0 * 1440, 20, 1])
+    }
+
+    /// Backups from while the clock was ahead must not crowd out those made since.
+    @Test func backupsDatedInTheFutureArePrunedBeforeEarlierOnes() throws {
+        var store = store
+        store.backupLimit = 3
+        let vault = try makeVault()
+        try store.save(vault)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        for day in [365.0, 366, 367] { _ = try store.makeBackup(of: vault, now: now.addingTimeInterval(day * 86400)) }
+
+        for hour in [1.0, 2.0] { _ = try store.makeBackup(of: vault, now: now.addingTimeInterval(hour * 3600)) }
+
+        #expect(try store.datedBackups().map { $0.date.timeIntervalSince(now) / 3600 } == [367.0 * 24, 2, 1])
+    }
+
     @Test func theOpenVaultOpensItsOwnBackupsWithoutAPasswordAlsoAfterAPasswordChange() throws {
         let vault = try makeVault()
         vault.add(CredentialDraft(title: "One"))
