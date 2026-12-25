@@ -81,7 +81,7 @@ struct VKActionPanel: View {
             if let shortcut = action.shortcut {
                 KeyCaps(shortcut: shortcut)
                     // As far from the end of the row as from its top and bottom.
-                    .padding(.trailing, (VKLayout.rowHeight - VKLayout.keyCap) / 2 - VKSpace.inset)
+                    .padding(.trailing, VKLayout.rowEndPadding(for: VKLayout.keyCap))
             }
         }
         .foregroundStyle(action.isDestructive ? Color.red : Color.primary)

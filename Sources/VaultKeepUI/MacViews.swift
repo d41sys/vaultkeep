@@ -242,27 +242,15 @@ public struct QuickSearchView: View {
             }
         }
         // As far from the end of the row as from its top and bottom.
-        .padding(.trailing, (VKLayout.rowHeight - VKLayout.macControlHitArea) / 2 - VKSpace.inset)
+        .padding(.trailing, VKLayout.rowEndPadding(for: VKLayout.iconButton))
     }
 
     private func copyActions(_ credential: Credential) -> [VKAction] {
-        var actions: [VKAction] = []
-        if !credential.password.value.isEmpty {
-            actions.append(VKAction(title: "Copy Password", systemImage: "key") {
-                copy(credential.password.value, "password")
-            })
+        [LoginCommand.copyPassword, .copyUsername, .copyCode].compactMap { command in
+            command.source(in: credential).map { source in
+                VKAction(title: command.title, systemImage: command.systemImage) { copy(source.value(), source.name) }
+            }
         }
-        if !credential.username.value.isEmpty {
-            actions.append(VKAction(title: "Copy Username", systemImage: "person") {
-                copy(credential.username.value, "username")
-            })
-        }
-        if let totp = credential.totp {
-            actions.append(VKAction(title: "Copy One-Time Code", systemImage: "clock") {
-                copy(totp.code(), "one-time code")
-            })
-        }
-        return actions
     }
 
     /// Return copies the password, and nothing when there is none.

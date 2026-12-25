@@ -46,4 +46,7 @@ enum VKLayout {
     #endif
     /// `VKActionBar`: its line, and a control with the inset above and below.
     static let actionBarHeight: CGFloat = 1 + macControlHitArea + 2 * VKSpace.inset
+
+    /// What puts something at the end of a list row as far from that end as from the row's top and bottom.
+    static func rowEndPadding(for height: CGFloat) -> CGFloat { (rowHeight - height) / 2 - VKSpace.inset }
 }

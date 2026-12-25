@@ -131,7 +131,7 @@ struct DraftCard: View {
                 .foregroundStyle(.secondary)
         }
         if !item.draft.tags.isEmpty {
-            HStack(spacing: VKSpace.inset) {
+            TagFlowLayout(spacing: VKSpace.xxs) {
                 ForEach(item.draft.tags, id: \.self) { TagPill(text: $0) }
             }
         }
@@ -164,16 +164,23 @@ struct DraftCard: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
-                HStack(spacing: VKSpace.xs) {
-                    Button("Update existing") { update(duplicates) }
-                        .buttonStyle(.vkPrimary)
-                    Button("Save as new", action: saveNew)
-                        .buttonStyle(.vkSecondary)
-                    Button("Discard") { item.outcome = .discarded }
-                        .buttonStyle(.vkSecondary)
+                // Under each other where a phone is too narrow for the words.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: VKSpace.xs) { duplicateButtons(duplicates, fillsWidth: false) }
+                    VStack(spacing: VKSpace.xs) { duplicateButtons(duplicates, fillsWidth: true) }
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func duplicateButtons(_ duplicates: [Credential], fillsWidth: Bool) -> some View {
+        Button("Update existing") { update(duplicates) }
+            .buttonStyle(.vk(isPrimary: true, fillsWidth: fillsWidth))
+        Button("Save as new", action: saveNew)
+            .buttonStyle(.vk(isPrimary: false, fillsWidth: fillsWidth))
+        Button("Discard") { item.outcome = .discarded }
+            .buttonStyle(.vk(isPrimary: false, fillsWidth: fillsWidth))
     }
 
     private func label(for credential: Credential) -> String {
@@ -258,6 +265,7 @@ struct PasteChatView: View {
     let onBack: () -> Void
     #else
     @State private var conversation = PasteConversation()
+    @Environment(\.vkAccent) private var accent
     #endif
     @FocusState private var inputFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -378,13 +386,14 @@ struct PasteChatView: View {
                     .disabled(conversation.isParsing)
                     .help("Paste from the clipboard and read it")
                 }
+                // As high as the button beside it, so that one line of text is centered on its symbol.
+                .frame(minHeight: VKLayout.fieldHeight)
 
             #if os(iOS)
-            Button("Read logins", systemImage: "arrow.up.circle.fill") { submit(conversation.input) }
+            VKIconButton(title: "Read logins", systemImage: "arrow.up.circle.fill", tint: accent.accentTextColor,
+                         shortcut: .init(.return, modifiers: .command)) { submit(conversation.input) }
                 .keyboardShortcut(.return, modifiers: .command)
-                .labelStyle(.iconOnly)
-                .font(.title2)
-                .buttonStyle(.borderless)
+                .imageScale(.large)
                 .disabled(!canSubmit)
             #endif
         }
