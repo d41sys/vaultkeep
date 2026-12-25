@@ -45,6 +45,17 @@ function importKey(keyBytes, usage) {
 }
 
 /**
+ * The six digits shown here and in the app while this browser is being connected: the first four bytes of
+ * HMAC-SHA256(new key, `tag \n "code" \n clientID`), as a big-endian number, modulo a million. Same as
+ * `BrowserRequest.connectCode` in the app.
+ */
+export async function connectCode(keyBytes, clientID) {
+  const key = await importKey(keyBytes, 'sign');
+  const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode([PROTOCOL_TAG, 'code', clientID].join('\n')));
+  return String(new DataView(mac).getUint32(0) % 1_000_000).padStart(6, '0');
+}
+
+/**
  * Builds a signed request. `payload` is an object; it travels as JSON text so the MAC covers exact bytes.
  * `nonce` and `timestamp` (ms) are generated unless given.
  */

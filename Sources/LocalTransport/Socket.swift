@@ -215,7 +215,7 @@ public final class LocalSocketServer: Sendable {
 
     /// A kqueue that becomes readable when the client hangs up. A dispatch source on the socket itself cannot
     /// tell that from a next request arriving early, and would fire without end while that stays unread.
-    private static func hangUpQueue(_ fd: Int32) -> Int32? {
+    fileprivate static func hangUpQueue(_ fd: Int32) -> Int32? {
         let queue = kqueue()
         guard queue >= 0 else { return nil }
         // EV_CLEAR: reported once per change, not for as long as there are bytes to read.
@@ -226,8 +226,9 @@ public final class LocalSocketServer: Sendable {
     }
 
     /// Calls `onHangUp` when `queue` reports the end of the stream. Cancelling the source closes the queue.
-    private static func watch(_ queue: Int32, onHangUp: @escaping @Sendable () -> Void) -> any DispatchSourceRead {
-        let source = DispatchSource.makeReadSource(fileDescriptor: queue, queue: .global(qos: .userInitiated))
+    fileprivate static func watch(_ queue: Int32, on target: DispatchQueue = .global(qos: .userInitiated),
+                                  onHangUp: @escaping @Sendable () -> Void) -> any DispatchSourceRead {
+        let source = DispatchSource.makeReadSource(fileDescriptor: queue, queue: target)
         source.setEventHandler {
             var event = kevent()
             var now = timespec()
@@ -259,9 +260,20 @@ public struct LocalSocketClient: Sendable {
     /// Sends one framed message and returns the app's reply. Waits as long as the app takes (approval prompts).
     /// Messages for which `isInterim` is true came ahead of the reply and are not returned.
     /// Throws `LocalSocketError.appNotRunning` if nothing is listening or the app goes away mid-exchange.
-    public func exchange(_ message: Data, isInterim: (Data) -> Bool = { _ in false }) throws -> Data {
+    ///
+    /// - Parameter input: where the message came from. If its writer closes it while the app has not replied, the
+    ///   connection is given up, which cancels the app's handler. One already closed when the message is sent does not
+    ///   count.
+    public func exchange(_ message: Data, givingUpWith input: Int32? = nil,
+                         isInterim: (Data) -> Bool = { _ in false }) throws -> Data {
         let fd = try connectFirst()
         defer { close(fd) }
+        let watched = DispatchQueue(label: "dev.vaultkeep.transport.input")
+        let watcher = input.flatMap(Self.openQueue).map { queue in
+            LocalSocketServer.watch(queue, on: watched) { _ = shutdown(fd, SHUT_RDWR) }
+        }
+        // Waits out a running handler, so it cannot shut down a descriptor that has been closed and reused.
+        defer { watcher?.cancel(); watched.sync {} }
         let channel = FrameChannel(fd: fd, maxLength: maxMessageLength)
         do {
             try channel.writeFrame(message)
@@ -273,6 +285,13 @@ public struct LocalSocketClient: Sendable {
             if case .tooLarge = error { throw error }
             throw LocalSocketError.appNotRunning
         }
+    }
+
+    /// A hang-up queue for `input`, unless its writer has closed it already.
+    private static func openQueue(_ input: Int32) -> Int32? {
+        var state = pollfd(fd: input, events: Int16(POLLIN), revents: 0)
+        guard poll(&state, 1, 0) >= 0, state.revents & Int16(POLLHUP) == 0 else { return nil }
+        return LocalSocketServer.hangUpQueue(input)
     }
 
     private func connectFirst() throws -> Int32 {

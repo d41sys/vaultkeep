@@ -2,7 +2,7 @@
 // secret. Content scripts never choose the URL a login is fetched for; it always comes from the sender's frame.
 
 import {
-  HOST_NAME, VaultKeepError, base64ToBytes, bytesToBase64, randomToken, signRequest, verifyResponse,
+  HOST_NAME, VaultKeepError, base64ToBytes, bytesToBase64, connectCode, randomToken, signRequest, verifyResponse,
 } from './lib/protocol.js';
 import { unsavedLogins } from './lib/unsaved-logins.js';
 
@@ -47,7 +47,7 @@ chrome.runtime.onInstalled.addListener(() => { chrome.storage.local.remove(['key
  */
 async function call(action, payload) {
   const { clientID, key } = await identity();
-  if (action !== 'associate' && !(await isAssociated())) throw new VaultKeepError('unknown-client');
+  if (!(await isAssociated())) throw new VaultKeepError('unknown-client');
   const request = await signRequest(key, action, clientID, payload);
   let response;
   try {
@@ -63,12 +63,38 @@ async function call(action, payload) {
   }
 }
 
-async function associate() {
-  const { key } = await identity();
-  const brand = navigator.userAgentData?.brands?.find((b) => !/not.?a.?brand|chromium/i.test(b.brand))?.brand ?? 'Chromium';
-  const result = await call('associate', { key: bytesToBase64(key), name: `${brand} extension` });
-  await chrome.storage.session.set({ associated: true });
-  return { clientID: result.clientID };
+/**
+ * Asks the app to approve this browser session's key, for the connect window at the other end of `page`. The request
+ * has a native port of its own, so that closing the window takes it back.
+ */
+async function connect(page) {
+  let closed = false;
+  let native;
+  page.onDisconnect.addListener(() => {
+    closed = true;
+    native?.disconnect();
+  });
+  const tell = (message) => { if (!closed) page.postMessage(message); };
+  try {
+    const { clientID, key } = await identity();
+    tell({ code: await connectCode(key, clientID) });
+    const brand = navigator.userAgentData?.brands?.find((b) => !/not.?a.?brand|chromium/i.test(b.brand))?.brand ?? 'Chromium';
+    const request = await signRequest(key, 'associate', clientID, { key: bytesToBase64(key), name: `${brand} extension` });
+    if (closed) return;
+    const response = await new Promise((resolve, reject) => {
+      native = chrome.runtime.connectNative(HOST_NAME);
+      native.onMessage.addListener(resolve);
+      native.onDisconnect.addListener(() => reject(new VaultKeepError('host-not-installed')));
+      native.postMessage(request);
+    });
+    native.disconnect();
+    await verifyResponse(key, request.nonce, response);
+    if (closed) return;
+    await chrome.storage.session.set({ associated: true });
+    tell({ connected: true });
+  } catch (error) {
+    tell({ error: error instanceof VaultKeepError ? error.code : 'internal-error' });
+  }
 }
 
 async function status() {
@@ -163,7 +189,6 @@ async function fillTab(tabId, id) {
 const handlers = {
   // From the popup.
   'status': () => status(),
-  'associate': () => associate(),
   'popup-list': async (m) => {
     const url = await tabURL(m.tabId);
     return { url, logins: (await logins(url)).map(summary) };
@@ -202,7 +227,7 @@ const handlers = {
   },
 };
 
-const popupOnly = new Set(['status', 'associate', 'popup-list', 'popup-copy', 'popup-fill', 'unsaved-list', 'unsaved-dismiss']);
+const popupOnly = new Set(['status', 'popup-list', 'popup-copy', 'popup-fill', 'unsaved-list', 'unsaved-dismiss']);
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const handler = handlers[message?.type];
@@ -215,4 +240,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     (error) => sendResponse({ ok: false, error: error instanceof VaultKeepError ? error.code : 'internal-error' }),
   );
   return true;
+});
+
+chrome.runtime.onConnect.addListener((port) => {
+  // Only our own connect window: content scripts have the URL of their page.
+  if (port.name === 'connect' && port.sender?.url === chrome.runtime.getURL('connect.html')) connect(port);
 });

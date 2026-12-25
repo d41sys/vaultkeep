@@ -38,8 +38,7 @@ open path/to/VaultKeep.app
    - Chrome reads native messaging manifests when it launches the host, so no Chrome restart is needed after
      `dev-bundle.sh`. If Chrome was started before the extension was loaded, reloading the extension is enough.
 
-4. Click the VaultKeep toolbar button, then **Connect to VaultKeep**, and click **Approve** in the window VaultKeep opens (it must be unlocked). The popup then
-   lists the logins saved for the current site.
+4. Connect as described under [Connect](#connect). The popup then lists the logins saved for the current site.
 
 To check everything except Chrome itself without a GUI, quit VaultKeep and run
 `VAULTKEEP_LIVE_CHROME_TEST=1 sh scripts/test.sh --filter installedChromeHostReachesTheUnsignedAppSocket`. It reads
@@ -75,7 +74,10 @@ Socket path resolution:
 1. Start VaultKeep and unlock it. Once per installation, click **Connect Chrome** in VaultKeep's
    Settings, Browser tab, so that Chrome can find the app. Do it again after moving the app. VaultKeep
    refuses while it runs from a temporary or read-only location, such as the disk image or the Trash.
-2. Click the VaultKeep toolbar button, then **Connect to VaultKeep**, and approve the request in the app.
+2. Click the VaultKeep toolbar button, then **Connect to VaultKeep**. A small window opens and shows six digits.
+   VaultKeep shows a request with six digits of its own: if they are the same, click **Approve** there and confirm
+   with Touch ID or your Mac password. If they differ, or you did not click Connect, click **Deny**. Closing either
+   window refuses, and the request ends after a minute.
 
 You connect again each time the browser starts, and after the extension is reloaded or updated. The key the
 extension signs its requests with is kept in memory only (`chrome.storage.session`) and never written to the
@@ -114,7 +116,7 @@ on plain `http`. The extension does not fill into frames from another origin.
 ```sh
 for f in *.js lib/*.js; do
   # Modules are read as such: Node 22 accepts a broken module in `--check file`.
-  if [ "$f" = popup.js ] || grep -qE '^(import|export) ' "$f"; then
+  if [ "$f" = popup.js ] || [ "$f" = connect.js ] || grep -qE '^(import|export) ' "$f"; then
     node --input-type=module --check < "$f"
   else
     node --check "$f"

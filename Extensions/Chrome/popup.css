@@ -23,3 +23,7 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 #unsaved .reason { color: var(--muted); font-size: 12px; }
 footer { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; }
 #toast { color: var(--muted); }
+body.connect { width: auto; padding: 20px; text-align: center; }
+.connect h1 { font-size: 15px; margin: 0 0 12px; }
+#code { font: 600 34px ui-monospace, Menlo, monospace; letter-spacing: 2px; margin: 12px 0; }
+.buttons { display: flex; justify-content: center; gap: 8px; margin-top: 16px; }

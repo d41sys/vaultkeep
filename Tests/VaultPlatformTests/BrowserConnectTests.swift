@@ -1,0 +1,166 @@
+#if os(macOS)
+import Foundation
+import LocalAuthentication
+import Synchronization
+import Testing
+@testable import VaultBrowser
+@testable import VaultPlatform
+
+/// Stands in for the system's authentication dialog.
+private final class Dialog: AuthenticationContext, Sendable {
+    enum Behaviour: Sendable {
+        case confirms
+        case refuses
+        /// The dialog stays up until it is taken down, and then says yes, as if the user had confirmed just then.
+        case staysOpen
+    }
+
+    let behaviour: Behaviour
+    private let closed = AsyncStream.makeStream(of: Void.self)
+    private let asked = Mutex<[String]>([])
+    private let takenDown = Atomic(false)
+
+    init(_ behaviour: Behaviour) { self.behaviour = behaviour }
+
+    var reasons: [String] { asked.withLock { $0 } }
+    var wasTakenDown: Bool { takenDown.load(ordering: .sequentiallyConsistent) }
+
+    func canEvaluatePolicy(_ policy: LAPolicy, error: NSErrorPointer) -> Bool { true }
+
+    func evaluatePolicy(_ policy: LAPolicy, localizedReason: String) async throws -> Bool {
+        asked.withLock { $0.append(localizedReason) }
+        switch behaviour {
+        case .confirms: return true
+        case .refuses: throw LAError(.userCancel)
+        case .staysOpen:
+            for await _ in closed.stream {}
+            return true
+        }
+    }
+
+    func invalidate() {
+        takenDown.store(true, ordering: .sequentiallyConsistent)
+        closed.continuation.finish()
+    }
+}
+
+/// Connecting a browser, from its request to what the app keeps.
+@MainActor
+@Suite struct BrowserConnectTests {
+    @MainActor
+    private final class App {
+        let folder = TemporaryVaultFolder()
+        let dialog: Dialog
+        let session: VaultSession
+        let browser: BrowserCoordinator
+        /// One per prompt that started its timer: cancelling a wait ends its stream.
+        private var timers: [AsyncStream<Void>.Continuation] = []
+        private let key = Data(repeating: 9, count: 32)
+
+        init(_ behaviour: Dialog.Behaviour = .confirms) async throws {
+            let dialog = Dialog(behaviour)
+            self.dialog = dialog
+            try folder.saveExampleVault()
+            session = folder.session()
+            try await session.unlock(password: TemporaryVaultFolder.password)
+            var started: (AsyncStream<Void>.Continuation) -> Void = { _ in }
+            browser = BrowserCoordinator(
+                session: session, keychainAccessGroup: nil,
+                // Never the app's own item.
+                keychainService: "app.vaultkeep.tests.\(UUID().uuidString)",
+                authentication: DeviceOwnerAuthentication { dialog },
+                sleep: { _ in
+                    let (timedOut, timer) = AsyncStream.makeStream(of: Void.self)
+                    started(timer)
+                    for await _ in timedOut {}
+                },
+                onChange: {})
+            started = { [unowned self] in timers.append($0) }
+        }
+
+        /// Ends the time the user has to answer.
+        func letTheTimeRunOut() { timers.forEach { $0.finish() } }
+
+        /// Sends the request and waits for its prompt.
+        func connect() async throws -> Task<BrowserResponse, Never> {
+            let request = try BrowserRequest.signed(
+                .associate, clientID: "client-001", key: key,
+                payload: BrowserPayload.Associate(key: key.base64EncodedString(), name: "Chrome extension"))
+            let service = browser.service!
+            let response = Task { await service.handle(request) }
+            while browser.pendingAssociation == nil { await Task.yield() }
+            return response
+        }
+
+        /// Clicks Approve and waits for the system's dialog.
+        func approve() async {
+            browser.answerAssociation(browser.pendingAssociation!.id, allow: true)
+            while dialog.reasons.isEmpty { await Task.yield() }
+        }
+    }
+
+    @Test func approvingAsksTheSystemWhoTheUserIsAndThenKeepsTheBrowser() async throws {
+        let app = try await App()
+        let response = try await app.connect()
+        let code = try #require(app.browser.pendingAssociation?.request.code)
+        await app.approve()
+
+        #expect(await response.value.error == nil)
+        #expect(app.browser.clients.map(\.id) == ["client-001"])
+        #expect(app.browser.pendingAssociation == nil)
+        #expect(app.dialog.reasons == ["connect the browser that shows the code \(code.prefix(3)) \(code.suffix(3))"])
+    }
+
+    @Test func aClickAloneIsNotEnough() async throws {
+        let app = try await App(.refuses)
+        let response = try await app.connect()
+        await app.approve()
+
+        #expect(await response.value.error == .denied)
+        #expect(app.browser.clients.isEmpty)
+    }
+
+    /// `refusal` is also what closing the prompt's window answers.
+    enum Ending: CaseIterable { case refusal, lock, timeout, browserGone }
+
+    /// Also when the system says yes after that.
+    @Test(arguments: Ending.allCases)
+    func noBrowserIsKeptOnceThePromptHasEnded(ending: Ending) async throws {
+        let app = try await App(.staysOpen)
+        let response = try await app.connect()
+        let id = try #require(app.browser.pendingAssociation?.id)
+        await app.approve()
+        #expect(app.browser.pendingAssociation?.isAuthenticating == true)
+
+        switch ending {
+        case .refusal: app.browser.answerAssociation(id, allow: false)
+        case .lock: app.session.lock()
+        case .timeout: app.letTheTimeRunOut()
+        case .browserGone: response.cancel()
+        }
+
+        #expect(await response.value.error == (ending == .lock ? .locked : .denied))
+        #expect(app.dialog.wasTakenDown)
+        #expect(app.browser.pendingAssociation == nil)
+        #expect(app.browser.clients.isEmpty)
+    }
+
+    /// A window that closes late must not answer the request that came after its own.
+    @Test func anAnswerToAnEarlierPromptDoesNothing() async throws {
+        let app = try await App()
+        let first = try await app.connect()
+        let earlier = try #require(app.browser.pendingAssociation?.id)
+        app.browser.answerAssociation(earlier, allow: false)
+        _ = await first.value
+
+        let second = try await app.connect()
+        app.browser.answerAssociation(earlier, allow: true)
+        app.browser.answerAssociation(earlier, allow: false)
+        #expect(app.browser.pendingAssociation != nil)
+        #expect(app.browser.pendingAssociation?.isAuthenticating == false)
+        app.browser.answerAssociation(app.browser.pendingAssociation!.id, allow: false)
+        _ = await second.value
+        #expect(app.browser.clients.isEmpty)
+    }
+}
+#endif
