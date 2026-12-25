@@ -29,7 +29,7 @@ enum ErrorText {
         #endif
         switch error {
         case let error as ImportError:
-            let supported = "VaultKeep imports the CSV file exported by \(ImportSource.all.map(\.name).formatted(.list(type: .or)))."
+            let supported = "VaultKeep imports the CSV file exported by \(ImportSource.all.map(\.name).formatted(.list(type: .or))), and other CSV files whose first row names the columns."
             switch error {
             case .tooLarge, .tooManyRows:
                 return "This file is too large. \(supported) The limit is \(CSVImport.byteLimit / 1_048_576) MB and \(CSVImport.rowLimit.formatted()) rows."
@@ -38,7 +38,8 @@ enum ErrorText {
                 return "Row \(row) has a quotation mark that is not closed or not doubled, so the file cannot be read reliably."
             case .empty: return "The file is empty. \(supported)"
             case .noLogins: return "The file has column names and no logins."
-            case .unknownColumns: return "These are not the columns of a supported export. \(supported)"
+            case .unknownColumns, .noHeader:
+                return "VaultKeep finds no column names in the first row. It reads comma-separated files that start with a row such as “title,website,username,password”."
             }
         case let error as DraftError:
             switch error {

@@ -44,15 +44,21 @@ extension CredentialDraft {
     /// Adds the field unless the login has it, also under a numbered name. If another field has its name, it gets a
     /// number, so that each can be asked for by name.
     public mutating func add(_ field: CustomField) {
+        guard !holds(field) else { return }
         let names = Set(customFields.map(\.name))
-        func isNumbered(_ name: String) -> Bool { name.hasPrefix(field.name + " ") && Int(name.dropFirst(field.name.count + 1)) != nil }
-        guard !customFields.contains(where: {
-            $0.value == field.value && $0.isSecret == field.isSecret && ($0.name == field.name || isNumbered($0.name))
-        }) else { return }
         var new = field
         var number = 2
         while names.contains(new.name) { new.name = "\(field.name) \(number)"; number += 1 }
         customFields.append(new)
+    }
+
+    /// Whether the login has this field, also under a numbered name. The value is compared by bytes.
+    func holds(_ field: CustomField) -> Bool {
+        func isNumbered(_ name: String) -> Bool { name.hasPrefix(field.name + " ") && Int(name.dropFirst(field.name.count + 1)) != nil }
+        return customFields.contains {
+            $0.value.utf8.elementsEqual(field.value.utf8) && $0.isSecret == field.isSecret
+                && ($0.name == field.name || isNumbered($0.name))
+        }
     }
 }
 

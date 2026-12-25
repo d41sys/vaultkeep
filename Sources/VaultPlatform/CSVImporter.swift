@@ -11,6 +11,8 @@ public final class CSVImporter {
         case reading
         /// The file cannot be imported.
         case refused(any Error)
+        /// The file is of no known source: `assignment` says what its columns hold.
+        case assigning(CSVTable)
         case preview(ImportPreview)
         case imported(Report)
     }
@@ -20,6 +22,8 @@ public final class CSVImporter {
         public let added: Int
         public let updated: Int
         public let alreadySaved: Int
+        /// The columns of the file that were left out.
+        public let leftOut: [String]
         /// The numbers of the rows the user skipped, and of those that could not be read.
         public let skipped: [Int]
         public let unreadable: [Int]
@@ -47,11 +51,15 @@ public final class CSVImporter {
     public private(set) var vaultChanged = false
     /// By row number; a conflict without one is added as new.
     public var choices: [Int: ConflictChoice] = [:]
+    /// What the user says the columns of a file of no known source hold.
+    public var assignment = ColumnAssignment()
 
     @ObservationIgnored private let session: VaultSession
     @ObservationIgnored private var file: URL?
     @ObservationIgnored private var digest = Data()
     @ObservationIgnored private var contents: CSVImport?
+    /// The file, if its columns are assigned by hand.
+    @ObservationIgnored private var table: CSVTable?
     /// The `session.revision` the preview was made from.
     @ObservationIgnored private var revision = 0
     /// Raised by `close`, so that what is still reading comes to nothing.
@@ -66,8 +74,8 @@ public final class CSVImporter {
     public func close() {
         generation += 1
         phase = .idle
-        (file, contents, saveError, isSaving, vaultChanged) = (nil, nil, nil, false, false)
-        (fileName, fileState, choices, digest) = ("", .kept, [:], Data())
+        (file, contents, table, saveError, isSaving, vaultChanged) = (nil, nil, nil, nil, false, false)
+        (fileName, fileState, choices, assignment, digest) = ("", .kept, [:], ColumnAssignment(), Data())
     }
 
     public func open(_ url: URL) async {
@@ -78,13 +86,43 @@ public final class CSVImporter {
         let url = url.resolvingSymlinksInPath()
         (phase, file, fileName) = (.reading, url, url.lastPathComponent)
         do {
-            let (contents, digest) = try await Self.read(url)
+            let (table, contents, digest) = try await Self.read(url)
             guard generation == self.generation else { return }
-            (self.contents, self.digest) = (contents, digest)
+            self.digest = digest
+            guard let contents else {
+                (self.table, assignment) = (table, ColumnAssignment(suggestedFor: table.columns))
+                phase = .assigning(table)
+                return
+            }
+            self.contents = contents
             await compare()
         } catch {
             if generation == self.generation { phase = .refused(error) }
         }
+    }
+
+    /// Makes the preview from the columns as they are assigned, if that can be imported.
+    public func assign() async {
+        guard case .assigning(let table) = phase, assignment.problem == nil else { return }
+        let generation = generation
+        phase = .reading
+        do {
+            let contents = try await Self.build(table, assignment)
+            guard generation == self.generation else { return }
+            self.contents = contents
+            await compare()
+        } catch {
+            if generation == self.generation { phase = .assigning(table) }
+        }
+    }
+
+    /// From the preview back to the columns. Choices made for rows are forgotten with the rows.
+    public func back() {
+        guard case .preview = phase, !isSaving, let table else { return }
+        // A comparison that is still running must not bring the preview back.
+        generation += 1
+        (contents, saveError, vaultChanged, choices) = (nil, nil, false, [:])
+        phase = .assigning(table)
     }
 
     /// Makes the preview, and again when the vault changed since the last one.
@@ -132,9 +170,9 @@ public final class CSVImporter {
                 let repeats = skipped.flatMap { shown.repeats[$0] ?? [] }
                 phase = .imported(Report(
                     added: done.added.count, updated: done.result.updated - others,
-                    alreadySaved: shown.alreadySaved.count - repeats.count,
+                    alreadySaved: shown.alreadySaved.count - repeats.count, leftOut: shown.leftOut,
                     skipped: (skipped + repeats).sorted(), unreadable: shown.unreadable))
-                self.contents = nil
+                (self.contents, table) = (nil, nil)
             } else {
                 try session.reloadFromDisk()
                 revision = -1
@@ -169,7 +207,8 @@ public final class CSVImporter {
         }
     }
 
-    private nonisolated static func read(_ url: URL) async throws -> (CSVImport, Data) {
+    /// The logins are nil if the columns have to be assigned first.
+    private nonisolated static func read(_ url: URL) async throws -> (CSVTable, CSVImport?, Data) {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         // Looked at first, so that a huge file is not read into memory, nor anything without an end.
@@ -177,7 +216,14 @@ public final class CSVImporter {
         guard values.isRegularFile == true else { throw CocoaError(.fileReadUnknown) }
         guard values.fileSize ?? 0 <= CSVImport.byteLimit else { throw ImportError.tooLarge }
         let data = try Data(contentsOf: url)
-        return (try CSVImport(data), VaultSession.digest(data))
+        let table = try CSVTable(data)
+        let contents = table.source == nil ? nil : try CSVImport(table)
+        return (table, contents, VaultSession.digest(data))
+    }
+
+    private nonisolated static func build(_ table: CSVTable,
+                                          _ assignment: ColumnAssignment) async throws -> CSVImport {
+        try CSVImport(table, assignment: assignment)
     }
 
     private nonisolated static func preview(_ contents: CSVImport,

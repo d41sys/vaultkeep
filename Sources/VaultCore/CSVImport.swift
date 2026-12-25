@@ -11,13 +11,17 @@ public enum ImportError: Error, Equatable, Sendable {
     case empty
     /// Column names and nothing else.
     case noLogins
-    /// The column names are not those of a known source. A file without a header row ends up here too.
+    /// The column names are not those of a known source, so they have to be assigned by hand.
     case unknownColumns
+    /// The first row does not name the columns of a comma-separated file.
+    case noHeader
 }
 
 /// What a column of an import file holds.
 public enum ImportField: CaseIterable, Sendable {
-    case title, url, username, password, notes
+    case title, url, username, password, totp, notes
+    /// No column is assigned to this: it is the columns that have no field of their own.
+    case customFields
 }
 
 /// A program VaultKeep can import from: which of its columns holds what.
@@ -34,6 +38,10 @@ public struct ImportSource: Equatable, Sendable {
         optional: [.notes])
 
     public static let all = [chrome]
+
+    static func recognise(_ header: [String]) -> (source: ImportSource, positions: [ImportField: Int])? {
+        all.lazy.compactMap { source in source.positions(in: header).map { (source, $0) } }.first
+    }
 
     /// Where each field is, or nil if these are not this source's column names: all of them, each once, and no other.
     func positions(in header: [String]) -> [ImportField: Int]? {
@@ -55,29 +63,48 @@ public struct CSVImport: Sendable {
     public static let byteLimit = 20 * 1024 * 1024
     public static let rowLimit = 20_000
 
-    public let source: ImportSource
+    /// Nil if the columns were assigned by hand.
+    public let source: ImportSource?
     let rows: [ImportPreview.Addition]
     /// The numbers of the rows that have more or fewer cells than there are columns.
     let unreadable: [Int]
+    /// The columns whose values are kept in secret custom fields, and those that are not imported.
+    let keptColumns: [String], leftOut: [String]
+    /// The numbers of the rows whose one-time-code value cannot be used.
+    let unusableCodes: [Int]
 
     public var rowCount: Int { rows.count + unreadable.count }
 
     public init(_ data: Data) throws(ImportError) {
-        guard data.count <= Self.byteLimit else { throw .tooLarge }
-        func recognise(_ header: [String]) -> (ImportSource, [ImportField: Int])? {
-            ImportSource.all.lazy.compactMap { source in source.positions(in: header).map { (source, $0) } }.first
+        try self.init(CSVTable(data))
+    }
+
+    /// The logins of a file from a known source.
+    public init(_ table: CSVTable) throws(ImportError) {
+        guard let (source, positions) = ImportSource.recognise(table.columns) else { throw .unknownColumns }
+        self.init(table, source: source, positions: positions, keeping: [], leftOut: [])
+    }
+
+    /// The logins of a file whose columns were assigned by hand.
+    public init(_ table: CSVTable, assignment: ColumnAssignment) throws(ColumnAssignment.Problem) {
+        if let problem = assignment.problem { throw problem }
+        var positions: [ImportField: Int] = [:], kept: [Int] = [], leftOut: [String] = []
+        for (column, use) in assignment.uses.enumerated() {
+            switch use {
+            case .field(let field): positions[field] = column
+            case .secretField: kept.append(column)
+            case .leftOut: leftOut.append(table.columns[column])
+            }
         }
-        // The column names are looked at before the rest, so that a file of another format is called that, and not
-        // one with a broken row.
-        var records = try CSV.records(of: data, limit: Self.rowLimit + 1) { header throws(ImportError) in
-            guard recognise(header) != nil else { throw .unknownColumns }
-        }[...]
-        guard let header = records.popFirst()?.cells, let (source, positions) = recognise(header) else { throw .empty }
-        guard !records.isEmpty else { throw .noLogins }
-        self.source = source
-        var rows: [ImportPreview.Addition] = [], unreadable: [Int] = []
-        for record in records {
-            guard record.cells.count == header.count else {
+        self.init(table, source: nil, positions: positions, keeping: kept, leftOut: leftOut)
+    }
+
+    private init(_ table: CSVTable, source: ImportSource?, positions: [ImportField: Int], keeping kept: [Int],
+                 leftOut: [String]) {
+        var rows: [ImportPreview.Addition] = [], unreadable: [Int] = [], unusableCodes: [Int] = []
+        var filled: Set<Int> = []
+        for record in table.records {
+            guard record.cells.count == table.columns.count else {
                 unreadable.append(record.number)
                 continue
             }
@@ -86,10 +113,29 @@ public struct CSVImport: Sendable {
             var draft = CredentialDraft(title: value(.title), urls: url.isEmpty ? [] : [url], username: value(.username),
                                         password: value(.password), notes: value(.notes))
             if draft.title.isEmpty, let host = URLMatcher.site(url)?.host { draft.title = host }
+            func keep(_ column: Int) {
+                draft.customFields.append(.init(name: table.columns[column], value: record.cells[column], isSecret: true))
+            }
+            for column in kept where !record.cells[column].isEmpty {
+                keep(column)
+                filled.insert(column)
+            }
+            if let column = positions[.totp], !record.cells[column].isEmpty {
+                if TOTP(record.cells[column]) == nil {
+                    keep(column)
+                    unusableCodes.append(record.number)
+                } else {
+                    draft.totpSecret = record.cells[column]
+                }
+            }
             rows.append(.init(number: record.number, draft: draft))
         }
+        self.source = source
         self.rows = rows
         self.unreadable = unreadable
+        self.unusableCodes = unusableCodes
+        keptColumns = kept.filter(filled.contains).map { table.columns[$0] }
+        self.leftOut = leftOut
     }
 }
 
@@ -120,7 +166,12 @@ public struct ImportPreview: Sendable {
         public func allowed(_ choice: ConflictChoice) -> ConflictChoice { choices.contains(choice) ? choice : .add }
     }
 
-    public let source: ImportSource
+    /// Nil if the columns were assigned by hand.
+    public let source: ImportSource?
+    /// The columns whose values go into secret custom fields, and those that are not imported.
+    public let keptColumns: [String], leftOut: [String]
+    /// The numbers of the rows whose one-time-code value cannot be used and goes into a secret custom field.
+    public let unusableCodes: [Int]
     public fileprivate(set) var added: [Addition] = []
     public fileprivate(set) var conflicts: [Conflict] = []
     /// The numbers of the rows that are skipped because nothing would be lost.
@@ -158,7 +209,8 @@ public enum ConflictChoice: CaseIterable, Sendable {
 extension CSVImport {
     /// Compares with `logins`, the vault's. Takes them rather than the vault, so that it can run off the main actor.
     public func preview(against logins: [Credential]) -> ImportPreview {
-        var preview = ImportPreview(source: source, unreadable: unreadable)
+        var preview = ImportPreview(source: source, keptColumns: keptColumns, leftOut: leftOut,
+                                    unusableCodes: unusableCodes, unreadable: unreadable)
         var held = HeldValues(), candidates = DuplicateIndex()
         for login in logins {
             held.insert(CredentialDraft(login), as: .login(login.id))
@@ -193,7 +245,9 @@ extension CSVImport {
         }
         for index in preview.conflicts.indices {
             let conflict = preview.conflicts[index]
-            preview.conflicts[index].canUpdate = !conflict.differences.contains(.title)
+            // An update would replace a saved one-time-code secret, of which no history is kept.
+            let replacesCode = conflict.differences.contains(.totp) && !conflict.existing.totpSecret.value.isEmpty
+            preview.conflicts[index].canUpdate = !conflict.differences.contains(.title) && !replacesCode
                 && kept.insert(conflict.existing.id).inserted
         }
         return preview
@@ -213,7 +267,9 @@ private extension CredentialDraft {
         if !row.username.isEmpty, !row.username.utf8.elementsEqual(username.utf8) { fields.append(.username) }
         // By bytes: Swift takes two spellings of an accented letter for the same, a website does not.
         if !row.password.isEmpty, !row.password.utf8.elementsEqual(password.utf8) { fields.append(.password) }
+        if !row.totpSecret.isEmpty, !row.totpSecret.utf8.elementsEqual(totpSecret.utf8) { fields.append(.totp) }
         if !notes.holdsNotes(row.notes) { fields.append(.notes) }
+        if !row.customFields.allSatisfy(holds) { fields.append(.customFields) }
         return fields
     }
 }

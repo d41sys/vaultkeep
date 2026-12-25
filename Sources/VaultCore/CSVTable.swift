@@ -1,0 +1,125 @@
+import Foundation
+
+/// A comma-separated file with a row of column names, read and not yet given a meaning.
+public struct CSVTable: Sendable {
+    /// The names of the columns, each one different: a repeated name gets a number, an empty one its position.
+    public let columns: [String]
+    /// The rows below the names.
+    let records: [CSV.Record]
+
+    public init(_ data: Data) throws(ImportError) {
+        guard data.count <= CSVImport.byteLimit else { throw .tooLarge }
+        // The first row is looked at before the rest, so that a file of another kind is called that, and not one with
+        // a broken row.
+        var records = try CSV.records(of: data, limit: CSVImport.rowLimit + 1) { header throws(ImportError) in
+            guard ImportSource.recognise(header) != nil || Self.areColumnNames(header) else { throw .noHeader }
+        }[...]
+        guard let header = records.popFirst()?.cells else { throw .empty }
+        guard !records.isEmpty else { throw .noLogins }
+        var taken: Set<String> = []
+        columns = header.enumerated().map { index, cell in
+            let blank = cell.allSatisfy(\.isWhitespace)
+            let base = blank ? "Column \(index + 1)" : cell
+            var name = base, number = 2
+            while !taken.insert(name).inserted {
+                name = "\(base) \(number)"
+                number += 1
+            }
+            return name
+        }
+        self.records = Array(records)
+    }
+
+    /// The source whose column names these are. Nil if the columns have to be assigned by hand.
+    public var source: ImportSource? { ImportSource.recognise(columns)?.source }
+
+    /// What the first rows have in `column`, each on one line and cut short. Rows of another length are not looked at:
+    /// their cells may belong to other columns.
+    public func samples(of column: Int) -> [String] {
+        records.lazy.filter { $0.cells.count == columns.count }.prefix(3).map { record in
+            let cell = record.cells[column]
+            let line = cell.prefix(60).split(whereSeparator: \.isNewline).joined(separator: " ")
+            return cell.dropFirst(60).isEmpty ? line : line + "…"
+        }
+    }
+
+    /// Whether this first row names columns, and is not already a login. Taken for one, a login would be lost and its
+    /// password shown as the name of a column, so a row has to show that it is one: it names a password, or two
+    /// things VaultKeep knows, or nothing but such things; and no cell is a website or an address of a person.
+    private static func areColumnNames(_ row: [String]) -> Bool {
+        let looksLikeAValue = row.contains { cell in
+            let cell = cell.trimmingCharacters(in: .whitespaces).lowercased()
+            return cell.contains("://") || cell.hasPrefix("www.") || cell.wholeMatch(of: /\S+@\S+\.\S+/) != nil
+        }
+        guard !looksLikeAValue else { return false }
+        let known = row.compactMap(ColumnAssignment.field(named:))
+        return known.contains(.password) || known.count >= 2 || known.count == row.count
+    }
+}
+
+/// What is done with one column of a file.
+public enum ColumnUse: Hashable, Sendable {
+    /// Its values are kept in a secret custom field with the column's name.
+    case secretField
+    case leftOut
+    case field(ImportField)
+}
+
+/// What is done with each column of a file, in the order of the columns.
+public struct ColumnAssignment: Equatable, Sendable {
+    public enum Problem: Error, Equatable, Sendable {
+        case twice(ImportField)
+        case noPassword
+        case noTitleOrWebsite
+    }
+
+    public var uses: [ColumnUse]
+
+    public init(uses: [ColumnUse] = []) { self.uses = uses }
+
+    /// Why nothing can be imported like this.
+    public var problem: Problem? {
+        var fields: Set<ImportField> = []
+        for case .field(let field) in uses where !fields.insert(field).inserted { return .twice(field) }
+        if !fields.contains(.password) { return .noPassword }
+        return fields.contains(.title) || fields.contains(.url) ? nil : .noTitleOrWebsite
+    }
+
+    /// The names a column of each field often has, in lower case and without spaces, hyphens and underscores. The
+    /// first that a file has is preselected.
+    private static let commonNames: [(field: ImportField, names: [String])] = [
+        (.title, ["title", "name", "accountname", "itemname", "entry", "account"]),
+        (.url, ["url", "website", "loginurl", "loginuri", "weburl", "uri", "origin", "hostname", "site", "link"]),
+        (.username, ["username", "user", "login", "loginname", "loginusername", "userid", "email", "emailaddress",
+                     "benutzername", "usuario", "utilisateur"]),
+        (.password, ["password", "loginpassword", "pass", "passwd", "pwd", "kennwort", "passwort", "motdepasse",
+                     "contraseña", "senha", "wachtwoord", "mậtkhẩu"]),
+        (.totp, ["totp", "otp", "otpauth", "otpsecret", "otpurl", "logintotp", "onetimecode", "onetimepassword",
+                 "2fa", "authenticatorkey"]),
+        (.notes, ["notes", "note", "comments", "comment", "memo", "extra"]),
+    ]
+
+    private static func key(_ name: String) -> String {
+        // Composed, as the names above are written: a file can spell an accented letter as two.
+        name.precomposedStringWithCanonicalMapping.lowercased().filter { !$0.isWhitespace && $0 != "-" && $0 != "_" }
+    }
+
+    static func field(named name: String) -> ImportField? {
+        let key = key(name)
+        return commonNames.first { $0.names.contains(key) }?.field
+    }
+
+    public init(suggestedFor columns: [String]) {
+        let keys = columns.map(Self.key)
+        var uses = Array(repeating: ColumnUse.secretField, count: columns.count)
+        for (field, names) in Self.commonNames {
+            for name in names {
+                guard let column = keys.indices.first(where: { keys[$0] == name && uses[$0] == .secretField })
+                else { continue }
+                uses[column] = .field(field)
+                break
+            }
+        }
+        self.uses = uses
+    }
+}
