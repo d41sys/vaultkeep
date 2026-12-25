@@ -88,6 +88,9 @@ enum AppConnection {
                  candidates: logins, code: 15)
         case .invalidTOTP:
             fail("The one-time-code secret cannot be used. Nothing was changed.", code: 64)
+        case .tooManyWebsites:
+            fail("The websites are too many or too long to show when VaultKeep asks for approval. Nothing was changed. "
+                 + "Set them in the app.", code: 64)
         case .emptyLogin:
             fail("The login would have no title, username or password. Nothing was changed.", code: 64)
         case .unusableTOTP:
