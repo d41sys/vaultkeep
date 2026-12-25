@@ -1,7 +1,7 @@
 // The trial app, used from a script through driver.m.
 
-import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { start } from './processes.mjs';
 import { inTime, until } from './until.mjs';
 
 export class App {
@@ -14,13 +14,13 @@ export class App {
     const app = new App();
     let errors = '';
     // Not through the bundle's start script: macOS does not pass DYLD_* on to /bin/sh.
-    app.#process = spawn(`${directory}/VaultKeep.app/Contents/MacOS/VaultKeepMac`, [], {
+    app.#process = start(`${directory}/VaultKeep.app/Contents/MacOS/VaultKeepMac`, [], {
       env: { ...process.env, VAULTKEEP_TRIAL_DIRECTORY: directory, DYLD_INSERT_LIBRARIES: driver },
       stdio: ['ignore', 'ignore', 'pipe', 'pipe'],
     });
     app.#process.stderr.on('data', (data) => { errors = (errors + data).slice(-2000); });
     const loaded = new Promise((resolve) => { app.#waiting.set(0, resolve); });
-    app.closed = new Promise((resolve) => { app.#process.once('exit', resolve); });
+    app.closed = app.#process.closed;
     createInterface({ input: app.#process.stdio[3] }).on('line', (line) => {
       const { id, result } = JSON.parse(line);
       app.#waiting.get(id)?.(result);

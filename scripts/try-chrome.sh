@@ -6,6 +6,9 @@
 #   sh scripts/try-chrome.sh                  exit code 1 if a step failed
 #   PICTURES=1 sh scripts/try-chrome.sh       also takes pictures, light and dark, in .build/trial-chrome/pictures
 #
+# Stopping it (Ctrl-C, kill) ends the app and Chrome and removes the vault and the profile. After kill -9 they end too, but
+# the next run does the removing, and a build that was going on runs to its end.
+#
 # Real: the debug app with an invented vault (see scripts/trial.sh), the extension, the browser host, and Chrome for
 # Testing with a new profile. It touches nothing of yours, not even the clipboard.
 # Not real: the web site, the clipboard, and the system's "Touch ID or password" dialog, which nobody could answer.
@@ -27,12 +30,5 @@ CHROME_FOR_TESTING=${CHROME_FOR_TESTING:-$(node scripts/trial/find-chrome.mjs)}
 }
 export CHROME_FOR_TESTING
 
-# Always the same start: a new vault, new settings and a new browser profile.
-clean() { rm -rf "$TRIAL/VaultKeep" "$TRIAL/Google" "$TRIAL/settings.plist" "$TRIAL/site.key" "$TRIAL/site.crt"; }
-clean
-trap clean EXIT
-mkdir -p "$TRIAL"
-
-NO_OPEN=1 TRIAL_NAME=chrome sh scripts/trial.sh 10 > "$TRIAL/build.log" 2>&1 || { cat "$TRIAL/build.log" >&2; exit 1; }
-clang -fobjc-arc -Wall -dynamiclib -framework AppKit -framework LocalAuthentication -o "$TRIAL/driver.dylib" scripts/trial/driver.m
-node scripts/trial/try-chrome.mjs "$TRIAL" "$TRIAL/driver.dylib" "$(pwd)/Extensions/Chrome"
+# In place of this shell, so that whoever stops this command stops the script that has to end the app and Chrome.
+exec node scripts/trial/try-chrome.mjs

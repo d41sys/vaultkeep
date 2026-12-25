@@ -1,9 +1,9 @@
 // Chrome for Testing with the unpacked extension and a profile of its own, used from a script over the DevTools protocol.
 // It has no window on screen, no way to the network but the trial site, and never the user's profile or Keychain.
 
-import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { start } from './processes.mjs';
 import { inTime, until } from './until.mjs';
 
 /** The ID Chrome gives an unpacked extension whose manifest has a "key". */
@@ -24,7 +24,7 @@ export class Chrome {
     const chrome = new Chrome();
     chrome.extension = extensionID(extension);
     let errors = '';
-    chrome.#process = spawn(path, [
+    chrome.#process = start(path, [
       '--headless=new', '--remote-debugging-pipe', '--use-mock-keychain', '--password-store=basic',
       `--user-data-dir=${directory}/Google/Chrome`, `--load-extension=${extension}`, `--disable-extensions-except=${extension}`,
       // Only the names nobody can own, and nothing else: Chrome itself has things to tell its maker.
@@ -37,10 +37,10 @@ export class Chrome {
     ], { env: { ...process.env, VAULTKEEP_TRIAL_DIRECTORY: directory }, stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] });
     chrome.#process.stderr.on('data', (data) => { errors = (errors + data).slice(-2000); });
     chrome.#process.stdio[3].on('error', () => {});
-    chrome.closed = new Promise((resolve) => { chrome.#process.once('exit', resolve); });
-    chrome.closed.then(() => {
+    chrome.closed = chrome.#process.closed;
+    chrome.closed.then((reason) => {
       chrome.isClosed = true;
-      for (const { reject } of chrome.#waiting.values()) reject(new Error(`Chrome ended, or hung and was ended: ${errors}`));
+      for (const { reject } of chrome.#waiting.values()) reject(new Error(`Chrome ended, or hung and was ended (${reason}): ${errors}`));
       chrome.#waiting.clear();
     });
     let rest = Buffer.alloc(0);
