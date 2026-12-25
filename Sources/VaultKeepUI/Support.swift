@@ -115,7 +115,8 @@ struct ErrorAlert: ViewModifier {
         content.alert("Something went wrong",
                       isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } }),
                       presenting: message) { _ in
-            Button("OK", role: .cancel) {}
+            // Without the cancel role: with it, Return does nothing.
+            Button("OK") {}
         } message: { text in
             Text(text)
         }
