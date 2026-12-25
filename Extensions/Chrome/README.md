@@ -79,7 +79,7 @@ Socket path resolution:
    with Touch ID or your Mac password. If they differ, or you did not click Connect, click **Deny**. Closing either
    window refuses, and the request ends after a minute.
 
-You connect again each time the browser starts, and after the extension is reloaded or updated. The key the
+You connect again each time the browser or VaultKeep restarts, and after the extension is reloaded or updated. The key the
 extension signs its requests with is kept in memory only (`chrome.storage.session`) and never written to the
 browser profile, so a program that reads your profile folder cannot use it to ask VaultKeep for logins. In an
 unsigned development build, the app cannot persist approved browser keys to the data-protection Keychain (which
