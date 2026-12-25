@@ -4,7 +4,7 @@ import VaultCore
 
 /// Where a command that only reads gets its answer: the running app, or the file that `--vault` names.
 struct SourceOptions: ParsableArguments {
-    @Option(help: "Read this vault or backup file, without the app.", completion: .file())
+    @Option(help: ArgumentHelp("Read this vault or backup file, without the app.", valueName: "file"), completion: .file())
     var vault: String?
 
     @Flag(help: "With --vault: read the master password from standard input.")
