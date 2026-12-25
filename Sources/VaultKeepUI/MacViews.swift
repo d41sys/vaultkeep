@@ -273,8 +273,13 @@ public struct QuickSearchView: View {
     }
 
     private func copy(_ value: String, _ name: String) {
-        model.copy(value)
-        status.show("Copied \(name)")
+        if model.copy(value) {
+            status.show("Copied \(name)")
+        } else {
+            // Said here, so the main window must not bring it up later.
+            model.errorMessage = nil
+            status.show("Could not copy", isFailure: true)
+        }
     }
 
     private func unlockWithBiometrics() {
@@ -387,13 +392,13 @@ struct AssociationPrompt: View {
 
 struct SavePrompt: View {
     let request: BrowserSaveRequest
-    let onCopy: (String) -> Void
+    let onCopy: (String) -> Bool
     let answer: (BrowserSaveDecision) -> Void
     @State private var draft: CredentialDraft
     @State private var updateTarget: UUID?
     @State private var errorMessage: String?
 
-    init(request: BrowserSaveRequest, onCopy: @escaping (String) -> Void,
+    init(request: BrowserSaveRequest, onCopy: @escaping (String) -> Bool,
          answer: @escaping (BrowserSaveDecision) -> Void) {
         self.request = request
         self.onCopy = onCopy

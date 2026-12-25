@@ -62,15 +62,17 @@ struct VKBarLabelStyle: LabelStyle {
     }
 }
 
-/// A short confirmation in the action bar that goes away by itself.
+/// A short confirmation, or a short failure, in the action bar that goes away by itself.
 @MainActor
 @Observable
 final class VKStatus {
     private(set) var text: String?
+    private(set) var isFailure = false
     @ObservationIgnored private var reset: Task<Void, Never>?
 
-    func show(_ text: String) {
+    func show(_ text: String, isFailure: Bool = false) {
         self.text = text
+        self.isFailure = isFailure
         AccessibilityNotification.Announcement(text).post()
         reset?.cancel()
         reset = Task {
@@ -89,8 +91,9 @@ struct VKStatusSwitcher<Content: View>: View {
     var body: some View {
         ZStack(alignment: .leading) {
             if let text = status.text {
-                VKBarTitle(title: text, systemImage: "checkmark.circle.fill")
-                    .tint(.green)
+                VKBarTitle(title: text,
+                           systemImage: status.isFailure ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                    .tint(status.isFailure ? .orange : .green)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             } else {
                 content.transition(.opacity)

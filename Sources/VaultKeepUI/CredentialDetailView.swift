@@ -250,9 +250,10 @@ struct CredentialDetailView: View {
         CopyFeedbackButton(label: name) { copy(value, name) }
     }
 
-    private func copy(_ value: String, _ name: String) {
-        model.copy(value)
+    private func copy(_ value: String, _ name: String) -> Bool {
+        guard model.copy(value) else { return false }
         onCopy(name)
+        return true
     }
 
     private func membership<Element: Hashable>(of element: Element, in set: Binding<Set<Element>>) -> Binding<Bool> {

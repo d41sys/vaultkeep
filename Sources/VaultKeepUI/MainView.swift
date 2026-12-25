@@ -415,8 +415,7 @@ struct MainView: View {
     }
 
     private func copy(_ value: String, _ name: String) {
-        model.copy(value)
-        confirmCopy(name)
+        if model.copy(value) { confirmCopy(name) }
     }
 
     private func confirmCopy(_ name: String) { status.show("Copied \(name)") }

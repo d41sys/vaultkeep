@@ -363,8 +363,7 @@ struct PairingContent: View {
                 .font(.caption.monospaced())
                 .padding(.vertical, VKSpace.hair)
             Button {
-                model.copy(invite.encoded)
-                copiedCode = true
+                copiedCode = model.copy(invite.encoded)
                 Task {
                     try? await Task.sleep(for: .seconds(1.8))
                     copiedCode = false
