@@ -83,7 +83,7 @@ import Testing
     // MARK: Preselection and what is required
 
     @Test func commonNamesArePreselectedEachFieldOnce() {
-        let columns = ["Account Name", "Web Site", "URL", "User", "E-mail", "PASSWORD", "password 2", "2FA",
+        let columns = ["Account Name", "Web Site", "URL", "User", "E-mail", "PASSWORD", "password 2", "TOTP",
                        "Comments", "pin"]
         #expect(ColumnAssignment(suggestedFor: columns).uses == [
             .field(.title), .secretField, .field(.url), .field(.username), .secretField, .field(.password), .secretField,

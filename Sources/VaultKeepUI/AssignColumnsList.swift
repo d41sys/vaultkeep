@@ -113,11 +113,11 @@ struct FirstRowQuestion: View {
                 }
             }
             Section {
-                VKButtonRow { _ in
+                VKButtonRow { fillsWidth in
                     Button("They Are Column Names") { onAnswer(true) }
-                        .buttonStyle(.vkSecondary)
+                        .buttonStyle(.vk(isPrimary: false, fillsWidth: fillsWidth))
                     Button("It Is a Login") { onAnswer(false) }
-                        .buttonStyle(.vkSecondary)
+                        .buttonStyle(.vk(isPrimary: false, fillsWidth: fillsWidth))
                 }
             }
         }

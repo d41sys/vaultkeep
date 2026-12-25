@@ -39,7 +39,7 @@ enum ErrorText {
             case .empty: return "The file is empty. \(supported)"
             case .noLogins: return "The file has column names and no logins."
             case .unknownColumns, .noHeader:
-                return "This file does not start with a row of column names separated by commas. Add one such as “title,website,username,password” as its first row."
+                return "This file does not start with a row of column names, such as “title,website,username,password”, with its values separated by commas. \(supported)"
             }
         case let error as DraftError:
             switch error {

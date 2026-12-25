@@ -118,7 +118,7 @@ public struct ColumnAssignment: Equatable, Sendable {
         (.password, ["password", "loginpassword", "pass", "passwd", "pwd", "kennwort", "passwort", "motdepasse",
                      "contraseña", "senha", "wachtwoord", "mậtkhẩu"]),
         (.totp, ["totp", "otp", "otpauth", "otpsecret", "otpurl", "logintotp", "onetimecode", "onetimepassword",
-                 "2fa", "authenticatorkey"]),
+                 "authenticatorkey"]),
         (.notes, ["notes", "note", "comments", "comment", "memo", "extra"]),
     ]
 
