@@ -449,6 +449,18 @@ func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations: 1, para
             == [CredentialDraft(password: "p@ss: word!")])
     }
 
+    /// The first line is the one Paste & Parse shows as its example.
+    @Test(arguments: ["GitHub — https://github.com", "GitHub - https://github.com", "GitHub: https://github.com"])
+    func aNameAndALinkOnOneLine(heading: String) {
+        #expect(PasteParser.parse("\(heading)\nusername: alice@example.com\npassword: correct-horse")
+            == [CredentialDraft(title: "GitHub", urls: ["https://github.com"], username: "alice@example.com",
+                                password: "correct-horse")])
+        // A link further down is part of a note.
+        #expect(PasteParser.parse("GitHub\nalice@example.com\npassword: correct-horse\nHelp: https://help.example/reset")
+            == [CredentialDraft(title: "GitHub", username: "alice@example.com", password: "correct-horse",
+                                notes: "Help: https://help.example/reset")])
+    }
+
     @Test func unlabeledSiteUserPassword() {
         #expect(PasteParser.parse("Netflix\nme@example.com\nhunter2")
             == [CredentialDraft(title: "Netflix", username: "me@example.com", password: "hunter2")])

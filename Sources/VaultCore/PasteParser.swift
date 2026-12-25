@@ -138,6 +138,10 @@ public enum PasteParser {
                 }
                 continue
             }
+            // "GitHub — https://github.com" as the heading of a login.
+            if d.title.isEmpty, d.urls.isEmpty, leftovers.isEmpty, let (name, url) = namedLink(line) {
+                d.title = name; d.urls = [url]; continue
+            }
             // A bare domain ("site.com") is only a URL when the block has none yet: later bare-domain lines are
             // more likely passwords such as "hunter2.io". Lines with a scheme or "www." are always URLs.
             if let url = normalizedURL(line), d.urls.isEmpty || hasURLPrefix(line) {
@@ -232,6 +236,13 @@ public enum PasteParser {
         guard !value.isEmpty, label.count <= 20 else { return nil }
         for (field, names) in labels where names.contains(label) { return (field, value) }
         return nil
+    }
+
+    /// "GitHub — https://github.com", "GitHub: https://github.com": a short name, a separator and a web address.
+    private static func namedLink(_ line: String) -> (String, String)? {
+        guard let match = line.wholeMatch(of: #/(?i)(\S.{0,39}?)(?:\s+[—–|-]|\s*:)\s+(https?:\/\/\S+)/#),
+              let url = normalizedURL(String(match.2)) else { return nil }
+        return (String(match.1), url)
     }
 
     /// "user:pass", "user / pass", "user | pass" on one line, but not a URL or a labeled line.
