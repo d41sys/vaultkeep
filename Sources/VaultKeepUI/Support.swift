@@ -72,7 +72,11 @@ enum ErrorText {
         case let error as SyncError:
             return message(for: error)
         case is SyncCoordinator.SyncIsOff:
+            #if os(macOS)
+            return "Sync is off. Turn it on in Devices & Sync first."
+            #else
             return "Sync is off. Turn it on in Devices first."
+            #endif
         case let error as PasswordGenerator.Failure:
             switch error {
             case .invalidLength: return "Choose a length of at least 1."
@@ -292,11 +296,11 @@ enum Biometry {
         }
     }
 
-    /// Set when the device has biometrics but this build cannot use them (no keychain entitlement, i.e. an
-    /// unsigned development build). Shown instead of the toggle, so the option never fails after the fact.
+    /// Set when the device has biometrics but this build cannot use them (no keychain entitlement: it is not
+    /// signed for one). Shown instead of the toggle, so the option never fails after the fact.
     static var unavailableInThisBuild: String? {
         guard !BiometricKeyStore.hasKeychainEntitlement, BiometricKeyStore.isBiometryHardwareReady else { return nil }
-        return "\(name) unlock needs the signed VaultKeep app. This development build is not signed with a keychain entitlement, so it unlocks with the master password only."
+        return "\(name) unlock needs the signed VaultKeep app. This build is not signed with a keychain entitlement, so it unlocks with the master password only."
     }
 }
 

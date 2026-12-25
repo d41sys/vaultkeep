@@ -8,6 +8,8 @@ struct VaultKeepMacApp: App {
     @State private var model: AppModel
 
     init() {
+        // A tab would be a second main window.
+        NSWindow.allowsAutomaticWindowTabbing = false
         let model = AppModel()
         // Starts the browser socket, and sync if it is on, right away: Chrome and the menu bar item work without a
         // window.
@@ -96,8 +98,11 @@ struct VaultKeepMacApp: App {
                 .presentsBrowserRequests(model)
                 .presentsCommandApprovals(model)
                 .presentsFailedBrowserSaves(model)
-                .accessibilityLabel(model.hasSaveNotice ? "VaultKeep, changes not saved"
-                                    : model.session.vault == nil ? "VaultKeep, locked" : "VaultKeep, unlocked")
+                .presentsMainWindowRequests(model)
+                .accessibilityLabel(!model.hasSaveNotice
+                                    ? (model.session.vault == nil ? "VaultKeep, locked" : "VaultKeep, unlocked")
+                                    : model.session.failedSave == nil && model.session.lostChanges == nil
+                                        ? "VaultKeep, vault file was damaged" : "VaultKeep, changes not saved")
         }
         .menuBarExtraStyle(.window)
     }
@@ -120,6 +125,8 @@ private struct MainWindow: View {
             .handlesCredentialExchange(model)
             .presentsBrowserRequests(model)
             .presentsCommandApprovals(model)
+            // What the system hands over goes to this window; it does not open another.
+            .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
             .frame(minWidth: MacWindowSize.minimum.width, minHeight: MacWindowSize.minimum.height)
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { model.activate() }

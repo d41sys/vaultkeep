@@ -17,9 +17,21 @@ public enum MacWindowSize {
     public static let minimum = CGSize(width: 760, height: 500)
 }
 
-/// Brings the main window forward, opening one if none is on screen.
+/// Brings the main window forward, opening one if there is none. There is never a second one: two would share the
+/// import sheet and both listen to the menu bar.
 @MainActor
 public func showMainWindow(_ openWindow: OpenWindowAction) {
+    guard NSApp.isHidden else { return showUnhiddenMainWindow(openWindow) }
+    NSApp.unhideWithoutActivation()
+    Task {
+        // A hidden window looks like a closed one until the app is shown again, which takes a moment.
+        for _ in 0..<50 where NSApp.isHidden { try? await Task.sleep(for: .milliseconds(20)) }
+        showUnhiddenMainWindow(openWindow)
+    }
+}
+
+@MainActor
+private func showUnhiddenMainWindow(_ openWindow: OpenWindowAction) {
     if let window = NSApp.windows.first(where: {
         $0.identifier?.rawValue.hasPrefix(MacWindowID.main) == true && ($0.isVisible || $0.isMiniaturized)
     }) {
@@ -37,10 +49,24 @@ extension View {
         modifier(BrowserRequestPresenter(model: model))
     }
 
+    /// Opens or brings forward the main window for a menu command that it carries out.
+    public func presentsMainWindowRequests(_ model: AppModel) -> some View {
+        modifier(MainWindowRequestPresenter(model: model))
+    }
+
     /// Brings the main window and its warning forward when a login from Chrome could not be saved: Chrome is in front
     /// then, and there may be no window.
     public func presentsFailedBrowserSaves(_ model: AppModel) -> some View {
         modifier(FailedBrowserSavePresenter(model: model))
+    }
+}
+
+struct MainWindowRequestPresenter: ViewModifier {
+    let model: AppModel
+    @Environment(\.openWindow) private var openWindow
+
+    func body(content: Content) -> some View {
+        content.onChange(of: model.windowRequests.count) { showMainWindow(openWindow) }
     }
 }
 
@@ -321,7 +347,7 @@ public struct BrowserRequestView: View {
                     .padding(VKSpace.xxl)
             }
         }
-        .frame(width: 460)
+        .frame(width: VKLayout.promptWidth)
         .fixedSize(horizontal: false, vertical: true)
         // Closes after an answer and also when a request goes away by itself (e.g. declined because the vault locked).
         .onChange(of: model.browser.pendingAssociation == nil && model.browser.pendingSave == nil,
