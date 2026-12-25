@@ -4,6 +4,7 @@
 - **Tests:** Run Swift tests with `sh scripts/test.sh` (works with Command Line Tools without Xcode) and Chrome extension tests with `cd Extensions/Chrome && node --test tests/*.test.js`.
 - **Dev bundle:** Build and launch the macOS dev bundle with `sh scripts/dev-bundle.sh <path>/VaultKeep.app`.
 - **Trial run:** `sh scripts/trial.sh [number of logins]` opens a debug build with an invented vault and touches nothing of the user's. Use it whenever you need the running app.
+- **Chrome for real:** `sh scripts/try-chrome.sh` goes through connect, fill, save and generate in Chrome for Testing with the trial app and prints `PASS` or `FAIL` for every step. Run it after a change to the extension, the browser host or the app's browser windows.
 
 ## Agent skills
 

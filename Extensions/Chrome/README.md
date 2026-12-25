@@ -124,3 +124,13 @@ for f in *.js lib/*.js; do
 done
 node --test tests/*.test.js
 ```
+
+These run without a browser. To try the extension in a browser with the real app, on an invented vault:
+
+```sh
+npx playwright install chromium   # once: Chrome for Testing
+sh scripts/try-chrome.sh          # from the repository root
+```
+
+It connects, approves, fills, saves, updates and generates like a user, and prints `PASS` or `FAIL` for every step. It does
+not touch your vault, browsers or clipboard. The system's Touch ID or password dialog is the one part it answers itself.

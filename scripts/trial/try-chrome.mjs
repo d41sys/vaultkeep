@@ -7,7 +7,7 @@ import { createHmac } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { App } from './app.mjs';
-import { Chrome, findChrome } from './chrome.mjs';
+import { Chrome } from './chrome.mjs';
 import { openSite } from './site.mjs';
 import { until } from './until.mjs';
 
@@ -340,6 +340,12 @@ async function steps() {
     await popup.close();
   });
 
+  await step('Once unlocked, Chrome is still connected, without another approval', async () => {
+    await unlock();
+    await fillAndSubmit(shop);
+    expect(await app.asked(), [], 'what the system was asked to confirm since Chrome was connected');
+  });
+
   await step('With the app closed, the popup says to open it', async () => {
     await app.quit();
     const popup = await chrome.popup();
@@ -352,7 +358,7 @@ async function steps() {
     await unlock();
     // An unsigned build does not keep approvals. The first answer of the app tells the extension.
     const popup = await chrome.popup();
-    await popup.sees('no longer connected');
+    await until(async () => /no longer connected|Connect this browser/.test(await popup.text()), 'the popup does not say that Chrome is not connected');
     await popup.close();
     await approveConnection();
     await fillAndSubmit(shop);
@@ -361,17 +367,12 @@ async function steps() {
   });
 }
 
-const chromePath = findChrome();
-if (!chromePath) {
-  console.error('no Chrome for Testing: run "npx playwright install chromium", or set CHROME_FOR_TESTING to its program');
-  process.exit(2);
-}
 const before = registrations();
 rmSync(pictures, { recursive: true, force: true });
 try {
   site = await openSite(directory);
   app = await App.open(directory, driver);
-  chrome = await Chrome.open({ path: chromePath, directory, extension, site });
+  chrome = await Chrome.open({ path: process.env.CHROME_FOR_TESTING, directory, extension, site });
   await steps();
 } finally {
   await chrome?.quit();

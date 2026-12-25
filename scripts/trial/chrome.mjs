@@ -2,27 +2,9 @@
 // It has no window on screen, no way to the network but the trial site, and never the user's profile or Keychain.
 
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { homedir } from 'node:os';
 import { until } from './until.mjs';
-
-/** Chrome for Testing as Playwright or Puppeteer install it, the newest first, or `$CHROME_FOR_TESTING`. */
-export function findChrome() {
-  if (process.env.CHROME_FOR_TESTING) return process.env.CHROME_FOR_TESTING;
-  const name = 'Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
-  for (const folder of [`${homedir()}/Library/Caches/ms-playwright`, `${homedir()}/.cache/puppeteer/chrome`]) {
-    if (!existsSync(folder)) continue;
-    const versions = readdirSync(folder).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
-    for (const version of versions) {
-      for (const build of ['chrome-mac-arm64', 'chrome-mac-x64']) {
-        const path = `${folder}/${version}/${build}/${name}`;
-        if (existsSync(path)) return path;
-      }
-    }
-  }
-  return null;
-}
 
 /** The ID Chrome gives an unpacked extension whose manifest has a "key". */
 function extensionID(extension) {
