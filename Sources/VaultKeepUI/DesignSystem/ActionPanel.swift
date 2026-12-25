@@ -66,7 +66,7 @@ struct VKActionPanel: View {
         }
         .frame(width: VKLayout.actionPanelWidth)
         .vkFloatingPanel()
-        .onAppear { isFocused = true }
+        .focusedOnAppear($isFocused)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Actions for \(title)")
         .accessibilityAddTraits(.isModal)

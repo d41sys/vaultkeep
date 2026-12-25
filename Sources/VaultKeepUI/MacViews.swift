@@ -186,7 +186,7 @@ public struct QuickSearchView: View {
                 .textFieldStyle(.plain)
                 .font(.title3)
                 .focused($searchFocused)
-                .onAppear { searchFocused = true }
+                .focusedOnAppear($searchFocused)
                 .onChange(of: query) {
                     selection = nil
                     model.session.noteActivity()

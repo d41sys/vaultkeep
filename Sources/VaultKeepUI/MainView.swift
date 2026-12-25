@@ -154,7 +154,7 @@ struct MainView: View {
             }
         }
         .overlay(alignment: .bottomTrailing) { actionPanel(title: current?.title ?? "", actions: actions) }
-        .onAppear { searchFocused = true }
+        .focusedOnAppear($searchFocused)
         .onChange(of: model.loginCommandRequest) { _, request in
             // Every window sees the request; it is meant for the one in front, and not while a sheet covers it.
             guard let request, controlActiveState == .key, editor == nil else { return }

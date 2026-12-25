@@ -239,7 +239,7 @@ private struct BackupSheet: View {
         }
         .formStyle(.grouped)
         .fixedSize(horizontal: false, vertical: true)
-        .onAppear { passwordFocused = true }
+        .focusedOnAppear($passwordFocused)
     }
 
     @ViewBuilder
