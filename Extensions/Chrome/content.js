@@ -204,7 +204,7 @@
                 background: #2f6fed; display: flex; align-items: center; justify-content: center; }
         .icon svg { width: 12px; height: 12px; fill: #fff; }
         .menu { position: fixed; min-width: 240px; max-width: 360px; max-height: 280px; overflow: auto; margin: 0; padding: 4px;
-                background: #fff; color: #1d1d1f; border: 1px solid #d0d0d5; border-radius: 10px;
+                background: #fff; color: #1d1d1f; border: 1px solid #d0d0d5; border-radius: 11px;
                 box-shadow: 0 6px 24px rgba(0,0,0,.18); font: 13px -apple-system, system-ui, sans-serif; list-style: none; }
         .menu[hidden], .icon[hidden] { display: none; }
         .item { display: block; width: 100%; text-align: left; padding: 6px 8px; border: 0; border-radius: 6px;
