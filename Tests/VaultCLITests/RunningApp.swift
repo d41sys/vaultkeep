@@ -16,6 +16,8 @@ final class RunningApp {
         .appending(path: "vk-\(UUID().uuidString.prefix(8))", directoryHint: .isDirectory)
     private let store: VaultStore
     private let defaults: UserDefaults
+    /// Stands in for the clipboard: no test touches what the developer has copied.
+    let pasteboard = NSPasteboard(name: NSPasteboard.Name("VaultCLITests-\(UUID().uuidString)"))
 
     var socket: String { folder.appending(path: "cli.sock").path(percentEncoded: false) }
     var socketExists: Bool { FileManager.default.fileExists(atPath: socket) }
@@ -123,12 +125,13 @@ final class RunningApp {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         store = VaultStore(directory: folder.appending(path: "vault", directoryHint: .isDirectory))
         defaults = UserDefaults(suiteName: folder.appending(path: "settings").path(percentEncoded: false))!
-        session = Self.makeSession(store: store, defaults: defaults)
+        session = Self.makeSession(store: store, defaults: defaults, pasteboard: pasteboard)
         commands = makeCommands()
         actAsUser()
     }
 
-    deinit {
+    isolated deinit {
+        pasteboard.releaseGlobally()
         userTask?.cancel()
         let folder = folder
         try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.appending(path: "vault").path)
@@ -136,9 +139,10 @@ final class RunningApp {
         try? FileManager.default.removeItem(at: folder)
     }
 
-    private static func makeSession(store: VaultStore, defaults: UserDefaults) -> VaultSession {
+    private static func makeSession(store: VaultStore, defaults: UserDefaults,
+                                    pasteboard: NSPasteboard) -> VaultSession {
         VaultSession(store: store, biometrics: NoBiometrics(),
-                     clipboard: ClipboardService(pasteboard: .withUniqueName()), defaults: defaults,
+                     clipboard: ClipboardService(pasteboard: pasteboard), defaults: defaults,
                      publishesAutoFillIdentities: false, observesSystemEvents: false)
     }
 
@@ -147,7 +151,7 @@ final class RunningApp {
     /// Quits and starts again, with the same vault and settings.
     func restart() {
         commands.stop()
-        session = Self.makeSession(store: store, defaults: defaults)
+        session = Self.makeSession(store: store, defaults: defaults, pasteboard: pasteboard)
         commands = makeCommands()
     }
 

@@ -19,6 +19,10 @@ struct LoginArguments: ParsableArguments {
 
 extension LoginField: ExpressibleByArgument {
     public init?(argument: String) { self.init(argument) }
+
+    /// The names `--field` takes.
+    static let names = "title, username, password, urls, notes, tags, totp (the current code), totp-secret "
+        + "or custom:<name>"
 }
 
 struct Get: ParsableCommand {
@@ -33,12 +37,9 @@ struct Get: ParsableCommand {
 
     @OptionGroup var target: LoginArguments
 
-    @OptionGroup var source: SourceOptions
+@OptionGroup var source: SourceOptions
 
-    @Option(help: """
-        Print only this field: title, username, password, urls, notes, tags, totp (the current code), totp-secret \
-        or custom:<name>.
-        """)
+    @Option(help: "Print only this field: \(LoginField.names).")
     var field: LoginField?
 
     @Flag(help: "Show secret fields and the current one-time code.")

@@ -7,7 +7,7 @@ import VaultPlatform
 #if DEBUG
 /// The running app with access on, an unlocked vault and a user who allows.
 @MainActor
-private func appWithSampleLogins() async throws -> RunningApp {
+func appWithSampleLogins() async throws -> RunningApp {
     let app = try RunningApp()
     app.turnOnAccess()
     try await app.createVault()
@@ -26,7 +26,7 @@ private func appWithSampleLogins() async throws -> RunningApp {
     return app
 }
 
-private let secrets = ["hunter2-secret", "JBSWY3DPEHPK3PXP", "pin-secret", "swordfish-secret", "one-secret", "two-secret"]
+let sampleSecrets = ["hunter2-secret", "JBSWY3DPEHPK3PXP", "pin-secret", "swordfish-secret", "one-secret", "two-secret"]
 
 @MainActor
 private func id(of title: String, in app: RunningApp) throws -> String {
@@ -38,7 +38,7 @@ private func object(_ result: CLIResult) throws -> [String: Any] {
 }
 
 /// The code for the sample secret now, and in the period just before, which a slow command may have answered in.
-private func currentCodes() throws -> [String] {
+func currentCodes() throws -> [String] {
     let totp = try #require(TOTP("JBSWY3DPEHPK3PXP"))
     return [totp.code(), totp.code(at: Date(timeIntervalSinceNow: -30))]
 }
@@ -130,7 +130,7 @@ private func currentCodes() throws -> [String] {
         let candidates = result.errorText
         #expect(candidates.contains("\(try id(of: "Mail", in: app))\tMail\tann@example.com\n"))
         #expect(candidates.contains("\(try id(of: "mail", in: app))\tmail\tbob\n"))
-        for secret in secrets { #expect(!candidates.contains(secret)) }
+        for secret in sampleSecrets { #expect(!candidates.contains(secret)) }
 
         let narrowed = try await app.vaultkeep("get", "Mail", "--username", "BOB", "--field", "title")
         #expect(narrowed.text == "mail\n")
@@ -216,7 +216,7 @@ private func currentCodes() throws -> [String] {
         #expect(custom.map { $0["name"] as? String } == ["PIN", "Branch"])
         #expect(custom.map { $0["secret"] as? Bool } == [true, false])
         #expect(custom.last?["value"] as? String == "Main St")
-        for secret in secrets { #expect(!result.text.contains(secret)) }
+        for secret in sampleSecrets { #expect(!result.text.contains(secret)) }
     }
 
     @Test func revealedJSONHasTheSecretsUnderTheirKeys() async throws {
@@ -254,7 +254,7 @@ private func currentCodes() throws -> [String] {
 
         let text = String(decoding: reply, as: UTF8.self)
         #expect(text.contains("Main St"))
-        for secret in try secrets + currentCodes() { #expect(!text.contains(secret)) }
+        for secret in try sampleSecrets + currentCodes() { #expect(!text.contains(secret)) }
     }
 
     @Test func totpPrintsTheCodeAndSaysHowLongItLasts() async throws {

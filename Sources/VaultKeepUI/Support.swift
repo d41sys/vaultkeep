@@ -179,10 +179,16 @@ extension Binding {
 // MARK: Model helpers
 
 extension AppModel {
-    /// Copies through the session's clipboard, which clears it again after a while.
-    func copy(_ value: String) {
-        session.clipboard.copy(value)
+    /// Copies through the session's clipboard, which clears it again after a while. False if that failed, and then
+    /// nothing may say that it was copied.
+    @discardableResult
+    func copy(_ value: String) -> Bool {
         session.noteActivity()
+        guard session.clipboard.copy(value) else {
+            errorMessage = "VaultKeep could not write to the clipboard."
+            return false
+        }
+        return true
     }
 }
 
@@ -380,7 +386,7 @@ struct SecretText: View {
 struct RevealableField: View {
     let title: String
     @Binding var text: String
-    let onCopy: (String) -> Void
+    let onCopy: (String) -> Bool
     @State private var revealed = false
 
     var body: some View {
@@ -400,15 +406,6 @@ struct RevealableField: View {
             .buttonStyle(.borderless)
             .accessibilityLabel(revealed ? "Hide" : "Show")
         }
-    }
-}
-
-struct CopyButton: View {
-    let label: String
-    let action: () -> Void
-
-    var body: some View {
-        CopyFeedbackButton(label: label, action: action)
     }
 }
 
@@ -479,7 +476,7 @@ struct TagEditor: View {
 struct CustomFieldsEditor: View {
     @Binding var fields: [CustomField]
     /// Called with text copied from a secret field.
-    let onCopy: (String) -> Void
+    let onCopy: (String) -> Bool
 
     var body: some View {
         ForEach(Array(fields.indices), id: \.self) { index in
@@ -516,7 +513,7 @@ struct CustomFieldsEditor: View {
 /// The current code of a TOTP secret, refreshed every second, with the seconds left.
 struct TOTPCodeView: View {
     let totp: TOTP
-    let onCopy: (String) -> Void
+    let onCopy: (String) -> Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.vkAccent) private var accent
 

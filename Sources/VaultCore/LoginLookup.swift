@@ -151,7 +151,7 @@ extension UnlockedVault {
             return .values(try credentials.login(name).values(of: field))
         case .totp(let name):
             return .code(try credentials.login(name).currentCode())
-        case .status, .lock:
+        case .status, .lock, .copy:
             throw .badRequest
         }
     }
