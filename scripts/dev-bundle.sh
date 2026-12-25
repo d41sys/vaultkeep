@@ -17,6 +17,8 @@
 # Set SKIP_BUILD=1 to reuse the last `swift build` output. Quit a running copy first: pkill -f VaultKeepMac
 # Set HOST_ONLY=1 to update only Contents/Helpers and the Chrome registration, leaving the app binary and Info.plist
 # of an existing bundle alone.
+# Set NO_REGISTER=1 to leave every browser's registration as it is. To try the app without touching your own vault either,
+# use scripts/trial.sh.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -82,6 +84,11 @@ mv -f "$BUNDLE/Contents/Helpers/vaultkeep-browser-host.new" "$BUNDLE/Contents/He
 </dict>
 </plist>
 PLIST
+
+if [ "${NO_REGISTER:-0}" = 1 ]; then
+  echo "bundle:       $BUNDLE"
+  exit
+fi
 
 # Chrome extension ID = first 32 hex digits of SHA-256(DER public key), with 0-9a-f mapped to a-p.
 KEY=$(sed -n 's/^ *"key": *"\([^"]*\)".*/\1/p' Extensions/Chrome/manifest.json)

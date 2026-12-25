@@ -42,8 +42,8 @@ jobs:
         run: |
           for f in *.js lib/*.js; do
             # Node 22 accepts a broken module in `--check file`, so modules are read as such.
-            # popup.html and connect.html load their scripts as modules although these import nothing.
-            if [ "$f" = popup.js ] || [ "$f" = connect.js ] || grep -qE '^(import|export) ' "$f"; then
+            # connect.html loads its script as a module although it imports nothing.
+            if [ "$f" = connect.js ] || grep -qE '^(import|export) ' "$f"; then
               node --input-type=module --check < "$f"
             else
               node --check "$f"
@@ -81,6 +81,8 @@ jobs:
           codesign --verify --deep --strict "$app"
           for f in MacOS/VaultKeep Helpers/vaultkeep Helpers/vaultkeep-browser-host; do
             codesign -d --verbose=2 "$app/Contents/$f" 2>&1 | grep 'flags=.*adhoc,runtime'
+            # For development only: nobody may choose with it which vault a release opens.
+            if grep -q VAULTKEEP_TRIAL_DIRECTORY "$app/Contents/$f"; then echo "$f is a debug build" >&2; exit 1; fi
           done
       - name: Launch the app and ask it for its status
         run: |

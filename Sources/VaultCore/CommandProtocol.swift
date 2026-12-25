@@ -39,8 +39,8 @@ public enum CommandProtocol {
 public enum CommandRequest: Codable, Equatable, Sendable {
     case status
     case lock
-    /// Logins whose title, username, websites or tags contain `query`, and that Chrome would offer on `url`. A
-    /// missing one does not filter.
+    /// Logins that have every word of `query` in their title, username, websites or tags, whatever the case and
+    /// accents, and that Chrome would offer on `url`. A missing one does not filter.
     case list(query: String?, url: String?)
     case get(LoginName, reveal: Bool)
     case field(LoginName, LoginField)

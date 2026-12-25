@@ -1,0 +1,117 @@
+// The trial app, used from a script through driver.m.
+
+import { createInterface } from 'node:readline';
+import { start } from './processes.mjs';
+import { inTime, until } from './until.mjs';
+
+export class App {
+  #process;
+  #waiting = new Map();
+  #lastID = 0;
+
+  /** Starts the app of the trial folder `directory`. */
+  static async open(directory, driver) {
+    const app = new App();
+    let errors = '';
+    // Not through the bundle's start script: macOS does not pass DYLD_* on to /bin/sh.
+    app.#process = start(`${directory}/VaultKeep.app/Contents/MacOS/VaultKeepMac`, [], {
+      env: { ...process.env, VAULTKEEP_TRIAL_DIRECTORY: directory, DYLD_INSERT_LIBRARIES: driver },
+      stdio: ['ignore', 'ignore', 'pipe', 'pipe'],
+    });
+    app.#process.stderr.on('data', (data) => { errors = (errors + data).slice(-2000); });
+    const loaded = new Promise((resolve) => { app.#waiting.set(0, resolve); });
+    app.closed = app.#process.closed;
+    createInterface({ input: app.#process.stdio[3] }).on('line', (line) => {
+      const { id, result } = JSON.parse(line);
+      app.#waiting.get(id)?.(result);
+      app.#waiting.delete(id);
+    });
+    // Writing to an app that has just ended is an error here; `#ask` reports it.
+    app.#process.stdio[3].on('error', () => {});
+    app.closed.then(() => {
+      app.isClosed = true;
+      for (const resolve of app.#waiting.values()) resolve(undefined);
+      app.#waiting.clear();
+    });
+    if (await inTime(loaded, app.#process) !== 'loaded') throw new Error(`the app did not start: ${errors}`);
+    return app;
+  }
+
+  async #ask(command, argument = null) {
+    if (this.isClosed) throw new Error('the app is not running');
+    const id = ++this.#lastID;
+    const result = await inTime(new Promise((resolve) => {
+      this.#waiting.set(id, resolve);
+      this.#process.stdio[3].write(`${JSON.stringify({ id, do: command, with: argument })}\n`);
+    }), this.#process);
+    if (result === undefined) throw new Error('the app ended, or hung and was ended');
+    return result;
+  }
+
+  /** Everything on screen: [{ window, role, label, value, enabled }], front window first. */
+  async read() {
+    return this.#ask('read');
+  }
+
+  /** What the app shows, for a message about something that is missing. */
+  async text(window) {
+    const seen = (await this.read()).filter((e) => !window || e.window === window).map((e) => e.value || e.label);
+    return [...new Set(seen)].join(' | ').slice(0, 600);
+  }
+
+  /** Waits for an element with this text; `wanted` can narrow it down by `window` and `role`. */
+  async find(text, wanted = {}) {
+    return until(async () => {
+      const elements = await this.read();
+      const index = elements.findIndex((e) => (e.label === text || e.value === text)
+        && Object.entries(wanted).every(([key, value]) => e[key] === value));
+      return index >= 0 && { ...elements[index], index };
+    }, async () => `the app does not show "${text}", but: ${await this.text(wanted.window)}`);
+  }
+
+  /** Clicks a button once it can be clicked. */
+  async click(text, wanted = {}) {
+    const button = await until(async () => {
+      const found = await this.find(text, { role: 'AXButton', ...wanted });
+      return found.enabled && found;
+    }, `"${text}" cannot be clicked in the app`);
+    await this.#ask('click', button.index);
+  }
+
+  async type(text) { await this.#ask('type', text); }
+
+  /** Whether something on screen has this text, right now. */
+  async shows(text) { return (await this.read()).some((e) => e.label === text || e.value === text); }
+
+  /** Opens the invented vault of Sources/TrialVault, if it is locked. */
+  async unlock() {
+    if (await this.shows('Lock the vault')) return;
+    await this.click('Master password', { role: 'AXTextField' });
+    await this.type('trial\r');
+    await this.find('Search logins and tools…');
+  }
+
+  async menu(title) {
+    if (!await this.#ask('menu', title)) throw new Error(`no menu command "${title}"`);
+  }
+
+  /** The app's stand-in for the clipboard. */
+  async clipboard() { return this.#ask('clipboard'); }
+
+  /** What the stand-in for the system's "Touch ID or password" dialog answers from now on. */
+  async confirms(yes) { await this.#ask('confirms', yes); }
+
+  /** What that dialog was opened for since the last call. */
+  async asked() { return this.#ask('asked'); }
+
+  async dark(on) { await this.#ask('dark', on); }
+
+  async pictures(path) { return this.#ask('pictures', path); }
+
+  async quit() {
+    this.#process.stdio[3].destroy();
+    const timer = setTimeout(() => this.#process.kill('SIGKILL'), 5000);
+    await this.closed;
+    clearTimeout(timer);
+  }
+}

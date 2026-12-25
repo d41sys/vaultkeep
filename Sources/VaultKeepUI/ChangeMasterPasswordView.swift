@@ -101,8 +101,8 @@ struct ChangeMasterPasswordView: View {
                     .textContentType(.newPassword)
                 SecureField("Confirm new password", text: $confirmation)
                     .textContentType(.newPassword)
-                    .onSubmit(change)
             }
+            .onSubmit(change)
             .disabled(isWorking)
             if !password.isEmpty {
                 StrengthMeter(password: password)

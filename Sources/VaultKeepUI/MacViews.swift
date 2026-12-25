@@ -201,7 +201,7 @@ public struct QuickSearchView: View {
     private var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private var results: [Credential] {
-        let matches = trimmed.isEmpty ? model.credentials.filter(\.favorite.value) : model.credentials.matching(trimmed)
+        let matches = trimmed.isEmpty ? model.credentials.filter(\.favorite.value) : model.credentials.matching(SearchQuery(trimmed))
         return Array(matches.prefix(10))
     }
 

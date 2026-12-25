@@ -28,6 +28,15 @@ private let packageRoot = URL(filePath: #filePath).deletingLastPathComponent().d
         #expect(BrowserConfiguration.hostSocketPaths(environment: env) == ["/tmp/x.sock"])
     }
 
+    @Test func aTrialRunStaysInItsFolder() {
+        var env = [TrialDirectory.environmentKey: "/tmp/trial"]
+        #expect(BrowserConfiguration.defaultSocketPath(environment: env) == "/tmp/trial/VaultKeep/browser.sock")
+        // Nowhere else, or the browser would reach the user's own app when the trial's is not running.
+        #expect(BrowserConfiguration.hostSocketPaths(environment: env) == ["/tmp/trial/VaultKeep/browser.sock"])
+        env[BrowserConfiguration.socketPathEnvironmentKey] = "/tmp/x.sock"
+        #expect(BrowserConfiguration.hostSocketPaths(environment: env) == ["/tmp/x.sock"])
+    }
+
     @Test func clientSkipsMissingAndStaleSocketsAndUsesTheLiveOne() async throws {
         let dir = "/tmp/vkb-\(UUID().uuidString.prefix(8))"
         defer { try? FileManager.default.removeItem(atPath: dir) }

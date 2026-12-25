@@ -26,6 +26,12 @@ struct VaultKeepMacApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(MacWindowSize.initial)
         .commands {
+            // The app never looks for a new version itself: this only hands the page to the browser. Not "/latest",
+            // which leaves out pre-releases.
+            CommandGroup(after: .appInfo) {
+                Link("VaultKeep Releases on GitHub", destination: URL(string: "https://github.com/d41sys/vaultkeep/releases")!)
+            }
+
             // None of these is disabled while the vault is locked: SwiftUI does not refresh a closed menu, so the
             // shortcut would stay blocked after unlocking. The model ignores them until then.
             CommandGroup(replacing: .newItem) {

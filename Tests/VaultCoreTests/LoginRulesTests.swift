@@ -611,6 +611,31 @@ import Testing
 }
 
 @Suite struct TextSearchTests {
+    private struct Case: Decodable {
+        let query, title, username: String
+        let matches: Bool
+
+        /// Also read by the tests of the Chrome extension, whose popup searches in its own code.
+        static func all() throws -> [Case] {
+            let file = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .appending(path: "search-cases.json")
+            return try JSONDecoder().decode([Case].self, from: Data(contentsOf: file))
+        }
+    }
+
+    @Test func findsEveryWordWhateverTheAccentsAsTheChromePopupDoes() throws {
+        let vault = try UnlockedVault.create(password: "pw", kdf: fastKDF())
+        for c in try Case.all() {
+            let login = vault.add(CredentialDraft(title: c.title, username: c.username))
+            #expect(login.matches(c.query) == c.matches, "“\(c.query)” in “\(c.title)”, “\(c.username)”")
+        }
+    }
+
+    @Test func eachWordMayBeInAnotherField() throws {
+        #expect(try login().matches("work alice github.com"))
+        #expect(try !login().matches("work alice hunter2"))
+    }
+
     private func login() throws -> Credential {
         let vault = try UnlockedVault.create(password: "pw", kdf: fastKDF())
         return vault.add(CredentialDraft(title: "GitHub", urls: ["https://github.com"], username: "Alice",

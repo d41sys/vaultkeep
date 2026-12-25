@@ -57,8 +57,9 @@ struct VaultListView: View {
     }
 
     private var filtered: [Credential] {
-        model.credentials.filter { credential in
-            (tagFilter.map { credential.tags.value.contains($0) } ?? true) && credential.matches(search)
+        let query = SearchQuery(search)
+        return model.credentials.filter { credential in
+            (tagFilter.map { credential.tags.value.contains($0) } ?? true) && credential.matches(query)
         }
     }
 

@@ -44,6 +44,8 @@ let package = Package(
         ]),
         // Native messaging host Chrome launches; relays messages to the app's Unix socket.
         .executableTarget(name: "BrowserHost", dependencies: ["VaultBrowser"]),
+        // Makes the invented vault `scripts/trial.sh` opens. Not part of a release.
+        .executableTarget(name: "TrialVault", dependencies: ["VaultCore", "VaultPlatform", "LocalTransport"]),
         .testTarget(name: "LocalTransportTests", dependencies: ["LocalTransport"]),
         // Starts the built `vaultkeep`, so it depends on the executable.
         .testTarget(name: "VaultCLITests", dependencies: ["VaultCLI", "VaultCore", "VaultPlatform", "LocalTransport"]),
@@ -51,5 +53,6 @@ let package = Package(
         .testTarget(name: "VaultSyncTests", dependencies: ["VaultSync"]),
         .testTarget(name: "VaultBrowserTests", dependencies: ["VaultBrowser", "LocalTransport"]),
         .testTarget(name: "VaultPlatformTests", dependencies: ["VaultPlatform"]),
+        .testTarget(name: "VaultKeepUITests", dependencies: ["VaultKeepUI", "VaultCore"]),
     ]
 )
