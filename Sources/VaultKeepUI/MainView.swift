@@ -1,0 +1,437 @@
+#if os(macOS)
+import SwiftUI
+import VaultCore
+import VaultPlatform
+
+/// The unlocked main window. One search field finds logins and tools, the arrow keys and Return work without leaving
+/// it, and the bar along the bottom says what Return does.
+struct MainView: View {
+    let model: AppModel
+
+    private enum EditorTarget: Identifiable {
+        case new
+        /// A new login from a generated password. Unlike after `new`, the page it was chosen on stays.
+        case generated(CredentialDraft)
+        case edit(Credential)
+
+        var id: String {
+            switch self {
+            case .new: "new"
+            case .generated: "generated"
+            case .edit(let credential): credential.id.uuidString
+            }
+        }
+    }
+
+    /// The tool that fills the window; nil shows the search.
+    @State private var tool: VaultTool?
+    @State private var filter = VaultFilter.all
+    @State private var search = ""
+    @State private var selection: VaultItem.ID?
+    @State private var editor: EditorTarget?
+    @State private var isPairing = false
+    @State private var pendingDelete: Credential?
+    @State private var showsActions = false
+    @State private var errorMessage: String?
+    @State private var status = VKStatus()
+    /// Here and not in the page, so that going back to the search does not lose what was pasted.
+    @State private var pasteConversation = PasteConversation()
+    @FocusState private var searchFocused: Bool
+    @Environment(\.openURL) private var openURL
+    @Environment(\.openSettings) private var openSettings
+    @Environment(\.controlActiveState) private var controlActiveState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        page
+            .ignoresSafeArea(.container, edges: .top)
+            .navigationTitle(tool?.title ?? filter.title)
+            .onChange(of: tool) { model.session.noteActivity() }
+            .onChange(of: selection) { model.session.noteActivity() }
+            .onChange(of: filter) { model.session.noteActivity() }
+            .onChange(of: search) { model.session.noteActivity() }
+            .onChange(of: showsActions) { model.session.noteActivity() }
+            .onChange(of: editor?.id) { model.session.noteActivity() }
+            // Here, not on the menu: sync can remove a tag while a tool is open.
+            .onChange(of: tags) {
+                if case .tag(let tag) = filter, !tags.contains(tag) { filter = .all }
+            }
+            .sheet(item: $editor, onDismiss: focusSearch) { target in
+                Group {
+                    switch target {
+                    case .new: CredentialEditorView(model: model, existing: nil, onSaved: show)
+                    case .generated(let draft): CredentialEditorView(model: model, existing: nil, prefill: draft) { _ in }
+                    case .edit(let credential): CredentialEditorView(model: model, existing: credential, onSaved: show)
+                    }
+                }
+                .privacyCover()
+            }
+            .confirmationDialog("Delete “\(pendingDelete?.displayTitle ?? "")”?",
+                                isPresented: isConfirmingDelete,
+                                titleVisibility: .visible, presenting: pendingDelete) { credential in
+                Button("Delete", role: .destructive) { delete(credential) }
+            } message: { _ in
+                Text("The login is also removed from your paired devices.")
+            }
+            .errorAlert($errorMessage)
+    }
+
+    private var hasOpenSheet: Bool { editor != nil || isPairing }
+
+    /// The menu bar stays usable while a sheet is open: nothing chosen there may close it or take its place.
+    private var page: some View {
+        Group {
+            switch tool {
+            case nil: searchPage
+            case .paste: PasteChatView(model: model, conversation: pasteConversation, onBack: goBack)
+            case .generated: GeneratedPasswordsView(model: model, onBack: goBack, onSave: { editor = .generated($0) })
+            case .devices: DevicesView(model: model, onBack: goBack, isPairing: $isPairing)
+            }
+        }
+        .onChange(of: model.newLoginRequestCount) {
+            guard !hasOpenSheet else { return }
+            showsActions = false
+            editor = .new
+        }
+        .onChange(of: model.focusSearchRequestCount) {
+            guard !hasOpenSheet else { return }
+            goBack()
+            focusSearch()
+        }
+        .onChange(of: model.openPasteRequestCount) {
+            guard !hasOpenSheet else { return }
+            open(.paste)
+        }
+    }
+
+    private var isConfirmingDelete: Binding<Bool> {
+        Binding(get: { pendingDelete != nil }, set: {
+            guard !$0 else { return }
+            pendingDelete = nil
+            focusSearch()
+        })
+    }
+
+    // MARK: Search
+
+    private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var tags: [String] {
+        Set(model.credentials.flatMap(\.tags.value)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    private var searchPage: some View {
+        let credentials = model.credentials
+        let sections = VaultItem.sections(credentials, filter: filter, search: search)
+        let items = sections.flatMap(\.items)
+        let current = current(in: items)
+        let actions = current.map(actions) ?? []
+        // Where no section says it.
+        let marksFavorites = filter != .favorites && (filter != .all || !query.isEmpty)
+        return VStack(spacing: 0) {
+            searchHeader(items: items, current: current)
+            Group {
+                if let current {
+                    HStack(spacing: 0) {
+                        VKSelectableList(rows: VKSelectableRows(sections: sections, selection: current.id, onSelect: select,
+                                                                onOpen: { self.actions(for: $0).first?.perform() }) { item, _ in
+                            VaultItemRow(item: item, marksFavorite: marksFavorites)
+                        } menu: { item in
+                            VKActionMenuItems(actions: self.actions(for: item))
+                        })
+                        .frame(width: VKLayout.listWidth)
+                        Divider()
+                        detail(current, isVaultEmpty: credentials.isEmpty)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                } else {
+                    emptyMessage
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .vkBelowHeader()
+            VKActionBar(actions: barActions(actions), bindsShortcuts: false) {
+                VKStatusSwitcher(status: status) { appMenu }
+            }
+        }
+        .overlay(alignment: .bottomTrailing) { actionPanel(title: current?.title ?? "", actions: actions) }
+        .onAppear { searchFocused = true }
+        .onChange(of: model.loginCommandRequest) { _, request in
+            // Every window sees the request; it is meant for the one in front, and not while a sheet covers it.
+            guard let request, controlActiveState == .key, editor == nil else { return }
+            run(request.command, on: current)
+        }
+    }
+
+    /// The first match until the user moves, so that Return always has a target. A selected login stays when a change
+    /// takes it out of the list, so that the next key does not work on another one.
+    private func current(in items: [VaultItem]) -> VaultItem? {
+        if let selected = items.first(where: { $0.id == selection }) { return selected }
+        if case .login(let id) = selection, let credential = model.credential(id) { return .login(credential) }
+        return items.first
+    }
+
+    private func searchHeader(items: [VaultItem], current: VaultItem?) -> some View {
+        VKHeader {
+            TextField("Search logins and tools…", text: Binding(get: { search }, set: {
+                guard $0 != search else { return }
+                search = $0
+                selection = nil
+            }))
+            .textFieldStyle(.plain)
+            .font(.title3)
+            .focused($searchFocused)
+            .onSubmit {
+                // Computed again: the field may keep this closure from before the selection moved.
+                let items = VaultItem.sections(model.credentials, filter: filter, search: search).flatMap(\.items)
+                if let current = self.current(in: items) { self.actions(for: current).first?.perform() }
+            }
+            .vkMovesSelection(from: current?.id, in: items.map(\.id)) { selection = $0 }
+            .onKeyPress(.escape) {
+                guard !search.isEmpty else { return .ignored }
+                search = ""
+                selection = nil
+                return .handled
+            }
+            if !search.isEmpty {
+                VKIconButton(title: "Clear search", systemImage: "xmark.circle.fill", shortcut: .cancelAction) {
+                    search = ""
+                    selection = nil
+                    focusSearch()
+                }
+            }
+            filterMenu
+            VKIconButton(title: "New login", systemImage: "plus", shortcut: .init("n", modifiers: .command)) { editor = .new }
+            VKIconButton(title: "Lock the vault", systemImage: "lock", shortcut: .init("l", modifiers: [.control, .command]),
+                         action: model.lockVault)
+        }
+    }
+
+    private var filterMenu: some View {
+        let tags = tags
+        let chosen = Binding(get: { filter }, set: {
+            filter = $0
+            selection = nil
+        })
+        return Menu {
+            Picker("Show", selection: chosen) {
+                Label("All Logins", systemImage: "key").tag(VaultFilter.all)
+                Label("Favorites", systemImage: "star").tag(VaultFilter.favorites)
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+            if !tags.isEmpty {
+                Picker("Tags", selection: chosen) {
+                    ForEach(tags, id: \.self) { Label($0, systemImage: "tag").tag(VaultFilter.tag($0)) }
+                }
+                .pickerStyle(.inline)
+            }
+        } label: {
+            HStack(spacing: VKSpace.xxs) {
+                Text(filter.title)
+                Image(systemName: "chevron.down").font(.caption2.weight(.bold))
+            }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, VKSpace.xs)
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(VKBarButtonStyle())
+        .fixedSize()
+        .help("Choose which logins to show")
+        .accessibilityLabel("Showing \(filter.title)")
+    }
+
+    private var appMenu: some View {
+        Menu {
+            Section("Tools") {
+                ForEach(VaultTool.allCases) { tool in
+                    Button(tool.title, systemImage: tool.systemImage) { open(tool) }
+                }
+            }
+            Divider()
+            Button("Settings…", systemImage: "gearshape") { openSettings() }
+            Button("Lock Vault", systemImage: "lock", action: model.lockVault)
+        } label: {
+            VKBarTitle(title: "VaultKeep", systemImage: "lock.shield.fill")
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(VKBarButtonStyle())
+        .fixedSize()
+        .help("Tools and settings")
+    }
+
+    @ViewBuilder
+    private func detail(_ item: VaultItem, isVaultEmpty: Bool) -> some View {
+        switch item {
+        case .login(let credential):
+            CredentialDetailView(model: model, id: credential.id, onEdit: { editor = .edit(credential) },
+                                 onToggleFavorite: { toggleFavorite(credential) }, onCopy: confirmCopy)
+                .id(credential.id)
+        case .tool(let tool):
+            VKMessage(title: tool.title, message: isVaultEmpty ? "Add your first login with ⌘N, or open this tool. \(tool.summary)"
+                                                              : tool.summary, systemImage: tool.systemImage)
+        }
+    }
+
+    @ViewBuilder
+    private var emptyMessage: some View {
+        if !query.isEmpty {
+            VKMessage(title: "No matches", message: "Nothing in \(filter.title) matches “\(query)”.",
+                      systemImage: "magnifyingglass")
+        } else {
+            VKMessage(title: "No favorites yet", message: "Press ⇧⌘F on a login to pin it here and in the menu bar.",
+                      systemImage: "star")
+        }
+    }
+
+    // MARK: Actions
+
+    private func barActions(_ actions: [VKAction]) -> [VKAction] {
+        guard let primary = actions.first else { return [] }
+        return [primary, VKAction(title: "Actions", systemImage: "command",
+                                  shortcut: LoginCommand.showActions.shortcut, perform: toggleActions)]
+    }
+
+    @ViewBuilder
+    private func actionPanel(title: String, actions: [VKAction]) -> some View {
+        ZStack(alignment: .bottomTrailing) {
+            if showsActions {
+                // A button: the window moves by its background and takes a click there before a tap gesture sees it.
+                Button(action: closeActions) { Color.clear.contentShape(Rectangle()) }
+                    .buttonStyle(.plain)
+                    .accessibilityHidden(true)
+                VKActionPanel(title: title, actions: actions, onActivity: model.session.noteActivity, onClose: closeActions)
+                    .padding(.trailing, VKSpace.inset)
+                    .padding(.bottom, VKLayout.actionBarHeight + VKSpace.inset)
+                    .transition(.scale(scale: 0.96, anchor: .bottomTrailing).combined(with: .opacity))
+            }
+        }
+        .animation(VKMotion.quick(reduceMotion: reduceMotion), value: showsActions)
+    }
+
+    private func toggleActions() {
+        if showsActions { closeActions() } else { showsActions = true }
+    }
+
+    private func closeActions() {
+        showsActions = false
+        focusSearch()
+    }
+
+    /// Gives the keyboard back to the search field. In two steps, because a click or a sheet can take it without
+    /// `searchFocused` noticing, and setting it to true again would then do nothing.
+    private func focusSearch() {
+        searchFocused = false
+        Task { searchFocused = true }
+    }
+
+    private func actions(for item: VaultItem) -> [VKAction] {
+        var actions = switch item {
+        case .tool(let tool):
+            [VKAction(title: "Open \(tool.title)", systemImage: tool.systemImage) { open(tool) }]
+        case .login(let credential):
+            LoginCommand.allCases.compactMap { action($0, for: credential) }
+        }
+        // Return runs whichever comes first.
+        actions[0].shortcut = .init(.return, modifiers: [])
+        return actions
+    }
+
+    /// Nil when the login has nothing for the command to work on.
+    private func action(_ command: LoginCommand, for credential: Credential) -> VKAction? {
+        var title = command.title, systemImage = command.systemImage
+        let group: Int
+        let perform: @MainActor () -> Void
+        switch command {
+        case .copyPassword, .copyUsername:
+            let value = command == .copyPassword ? credential.password.value : credential.username.value
+            guard !value.isEmpty else { return nil }
+            (group, perform) = (0, { copy(value, command == .copyPassword ? "password" : "username") })
+        case .copyCode:
+            guard let totp = credential.totp else { return nil }
+            (group, perform) = (0, { copy(totp.code(), "one-time code") })
+        case .openWebsite:
+            guard let url = credential.urls.value.lazy.compactMap(openableURL).first else { return nil }
+            (group, perform) = (0, {
+                model.session.noteActivity()
+                openURL(url)
+            })
+        case .edit:
+            (group, perform) = (1, { editor = .edit(credential) })
+        case .toggleFavorite:
+            if credential.favorite.value {
+                (title, systemImage) = ("Remove from Favorites", "star.slash")
+            } else {
+                title = "Add to Favorites"
+            }
+            (group, perform) = (1, { toggleFavorite(credential) })
+        case .delete:
+            (group, perform) = (2, { pendingDelete = credential })
+        case .showActions:
+            return nil
+        }
+        return VKAction(title: title, systemImage: systemImage, shortcut: command.shortcut, group: group,
+                        isDestructive: command == .delete, perform: perform)
+    }
+
+    private func run(_ command: LoginCommand, on item: VaultItem?) {
+        if command == .showActions, item != nil {
+            toggleActions()
+        } else if case .login(let credential) = item, let action = action(command, for: credential) {
+            if showsActions { closeActions() }
+            action.perform()
+        } else {
+            NSSound.beep()
+        }
+    }
+
+    private func select(_ item: VaultItem) {
+        model.session.noteActivity()
+        selection = item.id
+        focusSearch()
+        if case .tool(let tool) = item { open(tool) }
+    }
+
+    private func open(_ tool: VaultTool) {
+        showsActions = false
+        self.tool = tool
+    }
+
+    private func goBack() {
+        tool = nil
+        showsActions = false
+    }
+
+    /// Shows a login that was just saved, whatever the search and filter were.
+    private func show(_ id: UUID) {
+        goBack()
+        if let credential = model.credential(id) {
+            if !credential.matches(search) { search = "" }
+            if !filter.includes(credential) { filter = .all }
+        }
+        selection = .login(id)
+    }
+
+    private func copy(_ value: String, _ name: String) {
+        confirmCopy(model.copy(value) ? name : nil)
+    }
+
+    /// Without a name the copy failed, which an alert says; an earlier "Copied" is no longer true then.
+    private func confirmCopy(_ name: String?) {
+        if let name { status.show("Copied \(name)") } else { status.clear() }
+    }
+
+    private func toggleFavorite(_ credential: Credential) {
+        selection = .login(credential.id)
+        var draft = CredentialDraft(credential)
+        draft.favorite.toggle()
+        reportingErrors(to: $errorMessage) { try model.session.update(credential.id, to: draft) }
+    }
+
+    private func delete(_ credential: Credential) {
+        reportingErrors(to: $errorMessage) { try model.session.delete(credential.id) }
+    }
+}
+#endif

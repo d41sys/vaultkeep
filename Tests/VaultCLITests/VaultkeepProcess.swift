@@ -122,3 +122,109 @@ func builtExecutable() throws -> URL {
     else { throw ExecutableNotBuilt() }
     return found
 }
+
+/// `vaultkeep` in a session of its own, as started with no terminal or in one of its own, which is then its controlling
+/// terminal. The helper above cannot do this: its program shares the terminal of whoever runs the tests.
+final class DetachedVaultkeep {
+    private let folder = FileManager.default.temporaryDirectory.appending(path: "vaultkeep-tty-\(UUID().uuidString)")
+    /// Our end and the program's end of the terminal. -1 without one.
+    private var screen: Int32 = -1, program: Int32 = -1
+    private var pid: pid_t = 0
+    private var shown = Data()
+
+    init(_ arguments: [String], terminal: Bool) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        var input = "/dev/null"
+        if terminal {
+            guard openpty(&screen, &program, nil, nil, nil) == 0, let name = ttyname(program) else { throw NoTerminal() }
+            _ = fcntl(screen, F_SETFL, O_NONBLOCK)
+            input = String(cString: name)
+        }
+
+        var files: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&files)
+        defer { posix_spawn_file_actions_destroy(&files) }
+        posix_spawn_file_actions_addopen(&files, 0, "/dev/null", O_RDONLY, 0)
+        posix_spawn_file_actions_addopen(&files, 1, path("out"), O_WRONLY | O_CREAT, 0o600)
+        posix_spawn_file_actions_addopen(&files, 2, path("err"), O_WRONLY | O_CREAT, 0o600)
+
+        var attributes: posix_spawnattr_t?
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        var all = sigset_t(), none = sigset_t()
+        sigfillset(&all)
+        sigemptyset(&none)
+        // Whatever the test runner ignores or blocks is not handed on.
+        posix_spawnattr_setsigdefault(&attributes, &all)
+        posix_spawnattr_setsigmask(&attributes, &none)
+        posix_spawnattr_setflags(
+            &attributes,
+            Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_CLOEXEC_DEFAULT))
+
+        let executable = try builtExecutable().path(percentEncoded: false)
+        let environment = ProcessInfo.processInfo.environment
+            .merging(["VAULTKEEP_CLI_SOCKET": "/nonexistent/cli.sock"]) { _, new in new }
+        // A terminal becomes the controlling one only when the session's leader opens it itself, which a shell does
+        // for us before it becomes `vaultkeep`.
+        let shell = ["/bin/sh", "-c", #"exec "$@" <>"$0""#, input, executable]
+        let argv = (shell + arguments).map { strdup($0) } + [nil]
+        let envp = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+        defer { (argv + envp).forEach { free($0) } }
+        guard posix_spawn(&pid, shell[0], &files, &attributes, argv, envp) == 0 else { throw NotStarted() }
+    }
+
+    deinit {
+        if pid > 0 {
+            kill(pid, SIGKILL)
+            var status: Int32 = 0
+            waitpid(pid, &status, 0)
+        }
+        if screen >= 0 { close(screen) }
+        if program >= 0 { close(program) }
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    private func path(_ file: String) -> String { folder.appending(path: file).path(percentEncoded: false) }
+
+    /// Everything the terminal has shown so far.
+    var screenText: String {
+        var buffer = [UInt8](repeating: 0, count: 1024)
+        while screen >= 0 {
+            let count = read(screen, &buffer, buffer.count)
+            guard count > 0 else { break }
+            shown.append(contentsOf: buffer.prefix(count))
+        }
+        return String(decoding: shown, as: UTF8.self)
+    }
+
+    /// Whether the terminal shows what is typed.
+    var echoes: Bool {
+        var mode = termios()
+        return tcgetattr(screen, &mode) == 0 && mode.c_lflag & tcflag_t(ECHO) != 0
+    }
+
+    func type(_ text: String) {
+        _ = text.withCString { write(screen, $0, strlen($0)) }
+    }
+
+    func wait(until shows: String) async throws {
+        while !screenText.contains(shows) { try await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    /// How the program ended: its exit code, or the signal that killed it.
+    func end() async throws -> (exitCode: Int32?, signal: Int32?, output: String, errorText: String) {
+        var status: Int32 = 0
+        while waitpid(pid, &status, WNOHANG) == 0 {
+            // Read, so that the program is never stopped by a full terminal.
+            _ = screenText
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        pid = 0
+        let signal = status & 0x7F
+        return (signal == 0 ? (status >> 8) & 0xFF : nil, signal == 0 ? nil : signal,
+                try String(contentsOfFile: path("out"), encoding: .utf8),
+                try String(contentsOfFile: path("err"), encoding: .utf8))
+    }
+}
+
+private struct NotStarted: Error {}

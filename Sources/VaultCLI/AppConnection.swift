@@ -47,7 +47,8 @@ enum AppConnection {
         fail("VaultKeep gave an unexpected answer. Update VaultKeep.", code: 1)
     }
 
-    private static func fail(_ error: CommandError) -> ExitCode {
+    /// Says why on standard error, and gives the exit code of `error` to end the program with.
+    static func fail(_ error: CommandError) -> ExitCode {
         switch error {
         case .unsupportedVersion:
             fail("The app and the vaultkeep command are different versions. Update VaultKeep.", code: 1)
@@ -76,6 +77,8 @@ enum AppConnection {
             fail("No login matches. Name one by its full title or its identifier.", code: 13)
         case .noValue:
             fail("The login has no such field, or it is empty.", code: 13)
+        case .copyFailed:
+            fail("VaultKeep could not write to the clipboard.", code: 1)
         case .unusableTOTP:
             fail("The login's one-time-code secret cannot be used.", code: 13)
         case .severalFields:
@@ -85,7 +88,7 @@ enum AppConnection {
         }
     }
 
-    private static func fail(_ message: String, candidates: [CommandLogin] = [], code: Int32) -> ExitCode {
+    static func fail(_ message: String, candidates: [CommandLogin] = [], code: Int32) -> ExitCode {
         try? Output.write(message, to: .standardError)
         for login in candidates {
             try? Output.write([login.id.uuidString, login.title, login.username], to: .standardError)

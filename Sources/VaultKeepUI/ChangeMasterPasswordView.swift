@@ -95,6 +95,8 @@ struct ChangeMasterPasswordView: View {
                     .textContentType(.password)
                     .focused($currentFocused)
                     .onAppear { currentFocused = true }
+                    // The field loses the keyboard while it is disabled.
+                    .onChange(of: isWorking) { if !isWorking { currentFocused = true } }
                 SecureField("New password", text: $password)
                     .textContentType(.newPassword)
                 SecureField("Confirm new password", text: $confirmation)

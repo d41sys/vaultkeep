@@ -1,6 +1,6 @@
 import Foundation
 
-// How a command finds a login and reads from it, the same whether the app answers or a file is read without it.
+// How a command finds logins and reads from them, the same whether the app answers or a file is read without it.
 
 /// A login as a command names it: its identifier or its full title, ignoring case. `username` only narrows.
 public struct LoginName: Codable, Equatable, Sendable {
@@ -134,5 +134,25 @@ extension Credential {
         }
         guard values.contains(where: { !$0.isEmpty }) else { throw .noValue }
         return values
+    }
+}
+
+extension UnlockedVault {
+    /// What a request that only reads is answered with.
+    public func answer(_ request: CommandRequest) throws(CommandError) -> CommandResponse {
+        switch request {
+        case .list(let query, let url):
+            var logins = url.map { credentials(matching: $0) } ?? credentials
+            if let query { logins = logins.filter { $0.matches(query) } }
+            return .logins(logins.map(CommandLogin.init))
+        case .get(let name, let reveal):
+            return .login(try credentials.login(name).details(reveal: reveal))
+        case .field(let name, let field):
+            return .values(try credentials.login(name).values(of: field))
+        case .totp(let name):
+            return .code(try credentials.login(name).currentCode())
+        case .status, .lock, .copy:
+            throw .badRequest
+        }
     }
 }

@@ -127,7 +127,6 @@ public struct SettingsView: View {
                             if enabled { try model.session.enableBiometrics() } else { try model.session.disableBiometrics() }
                         }
                     }))
-                    .controlSize(.mini)
                     .disabled(!isUnlocked)
             } else {
                 BiometryUnavailableNote()
@@ -271,29 +270,27 @@ public struct SettingsView: View {
     @ViewBuilder
     private var shortcuts: some View {
         Section {
-            shortcutRow("New Login", keys: "⌘N")
-            shortcutRow("Find Logins", keys: "⌘F")
-            shortcutRow("Edit Selected Login", keys: "⌘E")
-            shortcutRow("Paste & Parse", keys: "⇧⌘P")
-            shortcutRow("Lock Vault", keys: "⌃⌘L")
-            shortcutRow("Show or Hide Sidebar", keys: "⌃⌘S")
-            shortcutRow("Settings", keys: "⌘,")
+            shortcutRow("Move through the list", .init(.downArrow, modifiers: []))
+            shortcutRow("Copy the selected password", .init(.return, modifiers: []))
+            shortcutRow("Copy the selected username", .init(.return, modifiers: .command))
+            shortcutRow("Show all actions", .init("k", modifiers: .command))
+            shortcutRow("New Login", .init("n", modifiers: .command))
+            shortcutRow("Find Logins", .init("f", modifiers: .command))
+            shortcutRow("Paste & Parse", .init("p", modifiers: [.shift, .command]))
+            shortcutRow("Lock Vault", .init("l", modifiers: [.control, .command]))
+            shortcutRow("Settings", .init(",", modifiers: .command))
         } header: {
             Label("Keyboard Shortcuts", systemImage: "keyboard")
         } footer: {
-            Text("Every action is also available from the Vault, File, and View menus in the menu bar.")
+            Text("The Login menu in the menu bar lists every action for the selected login.")
         }
     }
 
-    private func shortcutRow(_ action: String, keys: String) -> some View {
-        LabeledContent(action) {
-            Text(keys)
-                .font(.callout.monospaced().weight(.medium))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, VKSpace.xs)
-                .padding(.vertical, 2)
-                .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.xs))
-        }
+    private func shortcutRow(_ action: String, _ shortcut: KeyboardShortcut) -> some View {
+        LabeledContent(action) { KeyCaps(shortcut: shortcut) }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(action)
+            .accessibilityValue(shortcut.keyNames.joined(separator: " "))
     }
 
     #endif

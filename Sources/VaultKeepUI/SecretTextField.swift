@@ -6,7 +6,7 @@ import SwiftUI
 struct SecretTextField: View {
     let title: String
     @Binding var text: String
-    let onCopy: (String) -> Void
+    let onCopy: (String) -> Bool
 
     var body: some View {
         #if os(macOS)
@@ -25,7 +25,7 @@ import AppKit
 private struct MacSecretTextField: NSViewRepresentable {
     let title: String
     @Binding var text: String
-    let onCopy: (String) -> Void
+    let onCopy: (String) -> Bool
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -34,8 +34,10 @@ private struct MacSecretTextField: NSViewRepresentable {
         let cell = SecretFieldCell(textCell: "")
         cell.isEditable = true
         cell.isSelectable = true
-        cell.isBezeled = true
-        cell.bezelStyle = .roundedBezel
+        // `vkField` draws the surface and the ring.
+        cell.isBordered = false
+        cell.drawsBackground = false
+        cell.focusRingType = .none
         cell.isScrollable = true
         cell.usesSingleLineMode = true
         cell.editor.onCopy = { [coordinator = context.coordinator] in coordinator.parent.onCopy($0) }
@@ -81,7 +83,7 @@ private final class SecretFieldCell: NSTextFieldCell {
 }
 
 private final class SecretFieldEditor: NSTextView {
-    var onCopy: ((String) -> Void)?
+    var onCopy: ((String) -> Bool)?
     /// Its own, because the window's would outlive this editor and keep the secret.
     let undoHistory = UndoManager()
     override var undoManager: UndoManager? { undoHistory }
@@ -126,15 +128,17 @@ private final class SecretFieldEditor: NSTextView {
         selectedRanges.map { (string as NSString).substring(with: $0.rangeValue) }.joined()
     }
 
-    override func copy(_ sender: Any?) {
-        let selected = selectedText
-        if !selected.isEmpty { onCopy?(selected) }
-    }
+    override func copy(_ sender: Any?) { _ = copySelection() }
 
     override func cut(_ sender: Any?) {
-        guard !selectedText.isEmpty else { return }
-        copy(sender)
-        delete(sender)
+        // Nothing is deleted that is not on the clipboard.
+        if copySelection() { delete(sender) }
+    }
+
+    /// False if nothing was selected, or it could not be copied.
+    private func copySelection() -> Bool {
+        let selected = selectedText
+        return !selected.isEmpty && onCopy?(selected) == true
     }
 
     // Dragging and Services write the selection to a pasteboard as well.

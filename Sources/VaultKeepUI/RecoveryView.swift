@@ -12,24 +12,17 @@ struct RecoveryView: View {
     let problem: VaultSession.Recovery
 
     var body: some View {
-        ZStack {
-            #if os(macOS)
-            Color(nsColor: .windowBackgroundColor).ignoresSafeArea()
-            #endif
-            VStack(spacing: VKSpace.lg) {
-                VaultShieldEmblem(symbol: "exclamationmark.shield.fill", size: 60)
-                VStack(spacing: VKSpace.xs) {
-                    Text(problem == .damaged ? "Your vault file is damaged" : "Your vault file is missing")
-                        .font(.title2.bold())
-                        .multilineTextAlignment(.center)
-                    BackupRecoveryForm(model: model)
-                }
+        VStack(spacing: VKSpace.lg) {
+            VaultShieldEmblem(symbol: "exclamationmark.shield.fill", size: 72)
+            VStack(spacing: VKSpace.xs) {
+                Text(problem == .damaged ? "Your vault file is damaged" : "Your vault file is missing")
+                    .font(.title2.weight(.semibold))
+                    .multilineTextAlignment(.center)
+                BackupRecoveryForm(model: model)
             }
-            .frame(maxWidth: .infinity)
-            .vkCard(padding: VKSpace.xl, cornerRadius: VKRadius.lg, elevated: true)
-            .frame(maxWidth: VKLayout.onboardingCardWidth)
-            .padding(VKSpace.xl)
         }
+        .frame(maxWidth: VKLayout.onboardingWidth)
+        .padding(VKSpace.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
@@ -128,22 +121,25 @@ struct BackupRecoveryForm: View {
             }
             SecureField("Master password of the backup", text: $password)
                 .textContentType(.password)
+                #if os(iOS)
                 .textFieldStyle(.roundedBorder)
+                #endif
                 .focused($passwordFocused)
                 .onSubmit(open)
                 .disabled(isOpening)
+                .vkField()
             Button(action: open) {
                 HStack(spacing: VKSpace.xs) {
                     if isOpening { ProgressView().controlSize(.small) }
                     Text(isOpening ? "Opening…" : "Open Backup")
                 }
-                .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
+            .buttonStyle(.vk(isPrimary: true, fillsWidth: true))
             .disabled(password.isEmpty || isOpening)
         }
         .onAppear { passwordFocused = true }
+        // The field loses the keyboard while it is disabled.
+        .onChange(of: isOpening) { if !isOpening { passwordFocused = true } }
         .onChange(of: password) { model.session.noteActivity() }
     }
 
@@ -154,6 +150,7 @@ struct BackupRecoveryForm: View {
             Button("Show in Finder") {
                 NSWorkspace.shared.activateFileViewerSelecting([model.session.store.vaultURL])
             }
+            .buttonStyle(.vkSecondary)
             #endif
         }
     }
@@ -177,18 +174,18 @@ struct BackupRecoveryForm: View {
                     .scrollContentBackground(.hidden)
                     .frame(height: VKLayout.recoveryListHeight)
                     .background(VKSurface.subtle)
-                    .clipShape(RoundedRectangle(cornerRadius: VKRadius.concentric(outer: VKRadius.lg, inset: VKSpace.xl)))
+                    .clipShape(RoundedRectangle(cornerRadius: VKRadius.md))
             }
             HStack(spacing: VKSpace.xs) {
                 Button("Back") {
                     errorMessage = nil
                     model.session.closeBackup()
                 }
+                .buttonStyle(.vkSecondary)
                 Button("Replace Vault…") { asksToReplace = true }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.vkPrimary)
                     .keyboardShortcut(.defaultAction)
             }
-            .controlSize(.large)
         }
         .alert("Replace your vault with this backup?", isPresented: $asksToReplace) {
             Button("Cancel", role: .cancel) {}

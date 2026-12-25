@@ -35,7 +35,6 @@ struct CommandLineSettings: View {
             Toggle("Command-line access", isOn: Binding(
                 get: { model.commands.isAccessEnabled },
                 set: { model.commands.isAccessEnabled = $0 }))
-                .controlSize(.mini)
         } header: {
             Label("Command Line", systemImage: "terminal")
         } footer: {

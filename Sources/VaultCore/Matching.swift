@@ -54,7 +54,7 @@ extension UnlockedVault {
         .sorted { a, b in
             if a.1 != b.1 { return a.1 > b.1 }
             if a.0.favorite.value != b.0.favorite.value { return a.0.favorite.value }
-            return a.0.title.value.localizedStandardCompare(b.0.title.value) == .orderedAscending
+            return a.0.precedes(b.0)
         }
         .map(\.0)
     }

@@ -364,10 +364,10 @@ public final class UnlockedVault {
 
     // MARK: Credentials
 
-    /// Live (not deleted) credentials, sorted by title.
+    /// Live (not deleted) credentials, sorted by title and username: every process gives the same order.
     public var credentials: [Credential] {
         records.values.filter { !$0.deleted.value }
-            .sorted { $0.title.value.localizedStandardCompare($1.title.value) == .orderedAscending }
+            .sorted { $0.precedes($1) }
     }
 
     public subscript(id: UUID) -> Credential? { records[id].flatMap { $0.deleted.value ? nil : $0 } }

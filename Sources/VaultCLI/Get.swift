@@ -19,6 +19,10 @@ struct LoginArguments: ParsableArguments {
 
 extension LoginField: ExpressibleByArgument {
     public init?(argument: String) { self.init(argument) }
+
+    /// The names `--field` takes.
+    static let names = "title, username, password, urls, notes, tags, totp (the current code), totp-secret "
+        + "or custom:<name>"
 }
 
 struct Get: ParsableCommand {
@@ -27,15 +31,15 @@ struct Get: ParsableCommand {
         discussion: """
             Secret fields and the current one-time code are hidden unless --reveal is given. --field prints the \
             value alone, secret or not; a list prints one value per line. Needs VaultKeep running and unlocked, \
-            with command-line access turned on, and your approval of the terminal.
+            with command-line access turned on, and your approval of the terminal. With --vault it reads that file \
+            instead, with the master password.
             """)
 
     @OptionGroup var target: LoginArguments
 
-    @Option(help: """
-        Print only this field: title, username, password, urls, notes, tags, totp (the current code), totp-secret \
-        or custom:<name>.
-        """)
+@OptionGroup var source: SourceOptions
+
+    @Option(help: "Print only this field: \(LoginField.names).")
     var field: LoginField?
 
     @Flag(help: "Show secret fields and the current one-time code.")
@@ -50,11 +54,11 @@ struct Get: ParsableCommand {
 
     func run() throws {
         if let field {
-            guard case .values(let values) = try AppConnection.send(.field(target.name, field))
+            guard case .values(let values) = try source.send(.field(target.name, field))
             else { throw AppConnection.unexpectedAnswer() }
             for value in values { try Output.value(value) }
         } else {
-            guard case .login(let login) = try AppConnection.send(.get(target.name, reveal: reveal))
+            guard case .login(let login) = try source.send(.get(target.name, reveal: reveal))
             else { throw AppConnection.unexpectedAnswer() }
             try Self.show(login, json: json)
         }
@@ -93,16 +97,19 @@ struct Totp: ParsableCommand {
         abstract: "Print the current one-time code of a login.",
         discussion: """
             The code goes to standard output, and how long it is still valid to standard error. Needs VaultKeep \
-            running and unlocked, with command-line access turned on, and your approval of the terminal.
+            running and unlocked, with command-line access turned on, and your approval of the terminal. With \
+            --vault it reads that file instead, with the master password.
             """)
 
     @OptionGroup var target: LoginArguments
+
+    @OptionGroup var source: SourceOptions
 
     @Flag(help: "Print JSON.")
     var json = false
 
     func run() throws {
-        guard case .code(let code) = try AppConnection.send(.totp(target.name))
+        guard case .code(let code) = try source.send(.totp(target.name))
         else { throw AppConnection.unexpectedAnswer() }
         try Self.show(code, json: json)
     }

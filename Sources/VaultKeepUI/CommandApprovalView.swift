@@ -70,7 +70,7 @@ struct CommandApprovalPrompt: View {
     var body: some View {
         VStack(alignment: .leading, spacing: VKSpace.md) {
             HStack(spacing: VKSpace.sm) {
-                VaultShieldEmblem(symbol: "terminal.fill", size: 44)
+                VaultShieldEmblem(symbol: "terminal.fill", size: 48)
                 Text(request.coversSession ? "Allow this terminal?" : "Allow this command?")
                     .font(.title3.bold())
             }
@@ -81,7 +81,8 @@ struct CommandApprovalPrompt: View {
                 detail("In the app", request.app ?? "No terminal app (for example tmux or SSH)")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .vkCard(padding: VKSpace.sm)
+            .padding(VKSpace.sm)
+            .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.md))
 
             Text(request.coversSession
                  ? "Everything started in this terminal session can read and change your logins until the approval ends."
@@ -93,8 +94,10 @@ struct CommandApprovalPrompt: View {
             HStack(spacing: VKSpace.xs) {
                 Spacer()
                 Button("Don’t Allow", role: .cancel) { answer(false) }
+                    .buttonStyle(.vkSecondary)
                     .keyboardShortcut(.cancelAction)
                 Button("Allow…") { answer(true) }
+                    .buttonStyle(.vkPrimary)
                     .disabled(isAuthenticating)
             }
         }
