@@ -12,10 +12,7 @@ struct Copy: ParsableCommand {
 
     @OptionGroup var target: LoginArguments
 
-    @Option(help: """
-        Copy this field instead: title, username, password, urls, notes, tags, totp (the current code), totp-secret \
-        or custom:<name>.
-        """)
+    @Option(help: "Copy this field instead: \(LoginField.names).")
     var field = LoginField.password
 
     func run() throws {

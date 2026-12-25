@@ -308,7 +308,12 @@ struct CopyFeedbackButton: View {
     }
 
     private func performCopy() {
-        guard action() else { return }
+        guard action() else {
+            // The clipboard was emptied for the new value, so an earlier "Copied" is no longer true either.
+            resetTask?.cancel()
+            copied = false
+            return
+        }
         withAnimation(VKMotion.quick(reduceMotion: reduceMotion)) {
             copied = true
         }
@@ -348,7 +353,12 @@ struct CopyActionPill: View {
     }
 
     private func performCopy() {
-        guard action() else { return }
+        guard action() else {
+            // The clipboard was emptied for the new value, so an earlier "Copied" is no longer true either.
+            resetTask?.cancel()
+            copied = false
+            return
+        }
         withAnimation(VKMotion.quick(reduceMotion: reduceMotion)) {
             copied = true
         }

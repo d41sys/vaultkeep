@@ -218,8 +218,7 @@ public struct QuickSearchView: View {
         if copyFailed {
             Label("Could not copy", systemImage: "exclamationmark.triangle.fill")
                 .font(.caption.weight(.medium))
-                .foregroundStyle(.orange)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .vkWarningSurface()
         }
 
         if let copied {
@@ -342,6 +341,8 @@ public struct QuickSearchView: View {
     private func copy(_ value: String, what: String) {
         copyFailed = !model.copy(value)
         copied = copyFailed ? nil : what
+        // Said here, so the main window must not bring it up later.
+        if copyFailed { model.errorMessage = nil }
         copiedResetTask?.cancel()
         copiedResetTask = Task {
             try? await Task.sleep(for: .seconds(2.2))
