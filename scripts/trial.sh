@@ -1,0 +1,57 @@
+#!/bin/sh
+# Builds the Mac app and opens it with an invented vault, for trying it out and for screenshots. It touches nothing of
+# yours: no vault, settings, Keychain item or browser registration.
+#
+#   sh scripts/trial.sh [number of logins]      default: 10; 0 starts without a vault
+#
+# Everything is in .build/trial-<number>, which stands in for ~/Library/Application Support:
+#   VaultKeep.app               opening it again always opens this vault, not yours
+#   VaultKeep/                  the vault, its backups and the sockets
+#   settings.plist              the app's settings
+#   Google/Chrome/              where "Connect Chrome" in the app registers the browser host
+# The next run builds again and keeps the vault. To start over, quit the app and delete the folder.
+#
+# The command and the browser follow the app if VAULTKEEP_TRIAL_DIRECTORY is set to that folder, by its absolute path.
+# A Chrome started with that and --user-data-dir="$VAULTKEEP_TRIAL_DIRECTORY/Google/Chrome" finds the registration.
+# Debug builds only: a release build does not know the variable.
+set -eu
+
+LOGINS=${1:-10}
+case $LOGINS in *[!0-9]*) echo "usage: sh scripts/trial.sh [number of logins]" >&2; exit 2 ;; esac
+cd "$(dirname "$0")/.."
+VAULTKEEP_TRIAL_DIRECTORY="$(pwd)/.build/trial-$LOGINS"
+export VAULTKEEP_TRIAL_DIRECTORY
+APP="$VAULTKEEP_TRIAL_DIRECTORY/VaultKeep.app"
+
+RUNNING=$(ps -axo command=)
+case $RUNNING in
+  *"$APP/Contents/MacOS/VaultKeepMac"*) echo "this trial is running already: quit it first" >&2; exit 1 ;;
+esac
+
+NO_REGISTER=1 sh scripts/dev-bundle.sh "$APP"
+swift build --product vaultkeep
+swift build --product TrialVault
+BIN=$(swift build --show-bin-path)
+cp -f "$BIN/vaultkeep" "$APP/Contents/Helpers/vaultkeep"
+
+# The app starts through a script that says where the vault is, so that opening it any other way, from the Finder or
+# the Dock, cannot open yours. Its own identifier keeps what macOS remembers, such as window positions, apart.
+cat > "$APP/Contents/MacOS/trial" <<'SH'
+#!/bin/sh
+MACOS=$(cd "$(dirname "$0")" && pwd)
+VAULTKEEP_TRIAL_DIRECTORY=$(cd "$MACOS/../../.." && pwd)
+export VAULTKEEP_TRIAL_DIRECTORY
+exec "$MACOS/VaultKeepMac"
+SH
+chmod 0755 "$APP/Contents/MacOS/trial"
+PLIST="$APP/Contents/Info.plist"
+plutil -replace CFBundleExecutable -string trial "$PLIST"
+plutil -replace CFBundleIdentifier -string dev.vaultkeep.trial "$PLIST"
+plutil -replace CFBundleName -string "VaultKeep Trial" "$PLIST"
+plutil -replace CFBundleDisplayName -string "VaultKeep Trial" "$PLIST"
+
+if [ "$LOGINS" -gt 0 ] && [ ! -e "$VAULTKEEP_TRIAL_DIRECTORY/VaultKeep/vault.vaultkeep" ]; then
+  "$BIN/TrialVault" "$LOGINS"
+fi
+open "$APP"
+echo "command:         VAULTKEEP_TRIAL_DIRECTORY='$VAULTKEEP_TRIAL_DIRECTORY' '$APP/Contents/Helpers/vaultkeep' status"

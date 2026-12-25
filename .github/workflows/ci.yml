@@ -81,6 +81,8 @@ jobs:
           codesign --verify --deep --strict "$app"
           for f in MacOS/VaultKeep Helpers/vaultkeep Helpers/vaultkeep-browser-host; do
             codesign -d --verbose=2 "$app/Contents/$f" 2>&1 | grep 'flags=.*adhoc,runtime'
+            # For development only: nobody may choose with it which vault a release opens.
+            if grep -q VAULTKEEP_TRIAL_DIRECTORY "$app/Contents/$f"; then echo "$f is a debug build" >&2; exit 1; fi
           done
       - name: Launch the app and ask it for its status
         run: |

@@ -74,7 +74,7 @@ public struct NativeHostManifest: Codable, Equatable, Sendable {
     }
 
     public static var applicationSupportDirectory: URL {
-        SocketLocation.userHomeDirectory.appending(path: "Library/Application Support", directoryHint: .isDirectory)
+        SocketLocation.applicationSupportDirectory()
     }
 
     public static func manifestURL(for browser: Browser, applicationSupport: URL = applicationSupportDirectory) -> URL {

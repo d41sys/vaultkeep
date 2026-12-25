@@ -14,8 +14,8 @@ public enum SocketLocation {
     public static func serverPath(_ fileName: String, override: String, appGroupID: String = appGroupID,
                                   environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
         if let path = overriding(override, environment) { return path }
-        return isEntitled(toAppGroup: appGroupID)
-            ? groupPath(fileName, appGroupID: appGroupID) : developmentPath(fileName)
+        return TrialDirectory.url(environment: environment) == nil && isEntitled(toAppGroup: appGroupID)
+            ? groupPath(fileName, appGroupID: appGroupID) : developmentPath(fileName, environment: environment)
     }
 
     /// Paths a client tries, in order; `LocalSocketClient` uses the first that accepts a connection, so a stale
@@ -23,7 +23,9 @@ public enum SocketLocation {
     public static func clientPaths(_ fileName: String, override: String, appGroupID: String = appGroupID,
                                    environment: [String: String] = ProcessInfo.processInfo.environment) -> [String] {
         if let path = overriding(override, environment) { return [path] }
-        return [developmentPath(fileName), groupPath(fileName, appGroupID: appGroupID)]
+        // A client in a trial run must not end up at the user's own app because the trial's is not running.
+        if TrialDirectory.url(environment: environment) != nil { return [developmentPath(fileName, environment: environment)] }
+        return [developmentPath(fileName, environment: environment), groupPath(fileName, appGroupID: appGroupID)]
     }
 
     /// `~/Library/Group Containers/<appGroupID>/<fileName>`, under the user's real home even inside the sandbox.
@@ -36,8 +38,17 @@ public enum SocketLocation {
     /// `~/Library/Application Support/VaultKeep/<fileName>`: where a build without the app group listens: an unsigned
     /// development build, or the ad-hoc signed release. It is
     /// the folder such a build keeps its vault in (`VaultSession.vaultDirectory`).
-    public static func developmentPath(_ fileName: String) -> String {
-        userHomeDirectory.appending(path: "Library/Application Support/VaultKeep/\(fileName)").path(percentEncoded: false)
+    public static func developmentPath(_ fileName: String,
+                                       environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
+        applicationSupportDirectory(environment: environment).appending(path: "VaultKeep/\(fileName)")
+            .path(percentEncoded: false)
+    }
+
+    /// The user's own `~/Library/Application Support`, even inside the sandbox, or what stands in for it in a trial run.
+    public static func applicationSupportDirectory(
+        environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+        TrialDirectory.url(environment: environment)
+            ?? userHomeDirectory.appending(path: "Library/Application Support", directoryHint: .isDirectory)
     }
 
     /// Whether this process's code signature grants `group`. macOS hands out group container URLs regardless,

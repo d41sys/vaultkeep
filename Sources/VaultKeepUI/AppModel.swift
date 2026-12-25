@@ -1,10 +1,10 @@
 import Foundation
+import LocalTransport
 import Observation
 import VaultCore
 import VaultPlatform
 import VaultSync
 #if os(macOS)
-import LocalTransport
 import VaultBrowser
 #endif
 #if canImport(UIKit)
@@ -38,6 +38,17 @@ public struct AppConfiguration: Sendable {
     public var biometricKeyStore: BiometricKeyStore {
         BiometricKeyStore(accessGroup: keychainAccessGroup)
     }
+
+    /// Where the app keeps its settings. A trial run has its own, in a file in its folder.
+    var defaults: UserDefaults {
+        guard let trial = TrialDirectory.url() else { return .standard }
+        return UserDefaults(suiteName: trial.appending(path: "settings").path(percentEncoded: false))!
+    }
+
+    /// Settings shared with the app's extensions.
+    var sharedDefaults: UserDefaults {
+        TrialDirectory.url() == nil ? UserDefaults(suiteName: appGroup) ?? .standard : defaults
+    }
 }
 
 /// Everything the app's UI talks to. One instance per app process.
@@ -45,6 +56,7 @@ public struct AppConfiguration: Sendable {
 @Observable
 public final class AppModel {
     public let configuration: AppConfiguration
+    let defaults: UserDefaults
     public let session: VaultSession
     public let sync: SyncCoordinator
     public let theme: VKThemeStore
@@ -65,8 +77,7 @@ public final class AppModel {
     public var autoLockInterval: Duration? = .seconds(300) {
         didSet {
             session.autoLockInterval = autoLockInterval
-            UserDefaults.standard.set(autoLockInterval.map { Int($0.components.seconds) } ?? 0,
-                                      forKey: Self.autoLockKey)
+            defaults.set(autoLockInterval.map { Int($0.components.seconds) } ?? 0, forKey: Self.autoLockKey)
         }
     }
     /// A Credential Exchange import the system handed over; reviewed once the vault is unlocked.
@@ -92,20 +103,23 @@ public final class AppModel {
 
     public init(configuration: AppConfiguration = .fromBundle()) {
         self.configuration = configuration
-        self.theme = VKThemeStore()
-        let session = VaultSession(store: configuration.vaultStore, biometrics: configuration.biometricKeyStore)
+        let defaults = configuration.defaults
+        self.defaults = defaults
+        self.theme = VKThemeStore(defaults: defaults)
+        let session = VaultSession(store: configuration.vaultStore, biometrics: configuration.biometricKeyStore,
+                                   defaults: defaults)
         self.session = session
-        let sync = SyncCoordinator(session: session, device: Self.localDevice(appGroup: configuration.appGroup),
-                                   keychainAccessGroup: configuration.keychainAccessGroup)
+        let sync = SyncCoordinator(session: session, device: Self.localDevice(defaults: configuration.sharedDefaults),
+                                   keychainAccessGroup: configuration.keychainAccessGroup, defaults: defaults)
         self.sync = sync
         #if os(macOS)
         browser = BrowserCoordinator(session: session, keychainAccessGroup: configuration.keychainAccessGroup,
                                      onChange: { [weak sync] in sync?.vaultDidChange() })
         commands = CommandCoordinator(session: session, socketPath: SocketLocation.serverPath(
             CommandProtocol.socketFileName, override: CommandProtocol.socketPathEnvironmentKey,
-            appGroupID: configuration.appGroup))
+            appGroupID: configuration.appGroup), defaults: defaults)
         #endif
-        if let seconds = UserDefaults.standard.object(forKey: Self.autoLockKey) as? Int {
+        if let seconds = defaults.object(forKey: Self.autoLockKey) as? Int {
             autoLockInterval = seconds > 0 ? .seconds(seconds) : nil
         }
         session.autoLockInterval = autoLockInterval
@@ -181,8 +195,7 @@ public final class AppModel {
     }
 
     /// A stable random id per installation (stored in the App Group defaults) and the user-visible device name.
-    private static func localDevice(appGroup: String) -> DeviceInfo {
-        let defaults = UserDefaults(suiteName: appGroup) ?? .standard
+    private static func localDevice(defaults: UserDefaults) -> DeviceInfo {
         let key = "VaultKeepDeviceID"
         let id = defaults.string(forKey: key).flatMap(UUID.init(uuidString:)) ?? {
             let id = UUID()

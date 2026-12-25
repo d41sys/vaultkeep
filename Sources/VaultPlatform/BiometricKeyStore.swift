@@ -1,6 +1,7 @@
 import Dispatch
 import Foundation
 import LocalAuthentication
+import LocalTransport
 import Security
 
 public enum BiometryKind: Sendable, Equatable {
@@ -74,7 +75,10 @@ public struct BiometricKeyStore: BiometricKeyStoring {
 
     /// The data-protection Keychain needs an application identifier from a provisioning profile. macOS builds
     /// without one (unsigned or ad-hoc signed, e.g. `swift build`) get `errSecMissingEntitlement` on every call.
+    /// A trial run goes without the Keychain, however it is signed: every call here and in `KeychainValue` asks this
+    /// first.
     public static let hasKeychainEntitlement: Bool = {
+        if TrialDirectory.url() != nil { return false }
         #if os(macOS)
         guard let task = SecTaskCreateFromSelf(nil) else { return false }
         for name in ["com.apple.application-identifier", "keychain-access-groups"] {
@@ -116,6 +120,7 @@ public struct BiometricKeyStore: BiometricKeyStoring {
     /// Shows the biometric prompt with `reason` and returns the key. The blocking Keychain call runs on a
     /// global dispatch queue, never on the caller's thread or the cooperative pool.
     public func load(for vaultID: UUID, reason: String) async throws(BiometricError) -> Data {
+        guard Self.hasKeychainEntitlement else { throw .missingEntitlement }
         let result: Result<Data, BiometricError> = await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 let context = LAContext()
@@ -138,6 +143,7 @@ public struct BiometricKeyStore: BiometricKeyStoring {
 
     /// Whether a key is stored for `vaultID`, without prompting. An invalidated item reads as absent.
     public func hasKey(for vaultID: UUID) -> Bool {
+        guard Self.hasKeychainEntitlement else { return false }
         let context = LAContext()
         context.interactionNotAllowed = true
         var query = baseQuery(vaultID)
@@ -148,6 +154,7 @@ public struct BiometricKeyStore: BiometricKeyStoring {
 
     /// Idempotent: succeeds when nothing is stored.
     public func delete(for vaultID: UUID) throws(BiometricError) {
+        guard Self.hasKeychainEntitlement else { return }
         let status = SecItemDelete(baseQuery(vaultID) as CFDictionary)
         guard status != errSecItemNotFound else { return }
         try Self.check(status)
