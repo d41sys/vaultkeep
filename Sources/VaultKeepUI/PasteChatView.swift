@@ -117,9 +117,8 @@ struct DraftCard: View {
             SecretTextField(title: "One-time code secret", text: $item.draft.totpSecret) { model.copy($0) }
                 .vkField()
             if !item.draft.totpSecret.isEmpty, TOTP(item.draft.totpSecret) == nil {
-                Label("Not a valid one-time code secret.", systemImage: "exclamationmark.triangle.fill")
+                UnusableSecretLabel()
                     .font(.callout)
-                    .foregroundStyle(.orange)
             }
             TextField("Notes", text: $item.draft.notes, axis: .vertical)
                 .lineLimit(1...5)
@@ -127,7 +126,7 @@ struct DraftCard: View {
         }
 
         if !item.draft.customFields.isEmpty {
-            Text("\(item.draft.customFields.count) more fields: \(item.draft.customFields.map(\.name).joined(separator: ", "))")
+            Text("\(item.draft.customFields.count) more \(item.draft.customFields.count == 1 ? "field" : "fields"): \(item.draft.customFields.map(\.name).joined(separator: ", "))")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -194,13 +193,14 @@ struct DraftCard: View {
         let targetID = item.updateTarget.flatMap { id in duplicates.first { $0.id == id }?.id } ?? duplicates[0].id
         reportingErrors(to: $errorMessage) {
             guard let existing = model.credential(targetID) else { throw VaultError.unknownRecord(targetID) }
-            try model.session.update(targetID, to: item.draft.cleaned().applied(to: existing))
+            let cleaned = try item.draft.cleaned(savedSecret: existing.totpSecret.value)
+            try model.session.update(targetID, to: cleaned.applied(to: existing))
             item.settle(.updated(existing.displayTitle), in: model.session)
         }
     }
 }
 
-/// Saves every pending item that duplicates nothing.
+/// Saves every pending item that can be saved and duplicates nothing. The others keep their own card and message.
 struct SaveAllNewButton: View {
     let model: AppModel
     let items: [DraftItem]
@@ -209,7 +209,9 @@ struct SaveAllNewButton: View {
     private var newItems: [DraftItem] {
         _ = model.session.revision
         guard let vault = model.session.vault else { return [] }
-        return items.filter { $0.outcome == nil && vault.duplicates(of: $0.draft).isEmpty }
+        return items.filter {
+            $0.outcome == nil && (try? $0.draft.cleaned()) != nil && vault.duplicates(of: $0.draft).isEmpty
+        }
     }
 
     var body: some View {

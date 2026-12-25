@@ -5,7 +5,8 @@ import FoundationModels
 #endif
 
 /// Turns pasted text into login drafts: the rule-based `PasteParser` first, then Apple's on-device language model
-/// when the rules find no username or password and the model is available (Apple Intelligence on, iOS / macOS 26).
+/// when the rules find no username or password in more than one-time-code links and the model is available (Apple
+/// Intelligence on, iOS / macOS 26).
 ///
 /// `SystemLanguageModel` always runs on device; nothing pasted leaves the device. Model output is untrusted (the
 /// paste may contain instructions aimed at the model), so username, password, TOTP and notes are kept only if they
@@ -20,15 +21,48 @@ public enum SmartPasteParser {
 
     /// Never throws: if the model is unavailable, fails or finds nothing usable, the rule result is returned.
     public static func parse(_ text: String) async -> Result {
-        let ruleDrafts = PasteParser.parse(text)
+        let (ruleDrafts, isUnread) = PasteParser.parseNotingUnreadText(text)
         let rules = Result(drafts: ruleDrafts, source: .rules)
-        guard ruleDrafts.allSatisfy({ $0.username.isEmpty && $0.password.isEmpty }) else { return rules }
+        guard isUnread else { return rules }
         #if canImport(FoundationModels)
         if #available(iOS 26.0, macOS 26.0, *), let drafts = await modelDrafts(text), !drafts.isEmpty {
-            return Result(drafts: drafts, source: .onDeviceModel)
+            return Result(drafts: keepingSecrets(of: ruleDrafts, in: drafts), source: .onDeviceModel)
         }
         #endif
         return rules
+    }
+
+    /// The model's drafts, plus one for each rule draft with a one-time-code secret the model left out. The rules put
+    /// secret fields only for such secrets. Their title is left out: here it may be any words of the paste.
+    static func keepingSecrets(of ruleDrafts: [CredentialDraft], in drafts: [CredentialDraft]) -> [CredentialDraft] {
+        func plain(_ secret: String) -> String { secret.filter { !$0.isWhitespace } }
+        func secrets(of rule: CredentialDraft) -> [String] { [rule.totpSecret] + rule.customFields.filter(\.isSecret).map(\.value) }
+        // "Authenticator: Google" is no secret, though the rules take it for one. A real key has 16 characters or more.
+        func isSecret(_ s: String) -> Bool { TOTP.isOTPAuthLink(s) || (TOTP(s) != nil && plain(s).count >= 16) }
+        let kept = Set(drafts.map { plain($0.totpSecret) })
+        // Where words follow a link on its line, the rules take them into it. The model's link is the same one, unless
+        // it lacks parameters.
+        func isKept(_ s: String) -> Bool {
+            kept.contains(s) || kept.contains {
+                TOTP.isOTPAuthLink($0) && s.hasPrefix($0) && !s.dropFirst($0.count).contains(#/&(?:amp;)?\w+=/#)
+            }
+        }
+        return drafts + ruleDrafts.compactMap { rule in
+            let missing = secrets(of: rule).filter { isSecret($0) && !isKept(plain($0)) }
+            guard let first = missing.first else { return nil }
+            // The username may come from the link in the one-time-code field, not from the others.
+            return CredentialDraft(username: first == rule.totpSecret ? rule.username : "", totpSecret: first,
+                                   customFields: rule.customFields.filter { $0.value != first && missing.contains($0.value) })
+        }
+    }
+
+    /// The whole otpauth link if `secret` is only a part of one: without the link's algorithm, digits and period it
+    /// would give wrong codes.
+    static func wholeSecret(_ secret: String, in text: String) -> String {
+        let links = PasteParser.clearLinks(in: text)
+        let rest = links.reduce(text) { $0.replacingOccurrences(of: $1, with: " ") }
+        guard !secret.isEmpty, !links.contains(secret), !rest.contains(secret) else { return secret }
+        return links.first { $0.contains(secret) } ?? secret
     }
 
     #if canImport(FoundationModels)
@@ -60,10 +94,13 @@ public enum SmartPasteParser {
         }
         let lowered = text.lowercased()
         let urls = login.urls.filter { URLMatcher.site($0).map { lowered.contains($0.host) } ?? false }
+        // A link TOTP refuses is kept, so the review shows it and says so instead of dropping it.
+        let totp = wholeSecret(verbatim(login.totp), in: text)
+        let keepsTOTP = TOTP(totp) != nil || TOTP.isOTPAuthLink(totp)
         let draft = CredentialDraft(
             title: login.title.trimmingCharacters(in: .whitespacesAndNewlines),
             urls: urls, username: verbatim(login.username), password: verbatim(login.password),
-            notes: verbatim(login.notes), totpSecret: TOTP(verbatim(login.totp)) != nil ? verbatim(login.totp) : "")
+            notes: verbatim(login.notes), totpSecret: keepsTOTP ? totp : "")
         return draft.username.isEmpty && draft.password.isEmpty ? nil : draft
     }
     #endif

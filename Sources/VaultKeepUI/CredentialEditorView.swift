@@ -95,9 +95,8 @@ struct CredentialEditorView: View {
                                 CopyFeedbackButton(label: "code") { model.copy(totp.code()) }
                             }
                         } else {
-                            Label("Not a valid secret key or otpauth:// link.", systemImage: "exclamationmark.triangle.fill")
+                            UnusableSecretLabel()
                                 .font(.callout)
-                                .foregroundStyle(.orange)
                         }
                     }
                     Divider()
@@ -180,8 +179,7 @@ struct CredentialEditorView: View {
                                 CopyFeedbackButton(label: "code") { model.copy(totp.code()) }
                             }
                         } else {
-                            Label("Not a valid secret key or otpauth:// link.", systemImage: "exclamationmark.triangle")
-                                .foregroundStyle(.orange)
+                            UnusableSecretLabel()
                         }
                     }
                 } header: {
@@ -229,7 +227,7 @@ struct CredentialEditorView: View {
 
     private func save() {
         reportingErrors(to: $errorMessage) {
-            let cleaned = try draft.cleaned()
+            let cleaned = try draft.cleaned(savedSecret: existingID == nil ? "" : original.totpSecret)
             let id: UUID
             if let existingID {
                 // The record may have changed by sync, AutoFill or the browser while the form was open:

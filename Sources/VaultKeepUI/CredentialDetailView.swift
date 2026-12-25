@@ -123,8 +123,7 @@ struct CredentialDetailView: View {
             }
         } else if !c.totpSecret.value.isEmpty {
             VKMetadataRow(label: "One-time code") {
-                Label("The saved key is not valid. Edit the login to fix it.", systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
+                UnusableSecretLabel(text: "VaultKeep cannot make codes from the saved secret. Edit the login to fix it.")
             }
         }
     }

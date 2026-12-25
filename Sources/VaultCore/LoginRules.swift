@@ -1,0 +1,53 @@
+import Foundation
+
+/// Why a draft cannot be saved.
+public enum DraftError: Error {
+    case empty
+    case invalidTOTP
+}
+
+extension CredentialDraft {
+    /// Trimmed (the password and notes are kept as they are), empty websites, tags and fields dropped, title
+    /// defaulted from the website; throws if nothing to save or the one-time-code secret cannot be computed.
+    /// `savedSecret` is the one the login being edited already has: an older version may have saved one that is refused
+    /// now, and that must not keep the other fields from being edited.
+    public func cleaned(savedSecret: String = "") throws(DraftError) -> CredentialDraft {
+        var d = self
+        let trim = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines) }
+        d.title = trim(d.title)
+        d.username = trim(d.username)
+        d.urls = d.urls.map(trim).filter { !$0.isEmpty }
+        d.totpSecret = trim(d.totpSecret)
+        var seen = Set<String>()
+        d.tags = d.tags.map(trim).filter { !$0.isEmpty && seen.insert($0).inserted }
+        d.customFields = d.customFields.filter { !trim($0.name).isEmpty || !$0.value.isEmpty }
+        if !d.totpSecret.isEmpty, d.totpSecret != trim(savedSecret), TOTP(d.totpSecret) == nil { throw .invalidTOTP }
+        if d.title.isEmpty, let host = d.urls.lazy.compactMap({ URLMatcher.site($0)?.host }).first { d.title = host }
+        guard !d.title.isEmpty || !d.username.isEmpty || !d.password.isEmpty else { throw .empty }
+        return d
+    }
+
+    /// Adds the field unless the login has it, also under a numbered name. If another field has its name, it gets a
+    /// number, so that each can be asked for by name.
+    public mutating func add(_ field: CustomField) {
+        let names = Set(customFields.map(\.name))
+        func isNumbered(_ name: String) -> Bool { name.hasPrefix(field.name + " ") && Int(name.dropFirst(field.name.count + 1)) != nil }
+        guard !customFields.contains(where: {
+            $0.value == field.value && $0.isSecret == field.isSecret && ($0.name == field.name || isNumbered($0.name))
+        }) else { return }
+        var new = field
+        var number = 2
+        while names.contains(new.name) { new.name = "\(field.name) \(number)"; number += 1 }
+        customFields.append(new)
+    }
+}
+
+extension Credential {
+    /// Case-insensitive match on title, username, websites and tags. A blank query matches every login.
+    public func matches(_ query: String) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return true }
+        func has(_ s: String) -> Bool { s.localizedCaseInsensitiveContains(q) }
+        return has(title.value) || has(username.value) || urls.value.contains(where: has) || tags.value.contains(where: has)
+    }
+}

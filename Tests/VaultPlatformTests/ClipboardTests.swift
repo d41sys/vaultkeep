@@ -86,8 +86,13 @@ import VaultPlatform
         clipboard.copy("secret")
         #expect(copied == "secret")
 
-        let deadline = ContinuousClock.now + .seconds(10)
-        while copied != nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        // Counted in turns, not against a deadline: the clearing runs on the main actor, and when other tests keep
+        // it busy for seconds, a deadline can pass before the clearing has had a turn.
+        var turns = 1_000
+        while copied != nil, turns > 0 {
+            try await Task.sleep(for: .milliseconds(10))
+            turns -= 1
+        }
 
         #expect(copied == nil)
     }
