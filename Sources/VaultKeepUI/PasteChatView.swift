@@ -225,9 +225,10 @@ struct SaveAllNewButton: View {
         if pending.count > 1 {
             Button("Save all \(pending.count) new logins") {
                 reportingErrors(to: $errorMessage) {
-                    for item in pending {
-                        let saved = try model.session.add(item.draft.cleaned())
-                        item.settle(.saved(saved.displayTitle), in: model.session)
+                    // All of them or none: a second try then adds no login twice.
+                    let saved = try model.session.apply(LoginBatch(added: pending.map { try $0.draft.cleaned() }))
+                    for (item, login) in zip(pending, saved) {
+                        item.settle(.saved(login.displayTitle), in: model.session)
                     }
                 }
             }

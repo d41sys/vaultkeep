@@ -188,12 +188,14 @@ private extension CredentialDraft {
 private struct HeldValues {
     private var entries: [(draft: CredentialDraft, isFromFile: Bool)] = []
     private var byPassword: [String: [Int]] = [:], byUsername: [String: [Int]] = [:], byURL: [String: [Int]] = [:]
+    private var byTitle: [String: [Int]] = [:]
 
     mutating func insert(_ draft: CredentialDraft, isFromFile: Bool) {
         let index = entries.count
         entries.append((draft, isFromFile))
         byPassword[draft.password, default: []].append(index)
         byUsername[draft.username, default: []].append(index)
+        byTitle[draft.title, default: []].append(index)
         for url in draft.urls { byURL[url, default: []].append(index) }
     }
 
@@ -204,6 +206,8 @@ private struct HeldValues {
         var lists: [[Int]] = row.urls.map { byURL[$0] ?? [] }
         if !row.password.isEmpty { lists.append(byPassword[row.password] ?? []) }
         if !row.username.isEmpty { lists.append(byUsername[row.username] ?? []) }
+        // Without either of those the title counts, so that thousands of notes are not each compared with all.
+        if row.password.isEmpty, row.username.isEmpty, !row.title.isEmpty { lists.append(byTitle[row.title] ?? []) }
         let indices = lists.min { $0.count < $1.count } ?? Array(entries.indices)
         return indices.contains { entries[$0].draft.lacks(row, titleCounts: entries[$0].isFromFile).isEmpty }
     }
