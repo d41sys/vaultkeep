@@ -27,7 +27,7 @@ There is no command that deletes a login, unlocks the vault or changes custom fi
 
 ## Naming a login
 
-`<login>` is the full title, ignoring case, or the login's identifier. Partial titles work only with `list`. If two logins share a title, add `--username <username>`, or use the identifier. When more than one login matches, the command fails with code 14 and lists the matches, with identifiers, on standard error.
+`<login>` is the full title, ignoring case, or the login's identifier. Partial titles work only with `list`. If two logins share a title, add `--username <username>`, which ignores case and spaces around the name, or use the identifier. When more than one login matches, the command fails with code 14 and lists the matches, with identifiers, on standard error.
 
 ## Output
 
@@ -68,7 +68,7 @@ vaultkeep list --url https://example.com
 vaultkeep list --json
 ```
 
-Prints one login per line: title, username and first website, separated by tabs. Secret fields are never printed. `<text>` matches title, username, website or tags. `--url` lists the logins Chrome would offer on that address. No match prints nothing and succeeds.
+Prints one login per line: title, username and first website, separated by tabs. Secret fields are never printed. `<text>` can be several words: each must be in the title, username, websites or tags, ignoring case and accents. `--url` lists the logins Chrome would offer on that address. No match prints nothing and succeeds.
 
 | Option | Meaning |
 |---|---|

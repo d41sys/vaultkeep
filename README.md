@@ -93,7 +93,7 @@ For any other CSV file, the first row must name the columns. You need a column f
 
 A file can be at most 20 MB and 20,000 rows.
 
-You can also add logins one at a time, or paste text on the Paste & Parse screen and check what VaultKeep read before you save it. Updating a saved login with pasted text never replaces its one-time code. A different pasted code is kept as a secret field.
+You can also add logins one at a time, or paste text on the Paste & Parse screen and check what VaultKeep read before you save it. Updating a saved login from pasted text or a CSV file never replaces its one-time code. A different code is kept as a secret field.
 
 ## Command line
 
