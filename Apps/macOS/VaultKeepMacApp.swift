@@ -8,6 +8,9 @@ struct VaultKeepMacApp: App {
     @State private var model: AppModel
 
     init() {
+        // The system keeps the title bar of a window it reopens in full screen pinned over the header. Without its
+        // saved state the app opens as a normal window; `restorationBehavior(.disabled)` would open none.
+        UserDefaults.standard.register(defaults: ["ApplePersistenceIgnoreState": true])
         // A tab would be a second main window.
         NSWindow.allowsAutomaticWindowTabbing = false
         let model = AppModel()
@@ -39,6 +42,12 @@ struct VaultKeepMacApp: App {
                     model.requestNewLogin()
                 }
                 .keyboardShortcut("n", modifiers: .command)
+            }
+
+            // In place of the system's item, which only says that there is no help.
+            CommandGroup(replacing: .help) {
+                Link("VaultKeep Help", destination: URL(string: "https://github.com/d41sys/vaultkeep#readme")!)
+                    .keyboardShortcut("?", modifiers: .command)
             }
 
             CommandGroup(replacing: .importExport) {
@@ -77,6 +86,8 @@ struct VaultKeepMacApp: App {
         }
         .windowResizability(.contentSize)
         .defaultLaunchBehavior(.suppressed)
+        // Opens only when a browser asks: without a request it closes itself, so its menu item would do nothing.
+        .commandsRemoved()
 
         Window("Terminal Access", id: MacWindowID.commandApproval) {
             CommandApprovalView(model: model)
@@ -87,6 +98,7 @@ struct VaultKeepMacApp: App {
         .windowLevel(.floating)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
+        .commandsRemoved()
 
         Settings {
             SettingsView(model: model)

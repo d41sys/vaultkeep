@@ -94,7 +94,7 @@ struct ChangeMasterPasswordView: View {
                 SecureField("Current password", text: $current)
                     .textContentType(.password)
                     .focused($currentFocused)
-                    .onAppear { currentFocused = true }
+                    .focusedOnAppear($currentFocused)
                     // The field loses the keyboard while it is disabled.
                     .onChange(of: isWorking) { if !isWorking { currentFocused = true } }
                 SecureField("New password", text: $password)
@@ -185,7 +185,7 @@ struct ChangeMasterPasswordView: View {
 
     private func warning(_ message: String) -> some View {
         Label(message, systemImage: "exclamationmark.triangle.fill")
-            .foregroundStyle(.red)
+            .foregroundStyle(VKTextColor.danger)
     }
 
     private func change() {

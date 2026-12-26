@@ -114,6 +114,12 @@ public struct SettingsView: View {
 
     private var isUnlocked: Bool { model.session.vault != nil }
 
+    #if os(macOS)
+    private static let alwaysLocks = "VaultKeep always locks when the Mac locks or sleeps."
+    #else
+    private static let alwaysLocks = "VaultKeep always locks when the device locks or VaultKeep leaves the screen."
+    #endif
+
     private var passwordSheet: some View {
         ChangeMasterPasswordView(model: model)
             .privacyCover()
@@ -148,7 +154,7 @@ public struct SettingsView: View {
             Label("Security", systemImage: "lock.shield")
         } footer: {
             Text(isUnlocked || !(biometryAvailable || model.session.isBiometricUnlockEnabled)
-                 ? "VaultKeep always locks when the device locks, sleeps or (on iPhone and iPad) leaves the screen."
+                 ? Self.alwaysLocks
                  : "Unlock VaultKeep to change \(Biometry.name) unlock.")
         }
     }
@@ -222,7 +228,7 @@ public struct SettingsView: View {
             if let error = model.session.autoFillError {
                 Label("AutoFill suggestions could not be updated: \(ErrorText.message(for: error))",
                       systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(VKTextColor.warning)
             }
         } header: {
             HStack(spacing: VKSpace.xs) {
@@ -238,7 +244,7 @@ public struct SettingsView: View {
         Section {
             if let serverError = model.browser.serverError {
                 Label("Browser connection problem: \(serverError)", systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red)
+                    .foregroundStyle(VKTextColor.danger)
             }
             if model.browser.clients.isEmpty {
                 Text("No browser extensions are connected.")
@@ -273,7 +279,7 @@ public struct SettingsView: View {
     @ViewBuilder
     private var shortcuts: some View {
         Section {
-            shortcutRow("Move through the list", .init(.downArrow, modifiers: []))
+            shortcutRow("Move through the list", .init(.upArrow, modifiers: []), .init(.downArrow, modifiers: []))
             shortcutRow("Copy the selected password", .init(.return, modifiers: []))
             shortcutRow("Copy the selected username", .init(.return, modifiers: .command))
             shortcutRow("Show all actions", .init("k", modifiers: .command))
@@ -289,11 +295,15 @@ public struct SettingsView: View {
         }
     }
 
-    private func shortcutRow(_ action: String, _ shortcut: KeyboardShortcut) -> some View {
-        LabeledContent(action) { KeyCaps(shortcut: shortcut) }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(action)
-            .accessibilityValue(shortcut.keyNames.joined(separator: " "))
+    private func shortcutRow(_ action: String, _ shortcuts: KeyboardShortcut...) -> some View {
+        LabeledContent(action) {
+            HStack(spacing: VKLayout.keyCapGap) {
+                ForEach(shortcuts, id: \.self) { KeyCaps(shortcut: $0) }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(action)
+        .accessibilityValue(shortcuts.flatMap(\.keyNames).joined(separator: " "))
     }
 
     #endif

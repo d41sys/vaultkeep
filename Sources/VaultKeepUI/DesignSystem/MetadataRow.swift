@@ -42,6 +42,13 @@ extension VKMetadataRow where Accessory == EmptyView {
     }
 }
 
+extension View {
+    /// Keeps the lines of a page short enough that a value is still read with its label in a wide window.
+    func vkPageWidth() -> some View {
+        frame(maxWidth: VKLayout.pageMaxWidth).frame(maxWidth: .infinity)
+    }
+}
+
 /// The thin line between groups of rows, starting and ending where their text does.
 struct VKRowDivider: View {
     var body: some View {

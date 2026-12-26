@@ -87,6 +87,7 @@ function render() {
     const user = document.createElement('div');
     user.className = 'user';
     user.textContent = login.username;
+    user.title = login.username;
     const actions = document.createElement('div');
     actions.className = 'actions';
     actions.append(
@@ -94,7 +95,7 @@ function render() {
         await ask({ type: 'popup-fill', tabId, id: login.id });
         window.close();
       }),
-      button('Copy username', () => copy(login, 'username', 'Username')),
+      ...(login.username ? [button('Copy username', () => copy(login, 'username', 'Username'))] : []),
       button('Copy password', () => copy(login, 'password', 'Password')),
     );
     if (login.hasTOTP) actions.append(button('Code', (b) => showCode(login, b)));
@@ -147,6 +148,8 @@ async function load() {
     const status = await ask({ type: 'status' });
     if (!status.associated) return say('unknown-client');
     if (status.state === 'locked') return say('locked');
+    // Only now: before this the app could not generate anything.
+    $('footer').hidden = false;
     const result = await ask({ type: 'popup-list', tabId });
     $('site').textContent = new URL(result.url).host;
     logins = result.logins;

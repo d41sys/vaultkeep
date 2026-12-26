@@ -34,6 +34,7 @@ struct VKSelectableRows<Item: Identifiable, Row: View, Menu: View>: View {
                     Text(title)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                         .padding(.horizontal, VKSpace.inset)
                         .padding(.top, index == 0 ? 0 : VKSpace.xs)
                         .frame(height: VKLayout.sectionTitleHeight + (index == 0 ? 0 : VKSpace.xs))

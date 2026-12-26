@@ -132,7 +132,7 @@ public struct QuickSearchView: View {
             if let errorMessage {
                 Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(VKTextColor.danger)
                     .padding(VKSpace.sm)
             }
             SaveNotices(model: model, inset: VKSpace.inset, isCompact: true)
@@ -212,7 +212,7 @@ public struct QuickSearchView: View {
                 .textFieldStyle(.plain)
                 .font(.title3)
                 .focused($searchFocused)
-                .onAppear { searchFocused = true }
+                .focusedOnAppear($searchFocused)
                 .onChange(of: query) {
                     selection = nil
                     model.session.noteActivity()

@@ -10,6 +10,7 @@ struct ChromeConnectionSection: View {
     @State private var extensionIDs = ""
     @State private var written: [URL] = []
     @State private var showsAdvanced = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Section {
@@ -20,7 +21,7 @@ struct ChromeConnectionSection: View {
             if !written.isEmpty {
                 VStack(alignment: .leading, spacing: VKSpace.xxs) {
                     Label("Installed for:", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+                        .foregroundStyle(VKTextColor.success)
                     ForEach(written, id: \.self) { url in
                         Text(url.path(percentEncoded: false))
                             .font(.caption.monospaced())
@@ -28,7 +29,7 @@ struct ChromeConnectionSection: View {
                     }
                 }
             }
-            DisclosureGroup("Advanced", isExpanded: $showsAdvanced) {
+            DisclosureGroup(isExpanded: $showsAdvanced) {
                 VStack(spacing: VKSpace.xs) {
                     TextField(text: $extensionIDs, prompt: Text("abcdefghijklmnopabcdefghijklmnop")) {
                         Text("Extension ID").font(.body)
@@ -41,6 +42,14 @@ struct ChromeConnectionSection: View {
                     }
                 }
                 .padding(.top, VKSpace.xs)
+            } label: {
+                // The system lets only the small arrow open it.
+                Text("Advanced")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        withAnimation(VKMotion.ui(reduceMotion: reduceMotion)) { showsAdvanced.toggle() }
+                    }
             }
         } header: {
             Label("Browser Integration", systemImage: "arrow.down.app")

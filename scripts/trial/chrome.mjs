@@ -158,8 +158,8 @@ class Page {
     return result.value;
   }
 
-  /** The text a person sees on the page. */
-  text() { return this.eval('document.body.innerText'); }
+  /** The text a person sees on the page; none while it has just opened and has no body yet. */
+  text() { return this.eval('document.body?.innerText ?? ""'); }
 
   value(name) { return this.eval(`document.querySelector('[name=${name}]').value`); }
 

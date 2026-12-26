@@ -138,7 +138,7 @@ struct CreateVaultView: View {
                         } else if !confirmation.isEmpty, password != confirmation {
                             Label("The passwords do not match.", systemImage: "exclamationmark.circle.fill")
                                 .font(.callout)
-                                .foregroundStyle(.red)
+                                .foregroundStyle(VKTextColor.danger)
                         }
                     }
 
@@ -193,7 +193,7 @@ struct CreateVaultView: View {
                 } else if !confirmation.isEmpty, password != confirmation {
                     Text("The passwords do not match.")
                         .font(.caption)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(VKTextColor.danger)
                 }
             } header: {
                 Text("Master password")
@@ -319,10 +319,17 @@ struct UnlockView: View {
             VStack(spacing: VKSpace.xxs) {
                 Text("VaultKeep is locked")
                     .font(.title2.weight(.semibold))
-                Text("Enter your master password to unlock your vault.")
-                    .foregroundStyle(.secondary)
+                // In place of the hint, so that the field stays where it is.
+                if let errorMessage {
+                    Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(VKTextColor.danger)
+                } else {
+                    Text("Enter your master password to unlock your vault.")
+                        .foregroundStyle(.secondary)
+                }
             }
             .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
 
             VStack(spacing: VKSpace.xs) {
                 SecureField("Master password", text: $password)
@@ -394,7 +401,7 @@ struct UnlockView: View {
         #endif
         // The field loses the keyboard while it is disabled.
         .onChange(of: isUnlocking) { if !isUnlocking { passwordFocused = true } }
-        .errorAlert($errorMessage)
+        .onChange(of: password) { errorMessage = nil }
         .sheet(isPresented: $showsBackups) {
             BackupRecoverySheet(model: model)
                 .privacyCover()
@@ -414,6 +421,7 @@ struct UnlockView: View {
     private func unlockWithPassword() {
         guard !password.isEmpty, !isUnlocking else { return }
         isUnlocking = true
+        errorMessage = nil
         let entered = password
         Task {
             defer { isUnlocking = false }
@@ -424,14 +432,21 @@ struct UnlockView: View {
                 // Locked meanwhile: this screen already says so. Do not keep the password in the field.
                 password = ""
             } catch {
-                errorMessage = ErrorText.message(for: error)
+                report(error)
             }
         }
+    }
+
+    private func report(_ error: any Error) {
+        let message = ErrorText.message(for: error)
+        errorMessage = message
+        AccessibilityNotification.Announcement(message).post()
     }
 
     private func unlockWithBiometrics() {
         guard !isUnlocking else { return }
         isUnlocking = true
+        errorMessage = nil
         Task {
             defer { isUnlocking = false }
             do {
@@ -439,7 +454,7 @@ struct UnlockView: View {
             } catch BiometricError.cancelled, BiometricError.userFallback, VaultSession.SessionError.locked {
                 // Back to the password field.
             } catch {
-                errorMessage = ErrorText.message(for: error)
+                report(error)
             }
         }
     }

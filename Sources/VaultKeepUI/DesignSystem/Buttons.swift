@@ -17,7 +17,7 @@ struct VKButtonStyle: ButtonStyle {
             // Large text wraps: cut words do not say what the button does.
             .multilineTextAlignment(.center)
             .foregroundStyle(isPrimary ? accent.onAccentColor
-                             : configuration.role == .destructive ? Color.red : Color.primary)
+                             : configuration.role == .destructive ? VKTextColor.danger : Color.primary)
             .padding(.horizontal, VKSpace.md)
             .padding(.vertical, VKSpace.xs)
             .frame(maxWidth: fillsWidth ? .infinity : nil)

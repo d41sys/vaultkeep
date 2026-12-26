@@ -81,15 +81,15 @@ struct DraftCard: View {
              .updated(let title) where item.isUnsaved(in: model.session):
             Label("“\(title)” is not saved yet", systemImage: "exclamationmark.triangle.fill")
                 .font(.callout.weight(.medium))
-                .foregroundStyle(.orange)
+                .foregroundStyle(VKTextColor.warning)
         case .saved(let title):
             Label("Saved “\(title)”", systemImage: "checkmark.circle.fill")
                 .font(.callout.weight(.medium))
-                .foregroundStyle(.green)
+                .foregroundStyle(VKTextColor.success)
         case .updated(let title):
             Label("Updated “\(title)”", systemImage: "arrow.triangle.2.circlepath.circle.fill")
                 .font(.callout.weight(.medium))
-                .foregroundStyle(.green)
+                .foregroundStyle(VKTextColor.success)
         case .discarded:
             let label = Label("Discarded", systemImage: "xmark.circle")
                 .font(.callout)
@@ -161,7 +161,7 @@ struct DraftCard: View {
                 Label(duplicates.count == 1 ? "Already in your vault" : "\(duplicates.count) similar logins in your vault",
                       systemImage: "exclamationmark.triangle.fill")
                     .font(.callout.weight(.medium))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(VKTextColor.warning)
                 if duplicates.count > 1 {
                     Picker("Update", selection: Binding(
                         get: { item.updateTarget ?? duplicates[0].id },
@@ -322,7 +322,7 @@ struct PasteChatView: View {
                 VKBarTitle(title: "Read on this Mac, forgotten when the vault locks", systemImage: VaultTool.paste.systemImage)
             }
         }
-        .onAppear { inputFocused = true }
+        .focusedOnAppear($inputFocused)
         #else
         NavigationStack {
             workspace
@@ -362,19 +362,28 @@ struct PasteChatView: View {
                         }
                         Color.clear.frame(height: 1).id(Self.bottomID)
                     }
-                    .padding(VKSpace.lg)
+                    .padding(.horizontal, VKSpace.lg)
                     .frame(maxWidth: VKLayout.pageMaxWidth, alignment: .leading)
                     .frame(maxWidth: .infinity)
                 }
-                .onChange(of: conversation.entries.count) {
-                    withAnimation(VKMotion.ui(reduceMotion: reduceMotion)) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
-                }
-                .onChange(of: conversation.isParsing) {
-                    withAnimation(VKMotion.ui(reduceMotion: reduceMotion)) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
-                }
+                // Margins, not padding: what is scrolled to keeps its distance from the header too.
+                .contentMargins(.vertical, VKSpace.lg, for: .scrollContent)
+                .onChange(of: conversation.entries.count) { showLatest(proxy) }
+                .onChange(of: conversation.isParsing) { showLatest(proxy) }
             }
 
             composer
+        }
+    }
+
+    /// Goes to the end, but to the start of an answer with logins: they are read and saved from the first one on.
+    private func showLatest(_ proxy: ScrollViewProxy) {
+        withAnimation(VKMotion.ui(reduceMotion: reduceMotion)) {
+            if let last = conversation.entries.last, case .parsed = last.kind {
+                proxy.scrollTo(last.id, anchor: .top)
+            } else {
+                proxy.scrollTo(Self.bottomID, anchor: .bottom)
+            }
         }
     }
 
@@ -452,6 +461,7 @@ struct PasteChatView: View {
                     .background(VKSurface.hover, in: RoundedRectangle(cornerRadius: VKRadius.md))
             }
         case .parsed(let items, let source):
+            // Its own identity: the entry's is on every card too.
             assistantBubble {
                 VStack(alignment: .leading, spacing: VKSpace.xxs) {
                     Text(items.count == 1 ? "Found 1 login. Review the details below, then save."
@@ -464,6 +474,7 @@ struct PasteChatView: View {
                     }
                 }
             }
+            .id(entry.id)
             SaveAllNewButton(model: model, items: items)
             ForEach(items) { item in
                 DraftCard(model: model, item: item)

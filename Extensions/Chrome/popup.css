@@ -1,29 +1,45 @@
-:root { color-scheme: light dark; --muted: #6e6e73; --accent: #2f6fed; --line: #d0d0d5; }
-@media (prefers-color-scheme: dark) { :root { --muted: #a1a1a6; --line: #3a3a3c; } }
-body { width: 340px; margin: 0; padding: 12px; font: 13px -apple-system, system-ui, sans-serif; }
-header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+:root { color-scheme: light dark; --muted: #6e6e73; --accent: #2f6fed; --accent-hover: #245fd4; --ring: #2f6fed; --line: #d0d0d5; --fill: #0000000d; --hover: #0000001a; }
+@media (prefers-color-scheme: dark) { :root { --muted: #a1a1a6; --ring: #7aa5ff; --line: #3a3a3c; --fill: #ffffff14; --hover: #ffffff26; } }
+[hidden] { display: none !important; }
+/* The gap between the parts is the gap to the edge, whichever of them are there. */
+body { display: flex; flex-direction: column; gap: 12px; width: 340px; margin: 0; padding: 12px; font: 13px -apple-system, system-ui, sans-serif; }
+header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 #site { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#message { color: var(--muted); margin: 8px 0; }
-#search { width: 100%; box-sizing: border-box; padding: 6px 8px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+#message { color: var(--muted); margin: 0; }
+/* It has the keyboard from the start; the caret says so, not a ring. */
+#search { width: 100%; box-sizing: border-box; padding: 7px 8px; border: 0; border-radius: 6px; background: var(--fill); font: inherit; outline: none; }
+#search::placeholder { color: var(--muted); }
 ul { list-style: none; margin: 0; padding: 0; max-height: 360px; overflow: auto; }
-li { padding: 8px 0; border-bottom: 1px solid var(--line); }
-.title { font-weight: 600; }
+ul:empty { display: none; }
+li { padding: 12px 0; }
+li + li { border-top: 1px solid var(--line); }
+li:first-child { padding-top: 0; }
+li:last-child { padding-bottom: 0; }
+.title { font-weight: 600; overflow-wrap: anywhere; }
 .user { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .code { font: 600 15px ui-monospace, Menlo, monospace; letter-spacing: 1px; }
-button { font: inherit; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; width: 100%; padding: 6px; }
-#unsaved { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; }
-#unsaved h2 { font-size: 13px; margin: 0; }
-#unsaved li { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
+button { font: inherit; padding: 4px 8px; border: 0; border-radius: 6px; background: var(--fill); color: inherit; cursor: pointer; }
+button:hover { background: var(--hover); }
+button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+button:active { transform: scale(.97); }
+button:disabled { opacity: .45; cursor: default; }
+@media (prefers-reduced-motion: no-preference) { button { transition: background-color .12s, transform .12s; } }
+button.primary { background: var(--accent); color: #fff; width: 100%; padding: 7px; }
+button.primary:hover { background: var(--accent-hover); }
+button.primary:focus-visible { outline-offset: 2px; }
+#unsaved { background: var(--fill); border-radius: 8px; padding: 12px; }
+#unsaved h2 { font-size: 13px; margin: 0 0 8px; }
+#unsaved li { display: flex; align-items: center; gap: 8px; }
 #unsaved li > div { flex: 1; min-width: 0; }
 #unsaved .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#unsaved p { margin: 6px 0 0; font-size: 12px; }
+#unsaved p { margin: 12px 0 0; font-size: 12px; }
 #unsaved ul { max-height: 190px; }
 #unsaved .reason { color: var(--muted); font-size: 12px; }
-footer { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; }
+/* A line: without it the button reads as one more of the last login. */
+footer { display: flex; justify-content: space-between; align-items: center; padding-top: 12px; border-top: 1px solid var(--line); }
 #toast { color: var(--muted); }
 body.connect { width: auto; padding: 20px; text-align: center; }
-.connect h1 { font-size: 15px; margin: 0 0 12px; }
-#code { font: 600 34px ui-monospace, Menlo, monospace; letter-spacing: 2px; margin: 12px 0; }
-.buttons { display: flex; justify-content: center; gap: 8px; margin-top: 16px; }
+.connect h1 { font-size: 15px; margin: 0; }
+#code { font: 600 34px ui-monospace, Menlo, monospace; letter-spacing: 2px; margin: 0; }
+.buttons { display: flex; justify-content: center; gap: 8px; }

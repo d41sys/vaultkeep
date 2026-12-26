@@ -74,7 +74,7 @@ struct BackupRecoveryForm: View {
             if let errorMessage {
                 Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(VKTextColor.danger)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
