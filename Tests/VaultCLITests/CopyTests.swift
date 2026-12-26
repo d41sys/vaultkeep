@@ -116,9 +116,9 @@ private func copied(_ app: RunningApp) -> String? { app.pasteboard.string(forTyp
         let request = CommandProtocol.encode(CommandRequest.copy(LoginName("Bank"), .password))
 
         // Off the main actor, which answers.
-        let reply = try await Task.detached {
+        let reply = try await blocking {
             try client.exchange(request) { String(decoding: $0, as: UTF8.self).contains("waitingForApproval") }
-        }.value
+        }
 
         #expect(try CommandProtocol.decode(CommandResponse.self, from: reply) == .copied)
         #expect(!String(decoding: reply, as: UTF8.self).contains("hunter2-secret"))

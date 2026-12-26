@@ -357,7 +357,7 @@ struct PairingContent: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, VKSpace.inset)
         } footer: {
-            Text("On the new device, open VaultKeep and choose “Join from another device” (or turn on sync in Devices and choose “Join another device”), then scan this code. Each code works once.")
+            Text("On the new device, open VaultKeep and choose “Join from another device” (or turn on sync in Devices & Sync, called Devices on iPhone and iPad, and choose “Join another device”), then scan this code. Each code works once.")
         }
         Section("Or enter the code by hand") {
             Text(invite.encoded)

@@ -42,13 +42,62 @@ extension [Credential] {
     /// The one login `name` means.
     public func login(_ name: LoginName) throws(CommandError) -> Credential {
         func same(_ a: String, _ b: String) -> Bool { a.caseInsensitiveCompare(b) == .orderedSame }
-        let narrowed = name.username.map { username in filter { same($0.username.value, username) } } ?? self
+        let narrowed = name.username.map { username in filter { $0.username.value.usernameKey == username.usernameKey } } ?? self
         // An identifier first: a title that reads like one must not take its place.
         if let id = UUID(uuidString: name.login), let login = narrowed.first(where: { $0.id == id }) { return login }
         let matches = narrowed.filter { same($0.title.value, name.login) }
         guard let login = matches.first else { throw .noSuchLogin }
         guard matches.count == 1 else { throw .severalLogins(matches.map(CommandLogin.init)) }
         return login
+    }
+}
+
+/// The values a command gives a login. A nil one is left as it is, and empty in a new login.
+public struct LoginChanges: Codable, Equatable, Sendable {
+    public var title: String?
+    public var username: String?
+    public var urls: [String]?
+    public var tags: [String]?
+    public var password: String?
+    public var notes: String?
+    public var totpSecret: String?
+
+    public init(title: String? = nil, username: String? = nil, urls: [String]? = nil, tags: [String]? = nil,
+                password: String? = nil, notes: String? = nil, totpSecret: String? = nil) {
+        self.title = title; self.username = username; self.urls = urls; self.tags = tags
+        self.password = password; self.notes = notes; self.totpSecret = totpSecret
+    }
+
+    /// `saved` with the given values, cleaned as the app's editor does it. The other values stay exactly as they are.
+    public func applied(to saved: CredentialDraft) throws(CommandError) -> CredentialDraft {
+        var changed = saved
+        if let title { changed.title = title }
+        if let username { changed.username = username }
+        if let urls { changed.urls = urls }
+        if let tags { changed.tags = tags }
+        if let password { changed.password = password }
+        if let notes { changed.notes = notes }
+        if let totpSecret { changed.totpSecret = totpSecret }
+        let clean: CredentialDraft
+        do {
+            clean = try changed.cleaned(savedSecret: saved.totpSecret)
+        } catch {
+            throw switch error {
+            case .empty: .emptyLogin
+            case .invalidTOTP: .invalidTOTP
+            }
+        }
+        if title != nil { changed.title = clean.title }
+        if username != nil { changed.username = clean.username }
+        if urls != nil { changed.urls = clean.urls }
+        if tags != nil { changed.tags = clean.tags }
+        if totpSecret != nil { changed.totpSecret = clean.totpSecret }
+        // The check above can pass on a title taken from a website, which is not taken over unless one was given.
+        // Only clearing the username can leave a login with none of the three.
+        if username != nil, changed.title.isEmpty, changed.username.isEmpty, changed.password.isEmpty {
+            throw .emptyLogin
+        }
+        return changed
     }
 }
 
@@ -151,7 +200,7 @@ extension UnlockedVault {
             return .values(try credentials.login(name).values(of: field))
         case .totp(let name):
             return .code(try credentials.login(name).currentCode())
-        case .status, .lock, .copy:
+        case .status, .lock, .copy, .add, .edit:
             throw .badRequest
         }
     }

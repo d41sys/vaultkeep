@@ -322,8 +322,8 @@ extension TemporaryVaultFolder {
 
         try await session.openBackupToRecover(nil, password: TemporaryVaultFolder.password)
 
-        let deadline = ContinuousClock.now + .seconds(10)
-        while session.openedBackup != nil, .now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        // Counted in turns: on a busy machine a deadline can pass before the lock has had one on the main actor.
+        for _ in 0..<1000 where session.openedBackup != nil { try await Task.sleep(for: .milliseconds(10)) }
         #expect(session.openedBackup == nil)
     }
 

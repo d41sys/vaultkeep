@@ -13,8 +13,9 @@ import Foundation
 ///
 /// Every save writes atomically, so a process that is killed while it saves leaves the previous file or the new one, never
 /// a part of one. Before overwriting, the previous file is copied into Backups if the newest backup is older than
-/// `backupInterval`, keeping the newest `backupLimit` of this vault; backups of another vault stay. Backups are the same
-/// encrypted format and open with the password in force when they were made.
+/// `backupInterval`, keeping the newest `backupLimit` of this vault; backups of another vault stay. A backup dated in the
+/// future was made while the clock was ahead: it does not put off the next one, and is pruned before those that are not.
+/// Backups are the same encrypted format and open with the password in force when they were made.
 ///
 /// What is in Kept is never removed: a vault file that was damaged when it was overwritten, and one that was replaced
 /// with a backup. A file that cannot be read is never copied into Backups, and one a newer version wrote is never
@@ -74,7 +75,7 @@ public struct VaultStore: Sendable {
                 }
                 do {
                     absorbed = try vault.absorb(previous)
-                    if try newestBackupDate(of: vault.vaultID).map({ now.timeIntervalSince($0) >= backupInterval }) ?? true {
+                    if try newestBackupDate(of: vault.vaultID, until: now).map({ now.timeIntervalSince($0) >= backupInterval }) ?? true {
                         try addBackup(previous, of: vault.vaultID, now: now)
                     }
                 } catch VaultError.damaged {
@@ -236,11 +237,13 @@ public struct VaultStore: Sendable {
         stampFormatter.date(from: String(url.deletingPathExtension().lastPathComponent.drop { $0 != "-" }.dropFirst()))
     }
 
-    /// `new` stays even if its name sorts last, which happens after the clock was set back.
+    /// `new` stays even if its name sorts last, which happens after the clock was set back. Those that sort after it
+    /// were made while the clock was ahead of where it is now: they are older than they say, and go first.
     private func pruneBackups(keeping new: String, of vaultID: UUID) throws {
         let others = try backups().filter { $0.lastPathComponent != new }
         guard others.count >= backupLimit else { return }
-        let own = others.filter { Self.isBackup($0, of: vaultID) }
+        var own = others.filter { Self.isBackup($0, of: vaultID) }
+        own = own.filter { $0.lastPathComponent < new } + own.filter { $0.lastPathComponent > new }
         for old in own.dropFirst(max(backupLimit - 1, 0)) { try FileManager.default.removeItem(at: old) }
     }
 
@@ -255,8 +258,12 @@ public struct VaultStore: Sendable {
         return (try? file.readToEnd()) == ending
     }
 
-    private func newestBackupDate(of vaultID: UUID) throws -> Date? {
-        try backups().first { Self.isBackup($0, of: vaultID) }.flatMap(Self.date(ofBackup:))
+    /// The date of the newest backup of the vault that is not dated after `now`.
+    private func newestBackupDate(of vaultID: UUID, until now: Date) throws -> Date? {
+        for url in try backups() {
+            if let date = Self.date(ofBackup: url), date <= now, Self.isBackup(url, of: vaultID) { return date }
+        }
+        return nil
     }
 
     /// Writes `data` to a new file, which then takes the place of the one at `url`. Call with the lock held.
