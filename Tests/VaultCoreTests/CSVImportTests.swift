@@ -30,6 +30,32 @@ import Testing
         CredentialDraft(title: "GitHub", urls: ["https://github.com/login"], username: "alice", password: password)
     }
 
+    /// The other login comes first by title, and with the first website also has the row's very address.
+    @Test(arguments: ["https://mail.com", "https://www.mail.com/login", "https://mail.com/other"], ["bob", "bob "])
+    func anUpdateGoesToTheLoginWithThisVeryUsername(website: String, username: String) throws {
+        let vault = try vault(["bob", "bob "].map {
+            $0 == username
+                ? CredentialDraft(title: "Z", urls: ["https://mail.com/login"], username: $0, password: "old")
+                : CredentialDraft(title: "A", urls: ["https://mail.com"], username: $0, password: "old")
+        })
+
+        try importing("name,url,username,password,note\nZ,\(website),\(username),new,\n", into: vault, choices: [2: .update])
+
+        let other = username == "bob" ? "bob " : "bob"
+        #expect(Set(vault.credentials.map { [$0.username.value, $0.password.value] }) == [[username, "new"], [other, "old"]])
+    }
+
+    @Test func amongLoginsWithThisVeryUsernameAnUpdateGoesToTheOneWithTheVeryWebsite() throws {
+        let vault = try vault(["https://a.mail.com", "https://mail.com"].map {
+            CredentialDraft(title: $0, urls: [$0], username: "bob", password: "old")
+        })
+
+        try importing("name,url,username,password,note\nMail,https://mail.com,bob,new,\n", into: vault, choices: [2: .update])
+
+        #expect(Set(vault.credentials.map { [$0.title.value, $0.password.value] })
+                == [["https://a.mail.com", "old"], ["https://mail.com", "new"]])
+    }
+
     // MARK: Reading
 
     @Test func valuesSurviveUnchanged() throws {

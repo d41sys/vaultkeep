@@ -12,7 +12,7 @@ struct List: ParsableCommand {
 
     @OptionGroup var source: SourceOptions
 
-    @Argument(help: "Only logins with this text in their title, username, website or tags.")
+    @Argument(help: "Only logins with every word of this text in their title, username, websites or tags, with or without accents.")
     var text: String?
 
     @Option(help: "Only logins that Chrome would offer on this address.")

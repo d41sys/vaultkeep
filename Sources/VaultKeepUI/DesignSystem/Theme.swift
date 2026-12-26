@@ -148,10 +148,11 @@ public struct VKAccent: Identifiable, Hashable, Sendable {
 @Observable
 public final class VKThemeStore {
     private static let defaultsKey = "VaultKeepAccentThemeID"
+    @ObservationIgnored private let defaults: UserDefaults
 
     public var accentID: String {
         didSet {
-            UserDefaults.standard.set(accentID, forKey: Self.defaultsKey)
+            defaults.set(accentID, forKey: Self.defaultsKey)
         }
     }
 
@@ -159,8 +160,9 @@ public final class VKThemeStore {
         VKAccent.matching(accentID)
     }
 
-    public init() {
-        self.accentID = UserDefaults.standard.string(forKey: Self.defaultsKey) ?? VKAccent.system.id
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        self.accentID = defaults.string(forKey: Self.defaultsKey) ?? VKAccent.system.id
     }
 }
 

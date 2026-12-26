@@ -76,7 +76,7 @@ import Testing
 
         for minutes in [1.0, 2.0, 20.0] { try store.save(vault, now: now.addingTimeInterval(minutes * 60)) }
 
-        #expect(try store.datedBackups().map { $0.date.timeIntervalSince(now) / 60 } == [365 * 1440, 20, 1])
+        #expect(try store.datedBackups().map { $0.date.timeIntervalSince(now) / 60 } == [365.0 * 1440, 20, 1])
     }
 
     /// Backups from while the clock was ahead must not crowd out those made since.
@@ -90,7 +90,7 @@ import Testing
 
         for hour in [1.0, 2.0] { _ = try store.makeBackup(of: vault, now: now.addingTimeInterval(hour * 3600)) }
 
-        #expect(try store.datedBackups().map { $0.date.timeIntervalSince(now) / 3600 } == [367 * 24, 2, 1])
+        #expect(try store.datedBackups().map { $0.date.timeIntervalSince(now) / 3600 } == [367.0 * 24, 2, 1])
     }
 
     @Test func theOpenVaultOpensItsOwnBackupsWithoutAPasswordAlsoAfterAPasswordChange() throws {

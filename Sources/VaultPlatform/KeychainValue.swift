@@ -20,8 +20,9 @@ public struct KeychainValue<Value: Codable>: Sendable {
         self.service = service; self.account = account; self.accessGroup = accessGroup
     }
 
-    /// Nil when nothing is stored.
+    /// Nil when nothing is stored, as in a build that may not use the Keychain.
     public func load() throws(Failure) -> Value? {
+        guard BiometricKeyStore.hasKeychainEntitlement else { return nil }
         var query = baseQuery
         query[kSecReturnData] = true
         query[kSecMatchLimit] = kSecMatchLimitOne
@@ -33,6 +34,7 @@ public struct KeychainValue<Value: Codable>: Sendable {
     }
 
     public func save(_ value: Value) throws(Failure) {
+        guard BiometricKeyStore.hasKeychainEntitlement else { throw .keychain(errSecMissingEntitlement) }
         let data: Data
         do { data = try JSONEncoder().encode(value) } catch { throw .corrupted }
         let update = [kSecValueData: data] as CFDictionary
@@ -48,6 +50,7 @@ public struct KeychainValue<Value: Codable>: Sendable {
 
     /// Idempotent.
     public func delete() throws(Failure) {
+        guard BiometricKeyStore.hasKeychainEntitlement else { return }
         let status = SecItemDelete(baseQuery as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw .keychain(status) }
     }

@@ -248,9 +248,9 @@ func currentCodes() throws -> [String] {
         let request = CommandProtocol.encode(CommandRequest.get(LoginName("Bank"), reveal: false))
 
         // Off the main actor, which answers.
-        let reply = try await Task.detached {
+        let reply = try await blocking {
             try client.exchange(request) { String(decoding: $0, as: UTF8.self).contains("waitingForApproval") }
-        }.value
+        }
 
         let text = String(decoding: reply, as: UTF8.self)
         #expect(text.contains("Main St"))

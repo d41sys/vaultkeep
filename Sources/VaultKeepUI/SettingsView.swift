@@ -19,7 +19,7 @@ public struct SettingsView: View {
         case shortcuts
     }
 
-    @AppStorage("VaultKeepSettingsTab") private var selectedTab = SettingsTab.general.rawValue
+    @AppStorage private var selectedTab: String
     @State private var pendingRevoke: BrowserClient?
     #endif
 
@@ -27,6 +27,9 @@ public struct SettingsView: View {
 
     public init(model: AppModel) {
         self.model = model
+        #if os(macOS)
+        _selectedTab = AppStorage(wrappedValue: SettingsTab.general.rawValue, "VaultKeepSettingsTab", store: model.defaults)
+        #endif
     }
 
     public var body: some View {

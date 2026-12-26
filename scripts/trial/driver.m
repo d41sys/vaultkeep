@@ -1,0 +1,189 @@
+// Lets a script use the trial app: it clicks and types with real events, and reads the windows through their
+// accessibility information. macOS asks the user for a permission before one app may do that to another, so this is
+// loaded into the trial app itself, with DYLD_INSERT_LIBRARIES. A release build is signed in a way that refuses it, and
+// nothing here is part of the app.
+//
+// Two things are not the real ones while it is loaded:
+//   - the clipboard, so that the user's own keeps what is on it;
+//   - the system's "Touch ID or password" dialog, which nobody could answer: the script says what it answers.
+//
+// Commands come on file descriptor 3, a line of JSON each, and are answered there. The app ends with the script.
+#import <AppKit/AppKit.h>
+#import <LocalAuthentication/LocalAuthentication.h>
+#import <dlfcn.h>
+#import <objc/runtime.h>
+
+static const int channel = 3;
+static NSPasteboard *board;
+static BOOL confirms = YES;
+static NSMutableArray<NSString *> *askedToConfirm;
+
+static void answer(NSDictionary *reply) {
+    NSMutableData *line = [[NSJSONSerialization dataWithJSONObject:reply options:0 error:nil] mutableCopy];
+    [line appendBytes:"\n" length:1];
+    const char *bytes = line.bytes;
+    for (size_t sent = 0; sent < line.length;) {
+        ssize_t n = write(channel, bytes + sent, line.length - sent);
+        if (n <= 0) return;
+        sent += n;
+    }
+}
+
+static void replace(Class class, SEL selector, BOOL ofClass, id block) {
+    Method method = ofClass ? class_getClassMethod(class, selector) : class_getInstanceMethod(class, selector);
+    // Going on would use the user's clipboard, or wait for a dialog.
+    if (!method) { fprintf(stderr, "driver: no %s\n", sel_getName(selector)); _exit(1); }
+    method_setImplementation(method, imp_implementationWithBlock(block));
+}
+
+static NSString *string(id value) {
+    return [value isKindOfClass:NSString.class] ? value : [value isKindOfClass:NSNumber.class] ? [value stringValue] : @"";
+}
+
+/// Adds what `element` and everything in it says of itself. The numbers of `elements` are their places in the list.
+static void collect(id element, NSWindow *window, int depth, NSMutableArray *elements, NSMutableArray *list) {
+    if (depth > 60) return;
+    @try {
+        NSString *label = string([element accessibilityLabel]);
+        if (!label.length) label = string([element accessibilityTitle]);
+        if (!label.length && [element respondsToSelector:@selector(accessibilityPlaceholderValue)])
+            label = string([element accessibilityPlaceholderValue]);
+        NSString *value = string([element accessibilityValue]);
+        NSRect frame = [element accessibilityFrame];
+        if ((label.length || value.length) && frame.size.width > 0) {
+            [elements addObject:@[element, window]];
+            [list addObject:@{@"window": window.title ?: @"", @"role": string([element accessibilityRole]), @"label": label,
+                              @"value": value, @"enabled": @([element isAccessibilityEnabled])}];
+        }
+        for (id child in [element accessibilityChildren]) collect(child, window, depth + 1, elements, list);
+    } @catch (NSException *e) {
+        // Not every element implements all of it.
+    }
+}
+
+static NSArray *lastElements;
+
+static NSArray *readWindows(void) {
+    NSMutableArray *elements = [NSMutableArray new], *list = [NSMutableArray new];
+    for (NSWindow *window in NSApp.orderedWindows)
+        if (window.isVisible && window.frame.size.height > 60) collect(window, window, 0, elements, list);
+    lastElements = elements;
+    return list;
+}
+
+static void click(NSInteger index) {
+    id element = lastElements[index][0];
+    NSWindow *window = lastElements[index][1];
+    NSRect frame = [element accessibilityFrame];
+    NSPoint point = [window convertPointFromScreen:NSMakePoint(NSMidX(frame), NSMidY(frame))];
+    [NSApp activateIgnoringOtherApps:YES];
+    [window makeKeyAndOrderFront:nil];
+    for (NSNumber *type in @[@(NSEventTypeMouseMoved), @(NSEventTypeLeftMouseDown), @(NSEventTypeLeftMouseUp)]) {
+        NSEvent *event = [NSEvent mouseEventWithType:type.unsignedIntegerValue location:point modifierFlags:0
+                                           timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
+                                             context:nil eventNumber:0 clickCount:1
+                                            pressure:type.unsignedIntegerValue == NSEventTypeLeftMouseDown];
+        [NSApp postEvent:event atStart:NO];
+    }
+}
+
+static void press(NSString *characters, unsigned short keyCode) {
+    NSWindow *window = NSApp.keyWindow ?: NSApp.orderedWindows.firstObject;
+    for (NSNumber *type in @[@(NSEventTypeKeyDown), @(NSEventTypeKeyUp)]) {
+        [NSApp sendEvent:[NSEvent keyEventWithType:type.unsignedIntegerValue location:NSZeroPoint modifierFlags:0
+                                         timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
+                                           context:nil characters:characters charactersIgnoringModifiers:characters
+                                         isARepeat:NO keyCode:keyCode]];
+    }
+}
+
+static void type(NSString *text) {
+    [text enumerateSubstringsInRange:NSMakeRange(0, text.length) options:NSStringEnumerationByComposedCharacterSequences
+                          usingBlock:^(NSString *character, NSRange a, NSRange b, BOOL *stop) {
+        if ([character isEqual:@"\r"]) press(character, 36); else press(character, 0);
+    }];
+}
+
+static BOOL choose(NSMenu *menu, NSString *title) {
+    [menu update];
+    for (NSMenuItem *item in menu.itemArray) {
+        if ([item.title isEqual:title] && item.isEnabled && !item.submenu) {
+            [menu performActionForItemAtIndex:[menu indexOfItem:item]];
+            return YES;
+        }
+        if (item.submenu && choose(item.submenu, title)) return YES;
+    }
+    return NO;
+}
+
+/// Pictures of the app's own windows, front to back. macOS allows an app that much without a permission.
+static NSArray *pictures(NSString *path) {
+    CGImageRef (*capture)(CGRect, uint32_t, uint32_t, uint32_t) = dlsym(RTLD_DEFAULT, "CGWindowListCreateImage");
+    NSMutableArray *written = [NSMutableArray new];
+    for (NSWindow *window in NSApp.orderedWindows) {
+        if (!capture || !window.isVisible || window.frame.size.height <= 60) continue;
+        CGImageRef image = capture(CGRectNull, kCGWindowListOptionIncludingWindow, (uint32_t)window.windowNumber,
+                                   kCGWindowImageBoundsIgnoreFraming);
+        if (!image) continue;
+        NSString *file = written.count ? [NSString stringWithFormat:@"%@-%lu.png", path, written.count + 1]
+                                       : [path stringByAppendingString:@".png"];
+        NSData *png = [[[NSBitmapImageRep alloc] initWithCGImage:image] representationUsingType:NSBitmapImageFileTypePNG
+                                                                                    properties:@{}];
+        CGImageRelease(image);
+        if ([png writeToFile:file atomically:YES]) [written addObject:file];
+    }
+    return written;
+}
+
+static id perform(NSString *command, id argument) {
+    if ([command isEqual:@"read"]) return readWindows();
+    if ([command isEqual:@"click"]) { click([argument integerValue]); return @YES; }
+    if ([command isEqual:@"type"]) { type(argument); return @YES; }
+    if ([command isEqual:@"menu"]) return @(choose(NSApp.mainMenu, argument));
+    if ([command isEqual:@"clipboard"]) return [board stringForType:NSPasteboardTypeString] ?: @"";
+    if ([command isEqual:@"confirms"]) { confirms = [argument boolValue]; return @YES; }
+    if ([command isEqual:@"asked"]) { NSArray *asked = askedToConfirm.copy; [askedToConfirm removeAllObjects]; return asked; }
+    if ([command isEqual:@"dark"]) {
+        NSApp.appearance = [NSAppearance appearanceNamed:[argument boolValue] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+        return @YES;
+    }
+    if ([command isEqual:@"pictures"]) return pictures(argument);
+    return nil;
+}
+
+static void takeCommands(void) {
+    FILE *input = fdopen(dup(channel), "r");
+    char *line = NULL;
+    size_t capacity = 0;
+    ssize_t length;
+    while (input && (length = getline(&line, &capacity, input)) > 0) {
+        NSDictionary *request = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:line length:length]
+                                                                options:0 error:nil];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            id result;
+            @try { result = perform(request[@"do"], request[@"with"]); } @catch (NSException *e) { result = nil; }
+            answer(@{@"id": request[@"id"] ?: @0, @"result": result ?: NSNull.null});
+        });
+    }
+    _exit(0);
+}
+
+__attribute__((constructor)) static void start(void) {
+    askedToConfirm = [NSMutableArray new];
+    board = [NSPasteboard pasteboardWithUniqueName];
+    NSPasteboard *own = board;
+    replace(NSPasteboard.class, @selector(generalPasteboard), YES, ^(id self) { return own; });
+    replace(LAContext.class, @selector(canEvaluatePolicy:error:), NO, ^BOOL(id self, LAPolicy policy, NSError **error) {
+        return policy == LAPolicyDeviceOwnerAuthentication;
+    });
+    replace(LAContext.class, @selector(evaluatePolicy:localizedReason:reply:), NO,
+            ^(id self, LAPolicy policy, NSString *reason, void (^reply)(BOOL, NSError *)) {
+        reply = [reply copy];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [askedToConfirm addObject:reason];
+            reply(confirms, confirms ? nil : [NSError errorWithDomain:LAErrorDomain code:LAErrorUserCancel userInfo:nil]);
+        });
+    });
+    [NSThread detachNewThreadWithBlock:^{ takeCommands(); }];
+    answer(@{@"id": @0, @"result": @"loaded"});
+}

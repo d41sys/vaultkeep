@@ -99,9 +99,9 @@ extension ID shown in `chrome://extensions` (`chrome-extension://jnpmkdcgfenmdid
   tricking you into clicking a hidden menu, the menu only accepts a mouse click made at least 0.3 s after it
   appeared, while the page has not covered, faded, clipped or moved it. If the page changes the menu, it closes
   without filling; use the toolbar popup instead.
-- The toolbar popup lists the logins saved for the current site. You can search them, copy the username, password
-  or current one-time code, and fill the page. VaultKeep does the copying, so a copy is cleared and kept on this Mac
-  like one made in the app; the popup never writes to the clipboard.
+- The toolbar popup lists the logins saved for the current site. You can search them by words of the title and username,
+  with or without accents, copy the username, password or current one-time code, and fill the page. VaultKeep does the
+  copying, so a copy is cleared and kept on this Mac like one made in the app; the popup never writes to the clipboard.
 - When you submit a form with a password VaultKeep does not have, the app asks whether to save it or update an
   existing login. It asks only after you click or press Enter; a page that submits a form by itself does not count.
 - If a submitted login is not saved (the app is closed or locked, the browser is not connected, another VaultKeep prompt
@@ -117,7 +117,7 @@ on plain `http`. The extension does not fill into frames from another origin.
 ```sh
 for f in *.js lib/*.js; do
   # Modules are read as such: Node 22 accepts a broken module in `--check file`.
-  if [ "$f" = popup.js ] || [ "$f" = connect.js ] || grep -qE '^(import|export) ' "$f"; then
+  if [ "$f" = connect.js ] || grep -qE '^(import|export) ' "$f"; then
     node --input-type=module --check < "$f"
   else
     node --check "$f"
@@ -125,3 +125,13 @@ for f in *.js lib/*.js; do
 done
 node --test tests/*.test.js
 ```
+
+These run without a browser. To try the extension in a browser with the real app, on an invented vault:
+
+```sh
+npx playwright install chromium   # once: Chrome for Testing
+sh scripts/try-chrome.sh          # from the repository root
+```
+
+It connects, approves, fills, saves, updates and generates like a user, and prints `PASS` or `FAIL` for every step. It does
+not touch your vault, browsers or clipboard. The system's Touch ID or password dialog is the one part it answers itself.

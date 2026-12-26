@@ -132,7 +132,8 @@ struct ErrorAlert: ViewModifier {
         content.alert("Something went wrong",
                       isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } }),
                       presenting: message) { _ in
-            Button("OK", role: .cancel) {}
+            // Without the cancel role: with it, Return does nothing.
+            Button("OK") {}
         } message: { text in
             Text(text)
         }
@@ -158,6 +159,15 @@ struct PrivacyCoverModifier: ViewModifier {
 extension View {
     func privacyCover() -> some View {
         modifier(PrivacyCoverModifier())
+    }
+
+    /// Gives a field the keyboard when it appears, also on the first screen after launch and inside a scroll view, where
+    /// focus set in `onAppear` is lost: the field takes it only once the update that shows it is over.
+    func focusedOnAppear(_ focus: FocusState<Bool>.Binding) -> some View {
+        task {
+            await Task.yield()
+            focus.wrappedValue = true
+        }
     }
 
     func errorAlert(_ message: Binding<String?>) -> some View {
@@ -228,17 +238,18 @@ extension Credential {
 
     var totp: TOTP? { totpSecret.value.isEmpty ? nil : TOTP(totpSecret.value) }
 
-    func titleStarts(with query: String) -> Bool {
-        displayTitle.range(of: query, options: [.caseInsensitive, .anchored]) != nil
-    }
+    func titleStarts(with query: SearchQuery) -> Bool { query.begins(displayTitle) }
 }
 
 extension [Credential] {
     /// The logins that match, those whose title starts with the query first.
-    func matching(_ query: String) -> [Credential] {
+    func matching(_ query: SearchQuery) -> [Credential] {
         guard !query.isEmpty else { return self }
-        let matches = filter { $0.matches(query) }
-        return matches.filter { $0.titleStarts(with: query) } + matches.filter { !$0.titleStarts(with: query) }
+        var named: [Credential] = [], others: [Credential] = []
+        for login in self where login.matches(query) {
+            if login.titleStarts(with: query) { named.append(login) } else { others.append(login) }
+        }
+        return named + others
     }
 }
 

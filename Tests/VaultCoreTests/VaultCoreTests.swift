@@ -497,6 +497,40 @@ func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations: 1, para
             == [CredentialDraft(password: "p@ss: word!")])
     }
 
+    /// The first line is the one Paste & Parse shows as its example.
+    @Test(arguments: ["GitHub — https://github.com", "GitHub - https://github.com", "GitHub: https://github.com"])
+    func aNameAndALinkOnOneLine(heading: String) {
+        #expect(PasteParser.parse("\(heading)\nusername: alice@example.com\npassword: correct-horse")
+            == [CredentialDraft(title: "GitHub", urls: ["https://github.com"], username: "alice@example.com",
+                                password: "correct-horse")])
+        // Without labels the heading still counts as the line above the password.
+        #expect(PasteParser.parse("\(heading)\nhunter2-xyz")
+            == [CredentialDraft(title: "GitHub", urls: ["https://github.com"], password: "hunter2-xyz")])
+        #expect(PasteParser.parse("\(heading)\nalice\nhunter2-xyz")
+            == [CredentialDraft(title: "GitHub", urls: ["https://github.com"], username: "alice", password: "hunter2-xyz")])
+    }
+
+    /// A website decides where the login is filled, so a link that only comes along must not become one.
+    @Test(arguments: [
+        "username: alice\npassword: x1y2z3\nReset password: https://help.example/reset",
+        "username: alice\npassword: x1y2z3\n\nReset password: https://help.example/reset",
+        "username: alice\npassword: x1y2z3\n\nHelp example: https://help.example/reset",
+        "username: alice\npassword: x1y2z3\nHelp example: https://help.example/reset",
+        "Reset password: https://help.example/reset\nusername: alice\npassword: x1y2z3",
+        "Help: https://help.shop.co.uk/?to=https://help.example/reset\nusername: alice\npassword: x1y2z3",
+        "GitHub\nalice\nHelp: https://help.example/reset\npassword: x1y2z3",
+    ])
+    func aLinkToHelpIsNoWebsite(text: String) throws {
+        let drafts = PasteParser.parse(text)
+        let draft = try #require(drafts.first)
+        #expect(drafts.count == 1 && draft.urls.isEmpty)
+        #expect(draft.username == "alice" || draft.title == "GitHub")
+        #expect(draft.password == "x1y2z3")
+        #expect((draft.title + "\n" + draft.notes).contains("https://help.example/reset"))
+        let named = try #require(PasteParser.parse(text + "\nwebsite: https://github.com").first)
+        #expect(named.urls == ["https://github.com"])
+    }
+
     @Test func unlabeledSiteUserPassword() {
         #expect(PasteParser.parse("Netflix\nme@example.com\nhunter2")
             == [CredentialDraft(title: "Netflix", username: "me@example.com", password: "hunter2")])

@@ -8,6 +8,8 @@ enum VKLayout {
     static let listWidth: CGFloat = 320
     static let rowHeight: CGFloat = 36
     static let rowIcon: CGFloat = 24
+    /// The least of an account that is worth showing beside a login's title.
+    static let rowAccountMinWidth: CGFloat = 48
     static let sectionTitleHeight: CGFloat = 28
     static let metadataRowHeight: CGFloat = 40
     #if os(macOS)

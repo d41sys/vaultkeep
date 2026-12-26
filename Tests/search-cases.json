@@ -1,0 +1,28 @@
+[
+  { "query": "", "title": "GitHub", "username": "alice", "matches": true },
+  { "query": " \t ", "title": "GitHub", "username": "alice", "matches": true },
+  { "query": "HUB", "title": "GitHub", "username": "alice", "matches": true },
+  { "query": "gitlab", "title": "GitHub", "username": "alice", "matches": false },
+
+  { "query": "ngan hang", "title": "Ng\u00e2n h\u00e0ng", "username": "", "matches": true },
+  { "query": "ngan hang", "title": "Nga\u0302n ha\u0300ng", "username": "", "matches": true },
+  { "query": "Ng\u00e2n", "title": "Ngan", "username": "", "matches": true },
+  { "query": "Nga\u0302n", "title": "Ngan", "username": "", "matches": true },
+  { "query": "Nga\u0302n", "title": "NG\u00c2N H\u00c0NG", "username": "", "matches": true },
+  { "query": "da nang", "title": "\u0110\u00e0 N\u1eb5ng", "username": "", "matches": true },
+  { "query": "da nang", "title": "\u0110a\u0300 Na\u0306\u0303ng", "username": "", "matches": true },
+  { "query": "\u0111\u00e0", "title": "Da Nang", "username": "", "matches": true },
+  { "query": "nguyen", "title": "Mail", "username": "nguy\u1ec5n", "matches": true },
+  { "query": "nh\u00e0", "title": "Ng\u00e2n h\u00e0ng", "username": "", "matches": false },
+
+  { "query": "git work", "title": "GitHub", "username": "me@work.example", "matches": true },
+  { "query": "  work\u00a0 git ", "title": "GitHub", "username": "me@work.example", "matches": true },
+  { "query": "git xyz", "title": "GitHub", "username": "me@work.example", "matches": false },
+  { "query": "hubme", "title": "GitHub", "username": "me@work.example", "matches": false },
+
+  { "query": "istanbul", "title": "\u0130stanbul", "username": "", "matches": true },
+  { "query": "\u039f\u0394\u039f\u03a3", "title": "\u03bf\u03b4\u03bf\u03c3\u03b1", "username": "", "matches": true },
+  { "query": "STRASSE", "title": "Stra\u00dfe", "username": "", "matches": true },
+  { "query": "stra\u00dfe", "title": "Strasse", "username": "", "matches": true },
+  { "query": "\u0301", "title": "Caf\u00e9", "username": "", "matches": false }
+]

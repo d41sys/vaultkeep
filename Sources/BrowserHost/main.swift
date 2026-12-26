@@ -18,7 +18,7 @@ let usage = """
            vaultkeep-browser-host install --extension-id <id>... register with installed browsers
            vaultkeep-browser-host uninstall                      remove the registration
     The socket is the first of these that accepts:
-    \(BrowserConfiguration.hostSocketPaths(environment: [:]).joined(separator: "\n"))\(socketOverride)
+    \(BrowserConfiguration.hostSocketPaths().joined(separator: "\n"))\(socketOverride)
     """
 
 func fail(_ message: String) -> Never {
