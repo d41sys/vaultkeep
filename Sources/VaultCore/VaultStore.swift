@@ -11,10 +11,11 @@ import Foundation
 /// exclusive `flock` on `<dir>/vault.lock`, merges whatever is on disk into the in-memory vault (`absorb`, a
 /// conflict-free merge), and only then writes, so neither process can overwrite the other's changes.
 ///
-/// Every save writes atomically. Before overwriting, the previous file is copied into Backups if the newest
-/// backup is older than `backupInterval`, keeping the newest `backupLimit` of this vault; backups of another vault
-/// stay. A backup dated in the future was made while the clock was ahead: it does not put off the next one, and is
-/// pruned before those that are not. Backups are the same encrypted format and open with the password in force when they were made.
+/// Every save writes atomically, so a process that is killed while it saves leaves the previous file or the new one, never
+/// a part of one. Before overwriting, the previous file is copied into Backups if the newest backup is older than
+/// `backupInterval`, keeping the newest `backupLimit` of this vault; backups of another vault stay. A backup dated in the
+/// future was made while the clock was ahead: it does not put off the next one, and is pruned before those that are not.
+/// Backups are the same encrypted format and open with the password in force when they were made.
 ///
 /// What is in Kept is never removed: a vault file that was damaged when it was overwritten, and one that was replaced
 /// with a backup. A file that cannot be read is never copied into Backups, and one a newer version wrote is never
@@ -265,6 +266,7 @@ public struct VaultStore: Sendable {
         return nil
     }
 
+    /// Writes `data` to a new file, which then takes the place of the one at `url`. Call with the lock held.
     private func write(_ data: Data, to url: URL) throws {
         #if os(iOS)
         // The contents are already encrypted. Complete protection would make a save fail when the phone locks
@@ -273,6 +275,17 @@ public struct VaultStore: Sendable {
         #else
         try data.write(to: url, options: [.atomic])
         #endif
+        deleteUnfinishedFiles(in: url.deletingLastPathComponent())
+    }
+
+    /// A process that is killed while it writes leaves its new file behind, a copy of the vault that nothing lists.
+    /// Foundation names it after the file it was for. With the lock held, no process is still writing one. What cannot be
+    /// deleted now is tried again at the next write.
+    private func deleteUnfinishedFiles(in folder: URL) {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        for file in files where file.lastPathComponent.contains(".vaultkeep.sb-") {
+            try? FileManager.default.removeItem(at: file)
+        }
     }
 
     /// Sortable and unique to the millisecond.

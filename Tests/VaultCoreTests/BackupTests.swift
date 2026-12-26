@@ -15,6 +15,26 @@ import Testing
         try UnlockedVault.create(password: Self.password, kdf: Self.kdf)
     }
 
+    /// A process that is killed while it writes leaves a copy of the vault under the name the system gave it.
+    @Test func aSaveDeletesWhatAKilledOneLeftAndNothingElse() throws {
+        var store = store
+        store.backupInterval = 0
+        let vault = try makeVault()
+        try store.save(vault)
+        try store.save(vault)
+        let kept = [store.directory.appending(path: "vault.vaultkeep.copy"),
+                    store.backupsURL.appending(path: "vault-copy.vaultkeep.sb"), try #require(store.backups().first)]
+        let left = [store.directory.appending(path: "vault.vaultkeep.sb-c0804acf-RXITOW"),
+                    store.backupsURL.appending(path: "vault-20250101T000000.000Z.vaultkeep.sb-c0804acf-XBtHx1")]
+        for url in kept + left { try store.load().write(to: url) }
+
+        try store.save(vault)
+
+        func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) }
+        #expect(kept.allSatisfy(exists))
+        #expect(!left.contains(where: exists))
+    }
+
     private func titles(in backup: VaultStore.Backup) throws -> [String] {
         try UnlockedVault.open(Data(contentsOf: backup.url), password: Self.password).credentials.map(\.title.value)
     }
