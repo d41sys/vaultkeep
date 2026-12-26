@@ -64,11 +64,12 @@ It needs no approval, succeeds if the vault is already locked, and ends every ap
 ```sh
 vaultkeep list
 vaultkeep list example
+vaultkeep list "example ada"
 vaultkeep list --url https://example.com
 vaultkeep list --json
 ```
 
-Prints one login per line: title, username and first website, separated by tabs. Secret fields are never printed. `<text>` can be several words: each must be in the title, username, websites or tags, ignoring case and accents. `--url` lists the logins Chrome would offer on that address. No match prints nothing and succeeds.
+Prints one login per line: title, username and first website, separated by tabs. Secret fields are never printed. `<text>` can be several words, in quotes: each must be in the title, username, websites or tags, ignoring case and accents. `--url` lists the logins Chrome would offer on that address. No match prints nothing and succeeds.
 
 | Option | Meaning |
 |---|---|
@@ -197,7 +198,7 @@ printf '%s\n' "$MASTER_PASSWORD" | vaultkeep get "Example" --field username --va
 | `get` | `id`, `title`, `username`, `urls`, `tags`, `notes`, `custom` (array of `name`, `secret`, `value`), `hidden` (names of what was left out). With `--reveal` also `password`, `totp-secret`, `totp` |
 | `totp` | `id`, `code`, `remaining` (seconds) |
 
-Secret values are left out unless you use `--reveal`. A secret custom field then has no `value` key. With `--reveal`, `password`, `totp-secret` and `totp` are always there, and are empty strings if the login has none.
+Secret values are left out unless you use `--reveal`. A secret custom field that has a value then has no `value` key. With `--reveal`, `password`, `totp-secret` and `totp` are always there, and are empty strings if the login has none.
 
 ```sh
 vaultkeep list --json | jq -r '.logins[].title'
