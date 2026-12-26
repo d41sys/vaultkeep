@@ -20,7 +20,7 @@ struct OnboardingView: View {
                 welcome {
                     Button("Create a New Vault") { route = .create }
                         .buttonStyle(.vk(isPrimary: true, fillsWidth: true))
-                    Button("Join from Another Device") { route = .join }
+                    Button { route = .join } label: { experimental("Join from Another Device") }
                         .buttonStyle(.vk(isPrimary: false, fillsWidth: true))
                 }
             case .create: CreateVaultView(model: model, onBack: { route = nil })
@@ -35,7 +35,7 @@ struct OnboardingView: View {
             welcome {
                 NavigationLink("Create a new vault", value: Route.create)
                     .buttonStyle(.vk(isPrimary: true, fillsWidth: true))
-                NavigationLink("Join from another device", value: Route.join)
+                NavigationLink(value: Route.join) { experimental("Join from another device") }
                     .buttonStyle(.vk(isPrimary: false, fillsWidth: true))
             }
             .navigationDestination(for: Route.self) { route in
@@ -48,13 +48,21 @@ struct OnboardingView: View {
     }
     #endif
 
+    /// Joining needs sync, which the first screen already has to say is experimental.
+    private func experimental(_ title: String) -> some View {
+        HStack(spacing: VKSpace.xs) {
+            Text(title)
+            ExperimentalPill()
+        }
+    }
+
     private func welcome(@ViewBuilder buttons: () -> some View) -> some View {
         VStack(spacing: VKSpace.xl) {
             VaultShieldEmblem(symbol: "lock.shield.fill", size: 72)
             VStack(spacing: VKSpace.xs) {
                 Text("Welcome to VaultKeep")
                     .font(.title.weight(.semibold))
-                Text("Your passwords stay on your devices and sync directly between them. No account, no server.")
+                Text("Your passwords stay on your devices. No account, no server.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -271,7 +279,7 @@ struct JoinVaultView: View {
     private var form: some View {
         Form {
             Section {
-                Text("On a device that already has your vault, open VaultKeep › Devices, turn on sync and choose Pair a new device. Scan or enter the code it shows. Afterwards this device opens with the same master password, and sync is on here too.")
+                Text("On a device that already has your vault, open VaultKeep and go to Devices & Sync (Devices on iPhone and iPad), turn on sync and choose Pair a new device. Scan or enter the code it shows. Afterwards this device opens with the same master password, and sync is on here too.")
                     .foregroundStyle(.secondary)
                 if !model.sync.keepsPairings { UnkeptPairingsNote() }
             } header: {

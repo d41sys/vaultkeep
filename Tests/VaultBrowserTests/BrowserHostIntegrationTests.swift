@@ -37,7 +37,7 @@ private let packageRoot = URL(filePath: #filePath).deletingLastPathComponent().d
         #expect(BrowserConfiguration.hostSocketPaths(environment: env) == ["/tmp/x.sock"])
     }
 
-    @Test func clientSkipsMissingAndStaleSocketsAndUsesTheLiveOne() throws {
+    @Test func clientSkipsMissingAndStaleSocketsAndUsesTheLiveOne() async throws {
         let dir = "/tmp/vkb-\(UUID().uuidString.prefix(8))"
         defer { try? FileManager.default.removeItem(atPath: dir) }
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
@@ -50,7 +50,7 @@ private let packageRoot = URL(filePath: #filePath).deletingLastPathComponent().d
         try server.start()
         defer { server.stop() }
         let client = LocalSocketClient.browser(paths: ["\(dir)/missing.sock", stalePath, livePath])
-        #expect(try client.exchange(Data("ping".utf8)) == Data("ping".utf8))
+        #expect(try await blocking { try client.exchange(Data("ping".utf8)) } == Data("ping".utf8))
         #expect(throws: LocalSocketError.appNotRunning) {
             try LocalSocketClient.browser(paths: ["\(dir)/missing.sock", stalePath]).exchange(Data("ping".utf8))
         }
@@ -98,18 +98,18 @@ private final class ChromeConnection: @unchecked Sendable {
     /// Writes one length-prefixed JSON message to the host's stdin and reads the host's framed reply.
     func send(_ message: Data) async throws -> Data {
         let input = toHost.fileHandleForWriting.fileDescriptor, output = fromHost.fileHandleForReading.fileDescriptor
-        return try await Task.detached {
+        return try await blocking {
             try FrameChannel(fd: input, maxLength: BrowserConfiguration.maxMessageLength).writeFrame(message)
             guard let reply = try FrameChannel(fd: output, maxLength: BrowserConfiguration.maxMessageLength).readFrame() else { throw FramingError.truncated }
             return reply
-        }.value
+        }
     }
 
     /// Closes stdin like Chrome does when the port disconnects; returns the host's exit status.
-    func close() async -> Int32 {
+    func close() async throws -> Int32 {
         try? toHost.fileHandleForWriting.close()
         let process = process
-        return await Task.detached { process.waitUntilExit(); return process.terminationStatus }.value
+        return try await blocking { process.waitUntilExit(); return process.terminationStatus }
     }
 }
 
@@ -178,7 +178,7 @@ private final class ChromeConnection: @unchecked Sendable {
             try await call(.getLogins, BrowserPayload.Logins(url: "https://github.com/login"), as: BrowserResult.Logins.self)
         }
 
-        #expect(await chrome.close() == 0)
+        #expect(try await chrome.close() == 0)
     }
 
     @Test func saveLoginTOTPAndDeniedPairingThroughSocketFlag() async throws {
@@ -235,7 +235,7 @@ private final class ChromeConnection: @unchecked Sendable {
         #expect(lookedUp.logins.map(\.username) == ["bob"])
         #expect(lookedUp.logins.map(\.password) == ["p1"])
 
-        #expect(await chrome.close() == 0)
+        #expect(try await chrome.close() == 0)
     }
 
     /// Opt-in (`VAULTKEEP_LIVE_CHROME_TEST=1`, after `sh scripts/dev-bundle.sh`, with VaultKeep not running): the
@@ -275,7 +275,7 @@ private final class ChromeConnection: @unchecked Sendable {
                            as: BrowserResult.Associate.self)
         let github = try await call(.getLogins, BrowserPayload.Logins(url: "https://github.com/login"), as: BrowserResult.Logins.self)
         #expect(github.logins.map(\.password) == ["hunter2-gh"])
-        #expect(await chrome.close() == 0)
+        #expect(try await chrome.close() == 0)
     }
 
     @Test func realHostAnswersAppNotRunningWhenNothingListens() async throws {
@@ -283,6 +283,6 @@ private final class ChromeConnection: @unchecked Sendable {
         let chrome = try ChromeConnection(host: host, socketPath: TransportTests.tempSocketPath())
         let reply = try await chrome.send(Data(#"{"action":"status"}"#.utf8))
         #expect(reply == Data(#"{"error":"app-not-running"}"#.utf8))
-        #expect(await chrome.close() == 0)
+        #expect(try await chrome.close() == 0)
     }
 }

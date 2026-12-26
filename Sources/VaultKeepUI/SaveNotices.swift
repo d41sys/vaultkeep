@@ -66,6 +66,8 @@ enum UnsavedText {
         "\(ErrorText.message(for: failure.error)) \(atRisk(failure.savedUntil)) are lost if you \(action) now."
     }
 
+    static let batch = "New logins are still being saved. If you quit now, they may not be added."
+
     private static func atRisk(_ since: Date?) -> String {
         since.map { "Changes since \(time($0))" } ?? "All logins in this vault"
     }
@@ -79,9 +81,7 @@ enum UnsavedText {
 
 extension AppModel {
     /// Whether the menu bar icon should point at `SaveNotices`.
-    public var hasSaveNotice: Bool {
-        session.failedSave != nil || session.lostChanges != nil
-    }
+    public var hasSaveNotice: Bool { session.hasSaveNotice }
 
     /// Every lock the user asks for. Asks first if it would lose changes.
     public func lockVault() {
@@ -99,23 +99,25 @@ extension AppModel {
     }
 
     #if os(macOS)
-    /// Saves what is not on disk. If that fails, asks the user, and returns false if the app should stay open.
+    /// Saves what is not on disk. If that fails, or new logins are still being saved, asks the user, and returns false
+    /// if the app should stay open.
     public func confirmQuit() -> Bool {
         do {
             try session.ensureSaved()
-            return true
-        } catch {
-            return confirmsLoss(title: "Quit without saving?", action: "quit", button: "Quit Anyway")
-        }
+            if !session.isSavingBatch { return true }
+        } catch {}
+        return confirmsLoss(title: "Quit without saving?", action: "quit", button: "Quit Anyway")
     }
 
     /// An app-wide alert, because locking and quitting also work from the menu bar, without a window.
     private func confirmsLoss(title: String, action: String, button: String) -> Bool {
-        guard let failure = session.failedSave else { return true }
+        let unsaved = [session.failedSave.map { UnsavedText.question($0, before: action) },
+                       action == "quit" && session.isSavingBatch ? UnsavedText.batch : nil].compactMap(\.self)
+        guard !unsaved.isEmpty else { return true }
         let alert = NSAlert()
         alert.alertStyle = .critical
         alert.messageText = title
-        alert.informativeText = UnsavedText.question(failure, before: action)
+        alert.informativeText = unsaved.joined(separator: "\n\n")
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: button).hasDestructiveAction = true
         NSApp.activate()

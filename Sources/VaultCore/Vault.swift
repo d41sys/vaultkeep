@@ -23,6 +23,25 @@ public struct PasswordChange: Sendable {
     let new: Versioned<PasswordWrappedKey>
 }
 
+/// Changes that are saved together or not at all: an import, or "Save all" on the paste screen.
+public struct LoginBatch: Sendable {
+    public struct Update: Sendable {
+        public var id: UUID
+        public var draft: CredentialDraft
+    }
+
+    public var added: [CredentialDraft]
+    public var updated: [Update] = []
+
+    public init(added: [CredentialDraft] = []) { self.added = added }
+}
+
+/// A login as `VaultStore` wrote it from a copy of the vault.
+public struct SavedLogin: Sendable {
+    let login: Credential
+    let sequence: UInt64
+}
+
 /// What a new device needs to join an existing vault. Only ever sent over a paired, encrypted channel.
 public struct VaultIdentity: Codable, Sendable {
     public var vaultID: UUID
@@ -393,8 +412,7 @@ public final class UnlockedVault {
     /// A replaced password moves to the record's password history.
     public func update(_ id: UUID, to draft: CredentialDraft) throws {
         guard var c = self[id] else { throw VaultError.unknownRecord(id) }
-        c.apply(draft, stamp: clock.now())
-        if c != records[id] { store(c) }
+        if c.apply(draft, stamp: clock.now()) { store(c) }
     }
 
     /// Tombstones the record and wipes its secrets; the tombstone syncs to other devices.
@@ -409,6 +427,52 @@ public final class UnlockedVault {
         sequence += 1
         recordSequence[c.id] = sequence
         hasUnsavedChanges = true
+    }
+
+    // MARK: Batches
+
+    /// Makes all the changes in `batch`, and returns the logins that were added. A login is updated once: a second
+    /// update of it, or one of a login that is gone, is added as a new one, so that no value is lost. `VaultSession`
+    /// runs it on a copy of the vault, which it throws away if the copy cannot be saved.
+    @discardableResult
+    public func apply(_ batch: LoginBatch) -> [Credential] {
+        var updated: Set<UUID> = [], others: [Credential] = []
+        for update in batch.updated {
+            if var login = self[update.id], updated.insert(update.id).inserted {
+                if login.apply(update.draft.applied(to: login), stamp: clock.now()) { store(login) }
+            } else {
+                others.append(add(update.draft))
+            }
+        }
+        return batch.added.map { add($0) } + others
+    }
+
+    /// The logins changed after `sequence`, with their change numbers, for `adopt`.
+    public func saved(since sequence: UInt64) -> [SavedLogin] {
+        changes(since: sequence).map { SavedLogin(login: $0, sequence: recordSequence[$0.id] ?? 0) }
+    }
+
+    /// Takes in what a copy of this vault wrote to the vault file. It is on disk, so it is no unsaved change.
+    public func adopt(_ saved: [SavedLogin]) {
+        var unsaved = hasUnsavedChanges
+        let told = sequence
+        for entry in saved {
+            let id = entry.login.id
+            clock.observe(entry.login.lastModified)
+            if let own = records[id] {
+                records[id] = own.merged(with: entry.login)
+            } else if entry.sequence <= told {
+                // A peer may have been told a number as high already: it gets a new one, which has to be saved.
+                store(entry.login)
+                unsaved = true
+                continue
+            } else {
+                records[id] = entry.login
+            }
+            recordSequence[id] = max(entry.sequence, recordSequence[id] ?? 0)
+            sequence = max(sequence, entry.sequence)
+        }
+        hasUnsavedChanges = unsaved
     }
 
     // MARK: Sync

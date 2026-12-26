@@ -59,35 +59,95 @@ extension UnlockedVault {
         .map(\.0)
     }
 
-    /// Existing logins a new draft would duplicate: same username (case-insensitive) on an overlapping site,
-    /// or, when neither has a site, the same username and title.
+    /// Existing logins a new draft would duplicate: same username (whatever its case and the spaces around it) on an
+    /// overlapping site. Of a draft without a site the title counts instead: it is the login's title, its host or a
+    /// part of the host ("GitHub" for github.com), but not the last part. A login with all the same values is one too.
+    /// An update goes to the first one if nobody chooses, so those with the closest username come first.
     public func duplicates(of draft: CredentialDraft) -> [Credential] {
-        Self.duplicates(of: draft, among: credentials)
+        Self.byCloseness(Self.duplicates(of: (try? draft.cleaned()) ?? draft, among: credentials), to: draft.username)
+            .flatMap(\.self)
     }
 
-    /// Ids of the logins in `others`, e.g. from a backup, that this vault still has: the same record, one with the
-    /// same values, or one that adding it would duplicate.
+    /// `duplicates` in groups: those with this very username, those that differ only in the spaces around it, and the
+    /// others, in another case or Unicode spelling. No group is empty.
+    static func byCloseness(_ duplicates: [Credential], to username: String) -> [[Credential]] {
+        let trimmed = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        var exact: [Credential] = [], spaced: [Credential] = [], others: [Credential] = []
+        for login in duplicates {
+            let saved = login.username.value
+            if saved.hasSameBytes(as: username) {
+                exact.append(login)
+            } else if saved.trimmingCharacters(in: .whitespacesAndNewlines).hasSameBytes(as: trimmed) {
+                spaced.append(login)
+            } else {
+                others.append(login)
+            }
+        }
+        return [exact, spaced, others].filter { !$0.isEmpty }
+    }
+
+    /// The indices of the drafts that adding them all in order would save: they can be saved, and duplicate neither a
+    /// login of the vault nor one of the drafts before them.
+    public func newLogins(among drafts: [CredentialDraft]) -> [Int] {
+        let byUser = Dictionary(grouping: credentials) { $0.username.value.usernameKey }
+        var added: [String: [CredentialDraft]] = [:]
+        return drafts.indices.filter { i in
+            guard let draft = try? drafts[i].cleaned() else { return false }
+            let user = draft.username.usernameKey, hosts = Self.hosts(of: draft.urls)
+            guard Self.duplicates(of: draft, among: byUser[user] ?? []).isEmpty,
+                  !added[user, default: []].contains(where: {
+                      Self.hasSameValues($0, draft) || Self.isSame(draft, at: hosts, title: $0.title, username: $0.username, urls: $0.urls)
+                  })
+            else { return false }
+            added[user, default: []].append(draft)
+            return true
+        }
+    }
+
+    /// Ids of the logins in `others`, e.g. from a backup, that this vault still has: the same record, or one that
+    /// adding it would duplicate.
     public func stillHas(_ others: [Credential]) -> Set<UUID> {
-        let byUser = Dictionary(grouping: credentials) { $0.username.value.lowercased() }
+        let byUser = Dictionary(grouping: credentials) { $0.username.value.usernameKey }
         return Set(others.filter { other in
             if self[other.id] != nil { return true }
-            let draft = CredentialDraft(other), candidates = byUser[other.username.value.lowercased()] ?? []
-            return candidates.contains { CredentialDraft($0) == draft }
-                || !Self.duplicates(of: draft, among: candidates).isEmpty
+            var candidates = byUser[other.username.value.usernameKey] ?? []
+            // A login must not count as still here because a part of another one's website has its title.
+            if Self.hosts(of: other.urls.value).isEmpty { candidates = candidates.filter { Self.hosts(of: $0.urls.value).isEmpty } }
+            return !Self.duplicates(of: CredentialDraft(other), among: candidates).isEmpty
         }.map(\.id))
     }
 
-    private static func duplicates(of draft: CredentialDraft, among credentials: [Credential]) -> [Credential] {
-        let user = draft.username.lowercased()
-        let draftHosts = Set(draft.urls.compactMap { URLMatcher.site($0)?.host })
-        return credentials.filter { c in
-            guard c.username.value.lowercased() == user else { return false }
-            let hosts = Set(c.urls.value.compactMap { URLMatcher.site($0)?.host })
-            if draftHosts.isEmpty && hosts.isEmpty {
-                return !draft.title.isEmpty && c.title.value.caseInsensitiveCompare(draft.title) == .orderedSame
-            }
+    static func duplicates(of draft: CredentialDraft, among credentials: [Credential]) -> [Credential] {
+        let hosts = hosts(of: draft.urls)
+        return credentials.filter {
+            if isSame(draft, at: hosts, title: $0.title.value, username: $0.username.value, urls: $0.urls.value) { return true }
+            return $0.username.value.usernameKey == draft.username.usernameKey && hasSameValues(CredentialDraft($0), draft)
+        }
+    }
+
+    /// Whether all values are the same, but for the case of the username and the spaces around it.
+    private static func hasSameValues(_ a: CredentialDraft, _ b: CredentialDraft) -> Bool {
+        guard a.username.usernameKey == b.username.usernameKey else { return false }
+        var a = a
+        a.username = b.username
+        return a == b
+    }
+
+    private static func hosts(of urls: [String]) -> Set<String> { Set(urls.compactMap { URLMatcher.site($0)?.host }) }
+
+    /// Whether `draft`, whose websites have the hosts `draftHosts`, is the login with this title, username and websites.
+    private static func isSame(_ draft: CredentialDraft, at draftHosts: Set<String>, title: String, username: String, urls: [String]) -> Bool {
+        guard username.usernameKey == draft.username.usernameKey else { return false }
+        let hosts = hosts(of: urls)
+        guard draftHosts.isEmpty else {
             return hosts.contains { h in draftHosts.contains { $0 == h || $0.hasSuffix("." + h) || h.hasSuffix("." + $0) } }
         }
+        let name = draft.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !name.isEmpty else { return false }
+        // `hosts` have no "www." either.
+        let host = name.hasPrefix("www.") ? String(name.dropFirst(4)) : name
+        return name == title.lowercased()
+            || hosts.contains { $0 == host || $0.split(separator: ".").dropLast().contains { $0 == name } }
     }
 
     /// Remembers that the user picked this login for `url` (self-learning AutoFill). No-op if it already matches.
@@ -99,4 +159,10 @@ extension UnlockedVault {
         draft.urls.append(site.origin)
         try update(id, to: draft)
     }
+}
+
+extension String {
+    /// What tells whether two usernames are of one account: neither case nor surrounding spaces do. Only for comparing:
+    /// what is stored and filled stays as it is, as a website gets the bytes.
+    var usernameKey: String { trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
 }
