@@ -1,0 +1,54 @@
+# Security
+
+This page says what VaultKeep 0.1 protects against and what it does not. VaultKeep has not had an independent security audit.
+
+## In short
+
+VaultKeep keeps the contents of the vault file and its backups secret without the master password. It protects against web pages, against other users of the Mac, and against someone at an unattended Mac with a locked vault. It does not detect someone with write access to the vault file removing logins or putting back an older version. The command line tool adds protection against programs reading the vault outside an approved terminal session. It does not protect against malware running as the same user: such a program can imitate the app's socket, read an approved terminal or wait for the clipboard.
+
+## The vault file
+
+The vault key is a random 256-bit key. It encrypts each login, and the list of generated passwords, with AES-256-GCM. The vault key is itself encrypted with a key derived from your master password with Argon2id (32 MiB of memory, 4 passes).
+
+Someone who gets the file can try to guess your master password on their own computer, so choose a long one. Without the password, the file still shows:
+
+- how many logins it holds, counting deleted ones, and the approximate size of each;
+- roughly how many generated passwords it keeps;
+- roughly when it last changed, and when the master password was last set;
+- random identifiers, change counters and the Argon2id settings.
+
+Changing the master password does not change the vault key. Anyone who has the old password and an older copy of the file can still open the current vault. Backups and other copies, such as Time Machine, open with the password they were made with. Next to the vault, a `Kept` folder holds vault files you replaced with a backup and damaged ones. VaultKeep never deletes them, also not when it deletes old backups after a password change. Remove them yourself if the old password is known to someone else.
+
+## What VaultKeep does not protect against
+
+- **Malware running as your user.** It can do what you can do: imitate the app, read what you type and what a terminal shows, read the clipboard, or replace the app.
+- **A changed or older vault file.** Someone who can write the file can remove logins or put back an earlier version, and VaultKeep does not notice.
+- **An unlocked, unattended Mac.** Anyone there can read your logins in the app. Lock the screen, which also locks VaultKeep.
+- **The clipboard.** While a copied password is on it, other programs can read it. VaultKeep clears it after 90 seconds, when it locks and when it quits, and keeps it off your other devices. Programs that record clipboard history may ignore the marks that ask them not to.
+- **A forgotten master password.** There is no recovery.
+
+## The command line tool
+
+Command-line access is off until you turn it on. While it is on, the app listens on a socket only your user can open.
+
+VaultKeep asks you before a terminal session can use the vault, and you confirm with Touch ID or your Mac password. If your account has no password, a click is enough.
+
+An approval covers **everything started in that terminal session**, including install scripts and other programs you run there, and lets them read and change logins. It ends after 10 minutes without use, after 12 hours, when the vault locks, when VaultKeep quits, when you turn access off or when you revoke it under Settings, Command Line.
+
+Reading a file with `--vault` does not use the app or an approval. It needs the master password.
+
+## Chrome
+
+The extension asks only for logins saved for the site of the page, so a web page cannot ask for another site's logins. The app cannot see the page: it trusts an approved browser to say which site that is. A tampered extension, or a program that got hold of its key, could ask for one site after another. Before you approve a browser, compare the six digits in the browser and in VaultKeep. A preview build keeps the approval only until VaultKeep quits.
+
+## The network
+
+VaultKeep does not use the network unless you turn on device sync, which is experimental.
+
+## The preview build
+
+The download is signed ad hoc and not notarized. Apple has not checked it, and the signature does not say who built it. The SHA-256 checksum shows that your download matches the file on the releases page, not that the file is safe. If you prefer, build from source.
+
+## Reporting a vulnerability
+
+Please do not describe a vulnerability in a public issue. Use "Report a vulnerability" on the [Security tab](https://github.com/d41sys/vaultkeep/security) of the repository. If that button is not there, open an issue that only asks for a private way to contact the maintainer, with no details.
