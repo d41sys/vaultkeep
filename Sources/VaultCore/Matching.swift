@@ -86,13 +86,13 @@ extension UnlockedVault {
         return [exact, spaced, others].filter { !$0.isEmpty }
     }
 
-    /// The indices of the drafts that adding them all in order would save: they can be saved, and duplicate neither a
-    /// login of the vault nor one of the drafts before them.
+    /// The indices of the drafts that adding them all in order, as `pastedAsNew()`, would save: they can be saved, and
+    /// duplicate neither a login of the vault nor one of the drafts before them.
     public func newLogins(among drafts: [CredentialDraft]) -> [Int] {
         let byUser = Dictionary(grouping: credentials) { $0.username.value.usernameKey }
         var added: [String: [CredentialDraft]] = [:]
         return drafts.indices.filter { i in
-            guard let draft = try? drafts[i].cleaned() else { return false }
+            guard let draft = try? drafts[i].cleaned().pastedAsNew() else { return false }
             let user = draft.username.usernameKey, hosts = Self.hosts(of: draft.urls)
             guard Self.duplicates(of: draft, among: byUser[user] ?? []).isEmpty,
                   !added[user, default: []].contains(where: {

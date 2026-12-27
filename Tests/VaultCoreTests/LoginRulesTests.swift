@@ -490,6 +490,29 @@ import Testing
         #expect(secretFields(updated) == [word.replacingOccurrences(of: " ", with: "")])
     }
 
+    @Test func aNewLoginTakesAPastedCodeButNoWord() {
+        for code in [Self.other, Self.saved, "otpauth://totp/X?secret=ABCDEFGH", ""] {
+            let new = CredentialDraft(title: "GitHub", totpSecret: code).pastedAsNew()
+            #expect(new.totpSecret == code)
+            #expect(new.customFields.isEmpty)
+        }
+        let new = CredentialDraft(title: "GitHub", totpSecret: "enabled").pastedAsNew()
+        #expect(new.totpSecret.isEmpty)
+        #expect(secretFields(new) == ["enabled"])
+    }
+
+    /// Without a title or a website only the values tell that it is there already.
+    @Test func theSameTextPastedAgainIsNoNewLogin() throws {
+        let vault = try UnlockedVault.create(password: "pw", kdf: fastKDF())
+        let pasted = CredentialDraft(username: "alice", password: "pw", totpSecret: "enabled")
+        #expect(vault.newLogins(among: [pasted, pasted]) == [0])
+
+        let login = vault.add(try pasted.cleaned().pastedAsNew())
+
+        #expect(vault.newLogins(among: [pasted]).isEmpty)
+        #expect(vault.duplicates(of: pasted.pastedAsNew()).map(\.id) == [login.id])
+    }
+
     /// A column of a file that is imported as codes holds codes, also short ones, as for a login the import adds.
     @Test(arguments: ["ABCDEFGH", "abcdefghabcdefgh"])
     func anImportedCodeIsTakenByALoginWithoutOne(code: String) throws {

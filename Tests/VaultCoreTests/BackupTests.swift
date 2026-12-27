@@ -48,7 +48,7 @@ import Testing
             try store.save(vault, now: start.addingTimeInterval(Double(i) * 3600))
         }
 
-        let backups = try store.datedBackups()
+        let backups = try store.datedBackups(now: start.addingTimeInterval(7200))
 
         #expect(backups.map(\.date) == [start.addingTimeInterval(7200), start.addingTimeInterval(3600)])
         #expect(try backups.map { try titles(in: $0).count } == [2, 1])
@@ -96,7 +96,8 @@ import Testing
 
         for minutes in [1.0, 2.0, 20.0] { try store.save(vault, now: now.addingTimeInterval(minutes * 60)) }
 
-        #expect(try store.datedBackups().map { $0.date.timeIntervalSince(now) / 60 } == [365.0 * 1440, 20, 1])
+        #expect(try store.datedBackups(now: now.addingTimeInterval(20 * 60)).map { $0.date.timeIntervalSince(now) / 60 }
+            == [20, 1, 365.0 * 1440])
     }
 
     /// Backups from while the clock was ahead must not crowd out those made since.
@@ -110,7 +111,8 @@ import Testing
 
         for hour in [1.0, 2.0] { _ = try store.makeBackup(of: vault, now: now.addingTimeInterval(hour * 3600)) }
 
-        #expect(try store.datedBackups().map { $0.date.timeIntervalSince(now) / 3600 } == [367.0 * 24, 2, 1])
+        #expect(try store.datedBackups(now: now.addingTimeInterval(2 * 3600)).map { $0.date.timeIntervalSince(now) / 3600 }
+            == [2, 1, 367.0 * 24])
     }
 
     @Test func theOpenVaultOpensItsOwnBackupsWithoutAPasswordAlsoAfterAPasswordChange() throws {

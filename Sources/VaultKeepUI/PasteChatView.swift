@@ -45,7 +45,7 @@ struct DraftCard: View {
 
     private var duplicates: [Credential] {
         _ = model.session.revision
-        return model.session.vault?.duplicates(of: item.draft) ?? []
+        return model.session.vault?.duplicates(of: item.draft.pastedAsNew()) ?? []
     }
 
     private var previewTitle: String {
@@ -130,6 +130,10 @@ struct DraftCard: View {
             if !item.draft.totpSecret.isEmpty, TOTP(item.draft.totpSecret) == nil {
                 UnusableSecretLabel()
                     .font(.callout)
+            } else if (try? item.draft.cleaned())?.hasDoubtfulCode == true {
+                Text("This does not look like a code. It will be saved as a secret field.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             TextField("Notes", text: $item.draft.notes, axis: .vertical)
                 .lineLimit(1...5)
@@ -201,17 +205,16 @@ struct DraftCard: View {
         duplicates.first { $0.id == item.updateTarget } ?? duplicates[0]
     }
 
-    /// Says so if "Update existing" would not make the pasted secret the login's one-time code.
+    /// Says so if the login has another one-time code than the pasted one.
     private func codeNote(updating existing: Credential) -> String? {
         let saved = existing.totpSecret.value
-        guard let pasted = try? item.draft.cleaned(savedSecret: saved), pasted.setsCodeAside(updating: existing) else { return nil }
-        return saved.isEmpty ? "Updating keeps this as a secret field: it does not look like a code."
-                             : "Updating keeps the saved code, and this one as a secret field."
+        guard let pasted = try? item.draft.cleaned(savedSecret: saved), pasted.isOtherCode(than: saved) else { return nil }
+        return "Updating keeps the saved code, and this one as a secret field."
     }
 
     private func saveNew() {
         reportingErrors(to: $errorMessage) {
-            let saved = try model.session.add(item.draft.cleaned())
+            let saved = try model.session.add(item.draft.cleaned().pastedAsNew())
             item.settle(.saved(saved.displayTitle), in: model.session)
         }
     }
