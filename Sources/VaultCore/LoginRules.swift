@@ -45,10 +45,12 @@ extension CredentialDraft {
     }
 
     /// The new login for a draft read from pasted text, where a word like "enabled" after "2fa:" also reads as a
-    /// one-time-code secret: such a word is no code, and is kept as a secret field instead.
+    /// one-time-code secret: unless the user confirmed it, such a word is no code, and is kept as a secret field
+    /// instead.
     public func pastedAsNew() -> CredentialDraft {
-        guard hasDoubtfulCode else { return self }
         var d = self
+        d.isCodeConfirmed = false
+        guard hasDoubtfulCode, !isCodeConfirmed else { return d }
         d.totpSecret = ""
         d.add(secretAsField)
         return d

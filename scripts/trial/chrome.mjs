@@ -98,7 +98,8 @@ export class Chrome {
   /** The extension's page `file`, once it is open. */
   async extensionPage(file) {
     const url = `chrome-extension://${this.extension}/${file}`;
-    const target = await until(() => [...this.#targets.values()].find((t) => t.url === url && t.type !== 'service_worker'),
+    // The tab it is in has the same address, and may be there first.
+    const target = await until(() => [...this.#targets.values()].find((t) => t.url === url && t.type === 'page'),
       `Chrome did not open ${file}`);
     return this.#attach(target.targetId);
   }
