@@ -7,6 +7,7 @@
 - **Chrome for real:** `sh scripts/try-chrome.sh` goes through connect, fill, save and generate in Chrome for Testing with the trial app and prints `PASS` or `FAIL` for every step. Run it after a change to the extension, the browser host or the app's browser windows.
 - **Killed while saving:** `sh scripts/try-kill.sh [times]` ends a program with `kill -9` while it saves, 200 times by default, and checks that the vault opens with everything that was reported as saved. Run it after a change to how the vault or its backups are written.
 - **The command for real:** `sh scripts/try-cli.sh` goes through every `vaultkeep` command in a terminal, with the trial app and with `--vault`, and checks output and exit codes the same way. Run it after a change to the command, its service in the app or the Command Line settings.
+- **Not on a Mac in use:** the trials above, except `try-kill.sh`, open windows that take the screen and the keyboard, and what the user types ends up in them. Run `try-cli.sh` and `try-chrome.sh` on GitHub instead: push the commit to a branch named `try/<anything>`, which starts the Trials workflow, and delete the branch afterwards. The pictures are among the run's artifacts.
 
 ## Agent skills
 
