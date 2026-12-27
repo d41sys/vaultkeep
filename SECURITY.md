@@ -43,7 +43,7 @@ The extension asks only for logins saved for the site of the page, so a web page
 
 ## The network
 
-VaultKeep does not use the network unless you turn on device sync, which is experimental.
+VaultKeep does not use the network unless you turn on device sync or join a vault from another device. Both are experimental.
 
 ## The preview build
 
