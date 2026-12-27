@@ -13,6 +13,17 @@ extension View {
     }
 }
 
+// MARK: - Form Footer
+
+extension View {
+    /// For whatever stands in the footer of a form section: starts at the leading edge, every line of it. By itself a
+    /// footer does so only in a Mac app built with the macOS 26 SDK; with the next one it ends at the trailing edge.
+    func vkFooter() -> some View {
+        multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 // MARK: - Warning Surface and Notice
 
 private extension View {

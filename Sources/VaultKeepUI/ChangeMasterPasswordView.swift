@@ -108,12 +108,15 @@ struct ChangeMasterPasswordView: View {
                 StrengthMeter(password: password)
             }
         } footer: {
-            if isWorking {
-                ProgressView("Changing the password…")
-                    .controlSize(.small)
-            } else if let message = errorMessage ?? problem {
-                warning(message)
+            Group {
+                if isWorking {
+                    ProgressView("Changing the password…")
+                        .controlSize(.small)
+                } else if let message = errorMessage ?? problem {
+                    warning(message)
+                }
             }
+            .vkFooter()
         }
     }
 
@@ -152,12 +155,15 @@ struct ChangeMasterPasswordView: View {
         } header: {
             Text("Old backups")
         } footer: {
-            if isWorking {
-                ProgressView("Making a new backup…")
-                    .controlSize(.small)
-            } else if let errorMessage {
-                warning(errorMessage)
+            Group {
+                if isWorking {
+                    ProgressView("Making a new backup…")
+                        .controlSize(.small)
+                } else if let errorMessage {
+                    warning(errorMessage)
+                }
             }
+            .vkFooter()
         }
     }
 

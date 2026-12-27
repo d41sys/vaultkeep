@@ -84,6 +84,7 @@ struct BackupsForm: View {
                         .foregroundStyle(VKTextColor.success)
                 }
             }
+            .vkFooter()
         }
     }
 
@@ -235,6 +236,7 @@ private struct BackupSheet: View {
                             .foregroundStyle(VKTextColor.danger)
                     }
                 }
+                .vkFooter()
             }
         }
         .formStyle(.grouped)

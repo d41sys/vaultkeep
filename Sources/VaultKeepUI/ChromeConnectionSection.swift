@@ -55,6 +55,7 @@ struct ChromeConnectionSection: View {
             Label("Browser Integration", systemImage: "arrow.down.app")
         } footer: {
             Text("Then load the VaultKeep extension on chrome://extensions (Developer mode, Load unpacked) and click Connect to VaultKeep in its popup.")
+                .vkFooter()
         }
     }
 

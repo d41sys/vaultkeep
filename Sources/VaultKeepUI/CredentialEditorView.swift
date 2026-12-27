@@ -188,6 +188,7 @@ struct CredentialEditorView: View {
                     Text("One-time code")
                 } footer: {
                     Text("The setup key a website shows when you turn on two-factor authentication.")
+                        .vkFooter()
                 }
 
                 Section("Tags") {

@@ -29,7 +29,7 @@ The Mac app follows a launcher: one window, one search field that keeps the keyb
 | `MetadataRow.swift` | `VKMetadataRow`, `VKRowDivider`: label at one end, value and its buttons at the other; `.vkPageWidth()` keeps a page of them readable in a wide window |
 | `Field.swift` | `.vkField()`: filled text field, with an optional button inside its trailing edge; it scrolls into view when it gets the keyboard |
 | `Buttons.swift` | `.vkPrimary`, `.vkSecondary`, `VKButtonRow` (side by side, or stacked where the words do not fit), `VKBarButtonStyle`, `VKIconButton`, `RevealButton` |
-| `Components.swift` | `VKMessage` (empty states), `VKNotice`, `MonogramAvatar`, `VaultShieldEmblem`, `TagPill`, `ExperimentalPill`, `CopyFeedbackButton`, `.vkCard()`, `.vkHoverFill()` |
+| `Components.swift` | `VKMessage` (empty states), `VKNotice`, `MonogramAvatar`, `VaultShieldEmblem`, `TagPill`, `ExperimentalPill`, `CopyFeedbackButton`, `.vkCard()`, `.vkHoverFill()`, `.vkFooter()` (on the content of every form footer, which is otherwise aligned differently from one macOS SDK to the next) |
 
 ## Rules
 

@@ -156,6 +156,7 @@ public struct SettingsView: View {
             Text(isUnlocked || !(biometryAvailable || model.session.isBiometricUnlockEnabled)
                  ? Self.alwaysLocks
                  : "Unlock VaultKeep to change \(Biometry.name) unlock.")
+                .vkFooter()
         }
     }
 
@@ -210,6 +211,7 @@ public struct SettingsView: View {
             Label("Accent Color", systemImage: "paintpalette")
         } footer: {
             Text("System follows the accent color chosen in System Settings. Light and Dark appearance automatically follow macOS.")
+                .vkFooter()
         }
     }
 
@@ -292,6 +294,7 @@ public struct SettingsView: View {
             Label("Keyboard Shortcuts", systemImage: "keyboard")
         } footer: {
             Text("The Login menu in the menu bar lists every action for the selected login.")
+                .vkFooter()
         }
     }
 
