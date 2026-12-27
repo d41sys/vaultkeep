@@ -66,6 +66,14 @@ static void collect(id element, NSWindow *window, int depth, NSMutableArray *ele
 static NSArray *lastElements;
 
 static NSArray *readWindows(void) {
+    // Without this SwiftUI says nothing of what is in a window, unless some other program on this Mac asked before.
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        #pragma clang diagnostic push
+        #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        [NSApp accessibilitySetValue:@YES forAttribute:@"AXEnhancedUserInterface"];
+        #pragma clang diagnostic pop
+    });
     NSMutableArray *elements = [NSMutableArray new], *list = [NSMutableArray new];
     // Nobody sees the windows of a hidden app, whatever they say of themselves.
     for (NSWindow *window in NSApp.isHidden ? @[] : NSApp.orderedWindows)
