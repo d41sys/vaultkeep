@@ -366,6 +366,18 @@ import VaultPlatform
         #expect(saved.map { $0.customFields.value.map(\.value) } == [["enabled"], []])
     }
 
+    @Test func saveAllMakesACodeOfAWordTheUserConfirmed() async throws {
+        let session = try await unlocked()
+        var drafts = PasteParser.parse("GitHub\nuser: alice\npass: pw\n2fa: abcdefghabcdefgh\n\nMail\nuser: bob\npass: pw\n2fa: enabled")
+        try #require(drafts.count == 2)
+        drafts[0].isCodeConfirmed = true
+
+        let saved = try await session.addNew(drafts).map(\.1)
+
+        #expect(saved.map(\.totpSecret.value) == ["abcdefghabcdefgh", ""])
+        #expect(saved.map { $0.customFields.value.map(\.value) } == [[], ["enabled"]])
+    }
+
     @Test func saveAllSkipsWhatAnotherProcessJustSaved() async throws {
         let session = try await unlocked()
         let drafts = [CredentialDraft(title: "New", urls: ["https://new.example"], username: "bob", password: "pw"),

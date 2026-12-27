@@ -226,6 +226,9 @@ public struct CredentialDraft: Equatable, Sendable {
     public var customFields: [CustomField]
     public var tags: [String]
     public var favorite: Bool
+    /// The user said that `totpSecret`, read from pasted text, is a code although it looks like a word. Only
+    /// `pastedAsNew()` and `pasted(over:)` ask for it, and what they return does not have it.
+    public var isCodeConfirmed = false
 
     public init(title: String = "", urls: [String] = [], username: String = "", password: String = "",
                 notes: String = "", totpSecret: String = "", customFields: [CustomField] = [],

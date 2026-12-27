@@ -501,6 +501,44 @@ import Testing
         #expect(secretFields(new) == ["enabled"])
     }
 
+    /// Some services give out secrets that are short or have no digit.
+    @Test func aWordTheUserConfirmedBecomesTheCode() throws {
+        let vault = try UnlockedVault.create(password: "pw", kdf: fastKDF())
+        let login = vault.add(CredentialDraft(title: "GitHub", username: "alice", password: "old"))
+        var pasted = CredentialDraft(title: "GitHub", username: "alice", password: "new", totpSecret: "ABCDEFGHABCDEFGH")
+        pasted.isCodeConfirmed = true
+
+        for saved in [try pasted.cleaned().pastedAsNew(), try pasted.cleaned().pasted(over: login)] {
+            #expect(saved.totpSecret == "ABCDEFGHABCDEFGH")
+            #expect(saved.customFields.isEmpty)
+            #expect(!saved.isCodeConfirmed)
+        }
+    }
+
+    @Test func aConfirmedWordDoesNotReplaceASavedCode() throws {
+        let vault = try UnlockedVault.create(password: "pw", kdf: fastKDF())
+        let login = vault.add(CredentialDraft(title: "GitHub", username: "alice", password: "old", totpSecret: Self.saved))
+        var pasted = CredentialDraft(title: "GitHub", username: "alice", totpSecret: "ABCDEFGHABCDEFGH")
+        pasted.isCodeConfirmed = true
+
+        let updated = pasted.pasted(over: login)
+
+        #expect(updated.totpSecret == Self.saved)
+        #expect(secretFields(updated) == ["ABCDEFGHABCDEFGH"])
+    }
+
+    /// Without a title or a website only the values tell, and those do not depend on who confirmed the code.
+    @Test func aConfirmedCodePastedAgainIsNoNewLogin() throws {
+        let vault = try UnlockedVault.create(password: "pw", kdf: fastKDF())
+        var pasted = CredentialDraft(username: "alice", password: "pw", totpSecret: "ABCDEFGHABCDEFGH")
+        pasted.isCodeConfirmed = true
+        #expect(vault.newLogins(among: [pasted, pasted]) == [0])
+
+        vault.add(try pasted.cleaned().pastedAsNew())
+
+        #expect(vault.newLogins(among: [pasted]).isEmpty)
+    }
+
     /// Without a title or a website only the values tell that it is there already.
     @Test func theSameTextPastedAgainIsNoNewLogin() throws {
         let vault = try UnlockedVault.create(password: "pw", kdf: fastKDF())

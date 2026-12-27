@@ -112,6 +112,7 @@ struct DraftCard: View {
 
     @ViewBuilder
     private var editor: some View {
+        let duplicates = duplicates
         HStack(spacing: VKSpace.xs) {
             MonogramAvatar(title: previewTitle, seed: item.draft.avatarSeed(title: previewTitle), size: .medium)
             TextField("Title", text: $item.draft.title)
@@ -131,9 +132,12 @@ struct DraftCard: View {
                 UnusableSecretLabel()
                     .font(.callout)
             } else if (try? item.draft.cleaned())?.hasDoubtfulCode == true {
-                Text("This does not look like a code. It will be saved as a secret field.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: VKSpace.xxs) {
+                    Toggle("Use as one-time code", isOn: $item.draft.isCodeConfirmed)
+                    Text(doubtfulCodeNote(among: duplicates))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             TextField("Notes", text: $item.draft.notes, axis: .vertical)
                 .lineLimit(1...5)
@@ -151,7 +155,6 @@ struct DraftCard: View {
             }
         }
 
-        let duplicates = duplicates
         if duplicates.isEmpty {
             VKButtonRow { fillsWidth in
                 Button("Save", action: saveNew)
@@ -203,6 +206,17 @@ struct DraftCard: View {
 
     private func target(among duplicates: [Credential]) -> Credential {
         duplicates.first { $0.id == item.updateTarget } ?? duplicates[0]
+    }
+
+    /// What becomes of a secret that looks like a word. An update never replaces a saved code, so that the choice is
+    /// then about a new login only.
+    private func doubtfulCodeNote(among duplicates: [Credential]) -> String {
+        let isForNewOnly = !duplicates.isEmpty && !target(among: duplicates).totpSecret.value.isEmpty
+        if item.draft.isCodeConfirmed {
+            return isForNewOnly ? "A new login will make codes from it." : "VaultKeep will make codes from it."
+        }
+        return "This does not look like a code. "
+            + (isForNewOnly ? "A new login will keep it as a secret field." : "It will be saved as a secret field.")
     }
 
     /// Says so if the login has another one-time code than the pasted one.
