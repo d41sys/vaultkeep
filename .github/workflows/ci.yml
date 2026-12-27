@@ -2,6 +2,9 @@ name: CI
 
 on:
   push:
+    # Those are for the Trials workflow. Without `tags`, no tag would start this, and so no release.
+    branches-ignore: ['try/**']
+    tags: ['**']
   pull_request:
 
 permissions:
