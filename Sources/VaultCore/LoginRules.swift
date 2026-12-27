@@ -29,13 +29,16 @@ extension CredentialDraft {
 
     /// `existing` with this draft's non-empty values written over it; websites, tags, fields and notes are added.
     /// A saved one-time-code secret is never replaced, as no history is kept of it: another one is added as a secret
-    /// field.
+    /// field. One that was set aside before and is the login's code now is no longer kept as a field too.
     public func applied(to existing: Credential) -> CredentialDraft {
         var d = CredentialDraft(existing)
         if d.title.isEmpty { d.title = title }
         if !username.isEmpty { d.username = username }
         if !password.isEmpty { d.password = password }
-        if d.totpSecret.isEmpty { d.totpSecret = totpSecret }
+        if d.totpSecret.isEmpty, !totpSecret.isEmpty {
+            d.totpSecret = totpSecret
+            d.customFields.removeAll { $0.isSetAside(totpSecret) }
+        }
         d.urls += urls.filter { !d.urls.contains($0) }
         d.tags += tags.filter { !d.tags.contains($0) }
         for field in customFields { d.add(field) }
@@ -80,16 +83,11 @@ extension CredentialDraft {
     }
 
     private var secretAsField: CustomField {
-        CustomField(name: Self.setAsideName, value: totpSecret, isSecret: true)
+        CustomField(name: CustomField.setAsideName, value: totpSecret, isSecret: true)
     }
-
-    /// `PasteParser` names its fields for a second secret the same.
-    private static let setAsideName = "Unused one-time code secret"
 
     /// Whether a secret field made for a code that was set aside holds `secret`, however it is written.
-    func holdsSetAside(_ secret: String) -> Bool {
-        customFields.contains { $0.isSecret && $0.isNamed(Self.setAsideName) && $0.value.isSameCode(as: secret) }
-    }
+    func holdsSetAside(_ secret: String) -> Bool { customFields.contains { $0.isSetAside(secret) } }
 
     /// Whether this draft holds anything else than `other`. Unlike `!=` it sees a username or password in another
     /// Unicode spelling.
@@ -117,6 +115,14 @@ extension CredentialDraft {
 }
 
 private extension CustomField {
+    /// `PasteParser` names its fields for a second secret the same.
+    static let setAsideName = "Unused one-time code secret"
+
+    /// Whether this was made for a code that was set aside, and holds `secret`, however it is written.
+    func isSetAside(_ secret: String) -> Bool {
+        isSecret && isNamed(Self.setAsideName) && value.isSameCode(as: secret)
+    }
+
     /// Whether this is named `base`, or `base` with a number.
     func isNamed(_ base: String) -> Bool {
         name == base || name.hasPrefix(base + " ") && Int(name.dropFirst(base.count + 1)) != nil

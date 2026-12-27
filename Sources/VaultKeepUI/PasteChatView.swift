@@ -70,6 +70,8 @@ struct DraftCard: View {
         #endif
         .vkCard()
         .onChange(of: item.draft) { model.session.noteActivity() }
+        // The user said it of the secret that was there.
+        .onChange(of: item.draft.totpSecret) { item.draft.isCodeConfirmed = false }
         .disabled(item.isSaving)
         .errorAlert($errorMessage)
     }
