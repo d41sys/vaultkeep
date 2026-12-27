@@ -6,6 +6,7 @@
 // Two things are not the real ones while it is loaded:
 //   - the clipboard, so that the user's own keeps what is on it;
 //   - the system's "Touch ID or password" dialog, which nobody could answer: the script says what it answers.
+// The script can also have the app stay behind the others when it asks to come forward, as macOS may decide.
 //
 // Commands come on file descriptor 3, a line of JSON each, and are answered there. The app ends with the script.
 #import <AppKit/AppKit.h>
@@ -16,6 +17,7 @@
 static const int channel = 3;
 static NSPasteboard *board;
 static BOOL confirms = YES;
+static BOOL comesForward = YES;
 static NSMutableArray<NSString *> *askedToConfirm;
 
 static void answer(NSDictionary *reply) {
@@ -65,7 +67,8 @@ static NSArray *lastElements;
 
 static NSArray *readWindows(void) {
     NSMutableArray *elements = [NSMutableArray new], *list = [NSMutableArray new];
-    for (NSWindow *window in NSApp.orderedWindows)
+    // Nobody sees the windows of a hidden app, whatever they say of themselves.
+    for (NSWindow *window in NSApp.isHidden ? @[] : NSApp.orderedWindows)
         if (window.isVisible && window.frame.size.height > 60) collect(window, window, 0, elements, list);
     lastElements = elements;
     return list;
@@ -140,6 +143,8 @@ static id perform(NSString *command, id argument) {
     if ([command isEqual:@"click"]) { click([argument integerValue]); return @YES; }
     if ([command isEqual:@"type"]) { type(argument); return @YES; }
     if ([command isEqual:@"menu"]) return @(choose(NSApp.mainMenu, argument));
+    if ([command isEqual:@"hide"]) { [NSApp hide:nil]; return @YES; }
+    if ([command isEqual:@"comesForward"]) { comesForward = [argument boolValue]; return @YES; }
     if ([command isEqual:@"clipboard"]) return [board stringForType:NSPasteboardTypeString] ?: @"";
     if ([command isEqual:@"confirms"]) { confirms = [argument boolValue]; return @YES; }
     if ([command isEqual:@"asked"]) { NSArray *asked = askedToConfirm.copy; [askedToConfirm removeAllObjects]; return asked; }
@@ -184,6 +189,8 @@ __attribute__((constructor)) static void start(void) {
             reply(confirms, confirms ? nil : [NSError errorWithDomain:LAErrorDomain code:LAErrorUserCancel userInfo:nil]);
         });
     });
+    void (*activate)(id, SEL) = (void (*)(id, SEL))[NSApplication instanceMethodForSelector:@selector(activate)];
+    replace(NSApplication.class, @selector(activate), NO, ^(id self) { if (comesForward) activate(self, @selector(activate)); });
     [NSThread detachNewThreadWithBlock:^{ takeCommands(); }];
     answer(@{@"id": @0, @"result": @"loaded"});
 }
