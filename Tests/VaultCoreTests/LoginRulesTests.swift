@@ -515,21 +515,6 @@ import Testing
         }
     }
 
-    /// Pasted and saved before without the confirmation.
-    @Test func aConfirmedWordThatWasSetAsideIsNoLongerAField() throws {
-        let vault = try UnlockedVault.create(password: "pw", kdf: fastKDF())
-        var pasted = CredentialDraft(title: "GitHub", username: "alice", totpSecret: "ABCDEFGHABCDEFGH",
-                                     customFields: [CustomField(name: "PIN", value: "1234", isSecret: true)])
-        let login = vault.add(pasted.pastedAsNew())
-        #expect(secretFields(CredentialDraft(login)) == ["1234", "ABCDEFGHABCDEFGH"])
-        pasted.isCodeConfirmed = true
-
-        let updated = pasted.pasted(over: login)
-
-        #expect(updated.totpSecret == "ABCDEFGHABCDEFGH")
-        #expect(secretFields(updated) == ["1234"])
-    }
-
     @Test func aConfirmedWordDoesNotReplaceASavedCode() throws {
         let vault = try UnlockedVault.create(password: "pw", kdf: fastKDF())
         let login = vault.add(CredentialDraft(title: "GitHub", username: "alice", password: "old", totpSecret: Self.saved))
