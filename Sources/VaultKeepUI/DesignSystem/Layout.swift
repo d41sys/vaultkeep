@@ -17,6 +17,16 @@ enum VKLayout {
     #else
     static let fieldHeight: CGFloat = 44
     #endif
+    #if os(macOS)
+    /// From the edge of a form's rows to their text. macOS insets a footer by itself unless the app was built with the
+    /// macOS 27 SDK (Swift 6.4) and runs on that system or a later one.
+    static let footerInset: CGFloat = {
+        #if compiler(>=6.4)
+        if #available(macOS 27, *) { return 10 }
+        #endif
+        return 0
+    }()
+    #endif
     static let formLabelWidth: CGFloat = 128
     static let keyCap: CGFloat = 20
     static let keyCapGap: CGFloat = 2
