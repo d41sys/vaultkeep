@@ -45,7 +45,7 @@ struct DraftCard: View {
 
     private var duplicates: [Credential] {
         _ = model.session.revision
-        return model.session.vault?.duplicates(of: item.draft.pastedAsNew()) ?? []
+        return model.session.vault?.duplicates(ofPasted: item.draft) ?? []
     }
 
     private var previewTitle: String {
