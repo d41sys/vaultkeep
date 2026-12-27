@@ -58,8 +58,8 @@ enum UnsavedText {
     }
 
     static func lost(_ lost: VaultSession.LostChanges) -> String {
-        "\(lost.since.map { "Changes since \(time($0))" } ?? "The logins in this vault") could not be saved. "
-            + "They were lost when the vault locked at \(time(lost.until))."
+        "The vault locked before \(lost.since.map { "changes since \(time($0))" } ?? "its logins") could be saved. "
+            + "They were lost at \(time(lost.until))."
     }
 
     static func question(_ failure: VaultSession.FailedSave, before action: String) -> String {

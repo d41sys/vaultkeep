@@ -290,6 +290,22 @@ extension TemporaryVaultFolder {
         #expect(folder.session().isLocked)
     }
 
+    /// A backup made while the clock was ahead is older than the ones made since it was set right.
+    @Test func theNewestBackupIsNotOneDatedInTheFuture() async throws {
+        try folder.saveExampleVault()
+        let vault = try UnlockedVault.open(folder.store.load(), password: TemporaryVaultFolder.password)
+        _ = try folder.store.makeBackup(of: vault, now: .now.addingTimeInterval(86400))
+        vault.add(CredentialDraft(title: "Newer", username: "bob", password: "secret"))
+        try folder.store.save(vault)
+        _ = try folder.store.makeBackup(of: vault)
+        try folder.removeVaultFile()
+        let session = folder.session()
+
+        try await session.openBackupToRecover(nil, password: TemporaryVaultFolder.password)
+
+        #expect(session.openedBackup?.logins.map(\.title.value) == ["Example", "Newer"])
+    }
+
     @Test func aBackupThatDoesNotOpenIsNotOpened() async throws {
         try folder.saveExampleVaultWithBackup()
         let session = folder.session()

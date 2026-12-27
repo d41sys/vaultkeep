@@ -141,6 +141,43 @@ import VaultPlatform
         #expect(try titlesOnDisk() == ["Example", "New", "Two"])
     }
 
+    /// The lock closed the import, so that only a lasting notice can still say that nothing was added.
+    @Test(arguments: [false, true])
+    func anImportThatFailsAfterALockIsReported(isUnlockedAgain: Bool) async throws {
+        let session = try await unlocked()
+        let importer = CSVImporter(session: session)
+        await importer.open(try file())
+        let start = Date()
+        let held = try HeldVaultLock(folder.store.lockURL)
+        let importing = try await startImporting(importer)
+
+        session.lock()
+        #expect(session.lostChanges == nil)
+        if isUnlockedAgain { try await session.unlock(password: TemporaryVaultFolder.password) }
+        try folder.setWritable(false)
+        held.release()
+        await importing.value
+
+        let lost = try #require(session.lostChanges)
+        #expect(try #require(lost.since) >= start && lost.until <= Date())
+        try folder.setWritable(true)
+        #expect(try titlesOnDisk() == ["Example"])
+    }
+
+    /// Another process changed the vault, so that the import would do something else than the preview said.
+    @Test func anImportThatCallsForAnotherPreviewAfterALockIsReported() async throws {
+        let session = try await unlocked()
+        let importer = CSVImporter(session: session)
+        await importer.open(try file())
+        try saveElsewhere(CredentialDraft(title: "New", urls: ["https://new.example"], username: "bob", password: "other"))
+
+        _ = await interrupt({ await importer.importLogins() }, with: { session.lock() })
+
+        #expect(session.vault == nil)
+        #expect(session.lostChanges != nil)
+        #expect(try titlesOnDisk() == ["Example", "New"])
+    }
+
     @Test func aSessionUnlockedAgainWhileTheImportIsSavedHasWhatWasImported() async throws {
         let session = try await unlocked()
         let importer = CSVImporter(session: session)
@@ -316,6 +353,17 @@ import VaultPlatform
         await importer.compare()
         #expect(preview(importer)?.alreadySaved == [2])
         #expect(try titlesOnDisk() == ["Example", "New"])
+    }
+
+    @Test func saveAllDoesNotMakeACodeOfAWord() async throws {
+        let session = try await unlocked()
+        let drafts = PasteParser.parse("GitHub\nuser: alice\npass: pw\n2fa: enabled\n\nMail\nuser: bob\npass: pw\n2fa: JBSWY3DPEHPK3PXP")
+        try #require(drafts.count == 2)
+
+        let saved = try await session.addNew(drafts).map(\.1)
+
+        #expect(saved.map(\.totpSecret.value) == ["", "JBSWY3DPEHPK3PXP"])
+        #expect(saved.map { $0.customFields.value.map(\.value) } == [["enabled"], []])
     }
 
     @Test func saveAllSkipsWhatAnotherProcessJustSaved() async throws {

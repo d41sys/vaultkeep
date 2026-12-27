@@ -95,6 +95,18 @@ export class App {
     if (!await this.#ask('menu', title)) throw new Error(`no menu command "${title}"`);
   }
 
+  /** Hides the app, as Command-H does, and does `run` while macOS does not let it come forward by itself. */
+  async whileHidden(run) {
+    await this.#ask('hide');
+    await until(async () => !(await this.read()).length, 'the app is not hidden');
+    await this.#ask('comesForward', false);
+    try {
+      return await run();
+    } finally {
+      await this.#ask('comesForward', true);
+    }
+  }
+
   /** The app's stand-in for the clipboard. */
   async clipboard() { return this.#ask('clipboard'); }
 

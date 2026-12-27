@@ -44,25 +44,28 @@ extension CredentialDraft {
         return d
     }
 
-    /// `applied(to:)` for a draft read from pasted text, where a word like "enabled" after "2fa:" also reads as a
-    /// secret: a login without a code gets none from such a word, which is added as a secret field instead.
-    public func pasted(over existing: Credential) -> CredentialDraft {
+    /// The new login for a draft read from pasted text, where a word like "enabled" after "2fa:" also reads as a
+    /// one-time-code secret: such a word is no code, and is kept as a secret field instead.
+    public func pastedAsNew() -> CredentialDraft {
+        guard hasDoubtfulCode else { return self }
         var d = self
-        if existing.totpSecret.value.isEmpty, setsCodeAside(updating: existing) {
-            d.totpSecret = ""
-            d.add(secretAsField)
-        }
+        d.totpSecret = ""
+        d.add(secretAsField)
+        return d
+    }
+
+    /// `applied(to:)` for a draft read from pasted text: a login without a code gets none from a word either.
+    public func pasted(over existing: Credential) -> CredentialDraft {
+        var d = existing.totpSecret.value.isEmpty ? pastedAsNew() : self
         // Trimmed by `cleaned`, a username the login has with spaces around it must not lose them.
         if existing.username.value.trimmingCharacters(in: .whitespacesAndNewlines).hasSameBytes(as: d.username) { d.username = "" }
         return d.applied(to: existing)
     }
 
-    /// Whether `pasted(over:)` keeps this draft's one-time-code secret as a secret field instead of as the code: the
-    /// login has another one, or has none and the text may be a word that only happens to be base32. Then it has to be
-    /// a link, or be as long as the shortest secrets services give out (80 bits) and have a digit, which all but a few
-    /// real secrets of that length do and words do not.
-    public func setsCodeAside(updating existing: Credential) -> Bool {
-        guard existing.totpSecret.value.isEmpty else { return isOtherCode(than: existing.totpSecret.value) }
+    /// Whether this draft's one-time-code secret, read from pasted text, may be a word that only happens to be base32.
+    /// To be taken for a secret it has to be a link, or be as long as the shortest secrets services give out (80 bits)
+    /// and have a digit, which all but a few real secrets of that length do and words do not.
+    public var hasDoubtfulCode: Bool {
         guard !totpSecret.isEmpty else { return false }
         guard let code = TOTP(totpSecret) else { return true }
         let looksReal = code.secret.count >= 10 && totpSecret.contains(where: \.isNumber)
@@ -70,7 +73,7 @@ extension CredentialDraft {
     }
 
     /// Whether this draft has a one-time-code secret that gives other codes than `saved`, which is not empty.
-    private func isOtherCode(than saved: String) -> Bool {
+    public func isOtherCode(than saved: String) -> Bool {
         !saved.isEmpty && !totpSecret.isEmpty && !totpSecret.isSameCode(as: saved)
     }
 

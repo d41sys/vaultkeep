@@ -497,7 +497,7 @@ class TemporaryStoreTests {
         let damaged = store.backupsURL.appending(path: "vault-20300101T000000.000Z.vaultkeep")
         try Data("junk".utf8).write(to: damaged)
 
-        let backups = try store.datedBackups()
+        let backups = try store.datedBackups(now: Date(timeIntervalSince1970: 2_000_000_000))
         #expect(backups.first?.url.lastPathComponent == damaged.lastPathComponent)
         let (found, opened) = try UnlockedVault.openFirst(of: backups, password: password)
 

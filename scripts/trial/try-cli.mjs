@@ -325,6 +325,13 @@ async function refusing() {
     await endPause();
   });
 
+  await step('The question comes up also while the app is hidden (12)', async () => {
+    await app.unlock();
+    await app.whileHidden(() => check(other, 'vaultkeep list', fails(12, waiting + refused), refuse));
+    await promptCloses();
+    await endPause();
+  });
+
   await step('Allow is not enough without the system\'s confirmation (12)', async () => {
     await app.unlock();
     await app.asked();

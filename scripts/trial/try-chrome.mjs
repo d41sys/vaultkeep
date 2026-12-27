@@ -164,6 +164,12 @@ async function steps() {
     await connection.close();
   });
 
+  await step('A request to connect comes up also while the app is hidden', async () => {
+    const { connection } = await app.whileHidden(requestConnection);
+    await connection.close();
+    await promptCloses();
+  });
+
   await step('Closing the window in Chrome takes the request back', async () => {
     const { connection } = await requestConnection();
     await connection.close();

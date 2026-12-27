@@ -144,14 +144,16 @@ public struct VaultStore: Sendable {
     }
 
     /// Every earlier copy the user can go back to, newest first, with their dates: the backups, and the files that
-    /// were replaced with one. Damaged files that were kept are not among them.
-    public func datedBackups() throws -> [Backup] {
+    /// were replaced with one. Damaged files that were kept are not among them. Those dated after `now` were made while
+    /// the clock was ahead of where it is now: they are older than they say, and come last.
+    public func datedBackups(now: Date = Date()) throws -> [Backup] {
         let replaced = try vaultFiles(in: keptURL).filter { $0.lastPathComponent.hasPrefix("\(Kept.replaced.rawValue)-") }
-        return try (backups() + replaced).map {
+        let all = try (backups() + replaced).map {
             Backup(url: $0, date: try Self.date(ofBackup: $0)
                 ?? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate ?? .distantPast)
         }
         .sorted { $0.date > $1.date }
+        return all.filter { $0.date <= now } + all.filter { $0.date > now }
     }
 
     /// Copies the vault file into Backups now, however new the newest backup is, for a change the user may want to

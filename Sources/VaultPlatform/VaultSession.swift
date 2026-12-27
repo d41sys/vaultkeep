@@ -68,7 +68,7 @@ public final class VaultSession {
         fileprivate let sequence: UInt64
     }
 
-    /// Changes that were dropped because the vault locked while it could not be saved.
+    /// Changes that were dropped because the vault locked while it could not be saved, or before a batch was.
     public struct LostChanges: Codable, Equatable, Sendable {
         /// Nil if nothing of the vault was left on disk.
         public let since: Date?
@@ -239,8 +239,12 @@ public final class VaultSession {
     /// unsaved changes first; if that fails they are lost, which `lostChanges` then says. Also makes an unlock that is
     /// still running end locked.
     public func lock() {
-        guard let failure = endSession() else { return }
-        var since = failure.savedUntil
+        if let failure = endSession() { noteLostChanges(since: failure.savedUntil) }
+    }
+
+    /// Adds to what was lost before and not dismissed yet.
+    private func noteLostChanges(since: Date?) {
+        var since = since
         if let earlier = lostChanges {
             since = if let a = since, let b = earlier.since { min(a, b) } else { nil }
         }
@@ -383,7 +387,7 @@ public final class VaultSession {
     ///
     /// `changes` gets the vault as the file holds it right before the save, with what other processes wrote, and makes
     /// the batch and whatever the caller wants back. If it returns nil, nothing is saved. A lock while this runs does
-    /// not stop the save, and the session stays locked.
+    /// not stop the save, and the session stays locked. If nothing is saved then, `lostChanges` says so.
     @discardableResult
     public func apply<Result: Sendable>(
         _ changes: @escaping @Sendable (UnlockedVault) throws -> (LoginBatch, Result)?
@@ -392,10 +396,14 @@ public final class VaultSession {
         noteActivity()
         // The copy is made from the file, which must have everything this session has.
         try saveUnsavedChanges()
-        let store = store, key = vault.vaultKeyData
-        let outcome: BatchOutcome<Result>?
+        let store = store, key = vault.vaultKeyData, start = Date()
+        var outcome: BatchOutcome<Result>?
         batchesBeingSaved += 1
-        defer { batchesBeingSaved -= 1 }
+        defer {
+            batchesBeingSaved -= 1
+            // The lock closed the view that asked for this and would have shown the error.
+            if outcome == nil, self.vault !== vault { noteLostChanges(since: start) }
+        }
         do {
             outcome = try await Self.saveBatch(store: store, key: key, changes)
         } catch let error where [.damaged, .wrongPasswordOrCorrupted].contains(error as? VaultError)
@@ -426,12 +434,12 @@ public final class VaultSession {
         if let vault { publishAutoFill(vault) }
     }
 
-    /// "Save all": saves in one batch those of `drafts` that are new to the vault as it is right before the save.
-    /// Returns each saved login with the index of its draft.
+    /// "Save all": saves in one batch, each as `pastedAsNew()`, those of `drafts` that are new to the vault as it is
+    /// right before the save. Returns each saved login with the index of its draft.
     public func addNew(_ drafts: [CredentialDraft]) async throws -> [(Int, Credential)] {
         let done = try await apply { vault in
             let new = vault.newLogins(among: drafts)
-            return (LoginBatch(added: try new.map { try drafts[$0].cleaned() }), new)
+            return (LoginBatch(added: try new.map { try drafts[$0].cleaned().pastedAsNew() }), new)
         }
         guard let done else { return [] }
         // Another process saved the others, which then show as saved.
