@@ -565,7 +565,14 @@ import Testing
 
         #expect(vault.duplicates(ofPasted: now).map(\.id) == [login.id])
         #expect(vault.newLogins(among: [now]).isEmpty)
-        #expect(now.pasted(over: login).totpSecret == "ABCDEFGHABCDEFGH")
+
+        try vault.update(login.id, to: now.pasted(over: login))
+
+        #expect(vault[login.id]?.totpSecret.value == "ABCDEFGHABCDEFGH")
+        for draft in [before, now] {
+            #expect(vault.duplicates(ofPasted: draft).map(\.id) == [login.id])
+            #expect(vault.newLogins(among: [draft]).isEmpty)
+        }
 
         now.password = "another"
         #expect(vault.duplicates(ofPasted: now).isEmpty)
