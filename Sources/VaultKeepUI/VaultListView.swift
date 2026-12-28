@@ -1,7 +1,9 @@
+#if os(iOS)
 import SwiftUI
 import VaultCore
 import VaultPlatform
 
+/// The unlocked app on iPhone and iPad. The Mac has its own `MainView`.
 struct MainView: View {
     let model: AppModel
 
@@ -20,12 +22,9 @@ struct MainView: View {
             Tab("Devices", systemImage: "laptopcomputer.and.iphone", value: Screen.devices) {
                 DevicesView(model: model)
             }
-            #if os(iOS)
-            // The Mac shows Settings in its own window (VaultKeep › Settings…).
             Tab("Settings", systemImage: "gearshape.fill", value: Screen.settings) {
                 NavigationStack { SettingsView(model: model) }
             }
-            #endif
         }
         .onChange(of: screen) { model.session.noteActivity() }
     }
@@ -58,8 +57,9 @@ struct VaultListView: View {
     }
 
     private var filtered: [Credential] {
-        model.credentials.filter { credential in
-            (tagFilter.map { credential.tags.value.contains($0) } ?? true) && credential.matches(search)
+        let query = SearchQuery(search)
+        return model.credentials.filter { credential in
+            (tagFilter.map { credential.tags.value.contains($0) } ?? true) && credential.matches(query)
         }
     }
 
@@ -71,8 +71,12 @@ struct VaultListView: View {
                 .toolbar { toolbar }
         } detail: {
             if let selection, model.credential(selection) != nil {
-                CredentialDetailView(model: model, id: selection)
-                    .id(selection)
+                CredentialDetailView(model: model, id: selection, onEdit: {
+                    editor = model.credential(selection).map(EditorTarget.edit)
+                }, onToggleFavorite: {
+                    if let credential = model.credential(selection) { toggleFavorite(credential) }
+                })
+                .id(selection)
             } else {
                 ContentUnavailableView("No login selected", systemImage: "key",
                                        description: Text("Choose a login to see its details."))
@@ -218,11 +222,7 @@ struct VaultListView: View {
             .disabled(allTags.isEmpty)
         }
         ToolbarItem {
-            Button {
-                model.session.lock()
-            } label: {
-                Label("Lock", systemImage: "lock")
-            }
+            Button("Lock", systemImage: "lock", action: model.lockVault)
         }
     }
 
@@ -240,32 +240,47 @@ struct VaultListView: View {
     }
 }
 
+// MARK: - Credential Row
+
 struct CredentialRow: View {
     let credential: Credential
 
+    private var subtitle: String? {
+        if !credential.username.value.isEmpty { return credential.username.value }
+        return credential.primaryHost
+    }
+
     var body: some View {
-        HStack(spacing: 12) {
-            Text(String(credential.displayTitle.prefix(1)).uppercased())
-                .font(.headline)
-                .foregroundStyle(.white)
-                .frame(width: 32, height: 32)
-                .background(.tint, in: RoundedRectangle(cornerRadius: 8))
+        HStack(spacing: 11) {
+            MonogramAvatar(title: credential.displayTitle, seed: credential.avatarSeed, size: .medium)
             VStack(alignment: .leading, spacing: 2) {
                 Text(credential.displayTitle)
+                    .font(.body.weight(.medium))
                     .lineLimit(1)
-                if !credential.username.value.isEmpty {
-                    Text(credential.username.value)
-                        .font(.subheadline)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
             }
-            Spacer()
-            if credential.favorite.value {
-                Image(systemName: "star.fill")
-                    .foregroundStyle(.yellow)
-                    .accessibilityLabel("Favorite")
+            Spacer(minLength: 4)
+            HStack(spacing: 6) {
+                if credential.totp != nil {
+                    Image(systemName: "clock")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .help("Has one-time code")
+                        .accessibilityLabel("Has one-time code")
+                }
+                if credential.favorite.value {
+                    Image(systemName: "star.fill")
+                        .font(.caption)
+                        .foregroundStyle(.yellow)
+                        .accessibilityLabel("Favorite")
+                }
             }
         }
     }
 }
+#endif

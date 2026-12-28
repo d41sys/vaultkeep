@@ -79,3 +79,13 @@ test('submitted password picks the new one on change and sign-up forms', () => {
   assert.equal(forms.submittedPassword([{ value: 'old', isNew: false }, { value: 'new', isNew: true }, { value: 'new', isNew: true }]), 'new');
   assert.equal(forms.submittedPassword([{ value: 'a', isNew: false }, { value: 'b', isNew: false }]), 'b');
 });
+
+test('a field that was a password field stays one when the page shows its text', () => {
+  const typeOf = forms.passwordMemory();
+  const current = { type: 'password' };
+  const next = { type: 'password' };
+  assert.deepEqual([typeOf(current), typeOf(next)], ['password', 'password']);
+  current.type = 'text';
+  assert.equal(typeOf(current), 'password');
+  assert.equal(typeOf({ type: 'text' }), 'text');
+});

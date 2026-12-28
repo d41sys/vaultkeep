@@ -2,6 +2,17 @@
 import Foundation
 import MultipeerConnectivity
 
+/// The network under `SyncCoordinator`. `MultipeerTransport` is the real one; tests use a stand-in.
+public protocol SyncTransport: Sendable {
+    var connections: AsyncStream<MultipeerTransport.Connection> { get }
+    func start()
+    func stop()
+    func setPairedDevices(_ ids: Set<UUID>)
+    func setPairingMode(_ mode: MultipeerTransport.PairingMode)
+    func connectDiscoveredPeers()
+    func disconnect(_ connection: MultipeerTransport.Connection)
+}
+
 /// Finds nearby VaultKeep devices over Wi-Fi / peer-to-peer Wi-Fi / Bluetooth and vends one `SyncChannel` per
 /// connected peer. It only decides who may connect; authentication is the PSK handshake run on the channel
 /// (`Pairing` or `SecureSession`), since discovery info and invitation contexts are unauthenticated.
@@ -16,7 +27,7 @@ import MultipeerConnectivity
 /// iOS suspends networking in the background: call `start()` when the app becomes active and `stop()` when it
 /// resigns. The iOS app's Info.plist needs `NSLocalNetworkUsageDescription` and `NSBonjourServices` with
 /// `_vaultkeep-sync._tcp` and `_vaultkeep-sync._udp`.
-public final class MultipeerTransport: NSObject, @unchecked Sendable {
+public final class MultipeerTransport: NSObject, SyncTransport, @unchecked Sendable {
     public static let serviceType = "vaultkeep-sync"
 
     public enum PairingMode: Equatable, Sendable {
@@ -42,6 +53,12 @@ public final class MultipeerTransport: NSObject, @unchecked Sendable {
         /// Open until the peer disconnects, `disconnect` drops it or the transport stops; then `receive()` throws
         /// `channelClosed`.
         public let channel: any SyncChannel
+
+        public init(peerDeviceID: UUID, purpose: Purpose, channel: any SyncChannel) {
+            self.peerDeviceID = peerDeviceID
+            self.purpose = purpose
+            self.channel = channel
+        }
     }
 
     /// Connected peers, in connection order. Finishes when the transport is deallocated.
@@ -231,13 +248,16 @@ extension MultipeerTransport: MCSessionDelegate {
     public func session(_ session: MCSession, peer peerID: MCPeerID, didChange state: MCSessionState) {
         switch state {
         case .connected:
-            let connection: Connection? = lock.withLock {
-                guard let link = links[peerID], link.session === session, link.channel == nil else { return nil }
+            let (connection, isDropped): (Connection?, Bool) = lock.withLock {
+                guard let link = links[peerID], link.session === session else { return (nil, true) }
+                guard link.channel == nil else { return (nil, false) }
                 let channel = MultipeerChannel(session: session, peer: peerID)
                 links[peerID]?.channel = channel
-                return Connection(peerDeviceID: link.device, purpose: link.purpose, channel: channel)
+                return (Connection(peerDeviceID: link.device, purpose: link.purpose, channel: channel), false)
             }
             if let connection { continuation.yield(connection) }
+            // `stop` or `disconnect` dropped this link while the devices were still connecting.
+            if isDropped { session.disconnect() }
         case .notConnected:
             // Also reached when an invitation is declined or times out. A session of a link that was already
             // dropped or replaced is ignored.

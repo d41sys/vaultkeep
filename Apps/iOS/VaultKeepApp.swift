@@ -10,6 +10,7 @@ struct VaultKeepApp: App {
     var body: some Scene {
         WindowGroup {
             RootView(model: model)
+                .vkThemed(model.theme)
                 .handlesCredentialExchange(model)
         }
         .onChange(of: scenePhase, initial: true) { _, phase in

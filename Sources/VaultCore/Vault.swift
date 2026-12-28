@@ -1,8 +1,9 @@
 import CryptoKit
 import Foundation
 
-/// On-disk layout. Only record ids, the record count, change counters and the clock are readable
-/// without the key; every credential field is inside an AES-GCM box.
+/// On-disk layout. Only record ids, the record count, change counters, the clock and roughly how many generated
+/// passwords there are (from the length of their box) are readable without the key; every credential field and
+/// generated password is inside an AES-GCM box.
 struct VaultFile: Codable {
     static let currentFormat = 1
     var format: Int
@@ -12,6 +13,33 @@ struct VaultFile: Codable {
     var sequence: UInt64
     var keyCheck: Data
     var records: [SealedRecord]
+    /// Sealed `[GeneratedPassword]`. Absent while there is none, and in files from before the list existed.
+    var generated: Data?
+}
+
+/// A new wrapping of the vault key that takes the place of `replacing`, once `VaultStore` has written it.
+public struct PasswordChange: Sendable {
+    let replacing: Versioned<PasswordWrappedKey>
+    let new: Versioned<PasswordWrappedKey>
+}
+
+/// Changes that are saved together or not at all: an import, or "Save all" on the paste screen.
+public struct LoginBatch: Sendable {
+    public struct Update: Sendable {
+        public var id: UUID
+        public var draft: CredentialDraft
+    }
+
+    public var added: [CredentialDraft]
+    public var updated: [Update] = []
+
+    public init(added: [CredentialDraft] = []) { self.added = added }
+}
+
+/// A login as `VaultStore` wrote it from a copy of the vault.
+public struct SavedLogin: Sendable {
+    let login: Credential
+    let sequence: UInt64
 }
 
 /// What a new device needs to join an existing vault. Only ever sent over a paired, encrypted channel.
@@ -29,11 +57,19 @@ public final class UnlockedVault {
     private var clock: HybridClock
     private var records: [UUID: Credential]
     private var recordSequence: [UUID: UInt64]
+    /// Newest first, at most `GeneratedPassword.limit`. An entry gets here only once it is in the file.
+    public private(set) var generatedPasswords: [GeneratedPassword] = []
+    /// Whether the vault file is behind this copy: a record, its change number, the password wrapping or the generated
+    /// passwords changed since this vault was opened, last saved by `VaultStore` or last merged with the file, and the
+    /// file does not have that. Also true once the file turned out not to hold this vault, or could not be read.
+    public private(set) var hasUnsavedChanges: Bool
 
     private init(vaultID: UUID, key: SymmetricKey, passwordKey: Versioned<PasswordWrappedKey>,
-                 clock: HybridClock, records: [UUID: Credential], recordSequence: [UUID: UInt64], sequence: UInt64) {
+                 clock: HybridClock, records: [UUID: Credential], recordSequence: [UUID: UInt64], sequence: UInt64,
+                 hasUnsavedChanges: Bool) {
         self.vaultID = vaultID; self.key = key; self.passwordKey = passwordKey
         self.clock = clock; self.records = records; self.recordSequence = recordSequence; self.sequence = sequence
+        self.hasUnsavedChanges = hasUnsavedChanges
     }
 
     // MARK: Lifecycle
@@ -46,7 +82,7 @@ public final class UnlockedVault {
         let wrapped = Versioned(value: try PasswordWrappedKey.wrap(key, password: password, kdf: kdf,
                                                                    vaultID: vaultID, stamp: stamp), stamp: stamp)
         return UnlockedVault(vaultID: vaultID, key: key, passwordKey: wrapped, clock: clock,
-                             records: [:], recordSequence: [:], sequence: 0)
+                             records: [:], recordSequence: [:], sequence: 0, hasUnsavedChanges: true)
     }
 
     /// An empty replica of a paired device's vault, with this device's own clock node. Records arrive by sync.
@@ -55,21 +91,82 @@ public final class UnlockedVault {
         clock.observe(identity.passwordKey.stamp)
         return UnlockedVault(vaultID: identity.vaultID, key: SymmetricKey(data: identity.vaultKey),
                              passwordKey: identity.passwordKey, clock: clock,
-                             records: [:], recordSequence: [:], sequence: 0)
+                             records: [:], recordSequence: [:], sequence: 0, hasUnsavedChanges: true)
     }
 
     public var identity: VaultIdentity {
         VaultIdentity(vaultID: vaultID, vaultKey: key.rawData, passwordKey: passwordKey)
     }
 
+    /// Throws `wrongPasswordOrCorrupted` if the password does not open the vault key, `damaged` if the file does not
+    /// decode or the password opens the key but the contents do not verify, and `unsupportedFormat` for a file a
+    /// newer version wrote.
     public static func open(_ data: Data, password: String) throws -> UnlockedVault {
         let file = try decodeFile(data)
         return try open(file, key: file.passwordKey.value.unwrap(password: password))
     }
 
-    /// Unlock with the raw vault key, e.g. one released from the Keychain by Face ID / Touch ID.
+    /// Unlock with the raw vault key, e.g. one released from the Keychain by Face ID / Touch ID. A key that does not
+    /// fit the file throws `wrongPasswordOrCorrupted`: unlike a password, it proves nothing about the file.
     public static func open(_ data: Data, vaultKey: Data) throws -> UnlockedVault {
-        try open(decodeFile(data), key: SymmetricKey(data: vaultKey))
+        let file = try decodeFile(data), key = SymmetricKey(data: vaultKey)
+        try KeyCheck.verify(file.keyCheck, vaultID: file.vaultID, key: key)
+        return try open(file, key: key)
+    }
+
+    /// The first of `backups` that `password` opens, in the order given. Those that are damaged, from a newer version
+    /// or under another password are passed over. If none opens, throws `wrongPasswordOrCorrupted` if the password
+    /// failed for any of them, and otherwise what was wrong with the first.
+    public static func openFirst(of backups: [VaultStore.Backup],
+                                 password: String) throws -> (VaultStore.Backup, UnlockedVault) {
+        // Most backups share one wrapping of the key, and deriving a key from the password takes long on purpose.
+        var rejected: [PasswordWrappedKey] = []
+        var failure: (any Error)?
+        for backup in backups {
+            do {
+                let file = try decodeFile(Data(contentsOf: backup.url))
+                guard !rejected.contains(file.passwordKey.value) else { continue }
+                let key: SymmetricKey
+                do {
+                    key = try file.passwordKey.value.unwrap(password: password)
+                } catch {
+                    rejected.append(file.passwordKey.value)
+                    throw error
+                }
+                return (backup, try open(file, key: key))
+            } catch {
+                if failure == nil || error as? VaultError == .wrongPasswordOrCorrupted { failure = error }
+            }
+        }
+        throw failure ?? VaultError.wrongPasswordOrCorrupted
+    }
+
+    /// Opens another copy of this vault, e.g. a backup, with this vault's key, which a change of the master password
+    /// keeps. Returns nil for a file of a different vault, which needs its own password. Throws if the file is not a
+    /// readable vault file.
+    public func openCopy(_ data: Data) throws -> UnlockedVault? {
+        let file = try Self.decodeFile(data)
+        return try isOwn(file) ? try Self.open(file, key: key) : nil
+    }
+
+    /// Whether `file` is of this vault. Throws `damaged` if it is, but under a changed id.
+    private func isOwn(_ file: VaultFile) throws -> Bool {
+        if file.vaultID == vaultID { return true }
+        // Only this vault's key makes a check that fits this vault's id.
+        if (try? KeyCheck.verify(file.keyCheck, vaultID: vaultID, key: key)) != nil { throw VaultError.damaged }
+        return false
+    }
+
+    /// The wrapping of the vault key in a file, which is stored in clear, without reading the records. Throws for a
+    /// file of another format, which may mean something else by it.
+    static func passwordKey(in data: Data) throws -> Versioned<PasswordWrappedKey> {
+        struct Header: Decodable {
+            var format: Int
+            var passwordKey: Versioned<PasswordWrappedKey>
+        }
+        let header = try JSONDecoder().decode(Header.self, from: data)
+        guard header.format == VaultFile.currentFormat else { throw VaultError.unsupportedFormat(header.format) }
+        return header.passwordKey
     }
 
     /// The vault id is stored in clear in the file header, so it is known while locked.
@@ -78,58 +175,172 @@ public final class UnlockedVault {
     }
 
     /// Merges another copy of this vault (the file as another process, e.g. the AutoFill extension, last wrote
-    /// it) into memory. Returns ids whose local state changed. Throws if `data` is another vault or does not decrypt.
+    /// it) into memory. Returns ids whose local state changed. Throws `otherVault` if `data` is another vault,
+    /// `damaged` if it does not decode or decrypt, and `unsupportedFormat` if a newer version wrote it; nothing is
+    /// merged then. After `damaged` and `otherVault`, `hasUnsavedChanges` is true.
     ///
     /// Afterwards the change counter continues from the higher of the two copies, and every record whose content
-    /// differs from the other copy is renumbered above it, so a peer that already pulled up to the other copy's
-    /// counter still receives this process's unsaved changes.
+    /// differs from the other copy is numbered above the other copy's counter, so a peer that already pulled up to
+    /// that counter still receives this process's unsaved changes. One that is above it already keeps its number:
+    /// it may have come from a peer that was told that number, and would otherwise go back to it. A record that is
+    /// the same in both keeps the higher of its two numbers, so a peer that already pulled up to this copy's counter
+    /// still receives the other process's changes.
     @discardableResult
     public func absorb(_ data: Data) throws -> Set<UUID> {
-        let file = try Self.decodeFile(data)
-        guard file.vaultID == vaultID else { throw VaultError.wrongPasswordOrCorrupted }
-        let other = try Self.open(file, key: key)
+        let file: VaultFile, other: UnlockedVault
+        do {
+            file = try Self.decodeFile(data)
+            guard try isOwn(file) else { throw VaultError.otherVault }
+            other = try Self.open(file, key: key)
+        } catch let error as VaultError where error == .damaged || error == .otherVault {
+            // Such a file holds nothing of this vault.
+            hasUnsavedChanges = true
+            throw error
+        }
         mergePasswordKey(other.passwordKey)
-        let changed = merge(Array(other.records.values))
+        // In the order the other copy numbered them: taking over only its changes then gives none a higher number.
+        let changed = merge(other.records.values.sorted {
+            other.recordSequence[$0.id, default: 0] < other.recordSequence[$1.id, default: 0]
+        })
+        // Everything in the other copy is merged by now, so any difference, also in a number, means that this copy is
+        // ahead.
+        hasUnsavedChanges = passwordKey != other.passwordKey || sequence > other.sequence
         sequence = max(sequence, other.sequence)
+        generatedPasswords = GeneratedPassword.newest(generatedPasswords + other.generatedPasswords)
+        if generatedPasswords != other.generatedPasswords { hasUnsavedChanges = true }
+        for entry in other.generatedPasswords { clock.observe(entry.stamp) }
         for (id, credential) in records {
+            let own = recordSequence[id] ?? 0
             if other.records[id] == credential, let s = other.recordSequence[id] {
-                recordSequence[id] = s
+                if own > s { hasUnsavedChanges = true } else { recordSequence[id] = s }
             } else {
-                store(credential)
+                hasUnsavedChanges = true
+                if own <= other.sequence { store(credential) }
             }
         }
         return changed
     }
 
+    /// A newer version may lay the file out differently, so the format number is looked at before the file is
+    /// called damaged: a newer file is never replaced.
     private static func decodeFile(_ data: Data) throws -> VaultFile {
+        struct Header: Decodable { var format: Int }
         let file: VaultFile
         do { file = try JSONDecoder().decode(VaultFile.self, from: data) } catch {
-            throw VaultError.wrongPasswordOrCorrupted
+            if let format = try? JSONDecoder().decode(Header.self, from: data).format,
+               format > VaultFile.currentFormat {
+                throw VaultError.unsupportedFormat(format)
+            }
+            throw VaultError.damaged
         }
-        guard file.format == VaultFile.currentFormat else { throw VaultError.unsupportedFormat(file.format) }
+        guard file.format <= VaultFile.currentFormat else { throw VaultError.unsupportedFormat(file.format) }
+        guard file.format == VaultFile.currentFormat else { throw VaultError.damaged }
         return file
     }
 
+    /// The change counters and the clock are in clear and nothing vouches for them. No vault gets this far, and counting
+    /// on from the highest number there is would stop the app. Higher ones are not taken over, but are no reason to
+    /// refuse the logins.
+    private static let highestCount = UInt64.max / 2
+
+    /// `key` is known to be right, or the caller has checked it, so anything that does not verify is damage.
     private static func open(_ file: VaultFile, key: SymmetricKey) throws -> UnlockedVault {
-        try KeyCheck.verify(file.keyCheck, vaultID: file.vaultID, key: key)
-        guard file.passwordKey.value.isAuthentic(vaultKey: key, vaultID: file.vaultID, stamp: file.passwordKey.stamp)
-        else { throw VaultError.wrongPasswordOrCorrupted }
         var records: [UUID: Credential] = [:], sequences: [UUID: UInt64] = [:]
-        for sealed in file.records {
-            records[sealed.id] = try sealed.open(vaultID: file.vaultID, key: key)
-            sequences[sealed.id] = sealed.sequence
+        var generated: [GeneratedPassword] = []
+        do {
+            try KeyCheck.verify(file.keyCheck, vaultID: file.vaultID, key: key)
+            guard file.passwordKey.value.isAuthentic(vaultKey: key, vaultID: file.vaultID,
+                                                     stamp: file.passwordKey.stamp)
+            else { throw VaultError.damaged }
+            for sealed in file.records {
+                records[sealed.id] = try sealed.open(vaultID: file.vaultID, key: key)
+                sequences[sealed.id] = sealed.sequence
+            }
+            if let box = file.generated { generated = try GeneratedBox.open(box, vaultID: file.vaultID, key: key) }
+        } catch {
+            throw VaultError.damaged
         }
-        return UnlockedVault(vaultID: file.vaultID, key: key, passwordKey: file.passwordKey,
-                             clock: HybridClock(continuing: file.clock),
-                             records: records, recordSequence: sequences, sequence: file.sequence)
+        // No login may be numbered above the counter: a change to it would then get a lower number.
+        let sequence = max(file.sequence, sequences.values.max() ?? 0)
+        let isClockUsable = (file.clock.last?.millis ?? 0) <= highestCount
+        let vault = UnlockedVault(vaultID: file.vaultID, key: key, passwordKey: file.passwordKey,
+                                  clock: isClockUsable ? HybridClock(continuing: file.clock) : HybridClock(),
+                                  records: records, recordSequence: sequences, sequence: sequence,
+                                  hasUnsavedChanges: false)
+        vault.generatedPasswords = generated
+        if !isClockUsable {
+            vault.clock.observe(file.passwordKey.stamp)
+            for record in records.values { vault.clock.observe(record.lastModified) }
+            for entry in generated { vault.clock.observe(entry.stamp) }
+        }
+        if sequence > highestCount {
+            vault.sequence = 0
+            // The same numbers each time the file is opened, so that reading it again does not look like a change.
+            vault.renumber(above: vault.newestStamp.millis)
+        }
+        return vault
     }
 
-    public func serialized() throws -> Data {
+    /// Called by `VaultStore` once `serialized(adding:changing:)` is on disk.
+    func markSaved(adding entry: GeneratedPassword? = nil, changing change: PasswordChange? = nil) {
+        if let entry { generatedPasswords = GeneratedPassword.newest(generatedPasswords + [entry]) }
+        if let change {
+            passwordKey = change.new
+            clock.observe(change.new.stamp)
+        }
+        hasUnsavedChanges = false
+    }
+
+    /// There is no vault file, or none that can be read: what this vault holds may be nowhere on disk.
+    func markUnsaved() { hasUnsavedChanges = true }
+
+    /// For a vault opened from a backup that is about to replace the vault file `current`: goes on from its change
+    /// counter and its clock, so that later edits count as later on every device, and keeps its generated passwords,
+    /// which are nowhere else. The last two only if it is the same vault. Throws `damaged` if `current` is, after
+    /// taking over what can still be read, and `unsupportedFormat` if a newer version wrote it.
+    func succeed(_ current: Data) throws {
+        let file = try Self.decodeFile(current)
+        if file.sequence <= Self.highestCount { sequence = max(sequence, file.sequence) }
+        // Opens only if it is this vault's.
+        if let box = file.generated, let kept = try? GeneratedBox.open(box, vaultID: vaultID, key: key) {
+            generatedPasswords = GeneratedPassword.newest(generatedPasswords + kept)
+            for entry in kept { clock.observe(entry.stamp) }
+        }
+        guard try isOwn(file) else { return }
+        // Nothing vouches for the clock in a damaged file, and one far ahead would never come back.
+        _ = try Self.open(file, key: key)
+        if let last = file.clock.last, last.millis <= Self.highestCount { clock.observe(last) }
+    }
+
+    /// Numbers every record anew, above `floor` and above this vault's own counter, so that every device that pulled
+    /// changes up to a number at or below those receives all of them again.
+    func renumber(above floor: UInt64) {
+        var next = max(floor, sequence)
+        for (id, _) in recordSequence.sorted(by: { ($0.value, $0.key.uuidString) < ($1.value, $1.key.uuidString) }) {
+            next += 1
+            recordSequence[id] = next
+        }
+        sequence = next
+        hasUnsavedChanges = true
+    }
+
+    /// A new entry for the list of generated passwords, for `VaultStore.save(_:adding:)`. It is not in the list until
+    /// it is written, so one that cannot be stored leaves no trace.
+    func newGeneratedPassword(_ password: String, site: String) -> GeneratedPassword {
+        GeneratedPassword(id: UUID(), password: password, site: site, stamp: clock.now())
+    }
+
+    public func serialized() throws -> Data { try serialized(adding: nil) }
+
+    func serialized(adding entry: GeneratedPassword?, changing change: PasswordChange? = nil) throws -> Data {
         let sealed = try records.values.sorted { $0.id.uuidString < $1.id.uuidString }
             .map { try SealedRecord.seal($0, sequence: recordSequence[$0.id] ?? 0, vaultID: vaultID, key: key) }
-        let file = VaultFile(format: VaultFile.currentFormat, vaultID: vaultID, passwordKey: passwordKey,
+        let generated = entry.map { GeneratedPassword.newest(generatedPasswords + [$0]) } ?? generatedPasswords
+        let file = VaultFile(format: VaultFile.currentFormat, vaultID: vaultID, passwordKey: change?.new ?? passwordKey,
                              clock: clock, sequence: sequence, keyCheck: try KeyCheck.make(vaultID: vaultID, key: key),
-                             records: sealed)
+                             records: sealed,
+                             generated: generated.isEmpty
+                                 ? nil : try GeneratedBox.seal(generated, vaultID: vaultID, key: key))
         return try JSONEncoder.canonical.encode(file)
     }
 
@@ -141,6 +352,20 @@ public final class UnlockedVault {
         let stamp = clock.now()
         passwordKey = Versioned(value: try .wrap(key, password: newPassword, kdf: kdf, vaultID: vaultID, stamp: stamp),
                                 stamp: stamp)
+        hasUnsavedChanges = true
+    }
+
+    /// A change of the master password that is not made yet: `VaultStore.save(_:changing:)` makes it, so that one that
+    /// cannot be written leaves the old password in place. Throws `wrongPasswordOrCorrupted` if `current` is not the
+    /// master password. Takes a `VaultIdentity`, not the open vault, so that the two slow key derivations can run off
+    /// the main actor.
+    public static func passwordChange(of identity: VaultIdentity, from current: String, to new: String,
+                                      kdf: KDFParams = .standard()) throws -> PasswordChange {
+        guard try identity.passwordKey.value.unwrap(password: current).rawData == identity.vaultKey
+        else { throw VaultError.wrongPasswordOrCorrupted }
+        let replica = join(identity)
+        try replica.changePassword(to: new, kdf: kdf)
+        return PasswordChange(replacing: identity.passwordKey, new: replica.passwordKey)
     }
 
     /// Adopts a newer master-password wrapping from a peer or another copy of the file. Returns true if it
@@ -150,16 +375,18 @@ public final class UnlockedVault {
         guard remote.value.isAuthentic(vaultKey: key, vaultID: vaultID, stamp: remote.stamp) else { return false }
         clock.observe(remote.stamp)
         let merged = passwordKey.merged(with: remote)
-        defer { passwordKey = merged }
-        return merged != passwordKey
+        guard merged != passwordKey else { return false }
+        passwordKey = merged
+        hasUnsavedChanges = true
+        return true
     }
 
     // MARK: Credentials
 
-    /// Live (not deleted) credentials, sorted by title.
+    /// Live (not deleted) credentials, sorted by title and username: every process gives the same order.
     public var credentials: [Credential] {
         records.values.filter { !$0.deleted.value }
-            .sorted { $0.title.value.localizedStandardCompare($1.title.value) == .orderedAscending }
+            .sorted { $0.precedes($1) }
     }
 
     public subscript(id: UUID) -> Credential? { records[id].flatMap { $0.deleted.value ? nil : $0 } }
@@ -171,12 +398,21 @@ public final class UnlockedVault {
         return c
     }
 
+    /// Adds a login taken from another copy of a vault, e.g. a backup, as a new one with its password history.
+    @discardableResult
+    public func add(copying source: Credential) -> Credential {
+        // The password keeps the time it was set, which the history shows once it is replaced.
+        clock.observe(source.password.stamp)
+        let c = Credential(id: UUID(), copying: source, stamp: clock.now())
+        store(c)
+        return c
+    }
+
     /// Stamps only the fields whose value changed, so concurrent edits to different fields both survive a merge.
     /// A replaced password moves to the record's password history.
     public func update(_ id: UUID, to draft: CredentialDraft) throws {
         guard var c = self[id] else { throw VaultError.unknownRecord(id) }
-        c.apply(draft, stamp: clock.now())
-        if c != records[id] { store(c) }
+        if c.apply(draft, stamp: clock.now()) { store(c) }
     }
 
     /// Tombstones the record and wipes its secrets; the tombstone syncs to other devices.
@@ -190,6 +426,53 @@ public final class UnlockedVault {
         records[c.id] = c
         sequence += 1
         recordSequence[c.id] = sequence
+        hasUnsavedChanges = true
+    }
+
+    // MARK: Batches
+
+    /// Makes all the changes in `batch`, and returns the logins that were added. A login is updated once: a second
+    /// update of it, or one of a login that is gone, is added as a new one, so that no value is lost. `VaultSession`
+    /// runs it on a copy of the vault, which it throws away if the copy cannot be saved.
+    @discardableResult
+    public func apply(_ batch: LoginBatch) -> [Credential] {
+        var updated: Set<UUID> = [], others: [Credential] = []
+        for update in batch.updated {
+            if var login = self[update.id], updated.insert(update.id).inserted {
+                if login.apply(update.draft.applied(to: login), stamp: clock.now()) { store(login) }
+            } else {
+                others.append(add(update.draft))
+            }
+        }
+        return batch.added.map { add($0) } + others
+    }
+
+    /// The logins changed after `sequence`, with their change numbers, for `adopt`.
+    public func saved(since sequence: UInt64) -> [SavedLogin] {
+        changes(since: sequence).map { SavedLogin(login: $0, sequence: recordSequence[$0.id] ?? 0) }
+    }
+
+    /// Takes in what a copy of this vault wrote to the vault file. It is on disk, so it is no unsaved change.
+    public func adopt(_ saved: [SavedLogin]) {
+        var unsaved = hasUnsavedChanges
+        let told = sequence
+        for entry in saved {
+            let id = entry.login.id
+            clock.observe(entry.login.lastModified)
+            if let own = records[id] {
+                records[id] = own.merged(with: entry.login)
+            } else if entry.sequence <= told {
+                // A peer may have been told a number as high already: it gets a new one, which has to be saved.
+                store(entry.login)
+                unsaved = true
+                continue
+            } else {
+                records[id] = entry.login
+            }
+            recordSequence[id] = max(entry.sequence, recordSequence[id] ?? 0)
+            sequence = max(sequence, entry.sequence)
+        }
+        hasUnsavedChanges = unsaved
     }
 
     // MARK: Sync
@@ -198,6 +481,11 @@ public final class UnlockedVault {
     /// Peers remember the last value they pulled and ask only for newer changes, which also relays
     /// changes this device received from a third device.
     public private(set) var sequence: UInt64
+
+    /// When the newest change to a login or the master password was made, on whichever device.
+    public var lastChange: Date { newestStamp.date }
+
+    private var newestStamp: Stamp { records.values.reduce(passwordKey.stamp) { max($0, $1.lastModified) } }
 
     /// Records (including tombstones) changed locally after `sequence`; pass 0 for everything.
     public func changes(since sequence: UInt64) -> [Credential] {

@@ -6,8 +6,13 @@ import VaultCore
 public protocol BrowserVaultProvider: AnyObject {
     /// The open vault, or nil while locked.
     var vault: UnlockedVault? { get }
-    /// Called after the service added or edited a credential; the app persists and syncs.
+    /// Called after the service added or edited a credential, and again when the browser repeats a login while the
+    /// vault has unsaved changes; the app persists and syncs.
     func vaultDidChange() throws
+    /// Stores a password generated for `site` (an origin, or empty) in the vault file. Throws if it is not on disk.
+    func keepGeneratedPassword(_ password: String, site: String) throws
+    /// Puts `secret` on the clipboard, protected like a copy made in the app. False if that failed.
+    func copy(_ secret: String) -> Bool
 }
 
 /// A browser extension the user approved. `key` is the shared HMAC key; store it like a secret.
@@ -25,6 +30,14 @@ public struct BrowserClient: Codable, Equatable, Identifiable, Sendable {
 public struct BrowserAssociationRequest: Equatable, Sendable {
     public var clientID: String
     public var name: String
+    /// Six digits the extension shows too, made from `clientID` and the new key. A program that does not know the
+    /// browser's key cannot tell what they are, so its request matches the browser's window only by chance.
+    public var code: String
+
+    public init(clientID: String, name: String, key: Data) {
+        self.clientID = clientID; self.name = name
+        code = BrowserRequest.connectCode(clientID: clientID, key: key)
+    }
 }
 
 /// What the app shows before a login submitted in the browser is written to the vault.
@@ -35,6 +48,15 @@ public struct BrowserSaveRequest: Sendable {
     public var draft: CredentialDraft
     /// Existing logins this one would duplicate; offer to update one of them instead.
     public var duplicates: [Credential]
+
+    /// The login the prompt may offer to update without being asked: the only one it would duplicate, saved for
+    /// the page's own host. Any other choice is the user's to make.
+    public var preselected: UUID? {
+        guard duplicates.count == 1, let host = URLMatcher.site(url)?.host,
+              duplicates[0].urls.value.contains(where: { URLMatcher.site($0)?.host == host })
+        else { return nil }
+        return duplicates[0].id
+    }
 }
 
 public enum BrowserSaveDecision: Equatable, Sendable {
@@ -54,7 +76,7 @@ public final class BrowserService {
 
     public private(set) var clients: [BrowserClient]
 
-    public static let passwordLengthRange = 8...128
+    public static let passwordLengthRange = 8...PasswordGenerator.maxLength
     public static let defaultPasswordLength = 20
 
     private let provider: any BrowserVaultProvider
@@ -65,10 +87,12 @@ public final class BrowserService {
     /// clientID -> nonce -> request timestamp, kept until the timestamp is too old to pass the freshness check.
     private var seenNonces: [String: [String: Int64]] = [:]
     private var associationPending = false
+    private var savePending = false
 
     /// - Parameters:
     ///   - clients: previously approved clients, as last passed to `clientsDidChange`.
-    ///   - approveAssociation: asks the user whether to trust a new extension install.
+    ///   - approveAssociation: asks the user whether to trust a new extension install. Its task is cancelled when
+    ///     the browser stops waiting.
     ///   - confirmSave: asks the user whether to save or update a submitted login.
     ///   - clientsDidChange: persist the list (Keychain); called after an approval or revocation.
     public init(provider: any BrowserVaultProvider,
@@ -96,8 +120,7 @@ public final class BrowserService {
         } else {
             response = .failure(.badRequest)
         }
-        // A response holds only optional strings, which always encode.
-        return try! JSONEncoder.browser.encode(response)
+        return response.encoded()
     }
 
     public func handle(_ request: BrowserRequest) async -> BrowserResponse {
@@ -107,7 +130,7 @@ public final class BrowserService {
         if request.action == .associate {
             guard let p = try? decode(BrowserPayload.Associate.self, request.payload),
                   let k = Data(base64Encoded: p.key), k.count == 32,
-                  !p.name.isEmpty, p.name.count <= 100
+                  Self.isName(p.name)
             else { return .failure(.badRequest) }
             key = k
             association = p
@@ -144,12 +167,11 @@ public final class BrowserService {
                 return .success(try await save(try decode(BrowserPayload.SaveLogin.self, request.payload)),
                                 nonce: request.nonce, key: key)
             case .generatePassword:
-                let p = try decode(BrowserPayload.GeneratePassword.self, request.payload)
-                let length = min(max(p.length ?? Self.defaultPasswordLength, Self.passwordLengthRange.lowerBound),
-                                 Self.passwordLengthRange.upperBound)
-                let password: String
-                do { password = try PasswordGenerator.password(PasswordOptions(length: length)) } catch { throw .badRequest }
-                return .success(BrowserResult.GeneratedPassword(password: password), nonce: request.nonce, key: key)
+                return .success(try generate(try decode(BrowserPayload.GeneratePassword.self, request.payload)),
+                                nonce: request.nonce, key: key)
+            case .copy:
+                return .success(try copy(try decode(BrowserPayload.Copy.self, request.payload)),
+                                nonce: request.nonce, key: key)
             }
         } catch {
             return .failure(error)
@@ -160,11 +182,16 @@ public final class BrowserService {
 
     private func associate(_ clientID: String, _ p: BrowserPayload.Associate,
                            key: Data) async throws(BrowserErrorCode) -> BrowserResult.Associate {
+        guard provider.vault != nil else { throw .locked }
         if clients.contains(where: { $0.id == clientID && $0.key == key }) { return .init(clientID: clientID) }
-        guard !associationPending else { throw .denied }
+        // Its window would cover a save prompt, and closing it would answer both.
+        guard !associationPending && !savePending else { throw .busy }
         associationPending = true
         defer { associationPending = false }
-        guard await approveAssociation(BrowserAssociationRequest(clientID: clientID, name: p.name)) else { throw .denied }
+        let approved = await approveAssociation(BrowserAssociationRequest(clientID: clientID, name: p.name, key: key))
+        // The vault may have locked, or the browser stopped waiting, while the user was asked.
+        guard provider.vault != nil else { throw .locked }
+        guard approved, !Task.isCancelled else { throw .denied }
         clients.removeAll { $0.id == clientID }
         clients.append(BrowserClient(id: clientID, name: p.name, key: key, associatedAt: now()))
         clientsDidChange(clients)
@@ -181,13 +208,42 @@ public final class BrowserService {
     }
 
     private func totp(_ p: BrowserPayload.TOTP) throws(BrowserErrorCode) -> BrowserResult.TOTP {
-        guard Self.webOrigin(p.url) != nil else { throw .badRequest }
-        guard let vault = provider.vault else { throw .locked }
-        guard let c = vault[p.id], c.urls.value.contains(where: { URLMatcher.match(saved: $0, requested: p.url) != nil }),
-              let totp = TOTP(c.totpSecret.value)
-        else { throw .notFound }
+        guard let totp = TOTP(try fillable(p.id, on: p.url).totpSecret.value) else { throw .notFound }
         let date = now()
         return .init(code: totp.code(at: date), remaining: totp.remaining(at: date))
+    }
+
+    /// The password is in the vault file before the browser gets it, so it is not lost if the login is never saved.
+    private func generate(_ p: BrowserPayload.GeneratePassword) throws(BrowserErrorCode) -> BrowserResult.GeneratedPassword {
+        var site = ""
+        if let url = p.url {
+            guard let origin = Self.webOrigin(url) else { throw .badRequest }
+            site = origin
+        }
+        guard provider.vault != nil else { throw .locked }
+        let length = min(max(p.length ?? Self.defaultPasswordLength, Self.passwordLengthRange.lowerBound),
+                         Self.passwordLengthRange.upperBound)
+        let password: String
+        do { password = try PasswordGenerator.password(PasswordOptions(length: length)) } catch { throw .badRequest }
+        do { try provider.keepGeneratedPassword(password, site: site) } catch { throw .saveFailed }
+        guard p.copy == true else { return .init(password: password) }
+        guard provider.copy(password) else { throw .copyFailed }
+        return .init(password: nil)
+    }
+
+    private func copy(_ p: BrowserPayload.Copy) throws(BrowserErrorCode) -> BrowserResult.Copied {
+        let value: String
+        var result = BrowserResult.Copied()
+        if p.field == .totp {
+            let totp = try totp(.init(id: p.id, url: p.url))
+            value = totp.code
+            result = .init(code: totp.code, remaining: totp.remaining)
+        } else {
+            let c = try fillable(p.id, on: p.url)
+            value = p.field == .username ? c.username.value : c.password.value
+        }
+        guard provider.copy(value) else { throw .copyFailed }
+        return result
     }
 
     private func save(_ p: BrowserPayload.SaveLogin) async throws(BrowserErrorCode) -> BrowserResult.SaveLogin {
@@ -197,9 +253,17 @@ public final class BrowserService {
         guard let vault = provider.vault else { throw .locked }
         let draft = CredentialDraft(title: site.host, urls: [origin], username: p.username, password: p.password)
         let duplicates = vault.duplicates(of: draft)
-        if let same = duplicates.first(where: { $0.password.value == p.password }) {
+        if let same = duplicates.first(where: { $0.password.value.hasSameBytes(as: p.password) }) {
+            // An earlier save may have failed and left this login only in memory.
+            if vault.hasUnsavedChanges {
+                do { try provider.vaultDidChange() } catch { throw .unsavedChanges }
+            }
             return .init(result: .unchanged, id: same.id)
         }
+        // A connect prompt hides this one, and closing that window would decline a save nobody saw.
+        guard !savePending && !associationPending else { throw .busy }
+        savePending = true
+        defer { savePending = false }
         let decision = await confirmSave(BrowserSaveRequest(url: p.url, draft: draft, duplicates: duplicates))
         // The user may have locked the vault while the prompt was up.
         guard let vault = provider.vault else { throw .locked }
@@ -230,6 +294,22 @@ public final class BrowserService {
 
     private func decode<T: Decodable>(_ type: T.Type, _ payload: String) throws(BrowserErrorCode) -> T {
         do { return try JSONDecoder().decode(T.self, from: Data(payload.utf8)) } catch { throw .badRequest }
+    }
+
+    /// The login `id`, if it may be filled on the page at `url`.
+    private func fillable(_ id: UUID, on url: String) throws(BrowserErrorCode) -> Credential {
+        guard Self.webOrigin(url) != nil else { throw .badRequest }
+        guard let vault = provider.vault else { throw .locked }
+        guard let c = vault[id], c.urls.value.contains(where: { URLMatcher.match(saved: $0, requested: url) != nil })
+        else { throw .notFound }
+        return c
+    }
+
+    /// Text that stays on its own line in a prompt: no line breaks, controls or direction overrides.
+    private static func isName(_ name: String) -> Bool {
+        !name.isEmpty && name.count <= 100 && name.unicodeScalars.allSatisfy {
+            ![.control, .format, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory)
+        }
     }
 
     /// `scheme://host[:port]` for an absolute http(s) URL, else nil.

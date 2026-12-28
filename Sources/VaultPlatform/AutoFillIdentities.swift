@@ -1,6 +1,21 @@
 import AuthenticationServices
 import VaultCore
 
+extension Bundle {
+    /// Whether this app contains VaultKeep's AutoFill extension. Only a signed build does, and without it the system
+    /// cannot offer VaultKeep's logins.
+    public var containsAutoFillExtension: Bool {
+        guard let folder = builtInPlugInsURL,
+              let plugIns = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        else { return false }
+        return plugIns.contains { url in
+            let info = Bundle(url: url)?.object(forInfoDictionaryKey: "NSExtension") as? [String: Any]
+            return info?["NSExtensionPointIdentifier"] as? String
+                == "com.apple.authentication-services-credential-provider-ui"
+        }
+    }
+}
+
 /// Publishes the vault's logins to the system AutoFill identity store, so QuickType and the password menu can
 /// offer them before the extension is unlocked. Identities carry only host, username and record id; secrets
 /// stay in the vault.

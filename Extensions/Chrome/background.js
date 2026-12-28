@@ -2,8 +2,9 @@
 // secret. Content scripts never choose the URL a login is fetched for; it always comes from the sender's frame.
 
 import {
-  HOST_NAME, VaultKeepError, base64ToBytes, bytesToBase64, randomToken, signRequest, verifyResponse,
+  HOST_NAME, VaultKeepError, base64ToBytes, bytesToBase64, connectCode, randomToken, signRequest, verifyResponse,
 } from './lib/protocol.js';
+import { unsavedLogins } from './lib/unsaved-logins.js';
 
 // The HMAC key and the "connected" flag live in chrome.storage.session: held in memory, never written to disk,
 // readable only by this worker and extension pages, and gone when the browser quits or the extension reloads.
@@ -46,7 +47,7 @@ chrome.runtime.onInstalled.addListener(() => { chrome.storage.local.remove(['key
  */
 async function call(action, payload) {
   const { clientID, key } = await identity();
-  if (action !== 'associate' && !(await isAssociated())) throw new VaultKeepError('unknown-client');
+  if (!(await isAssociated())) throw new VaultKeepError('unknown-client');
   const request = await signRequest(key, action, clientID, payload);
   let response;
   try {
@@ -62,12 +63,38 @@ async function call(action, payload) {
   }
 }
 
-async function associate() {
-  const { key } = await identity();
-  const brand = navigator.userAgentData?.brands?.find((b) => !/not.?a.?brand|chromium/i.test(b.brand))?.brand ?? 'Chromium';
-  const result = await call('associate', { key: bytesToBase64(key), name: `${brand} extension` });
-  await chrome.storage.session.set({ associated: true });
-  return { clientID: result.clientID };
+/**
+ * Asks the app to approve this browser session's key, for the connect window at the other end of `page`. The request
+ * has a native port of its own, so that closing the window takes it back.
+ */
+async function connect(page) {
+  let closed = false;
+  let native;
+  page.onDisconnect.addListener(() => {
+    closed = true;
+    native?.disconnect();
+  });
+  const tell = (message) => { if (!closed) page.postMessage(message); };
+  try {
+    const { clientID, key } = await identity();
+    tell({ code: await connectCode(key, clientID) });
+    const brand = navigator.userAgentData?.brands?.find((b) => !/not.?a.?brand|chromium/i.test(b.brand))?.brand ?? 'Chromium';
+    const request = await signRequest(key, 'associate', clientID, { key: bytesToBase64(key), name: `${brand} extension` });
+    if (closed) return;
+    const response = await new Promise((resolve, reject) => {
+      native = chrome.runtime.connectNative(HOST_NAME);
+      native.onMessage.addListener(resolve);
+      native.onDisconnect.addListener(() => reject(new VaultKeepError('host-not-installed')));
+      native.postMessage(request);
+    });
+    native.disconnect();
+    await verifyResponse(key, request.nonce, response);
+    if (closed) return;
+    await chrome.storage.session.set({ associated: true });
+    tell({ connected: true });
+  } catch (error) {
+    tell({ error: error instanceof VaultKeepError ? error.code : 'internal-error' });
+  }
 }
 
 async function status() {
@@ -106,6 +133,34 @@ async function logins(url) {
   return (await call('get-logins', { url })).logins;
 }
 
+const unsaved = unsavedLogins({
+  storage: chrome.storage.session,
+  showCount: async (count) => {
+    await chrome.action.setBadgeBackgroundColor({ color: '#c4321f' });
+    await chrome.action.setBadgeText({ text: count ? String(count) : '' });
+  },
+});
+unsaved.resume();
+
+/** Logins the app has not answered for yet, so that sending one again does not open or report a second prompt. */
+const saving = new Map();
+
+async function saveLogin(url, username, password) {
+  const host = new URL(url).host;
+  // A page can put the password where the username is expected, and the list must never hold it.
+  const id = await unsaved.started(host, username === password ? '' : username);
+  try {
+    const result = (await isAssociated())
+      ? await call('save-login', { url, username, password })
+      : { result: 'not-associated' };
+    await unsaved.finished(id, result.result);
+    return result;
+  } catch (error) {
+    await unsaved.finished(id, error instanceof VaultKeepError ? error.code : 'internal-error');
+    throw error;
+  }
+}
+
 function summary(login) {
   return { id: login.id, title: login.title, username: login.username, hasTOTP: login.hasTOTP };
 }
@@ -124,7 +179,7 @@ async function fillTab(tabId, id) {
   } catch {
     // Page loaded before the extension was installed or reloaded: inject and retry once.
     await chrome.scripting.executeScript({
-      target: { tabId, frameIds: [0] }, files: ['lib/forms.js', 'lib/ui-guard.js', 'content.js'],
+      target: { tabId, frameIds: [0] }, files: ['lib/forms.js', 'lib/ui-guard.js', 'lib/save-offer.js', 'content.js'],
     });
     await chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
   }
@@ -134,18 +189,22 @@ async function fillTab(tabId, id) {
 const handlers = {
   // From the popup.
   'status': () => status(),
-  'associate': () => associate(),
   'popup-list': async (m) => {
     const url = await tabURL(m.tabId);
     return { url, logins: (await logins(url)).map(summary) };
   },
-  'popup-secret': async (m) => {
-    const l = await login(await tabURL(m.tabId), m.id);
-    return { value: m.field === 'username' ? l.username : l.password };
-  },
-  'popup-totp': async (m) => call('get-totp', { id: m.id, url: await tabURL(m.tabId) }),
+  // The app writes the clipboard, so the copy is cleared later and stays on this Mac.
+  'popup-copy': async (m) => call('copy', { id: m.id, field: m.field, url: await tabURL(m.tabId) }),
   'popup-fill': (m) => fillTab(m.tabId, m.id),
-  'generate': async (m) => call('generate-password', m.length ? { length: m.length } : {}),
+  'unsaved-list': () => unsaved.list(),
+  'unsaved-dismiss': (m) => unsaved.dismiss(m.id),
+  // From the popup and content scripts. The app stores the password with the page it is for, if that is a web page.
+  'generate': async (m, sender) => {
+    const url = sender.tab ? sender.url : await tabURL(m.tabId).catch(() => undefined);
+    // Only the popup can have the app copy the new password; the app then does not send it back.
+    if (m.copy && sender.tab) throw new VaultKeepError('bad-request');
+    return call('generate-password', { length: m.length, url: url && isWebURL(url) ? url : undefined, copy: m.copy });
+  },
 
   // From content scripts; the URL is the sender's frame.
   'list': async (_m, sender) => ({ logins: (await logins(frameURL(sender))).map(summary) }),
@@ -154,15 +213,21 @@ const handlers = {
     return { username: l.username, password: l.password };
   },
   'totp': async (m, sender) => call('get-totp', { id: m.id, url: frameURL(sender) }),
-  'save': async (m, sender) => {
+  'save': (m, sender) => {
     const url = frameURL(sender);
     if (typeof m.password !== 'string' || !m.password) throw new VaultKeepError('bad-request');
-    if (!(await isAssociated())) return { result: 'not-associated' };
-    return call('save-login', { url, username: typeof m.username === 'string' ? m.username : '', password: m.password });
+    const username = typeof m.username === 'string' ? m.username : '';
+    const key = JSON.stringify([new URL(url).host, username, m.password]);
+    let answer = saving.get(key);
+    if (!answer) {
+      answer = saveLogin(url, username, m.password).finally(() => saving.delete(key));
+      saving.set(key, answer);
+    }
+    return answer;
   },
 };
 
-const popupOnly = new Set(['status', 'associate', 'popup-list', 'popup-secret', 'popup-totp', 'popup-fill']);
+const popupOnly = new Set(['status', 'popup-list', 'popup-copy', 'popup-fill', 'unsaved-list', 'unsaved-dismiss']);
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const handler = handlers[message?.type];
@@ -170,9 +235,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // Extension pages have no tab; content scripts must not reach popup-only actions.
   if (popupOnly.has(message.type) && sender.tab) return false;
   if (!popupOnly.has(message.type) && message.type !== 'generate' && !sender.tab) return false;
-  handler(message, sender).then(
+  new Promise((resolve) => resolve(handler(message, sender))).then(
     (result) => sendResponse({ ok: true, result }),
     (error) => sendResponse({ ok: false, error: error instanceof VaultKeepError ? error.code : 'internal-error' }),
   );
   return true;
+});
+
+chrome.runtime.onConnect.addListener((port) => {
+  // Only our own connect window: content scripts have the URL of their page.
+  if (port.name === 'connect' && port.sender?.url === chrome.runtime.getURL('connect.html')) connect(port);
 });

@@ -34,7 +34,8 @@ public struct HybridClock: Codable, Sendable {
     public mutating func now(wallMillis: UInt64 = UInt64(Date().timeIntervalSince1970 * 1000)) -> Stamp {
         let stamp: Stamp
         if let last, last.millis >= wallMillis {
-            stamp = Stamp(millis: last.millis, counter: last.counter + 1, node: node)
+            stamp = last.counter == .max ? Stamp(millis: last.millis + 1, counter: 0, node: node)
+                                         : Stamp(millis: last.millis, counter: last.counter + 1, node: node)
         } else {
             stamp = Stamp(millis: wallMillis, counter: 0, node: node)
         }
@@ -109,20 +110,36 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
         deleted = .init(value: false, stamp: s)
     }
 
+    /// A new record with the values and password history of `source`.
+    init(id: UUID, copying source: Credential, stamp: Stamp) {
+        self.init(id: id, draft: CredentialDraft(source), stamp: stamp)
+        password = source.password
+        passwordHistory = source.passwordHistory
+    }
+
     public var lastModified: Stamp {
         [title.stamp, urls.stamp, username.stamp, password.stamp, notes.stamp, totpSecret.stamp,
          customFields.stamp, tags.stamp, favorite.stamp, deleted.stamp].max()!
     }
 
     /// Applies a local edit. Only changed fields get the new stamp, so concurrent edits to other fields survive.
-    mutating func apply(_ draft: CredentialDraft, stamp s: Stamp) {
-        func set<V>(_ field: inout Versioned<V>, _ value: V) {
-            if field.value != value { field = .init(value: value, stamp: s) }
+    /// Returns whether anything changed. A username or password in another Unicode spelling is a change, which `==`
+    /// does not see: a website gets the bytes.
+    mutating func apply(_ draft: CredentialDraft, stamp s: Stamp) -> Bool {
+        var changed = false
+        func set<V>(_ field: inout Versioned<V>, _ value: V, isSame: (V, V) -> Bool) {
+            guard !isSame(field.value, value) else { return }
+            field = .init(value: value, stamp: s)
+            changed = true
         }
-        if password.value != draft.password { archive(password) }
-        set(&title, draft.title); set(&urls, draft.urls); set(&username, draft.username)
-        set(&password, draft.password); set(&notes, draft.notes); set(&totpSecret, draft.totpSecret)
-        set(&customFields, draft.customFields); set(&tags, draft.tags); set(&favorite, draft.favorite)
+        func set<V: Equatable>(_ field: inout Versioned<V>, _ value: V) { set(&field, value, isSame: ==) }
+        if !password.value.hasSameBytes(as: draft.password) { archive(password) }
+        set(&title, draft.title); set(&urls, draft.urls); set(&username, draft.username) { $0.hasSameBytes(as: $1) }
+        set(&password, draft.password) { $0.hasSameBytes(as: $1) }
+        set(&notes, draft.notes)
+        set(&totpSecret, draft.totpSecret); set(&customFields, draft.customFields); set(&tags, draft.tags)
+        set(&favorite, draft.favorite)
+        return changed
     }
 
     /// Tombstones the record and wipes every secret, including history.
@@ -178,6 +195,26 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// A password generated for a web page, kept from before the page gets it so that it cannot be lost when the login is
+/// never saved. It stays on this device: the list is not synced.
+public struct GeneratedPassword: Codable, Hashable, Identifiable, Sendable {
+    /// Only the newest are kept.
+    public static let limit = 50
+
+    public let id: UUID
+    public let password: String
+    /// Origin of the page it was generated for, e.g. `https://example.com`; empty if unknown.
+    public let site: String
+    public let stamp: Stamp
+
+    public var date: Date { stamp.date }
+
+    /// Newest first, capped. Taking the newest N of a union keeps merging associative.
+    static func newest(_ entries: [GeneratedPassword]) -> [GeneratedPassword] {
+        Array(Set(entries).sorted { $0.stamp > $1.stamp }.prefix(limit))
+    }
+}
+
 /// Plain values for creating or editing a credential.
 public struct CredentialDraft: Equatable, Sendable {
     public var title: String
@@ -189,6 +226,9 @@ public struct CredentialDraft: Equatable, Sendable {
     public var customFields: [CustomField]
     public var tags: [String]
     public var favorite: Bool
+    /// The user said that `totpSecret`, read from pasted text, is a code although it looks like a word. Only
+    /// `pastedAsNew()` and `pasted(over:)` ask for it, and what they return does not have it.
+    public var isCodeConfirmed = false
 
     public init(title: String = "", urls: [String] = [], username: String = "", password: String = "",
                 notes: String = "", totpSecret: String = "", customFields: [CustomField] = [],

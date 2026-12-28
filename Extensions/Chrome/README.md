@@ -1,22 +1,57 @@
 # VaultKeep for Chrome
 
-Fills and saves logins from the VaultKeep Mac app in Chrome, Chromium, Brave, Edge, Vivaldi and Arc. The extension
-has no build step and no dependencies; it talks to the app through the native messaging host
+Fills and saves logins from the VaultKeep Mac app in Chrome. It can also be registered for Chromium, Brave, Edge,
+Vivaldi and Arc, which are not tested. The extension has no build step and no dependencies; it talks to the app through the native messaging host
 `vaultkeep-browser-host`, which relays each message to the running app over a Unix socket.
 
-## Load the extension
+## Development setup (unsigned Mac bundle)
 
-1. Open `chrome://extensions` and turn on **Developer mode**.
-2. Click **Load unpacked** and choose this `Extensions/Chrome` folder.
-3. Copy the extension ID shown on its card (32 letters, `a` to `p`).
+`Extensions/Chrome/manifest.json` includes a development `"key"`, so Chrome always assigns the unpacked extension the
+stable ID `jnpmkdcgfenmdidiklfjlnjbaleolopf` regardless of which folder you load it from.
 
-## Install the native messaging host
+1. Build the unsigned `VaultKeep.app` bundle (with `Contents/MacOS/VaultKeepMac`, `Contents/Helpers/vaultkeep-browser-host`,
+   and `Contents/Info.plist`) and register the native messaging host manifest from the repository root:
 
-From the repository root:
+```sh
+sh scripts/dev-bundle.sh [path/to/VaultKeep.app]
+```
+
+   Without an argument this writes `.build/VaultKeep.app`. Registering fails for a bundle in a temporary folder, in
+   the Trash or on a read-only volume. With `HOST_ONLY=1` it only refreshes
+   `Contents/Helpers/vaultkeep-browser-host` and the registration, leaving an existing bundle's app binary and
+   `Info.plist` untouched. It installs
+   `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.vaultkeep.browser.json` (and the same file
+   for any other installed Chromium browser) pointing at `Contents/Helpers/vaultkeep-browser-host` inside that bundle
+   and allowing `chrome-extension://jnpmkdcgfenmdidiklfjlnjbaleolopf/`.
+
+2. Launch the app bundle and create or unlock a vault:
+
+```sh
+open path/to/VaultKeep.app
+```
+
+3. Load the extension in `/Applications/Google Chrome.app`:
+   - Open `chrome://extensions` and turn on **Developer mode**.
+   - Click **Load unpacked** and choose this `Extensions/Chrome` folder.
+   - Confirm the extension card shows ID `jnpmkdcgfenmdidiklfjlnjbaleolopf`. (If you changed or removed `"key"` in
+     `manifest.json`, copy the ID shown on the card and re-run `vaultkeep-browser-host install --extension-id <id>`.)
+   - Chrome reads native messaging manifests when it launches the host, so no Chrome restart is needed after
+     `dev-bundle.sh`. If Chrome was started before the extension was loaded, reloading the extension is enough.
+
+4. Connect as described under [Connect](#connect). The popup then lists the logins saved for the current site.
+
+To check everything except Chrome itself without a GUI, quit VaultKeep and run
+`VAULTKEEP_LIVE_CHROME_TEST=1 sh scripts/test.sh --filter installedChromeHostReachesTheUnsignedAppSocket`. It reads
+the installed Chrome manifest, starts the host it names exactly as Chrome does (origin argument, no socket override),
+and pairs and looks up a login through it against a server on the unsigned app's socket path.
+
+## Signed / standalone native messaging host
+
+If you are running a signed Xcode build or registering the host manually from the repository root:
 
 ```sh
 swift build -c release --product vaultkeep-browser-host
-.build/release/vaultkeep-browser-host install --extension-id <extension-id>
+.build/release/vaultkeep-browser-host install --extension-id jnpmkdcgfenmdidiklfjlnjbaleolopf
 ```
 
 `install` writes `dev.vaultkeep.browser.json` into
@@ -24,33 +59,55 @@ swift build -c release --product vaultkeep-browser-host
 supported browser that is installed. The manifest points at the binary's current path, so run `install` again if you
 move it. `vaultkeep-browser-host uninstall` removes the manifests.
 
-The host connects to `~/Library/Group Containers/group.dev.vaultkeep/browser.sock`. To use another socket, start the
-browser with `VAULTKEEP_BROWSER_SOCKET=/path/to/socket` in its environment. The app and the host must run as the same
-user; for a signed build, give both the same app group.
+Socket path resolution:
+- Signed builds with the `group.dev.vaultkeep` entitlement listen on
+  `~/Library/Group Containers/group.dev.vaultkeep/browser.sock`.
+- Builds that are not signed for it (development builds and the ad-hoc signed download) cannot access the App Group container, so they listen on
+  `~/Library/Application Support/VaultKeep/browser.sock` (where they also store the vault).
+- `vaultkeep-browser-host` tries that socket and then the group container socket, connecting to
+  whichever is accepting connections.
+- Debug builds of the app and the host use `$VAULTKEEP_BROWSER_SOCKET` instead if it is set, and the host also takes
+  `--socket <path>`. Release builds accept no other path.
 
 ## Connect
 
-1. Start VaultKeep and unlock it.
-2. Click the VaultKeep toolbar button, then **Connect to VaultKeep**, and approve the request in the app.
+1. Start VaultKeep and unlock it. Once per installation, click **Connect Chrome** in VaultKeep's
+   Settings, Browser tab, so that Chrome can find the app. Do it again after moving the app. VaultKeep
+   refuses while it runs from a temporary or read-only location, such as the disk image or the Trash.
+2. Click the VaultKeep toolbar button, then **Connect to VaultKeep**. A small window opens and shows six digits.
+   VaultKeep shows a request with six digits of its own: if they are the same, click **Approve** there and confirm
+   with Touch ID or your Mac password. If they differ, or you did not click Connect, click **Deny**. Closing either
+   window refuses, and the request ends after a minute.
 
-You connect again each time the browser starts, and after the extension is reloaded or updated. The key the
-extension signs its requests with is kept in memory only (`chrome.storage.session`) and never written to the
-browser profile, so a program that reads your profile folder cannot use it to ask VaultKeep for logins.
+You connect again each time the browser restarts, in a build that is not signed also each time VaultKeep restarts, and
+after the extension is reloaded or updated. The key the extension signs its requests with is kept in memory only
+(`chrome.storage.session`) and never written to the browser profile, so a program that reads your profile folder
+cannot use it to ask VaultKeep for logins. In a build without a keychain entitlement (development builds and the
+ad-hoc signed download), the app cannot persist approved browser keys to the data-protection Keychain (which requires
+signing entitlements), so approvals last in memory until VaultKeep quits.
 
-If the popup says the helper is not installed, check that the extension ID passed to `install` matches the one in
-`chrome://extensions`. An unpacked extension's ID changes if you load it from another folder.
+If the popup says Chrome is not set up for VaultKeep, click **Connect Chrome** in VaultKeep's Settings, Browser tab. If it
+still says so, check that `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.vaultkeep.browser.json`
+exists, its `"path"` points to an existing `vaultkeep-browser-host` binary, and `"allowed_origins"` includes the
+extension ID shown in `chrome://extensions` (`chrome-extension://jnpmkdcgfenmdidiklfjlnjbaleolopf/`).
 
 ## What it does
 
 - Shows a VaultKeep button in login, sign-up and one-time-code fields. Choose a login to fill it, pick
-  **Generate strong password** on a sign-up or change-password form, or fill a one-time code. To stop a page from
+  **Generate strong password** on a sign-up or change-password form, or fill a one-time code. A generated password
+  is stored in your vault before it is filled, and listed in the app under **Generated Passwords**. To stop a page from
   tricking you into clicking a hidden menu, the menu only accepts a mouse click made at least 0.3 s after it
   appeared, while the page has not covered, faded, clipped or moved it. If the page changes the menu, it closes
   without filling; use the toolbar popup instead.
-- The toolbar popup lists the logins saved for the current site. You can search them, copy the username, password
-  or current one-time code, and fill the page.
+- The toolbar popup lists the logins saved for the current site. You can search them by words of the title and username,
+  with or without accents, copy the username, password or current one-time code, and fill the page. VaultKeep does the
+  copying, so a copy is cleared and kept on this Mac like one made in the app; the popup never writes to the clipboard.
 - When you submit a form with a password VaultKeep does not have, the app asks whether to save it or update an
-  existing login.
+  existing login. It asks only after you click or press Enter; a page that submits a form by itself does not count.
+- If a submitted login is not saved (the app is closed or locked, the browser is not connected, another VaultKeep prompt
+  is open or the vault cannot be written), the toolbar button shows a count and the popup lists the site, the
+  username and why. The password is not kept, and the list is gone
+  when you quit the browser or reload the extension. Choosing **Not now** in the app is not listed.
 
 Logins fill only on the site they were saved for and its subdomains. A login saved for an `https` address never fills
 on plain `http`. The extension does not fill into frames from another origin.
@@ -58,6 +115,23 @@ on plain `http`. The extension does not fill into frames from another origin.
 ## Tests
 
 ```sh
-for f in $(find . -name '*.js'); do node --check "$f"; done
+for f in *.js lib/*.js; do
+  # Modules are read as such: Node 22 accepts a broken module in `--check file`.
+  if [ "$f" = connect.js ] || grep -qE '^(import|export) ' "$f"; then
+    node --input-type=module --check < "$f"
+  else
+    node --check "$f"
+  fi
+done
 node --test tests/*.test.js
 ```
+
+These run without a browser. To try the extension in a browser with the real app, on an invented vault:
+
+```sh
+npx playwright install chromium   # once: Chrome for Testing
+sh scripts/try-chrome.sh          # from the repository root
+```
+
+It connects, approves, fills, saves, updates and generates like a user, and prints `PASS` or `FAIL` for every step. It does
+not touch your vault, browsers or clipboard. The system's Touch ID or password dialog is the one part it answers itself.

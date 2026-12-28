@@ -15,30 +15,43 @@ public struct TOTP: Equatable, Sendable {
         self.secret = secret; self.algorithm = algorithm; self.digits = digits; self.period = period; self.isSteam = isSteam
     }
 
-    /// Accepts a base32 secret (spaces and lowercase allowed) or an otpauth://totp URI.
+    /// Accepts a base32 secret (spaces and lowercase allowed) or an otpauth://totp URI. A URI naming an algorithm,
+    /// digit count or period that cannot be computed is refused; only absent parameters take the defaults.
     public init?(_ string: String) {
         let s = string.trimmingCharacters(in: .whitespacesAndNewlines)
-        if s.lowercased().hasPrefix("otpauth://") || s.lowercased().hasPrefix("steam://") {
-            guard let comps = URLComponents(string: s) else { return nil }
+        // An empty key would still give a normal-looking code.
+        func key(_ base32: String?) -> Data? { base32.flatMap(Base32.decode).flatMap { $0.isEmpty ? nil : $0 } }
+        if Self.isOTPAuthLink(s) || s.lowercased().hasPrefix("steam://") {
+            guard let comps = Self.components(ofLink: s) else { return nil }
             if comps.scheme?.lowercased() == "steam" {
-                guard let key = Base32.decode(comps.host ?? "") else { return nil }
+                guard let key = key(comps.host) else { return nil }
                 self.init(secret: key, digits: 5, isSteam: true)
                 return
             }
             guard comps.host?.lowercased() == "totp" else { return nil }
             let q = Dictionary((comps.queryItems ?? []).map { ($0.name.lowercased(), $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
-            guard let key = q["secret"].flatMap(Base32.decode) else { return nil }
-            let algorithm = Algorithm(rawValue: (q["algorithm"] ?? "SHA1").uppercased()) ?? .sha1
-            let digits = Int(q["digits"] ?? "") ?? 6
-            let period = Int(q["period"] ?? "") ?? 30
+            guard let key = key(q["secret"]) else { return nil }
             let steam = q["encoder"]?.lowercased() == "steam" || comps.path.lowercased().hasPrefix("/steam:")
-            guard (6...10).contains(digits) || steam, period > 0 else { return nil }
-            self.init(secret: key, algorithm: algorithm, digits: steam ? 5 : digits, period: period, isSteam: steam)
+            // "SHA-256" is a common spelling of "SHA256". Steam codes are always 5 characters, whatever `digits` says.
+            guard let algorithm = Algorithm(rawValue: (q["algorithm"] ?? "SHA1").uppercased()
+                      .replacingOccurrences(of: "SHA-", with: "SHA")),
+                  let digits = steam ? 5 : q["digits"].map({ Int($0) }) ?? 6, steam || (6...10).contains(digits),
+                  let period = q["period"].map({ Int($0) }) ?? 30, period > 0
+            else { return nil }
+            self.init(secret: key, algorithm: algorithm, digits: digits, period: period, isSteam: steam)
         } else {
-            guard let key = Base32.decode(s), !key.isEmpty else { return nil }
+            guard let key = key(s) else { return nil }
             self.init(secret: key)
         }
     }
+
+    /// In a link copied from the source of a web page "&" is "&amp;". Left so, its algorithm and digits would be ignored.
+    static func components(ofLink link: String) -> URLComponents? {
+        URLComponents(string: link.replacingOccurrences(of: "&amp;", with: "&"))
+    }
+
+    /// Whether the text is meant as an otpauth link, usable or not.
+    public static func isOTPAuthLink(_ string: String) -> Bool { string.lowercased().hasPrefix("otpauth://") }
 
     public func code(at date: Date = Date()) -> String {
         let counter = UInt64(max(0, date.timeIntervalSince1970) / Double(period))

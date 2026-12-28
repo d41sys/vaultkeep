@@ -1,9 +1,23 @@
+import CryptoKit
 import Foundation
+import LocalTransport
 
 /// The JSON file that tells a Chromium-based browser where `vaultkeep-browser-host` lives and which extensions
 /// may launch it.
 public struct NativeHostManifest: Codable, Equatable, Sendable {
     public static let hostName = "dev.vaultkeep.browser"
+
+    /// ID of the unpacked extension in `Extensions/Chrome`, fixed by the public key in its manifest's `key`
+    /// field, so it is the same whatever folder the extension is loaded from. A test keeps the two in step.
+    public static let developmentExtensionID = "jnpmkdcgfenmdidiklfjlnjbaleolopf"
+
+    /// Chrome's extension ID for a manifest `key` (base64 DER SubjectPublicKeyInfo): the first 16 bytes of its
+    /// SHA-256, one letter `a`...`p` per hex digit.
+    public static func extensionID(manifestKey: String) -> String? {
+        guard let der = Data(base64Encoded: manifestKey) else { return nil }
+        let letters = Array("abcdefghijklmnop")
+        return String(SHA256.hash(data: der).prefix(16).flatMap { [letters[Int($0 >> 4)], letters[Int($0 & 0xF)]] })
+    }
 
     public var name: String
     public var description: String
@@ -22,6 +36,10 @@ public struct NativeHostManifest: Codable, Equatable, Sendable {
         /// Chrome extension ids are 32 letters from a to p.
         case invalidExtensionID(String)
         case relativeHostPath(String)
+        /// The program to register is somewhere it will not stay.
+        case temporaryLocation
+        /// The app has no browser host inside it.
+        case missingHost
     }
 
     public init(hostPath: String, extensionIDs: [String]) throws(Error) {
@@ -56,7 +74,7 @@ public struct NativeHostManifest: Codable, Equatable, Sendable {
     }
 
     public static var applicationSupportDirectory: URL {
-        BrowserConfiguration.userHomeDirectory.appending(path: "Library/Application Support", directoryHint: .isDirectory)
+        SocketLocation.applicationSupportDirectory()
     }
 
     public static func manifestURL(for browser: Browser, applicationSupport: URL = applicationSupportDirectory) -> URL {
@@ -80,6 +98,35 @@ public struct NativeHostManifest: Codable, Equatable, Sendable {
             written.append(url)
         }
         return written
+    }
+
+    /// Folders the system empties. An app that macOS runs from a randomised path (App Translocation) is in one too.
+    public static let temporaryFolders = ["/tmp/", "/private/tmp/", "/var/tmp/", "/private/var/tmp/",
+                                          "/var/folders/", "/private/var/folders/"]
+
+    /// Throws unless a registration of a program at `location` would keep working: not in a temporary folder or
+    /// the Trash, and not on a read-only volume such as a disk image.
+    public static func checkLasting(_ location: URL, temporaryFolders: [String] = temporaryFolders) throws(Error) {
+        let path = location.resolvingSymlinksInPath().path(percentEncoded: false)
+        var volume = statfs()
+        if temporaryFolders.contains(where: path.hasPrefix) || path.contains("/.Trash/") || path.contains("/.Trashes/")
+            || statfs(path, &volume) == 0 && volume.f_flags & UInt32(MNT_RDONLY) != 0 {
+            throw .temporaryLocation
+        }
+    }
+
+    /// Registers the browser host inside the app at `appBundle` with every installed browser, replacing whatever
+    /// is registered. Writes nothing if the app is not somewhere it will stay.
+    @discardableResult
+    public static func register(appBundle: URL, extensionIDs: [String],
+                                applicationSupport: URL = applicationSupportDirectory,
+                                temporaryFolders: [String] = temporaryFolders) throws -> [URL] {
+        try checkLasting(appBundle, temporaryFolders: temporaryFolders)
+        let host = appBundle.resolvingSymlinksInPath().appending(path: "Contents/Helpers/vaultkeep-browser-host")
+            .path(percentEncoded: false)
+        guard FileManager.default.isExecutableFile(atPath: host) else { throw Error.missingHost }
+        return try NativeHostManifest(hostPath: host, extensionIDs: extensionIDs)
+            .install(applicationSupport: applicationSupport)
     }
 
     /// Removes the manifest from every browser. Returns the files removed.

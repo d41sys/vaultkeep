@@ -61,6 +61,11 @@ public struct PassphraseOptions: Equatable, Sendable {
 /// Random passwords and passphrases. Every random choice is `Int.random(in:using:)`, which is free of modulo
 /// bias, driven by `SystemRandomNumberGenerator` unless a generator is passed in.
 public enum PasswordGenerator {
+    /// The longest password and passphrase the generator returns. A longer request, such as a site's `minlength`,
+    /// gets this many.
+    public static let maxLength = 128
+    public static let maxWords = 20
+
     public enum Failure: Error, Equatable {
         case invalidLength
         case emptyCharacterSet
@@ -80,12 +85,13 @@ public enum PasswordGenerator {
     public static func password<R: RandomNumberGenerator>(_ options: PasswordOptions,
                                                           using rng: inout R) throws(Failure) -> String {
         guard options.length > 0 else { throw .invalidLength }
+        let length = min(options.length, maxLength)
         let required = options.required.map { Array(Set($0)) }
         guard !required.contains(where: \.isEmpty) else { throw .emptyCharacterSet }
         let pool = Array(Set(options.allowed).union(required.joined())).sorted()
         guard !pool.isEmpty else { throw .emptyCharacterSet }
-        guard required.count <= options.length else { throw .unsatisfiable }
-        if let max = options.maxConsecutive, max < 1 || (pool.count == 1 && max < options.length) {
+        guard required.count <= length else { throw .unsatisfiable }
+        if let max = options.maxConsecutive, max < 1 || (pool.count == 1 && max < length) {
             throw .unsatisfiable
         }
         let requiredSets = required.map(Set.init)
@@ -105,8 +111,8 @@ public enum PasswordGenerator {
         /// Left to right; `pinned` maps a position to the set it must draw from.
         func draw(pinned: [Int: [Character]]) -> [Character] {
             var chars: [Character] = []
-            chars.reserveCapacity(options.length)
-            for i in 0..<options.length {
+            chars.reserveCapacity(length)
+            for i in 0..<length {
                 var candidates = pinned[i] ?? pool
                 if let max = options.maxConsecutive, chars.count >= max,
                    let last = chars.last, chars.suffix(max).allSatisfy({ $0 == last }) {
@@ -121,7 +127,7 @@ public enum PasswordGenerator {
         for attempt in 0..<2000 {
             var pinned: [Int: [Character]] = [:]
             if attempt >= 1000 {
-                var positions = Array(0..<options.length)
+                var positions = Array(0..<length)
                 positions.shuffle(using: &rng)
                 pinned = Dictionary(uniqueKeysWithValues: zip(positions, required))
             }
@@ -140,7 +146,9 @@ public enum PasswordGenerator {
     public static func passphrase<R: RandomNumberGenerator>(_ options: PassphraseOptions,
                                                             using rng: inout R) throws(Failure) -> String {
         guard options.wordCount > 0 else { throw .invalidLength }
-        var words = (0..<options.wordCount).map { _ in wordList[Int.random(in: 0..<wordList.count, using: &rng)] }
+        var words = (0..<min(options.wordCount, maxWords)).map { _ in
+            wordList[Int.random(in: 0..<wordList.count, using: &rng)]
+        }
         if options.capitalize { words = words.map { $0.prefix(1).uppercased() + $0.dropFirst() } }
         if options.includeDigit {
             words[Int.random(in: 0..<words.count, using: &rng)] += String(Int.random(in: 0...9, using: &rng))

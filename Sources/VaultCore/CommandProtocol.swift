@@ -1,0 +1,146 @@
+import Foundation
+
+/// The messages between the `vaultkeep` tool and the app. The protocol has a name and a version of its own: each
+/// message carries both, so that a tool and an app from different releases say so instead of misreading each other.
+public enum CommandProtocol {
+    public static let name = "vaultkeep-cli"
+    public static let version = 1
+    /// The tool's socket, next to the browser's.
+    public static let socketFileName = "cli.sock"
+    /// Overrides the socket path for the tool and the app, in debug builds only.
+    public static let socketPathEnvironmentKey = "VAULTKEEP_CLI_SOCKET"
+    public static let maxMessageLength = 16 << 20
+
+    private struct Header: Codable {
+        var name: String
+        var version: Int
+    }
+
+    public static func encode(_ body: some Encodable) -> Data {
+        let encoder = JSONEncoder()
+        // Neither fails for the strings, numbers and lists these messages are made of.
+        guard let header = try? encoder.encode(Header(name: name, version: version)),
+              let body = try? encoder.encode(body) else { return Data() }
+        // The header is a line of its own, so that another version can be told apart whatever follows it.
+        return header + Data("\n".utf8) + body
+    }
+
+    public static func decode<Body: Decodable>(_ type: Body.Type, from message: Data) throws(CommandError) -> Body {
+        let parts = message.split(separator: UInt8(ascii: "\n"), maxSplits: 1)
+        let decoder = JSONDecoder()
+        guard parts.count == 2, let header = try? decoder.decode(Header.self, from: parts[0]), header.name == name
+        else { throw .badRequest }
+        guard header.version == version else { throw .unsupportedVersion }
+        guard let body = try? decoder.decode(Body.self, from: parts[1]) else { throw .badRequest }
+        return body
+    }
+}
+
+public enum CommandRequest: Codable, Equatable, Sendable {
+    case status
+    case lock
+    /// Logins that have every word of `query` in their title, username, websites or tags, whatever the case and
+    /// accents, and that Chrome would offer on `url`. A missing one does not filter.
+    case list(query: String?, url: String?)
+    case get(LoginName, reveal: Bool)
+    case field(LoginName, LoginField)
+    case totp(LoginName)
+    /// The app puts the field on the clipboard and does not send it back.
+    case copy(LoginName, LoginField)
+    /// A new login, which `changes` must name. `allowDuplicate` saves it also if it is already saved.
+    case add(LoginChanges, allowDuplicate: Bool)
+    case edit(LoginName, LoginChanges)
+}
+
+public enum CommandResponse: Codable, Equatable, Sendable {
+    case status(CommandStatus)
+    /// The vault is locked, or there was none to lock.
+    case locked
+    case logins([CommandLogin])
+    case login(LoginDetails)
+    /// The values of the field that was asked for.
+    case values([String])
+    case code(LoginCode)
+    /// The value is on the clipboard.
+    case copied
+    /// The login that was added or edited, which is on disk. Not `changed` if it already had every value given.
+    case saved(UUID, changed: Bool)
+    /// Not the answer: the app is asking the user, and the answer follows.
+    case waitingForApproval
+    case failed(CommandError)
+}
+
+/// A login as `list` shows it: nothing secret. Its keys are what `--json` prints.
+public struct CommandLogin: Codable, Equatable, Sendable {
+    public var id: UUID
+    public var title: String
+    public var username: String
+    public var urls: [String]
+    public var tags: [String]
+
+    public init(_ credential: Credential) {
+        id = credential.id
+        title = credential.title.value
+        username = credential.username.value
+        urls = credential.urls.value
+        tags = credential.tags.value
+    }
+}
+
+/// The answer to `status`. Its keys are what `vaultkeep status --json` prints.
+public struct CommandStatus: Codable, Equatable, Sendable {
+    public enum Vault: String, Codable, Sendable {
+        case unlocked, locked
+        case noVault = "none"
+    }
+
+    public var vault: Vault
+    /// Whether the terminal session that asked has the user's approval.
+    public var grant: Bool
+
+    public init(vault: Vault, grant: Bool) {
+        self.vault = vault
+        self.grant = grant
+    }
+}
+
+/// Why the app did not do what was asked. The tool words the message and picks the exit code.
+public enum CommandError: Error, Codable, Equatable, Sendable {
+    case badRequest
+    case unsupportedVersion
+    case messageTooLarge
+    /// Changes are only in memory, so the vault was not locked.
+    case notSaved
+    case vaultLocked
+    /// The vault file is damaged or missing, so there is nothing to unlock until a backup is chosen.
+    case needsRecovery
+    case noVault
+    /// The user refused, the system did not authenticate them, or the request ended while they were asked.
+    case refused
+    /// The user is being asked about another request.
+    case approvalOpen
+    /// Nobody answered the prompt in time.
+    case approvalTimedOut
+    /// No prompt opens for a while, after one was refused or left unanswered.
+    case paused
+    /// The system did not say which terminal session is asking.
+    case unidentifiedCaller
+    case noSuchLogin
+    case severalLogins([CommandLogin])
+    /// The login has no such field, or nothing in it.
+    case noValue
+    case severalFields
+    case unusableTOTP
+    /// The clipboard refused the value.
+    case copyFailed
+    /// These logins are the same as the one that was to be added.
+    case duplicate([CommandLogin])
+    /// A change is only in memory, because the vault could not be written.
+    case saveFailed
+    /// The one-time-code secret given cannot be used.
+    case invalidTOTP
+    /// The approval prompt cannot name all the websites.
+    case tooManyWebsites
+    /// The change would leave no title, username or password.
+    case emptyLogin
+}

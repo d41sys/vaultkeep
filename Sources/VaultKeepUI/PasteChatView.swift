@@ -17,9 +17,33 @@ final class DraftItem: Identifiable {
     var outcome: Outcome?
     /// The duplicate to update; nil means the first one.
     var updateTarget: UUID?
+    /// While "Save all" saves it.
+    var isSaving = false
+    /// Identifies the run of failed saves this login was added in.
+    private var failingSince: Date?
 
     init(_ draft: CredentialDraft) {
         self.draft = draft
+    }
+
+    /// Call right after adding or updating the login in the vault.
+    func settle(_ outcome: Outcome, in session: VaultSession) {
+        self.outcome = outcome
+        failingSince = session.failedSave?.since
+    }
+
+    func isUnsaved(in session: VaultSession) -> Bool {
+        failingSince != nil && failingSince == session.failedSave?.since
+    }
+
+    func text(of outcome: Outcome, in session: VaultSession) -> String {
+        switch outcome {
+        case .saved(let title) where isUnsaved(in: session), .updated(let title) where isUnsaved(in: session):
+            "“\(title)” is not saved yet"
+        case .saved(let title): "Saved “\(title)”"
+        case .updated(let title): "Updated “\(title)”"
+        case .discarded: "Discarded"
+        }
     }
 }
 
@@ -31,97 +55,158 @@ struct DraftCard: View {
 
     private var duplicates: [Credential] {
         _ = model.session.revision
-        return model.session.vault?.duplicates(of: item.draft) ?? []
+        return model.session.vault?.duplicates(ofPasted: item.draft) ?? []
+    }
+
+    private var previewTitle: String {
+        let t = item.draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !t.isEmpty { return t }
+        if let host = item.draft.urls.lazy.compactMap({ URLMatcher.site($0)?.host }).first { return host }
+        return item.draft.username.isEmpty ? "Login" : item.draft.username
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: VKSpace.sm) {
             if let outcome = item.outcome {
                 summary(outcome)
             } else {
                 editor
             }
         }
-        .padding()
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 14))
+        #if os(iOS)
+        // On the Mac `vkField` draws the fields.
+        .textFieldStyle(.roundedBorder)
+        #endif
+        .vkCard()
         .onChange(of: item.draft) { model.session.noteActivity() }
+        // The user said it of the secret that was there.
+        .onChange(of: item.draft.totpSecret) { item.draft.isCodeConfirmed = false }
+        .disabled(item.isSaving)
         .errorAlert($errorMessage)
     }
 
     @ViewBuilder
     private func summary(_ outcome: DraftItem.Outcome) -> some View {
+        let text = item.text(of: outcome, in: model.session)
         switch outcome {
-        case .saved(let title):
-            Label("Saved “\(title)”", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-        case .updated(let title):
-            Label("Updated “\(title)”", systemImage: "arrow.triangle.2.circlepath.circle.fill").foregroundStyle(.green)
+        case .saved where item.isUnsaved(in: model.session), .updated where item.isUnsaved(in: model.session):
+            Label(text, systemImage: "exclamationmark.triangle.fill")
+                .font(.callout.weight(.medium))
+                .foregroundStyle(VKTextColor.warning)
+        case .saved:
+            Label(text, systemImage: "checkmark.circle.fill")
+                .font(.callout.weight(.medium))
+                .foregroundStyle(VKTextColor.success)
+        case .updated:
+            Label(text, systemImage: "arrow.triangle.2.circlepath.circle.fill")
+                .font(.callout.weight(.medium))
+                .foregroundStyle(VKTextColor.success)
         case .discarded:
-            HStack {
-                Label("Discarded", systemImage: "xmark.circle").foregroundStyle(.secondary)
-                Spacer()
-                Button("Undo") { item.outcome = nil }.buttonStyle(.borderless)
+            let label = Label(text, systemImage: "xmark.circle")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            let undo = Button("Undo") { item.outcome = nil }
+                .buttonStyle(.vkSecondary)
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    label
+                    Spacer()
+                    undo
+                }
+                VStack(alignment: .leading, spacing: VKSpace.xs) {
+                    label
+                    undo
+                }
             }
         }
     }
 
     @ViewBuilder
     private var editor: some View {
-        TextField("Title", text: $item.draft.title)
-            .font(.headline)
-        TextField("Username or email", text: $item.draft.username)
-            .plainTextEntry()
-        RevealableField(title: "Password", text: $item.draft.password)
-        URLListEditor(urls: $item.draft.urls)
-        TextField("One-time code secret", text: $item.draft.totpSecret)
-            .plainTextEntry()
-        if !item.draft.totpSecret.isEmpty, TOTP(item.draft.totpSecret) == nil {
-            Label("Not a valid one-time code secret.", systemImage: "exclamationmark.triangle")
-                .font(.caption)
-                .foregroundStyle(.orange)
+        let duplicates = duplicates
+        HStack(spacing: VKSpace.xs) {
+            MonogramAvatar(title: previewTitle, seed: item.draft.avatarSeed(title: previewTitle), size: .medium)
+            TextField("Title", text: $item.draft.title)
+                .font(.headline)
+                .vkField("Title")
         }
-        TextField("Notes", text: $item.draft.notes, axis: .vertical)
-            .lineLimit(1...6)
+
+        VStack(alignment: .leading, spacing: VKSpace.xs) {
+            TextField("Username or email", text: $item.draft.username)
+                .plainTextEntry()
+                .vkField("Username or email")
+            RevealableField(title: "Password", text: $item.draft.password) { model.copy($0) }
+            URLListEditor(urls: $item.draft.urls)
+            SecretTextField(title: "One-time code secret", text: $item.draft.totpSecret) { model.copy($0) }
+                .vkField("One-time code secret")
+            if !item.draft.totpSecret.isEmpty, TOTP(item.draft.totpSecret) == nil {
+                UnusableSecretLabel()
+                    .font(.callout)
+            } else if (try? item.draft.cleaned())?.hasDoubtfulCode == true {
+                VStack(alignment: .leading, spacing: VKSpace.xxs) {
+                    Toggle("Use as one-time code", isOn: $item.draft.isCodeConfirmed)
+                    Text(doubtfulCodeNote(among: duplicates))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            TextField("Notes", text: $item.draft.notes, axis: .vertical)
+                .lineLimit(1...5)
+                .vkField("Notes")
+        }
+
         if !item.draft.customFields.isEmpty {
-            Text("\(item.draft.customFields.count) more fields: \(item.draft.customFields.map(\.name).joined(separator: ", "))")
+            Text("\(item.draft.customFields.count) more \(item.draft.customFields.count == 1 ? "field" : "fields"): \(item.draft.customFields.map(\.name).joined(separator: ", "))")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
         if !item.draft.tags.isEmpty {
-            Text("Tags: \(item.draft.tags.joined(separator: ", "))")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            TagFlowLayout(spacing: VKSpace.xxs) {
+                ForEach(item.draft.tags, id: \.self) { TagPill(text: $0) }
+            }
         }
 
-        let duplicates = duplicates
         if duplicates.isEmpty {
-            HStack {
+            VKButtonRow { fillsWidth in
                 Button("Save", action: saveNew)
-                    .buttonStyle(.borderedProminent)
-                Button("Discard") { item.outcome = .discarded }
+                    .buttonStyle(.vk(isPrimary: true, fillsWidth: fillsWidth))
+                Button("Discard", action: discard)
+                    .buttonStyle(.vk(isPrimary: false, fillsWidth: fillsWidth))
             }
+            .padding(.top, VKSpace.hair)
         } else {
-            Label(duplicates.count == 1 ? "Already in your vault" : "\(duplicates.count) similar logins in your vault",
-                  systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-            if duplicates.count > 1 {
-                Picker("Update", selection: Binding(
-                    get: { item.updateTarget ?? duplicates[0].id },
-                    set: { item.updateTarget = $0 })) {
-                    ForEach(duplicates) { duplicate in
-                        Text(label(for: duplicate)).tag(duplicate.id)
+            VStack(alignment: .leading, spacing: VKSpace.xs) {
+                Label(duplicates.count == 1 ? "Already in your vault" : "\(duplicates.count) similar logins in your vault",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(VKTextColor.warning)
+                if duplicates.count > 1 {
+                    Picker("Update", selection: Binding(
+                        get: { item.updateTarget ?? duplicates[0].id },
+                        set: { item.updateTarget = $0 })) {
+                        ForEach(duplicates) { duplicate in
+                            Text(label(for: duplicate)).tag(duplicate.id)
+                        }
                     }
+                } else {
+                    Text(label(for: duplicates[0]))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 }
-            } else {
-                Text(label(for: duplicates[0]))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-            HStack {
-                Button("Update existing") { update(duplicates) }
-                    .buttonStyle(.borderedProminent)
-                Button("Save as new", action: saveNew)
-                Button("Discard") { item.outcome = .discarded }
+                if let note = codeNote(updating: target(among: duplicates)) {
+                    Text(note)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                VKButtonRow { fillsWidth in
+                    Button("Update existing") { update(duplicates) }
+                        .buttonStyle(.vk(isPrimary: true, fillsWidth: fillsWidth))
+                    Button("Save as new", action: saveNew)
+                        .buttonStyle(.vk(isPrimary: false, fillsWidth: fillsWidth))
+                    Button("Discard", action: discard)
+                        .buttonStyle(.vk(isPrimary: false, fillsWidth: fillsWidth))
+                }
             }
         }
     }
@@ -131,47 +216,98 @@ struct DraftCard: View {
                                           : "\(credential.displayTitle) · \(credential.username.value)"
     }
 
+    private func target(among duplicates: [Credential]) -> Credential {
+        duplicates.first { $0.id == item.updateTarget } ?? duplicates[0]
+    }
+
+    /// What becomes of a secret that looks like a word. An update never replaces a saved code, so that the choice is
+    /// then about a new login only.
+    private func doubtfulCodeNote(among duplicates: [Credential]) -> String {
+        let isForNewOnly = !duplicates.isEmpty && !target(among: duplicates).totpSecret.value.isEmpty
+        if item.draft.isCodeConfirmed {
+            return isForNewOnly ? "A new login will make codes from it." : "VaultKeep will make codes from it."
+        }
+        return "This does not look like a code. "
+            + (isForNewOnly ? "A new login will keep it as a secret field." : "It will be saved as a secret field.")
+    }
+
+    /// Says so if the login has another one-time code than the pasted one.
+    private func codeNote(updating existing: Credential) -> String? {
+        let saved = existing.totpSecret.value
+        guard let pasted = try? item.draft.cleaned(savedSecret: saved), pasted.isOtherCode(than: saved) else { return nil }
+        return "Updating keeps the saved code, and this one as a secret field."
+    }
+
     private func saveNew() {
         reportingErrors(to: $errorMessage) {
-            let saved = try model.session.add(item.draft.cleaned())
-            item.outcome = .saved(saved.displayTitle)
+            let saved = try model.session.add(item.draft.cleaned().pastedAsNew())
+            settle(.saved(saved.displayTitle))
         }
     }
 
+    private func discard() {
+        settle(.discarded)
+    }
+
+    private func settle(_ outcome: DraftItem.Outcome) {
+        item.settle(outcome, in: model.session)
+        announce(item.text(of: outcome, in: model.session))
+    }
+
     private func update(_ duplicates: [Credential]) {
-        let targetID = item.updateTarget.flatMap { id in duplicates.first { $0.id == id }?.id } ?? duplicates[0].id
+        let targetID = target(among: duplicates).id
         reportingErrors(to: $errorMessage) {
             guard let existing = model.credential(targetID) else { throw VaultError.unknownRecord(targetID) }
-            try model.session.update(targetID, to: item.draft.cleaned().applied(to: existing))
-            item.outcome = .updated(existing.displayTitle)
+            let cleaned = try item.draft.cleaned(savedSecret: existing.totpSecret.value)
+            try model.session.update(targetID, to: cleaned.pasted(over: existing))
+            settle(.updated(existing.displayTitle))
         }
     }
 }
 
-/// Saves every pending item that duplicates nothing.
+/// Saves every pending item that can be saved and duplicates nothing. The others keep their own card and message.
 struct SaveAllNewButton: View {
     let model: AppModel
     let items: [DraftItem]
     @State private var errorMessage: String?
+    @State private var isSaving = false
 
     private var newItems: [DraftItem] {
         _ = model.session.revision
         guard let vault = model.session.vault else { return [] }
-        return items.filter { $0.outcome == nil && vault.duplicates(of: $0.draft).isEmpty }
+        let open = items.filter { $0.outcome == nil }
+        return vault.newLogins(among: open.map(\.draft)).map { open[$0] }
     }
 
     var body: some View {
         let pending = newItems
         if pending.count > 1 {
-            Button("Save all \(pending.count) new logins") {
-                reportingErrors(to: $errorMessage) {
-                    for item in pending {
-                        let saved = try model.session.add(item.draft.cleaned())
-                        item.outcome = .saved(saved.displayTitle)
+            Button(isSaving ? "Saving…" : "Save all \(pending.count) new logins") {
+                isSaving = true
+                // All of them or none: a second try then adds no login twice.
+                let open = items.filter { $0.outcome == nil }
+                for item in open { item.isSaving = true }
+                Task {
+                    defer {
+                        isSaving = false
+                        for item in open { item.isSaving = false }
+                    }
+                    do {
+                        let saved = try await model.session.addNew(open.map(\.draft))
+                        for (index, login) in saved {
+                            open[index].settle(.saved(login.displayTitle), in: model.session)
+                        }
+                        let logins = saved.count == 1 ? "1 login" : "\(saved.count) logins"
+                        // None are new if another process has saved them meanwhile.
+                        announce(saved.isEmpty ? "Already in your vault"
+                                 : model.session.failedSave == nil ? "Saved \(logins)" : "\(logins) not saved yet")
+                    } catch {
+                        errorMessage = ErrorText.message(for: error)
                     }
                 }
             }
-            .buttonStyle(.bordered)
+            .disabled(isSaving)
+            .buttonStyle(.vkSecondary)
             .errorAlert($errorMessage)
         }
     }
@@ -194,30 +330,74 @@ final class PasteConversation {
 
     var entries: [Entry] = []
     var isParsing = false
+    /// What is typed and not read yet.
+    var input = ""
 }
 
 struct PasteChatView: View {
     let model: AppModel
+    #if os(macOS)
+    @Bindable var conversation: PasteConversation
+    let onBack: () -> Void
+    #else
     @State private var conversation = PasteConversation()
-    @State private var input = ""
+    @Environment(\.vkAccent) private var accent
+    #endif
     @FocusState private var inputFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let bottomID = "bottom"
 
     var body: some View {
+        #if os(macOS)
+        VStack(spacing: 0) {
+            VKPageHeader(title: VaultTool.paste.title, onBack: onBack) {
+                if !conversation.entries.isEmpty {
+                    VKIconButton(title: "Clear conversation", systemImage: "trash") { conversation.entries.removeAll() }
+                }
+            }
+            workspace
+                .vkBelowHeader()
+            // The text field handles Return; bound to the button, it would also be taken from the fields of a result.
+            VKActionBar(actions: [VKAction(title: "Read Logins", systemImage: "text.viewfinder",
+                                           shortcut: .init(.return, modifiers: []), isEnabled: canSubmit,
+                                           perform: { submit(conversation.input) })], bindsShortcuts: false) {
+                VKBarTitle(title: "Read on this Mac, forgotten when the vault locks", systemImage: VaultTool.paste.systemImage)
+            }
+        }
+        .focusedOnAppear($inputFocused)
+        #else
         NavigationStack {
+            workspace
+                .navigationTitle("Paste")
+                .toolbar {
+                    ToolbarItem {
+                        Button {
+                            conversation.entries.removeAll()
+                        } label: {
+                            Label("Clear conversation", systemImage: "trash")
+                        }
+                        .disabled(conversation.entries.isEmpty)
+                    }
+                }
+        }
+        #endif
+    }
+
+    private var workspace: some View {
+        VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 14) {
-                        assistantBubble {
-                            Text("Paste anything with login details: a message, a note, an export, “user / password” lines. I'll turn it into logins you can check and save. Everything stays on this device and this chat is forgotten when the vault locks.")
+                    LazyVStack(alignment: .leading, spacing: VKSpace.md) {
+                        if conversation.entries.isEmpty {
+                            welcomeCard
                         }
                         ForEach(conversation.entries) { entry in
                             entryView(entry)
                         }
                         if conversation.isParsing {
                             assistantBubble {
-                                HStack {
+                                HStack(spacing: VKSpace.xs) {
                                     ProgressView().controlSize(.small)
                                     Text("Reading…")
                                 }
@@ -225,57 +405,101 @@ struct PasteChatView: View {
                         }
                         Color.clear.frame(height: 1).id(Self.bottomID)
                     }
-                    .padding()
+                    .padding(.horizontal, VKSpace.lg)
+                    .frame(maxWidth: VKLayout.pageMaxWidth, alignment: .leading)
+                    .frame(maxWidth: .infinity)
                 }
+                // Margins, not padding: what is scrolled to keeps its distance from the header too.
+                .contentMargins(.vertical, VKSpace.lg, for: .scrollContent)
                 .onChange(of: conversation.entries.count) {
-                    withAnimation { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+                    showLatest(proxy)
+                    announceAnswer()
                 }
-                .onChange(of: conversation.isParsing) {
-                    withAnimation { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
-                }
+                .onChange(of: conversation.isParsing) { showLatest(proxy) }
             }
-            .safeAreaInset(edge: .bottom) { composer }
-            .navigationTitle("Paste")
-            .toolbar {
-                ToolbarItem {
-                    Button {
-                        conversation.entries.removeAll()
-                    } label: {
-                        Label("Clear conversation", systemImage: "trash")
-                    }
-                    .disabled(conversation.entries.isEmpty)
-                }
+
+            composer
+        }
+    }
+
+    /// Goes to the end, but to the start of an answer with logins: they are read and saved from the first one on.
+    private func showLatest(_ proxy: ScrollViewProxy) {
+        withAnimation(VKMotion.ui(reduceMotion: reduceMotion)) {
+            if let last = conversation.entries.last, case .parsed = last.kind {
+                proxy.scrollTo(last.id, anchor: .top)
+            } else {
+                proxy.scrollTo(Self.bottomID, anchor: .bottom)
             }
         }
     }
 
+    private func announceAnswer() {
+        switch conversation.entries.last?.kind {
+        case .parsed(let items, _): announce(Self.foundText(items.count))
+        case .nothingFound: announce(Self.nothingFoundText)
+        case .pasted, nil: break
+        }
+    }
+
+    private var canSubmit: Bool {
+        !conversation.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !conversation.isParsing
+    }
+
+    private var welcomeCard: some View {
+        VStack(spacing: VKSpace.xs) {
+            VKMessage(title: "Paste anything with login details",
+                      message: "Notes, messages and exports all work.", systemImage: "text.bubble")
+            Text(verbatim: """
+            GitHub — https://github.com
+            username: alice@example.com
+            password: correct-horse-battery-staple
+            """)
+            .font(.callout.monospaced())
+            .foregroundStyle(.secondary)
+            .padding(VKSpace.md)
+            .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.md))
+        }
+        .frame(maxWidth: .infinity)
+    }
+
     private var composer: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            PasteButton(payloadType: String.self) { strings in
-                Task { @MainActor in submit(strings.joined(separator: "\n")) }
-            }
-            .labelStyle(.iconOnly)
-            .disabled(conversation.isParsing)
-            TextField("Paste login details…", text: $input, axis: .vertical)
+        HStack(alignment: .bottom, spacing: VKSpace.xs) {
+            TextField("Paste login details…", text: $conversation.input, axis: .vertical)
                 .lineLimit(1...8)
-                .textFieldStyle(.roundedBorder)
                 .plainTextEntry()
                 .focused($inputFocused)
-                .onChange(of: input) { model.session.noteActivity() }
-                .onSubmit { submit(input) }
-            Button {
-                submit(input)
-            } label: {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.title2)
-            }
-            .buttonStyle(.borderless)
-            .keyboardShortcut(.return, modifiers: .command)
-            .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || conversation.isParsing)
-            .accessibilityLabel("Read logins")
+                .onChange(of: conversation.input) { model.session.noteActivity() }
+                .onSubmit { submit(conversation.input) }
+                #if os(iOS)
+                .textFieldStyle(.roundedBorder)
+                #endif
+                .vkField("Login details") {
+                    PasteButton(payloadType: String.self) { strings in
+                        Task { @MainActor in submit(strings.joined(separator: "\n")) }
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonBorderShape(.roundedRectangle(radius: VKRadius.xs))
+                    .disabled(conversation.isParsing)
+                    .help("Paste from the clipboard and read it")
+                }
+                // As high as the button beside it, so that one line of text is centered on its symbol.
+                .frame(minHeight: VKLayout.fieldHeight)
+
+            #if os(iOS)
+            VKIconButton(title: "Read logins", systemImage: "arrow.up.circle.fill", tint: accent.accentTextColor,
+                         shortcut: .init(.return, modifiers: .command)) { submit(conversation.input) }
+                .keyboardShortcut(.return, modifiers: .command)
+                .imageScale(.large)
+                .disabled(!canSubmit)
+            #endif
         }
-        .padding()
+        .padding(.horizontal, VKSpace.lg)
+        .padding(.vertical, VKSpace.sm)
+        .frame(maxWidth: VKLayout.pageMaxWidth)
+        .frame(maxWidth: .infinity)
+        #if os(iOS)
         .background(.bar)
+        #endif
     }
 
     @ViewBuilder
@@ -284,41 +508,51 @@ struct PasteChatView: View {
         case .pasted(let text):
             HStack {
                 Spacer(minLength: 48)
+                // Not selectable: it usually holds a password. See `SecretText`.
                 Text(text)
-                    .font(.body.monospaced())
-                    .textSelection(.enabled)
-                    .padding(12)
-                    .foregroundStyle(.white)
-                    .background(.tint, in: RoundedRectangle(cornerRadius: 16))
+                    .font(.callout.monospaced())
+                    .padding(VKSpace.sm)
+                    .background(VKSurface.hover, in: RoundedRectangle(cornerRadius: VKRadius.md))
             }
         case .parsed(let items, let source):
+            // Its own identity: the entry's is on every card too.
             assistantBubble {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(items.count == 1 ? "I found one login. Check it, then save it."
-                                          : "I found \(items.count) logins. Check each one, then save it.")
+                VStack(alignment: .leading, spacing: VKSpace.xxs) {
+                    Text(Self.foundText(items.count))
+                        .font(.callout.weight(.medium))
                     if source == .onDeviceModel {
-                        Label("Read by Apple Intelligence on this device", systemImage: "sparkles")
+                        Label("Parsed by Apple Intelligence on this device", systemImage: "sparkles")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                 }
             }
+            .id(entry.id)
             SaveAllNewButton(model: model, items: items)
             ForEach(items) { item in
                 DraftCard(model: model, item: item)
             }
         case .nothingFound:
             assistantBubble {
-                Text("I couldn't find a username, password or one-time code in that. Try labels like “username: …” and “password: …”, or one login per line as “user / password”.")
+                Text(Self.nothingFoundText)
+                    .font(.callout)
             }
         }
     }
 
+    private static func foundText(_ count: Int) -> String {
+        count == 1 ? "Found 1 login. Review the details below, then save."
+                   : "Found \(count) logins. Review each one, then save."
+    }
+
+    private static let nothingFoundText = "Couldn't find a username, password or one-time code in that text. Try labels like “username: …” and “password: …”, or one login per line as “user / password”."
+
     private func assistantBubble(@ViewBuilder _ content: () -> some View) -> some View {
-        HStack {
+        HStack(alignment: .firstTextBaseline, spacing: VKSpace.xs) {
+            Image(systemName: "lock.shield.fill")
+                .foregroundStyle(.tint)
+                .accessibilityHidden(true)
             content()
-                .padding(12)
-                .background(.fill.secondary, in: RoundedRectangle(cornerRadius: 16))
             Spacer(minLength: 48)
         }
     }
@@ -327,7 +561,7 @@ struct PasteChatView: View {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !conversation.isParsing else { return }
         model.session.noteActivity()
-        input = ""
+        conversation.input = ""
         conversation.entries.append(.init(kind: .pasted(trimmed)))
         conversation.isParsing = true
         let conversation = conversation

@@ -69,9 +69,11 @@
     return style.visibility !== 'hidden' && style.display !== 'none';
   }
 
+  const typeOf = F.passwordMemory();
+
   function describe(el) {
     return {
-      type: el.type,
+      type: typeOf(el),
       name: el.name,
       id: el.id,
       autocomplete: el.getAttribute('autocomplete') || '',
@@ -117,11 +119,14 @@
     scanTimer = setTimeout(() => { scanTimer = 0; scan(); }, 300);
   }
 
-  // `submit` does not cross shadow boundaries, so every root gets its own listener.
+  // `submit` does not cross shadow boundaries, and from outside a closed shadow root a click or key shows only
+  // its host, so every root gets its own listeners.
   function observeRoot(root) {
     if (observedRoots.has(root)) return;
     observedRoots.add(root);
     root.addEventListener('submit', onSubmit, true);
+    root.addEventListener('click', onClick, true);
+    root.addEventListener('keydown', onEnter, true);
     new MutationObserver(scheduleScan).observe(root, {
       childList: true, subtree: true, attributes: true, attributeFilter: ['type', 'autocomplete', 'style', 'class', 'hidden'],
     });
@@ -174,8 +179,9 @@
     'app-not-running': 'Open VaultKeep to fill passwords.',
     'locked': 'Unlock VaultKeep to fill passwords.',
     'unknown-client': 'Connect VaultKeep from the toolbar button.',
-    'host-not-installed': 'The VaultKeep browser helper is not installed.',
+    'host-not-installed': 'Click Connect Chrome in VaultKeep’s Settings, Browser.',
     'not-found': 'That login is no longer available.',
+    'save-failed': 'VaultKeep could not save the password, so none was generated.',
   };
 
   const supportsPopover = typeof HTMLElement.prototype.showPopover === 'function';
@@ -198,14 +204,15 @@
                 background: #2f6fed; display: flex; align-items: center; justify-content: center; }
         .icon svg { width: 12px; height: 12px; fill: #fff; }
         .menu { position: fixed; min-width: 240px; max-width: 360px; max-height: 280px; overflow: auto; margin: 0; padding: 4px;
-                background: #fff; color: #1d1d1f; border: 1px solid #d0d0d5; border-radius: 8px;
+                background: #fff; color: #1d1d1f; border: 1px solid #d0d0d5; border-radius: 11px;
                 box-shadow: 0 6px 24px rgba(0,0,0,.18); font: 13px -apple-system, system-ui, sans-serif; list-style: none; }
         .menu[hidden], .icon[hidden] { display: none; }
         .item { display: block; width: 100%; text-align: left; padding: 6px 8px; border: 0; border-radius: 6px;
                 background: none; font: inherit; color: inherit; cursor: pointer; }
         .item:hover, .item:focus { background: #eef3ff; outline: none; }
-        .title { display: block; font-weight: 600; }
-        .sub { display: block; color: #6e6e73; font-size: 12px; }
+        .title, .sub { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .title { font-weight: 600; }
+        .sub { color: #6e6e73; font-size: 12px; }
         .note { padding: 6px 8px; color: #6e6e73; }
         @media (prefers-color-scheme: dark) {
           .menu { background: #2c2c2e; color: #f5f5f7; border-color: #3a3a3c; }
@@ -214,7 +221,7 @@
         }
       </style>
       <button class="icon" hidden aria-label="VaultKeep"><svg viewBox="0 0 16 16"><path d="M8 1a4 4 0 0 0-4 4v2H3v8h10V7h-1V5a4 4 0 0 0-4-4zm-2 6V5a2 2 0 1 1 4 0v2z"/></svg></button>
-      <ul class="menu" hidden role="listbox"></ul>`;
+      <ul class="menu" hidden></ul>`;
     const icon = shadow.querySelector('.icon');
     const menu = shadow.querySelector('.menu');
     // Keep focus in the page field while the user clicks our controls.
@@ -436,10 +443,6 @@
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && current && !ui.menu.hidden) ui.menu.hidden = true;
-    if (e.key === 'Enter') {
-      const role = roles.get(eventTarget(e));
-      if (role) capture(role.group);
-    }
   }, true);
 
   addEventListener('scroll', place, { capture: true, passive: true });
@@ -447,36 +450,41 @@
 
   // MARK: Submission
 
-  const offered = new Set();
+  const offers = globalThis.VaultKeepSaveOffer.create({ now: () => performance.now() });
   const SUBMIT_TEXT = /log.?in|sign.?in|sign.?up|register|continue|next|submit|save|create|change|update|join|anmelden|connexion|entrar|iniciar/i;
 
-  function capture(group) {
+  async function capture(group, event) {
     if (group.username?.value) lastUsername = group.username.value;
     const password = F.submittedPassword(group.passwords.map((el, k) => ({ value: el.value, isNew: group.newPasswords[k] })));
     if (!password) return;
     const username = group.username?.value || lastUsername;
-    const key = `${username}\u0000${password}`;
-    if (offered.has(key)) return;
-    offered.add(key);
-    ask({ type: 'save', username, password });
+    const key = offers.offer(event, group.owner, username, password);
+    if (key === null) return;
+    offers.answered(key, await ask({ type: 'save', username, password }));
   }
 
   function onSubmit(e) {
     const form = eventTarget(e);
     const group = groups.find((g) => g.owner === form);
-    if (group) capture(group);
+    if (group) capture(group, e);
   }
 
-  document.addEventListener('click', (e) => {
-    if (!e.isTrusted) return;
-    const button = eventTarget(e)?.closest?.('button, input[type=submit], input[type=button], input[type=image], [role=button], a');
+  function onEnter(e) {
+    if (e.key !== 'Enter') return;
+    offers.act(e, e.composedPath());
+    const role = roles.get(eventTarget(e));
+    if (role) capture(role.group, e);
+  }
+
+  function onClick(e) {
+    const button = offers.act(e, e.composedPath());
     if (!button || !button.isConnected) return;
     const isSubmit = (button.type === 'submit' && button.form) || SUBMIT_TEXT.test(button.textContent || button.value || button.getAttribute('aria-label') || '');
     if (!isSubmit) return;
     const group = groups.find((g) => g.owner === button.form)
       ?? groups.find((g) => g.owner === button.getRootNode() && (g.passwords.some((p) => p.value) || g.username?.value));
-    if (group) capture(group);
-  }, true);
+    if (group) capture(group, e);
+  }
 
   // MARK: Popup fill
 

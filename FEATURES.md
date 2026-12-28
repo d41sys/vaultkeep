@@ -76,7 +76,8 @@ Priority: **P0** first release · **P1** next · **P2** later · **Skip** does n
 | ★ Multipeer Connectivity sync (Bluetooth + peer-to-peer Wi-Fi), QR pairing, per-field merge | Strongbox/Enpass do LAN-only Wi-Fi sync | P0 |
 | Credential Exchange import (`ASCredentialImportManager`, iOS/macOS 26) | Apple, Bitwarden, Dashlane | P0 |
 | Credential Exchange export | Apple, Bitwarden, Dashlane | P1 |
-| CSV import; KDBX import and export | all | P1 |
+| CSV import | all | P0 |
+| KDBX import and export | all | P1 |
 | Mac relays to NAS / SFTP / encrypted iCloud backup | Strongbox | P2 |
 | Optional CloudKit sync | Strongbox Sync, Secrets | P2 |
 
@@ -109,7 +110,8 @@ Priority: **P0** first release · **P1** next · **P2** later · **Skip** does n
 | Control Center controls (generate password, open vault) | none | P1 |
 | Apple Watch: TOTP and logins | Strongbox, Keeper, Secrets | P2 |
 | SSH agent with per-use approval and Git signing | Strongbox, KeePassXC, 1Password, Bitwarden | P2 |
-| CLI | KeePassXC, 1Password, Bitwarden | P2 |
+| CLI: read, copy, TOTP, generate, add, edit | KeePassXC, 1Password, Bitwarden | P0 |
+| CLI: run a command with secrets, templates, secret references | 1Password | P2 |
 | Find plaintext `.env` files and SSH keys on disk | 1Password | P2 |
 | AI-agent sign-in without exposing secrets | 1Password, Bitwarden (alpha) | Skip for now |
 
@@ -119,6 +121,9 @@ Family vaults, share links, Send, emergency access, email aliases, VPN and busin
 or other people: **Skip**. One exception: AirDrop / QR handoff of a single item to a nearby paired device (**P2**).
 
 ## P0 release scope
+
+v0.1.0 supports the Mac app, the Chrome extension, CSV import and the `vaultkeep` CLI on macOS 15 and later. The iPhone app,
+system AutoFill, device sync and Credential Exchange import are in the repository as experimental.
 
 Vault + Face ID + backups · logins with history and TOTP · iOS and Mac AutoFill with one-time codes and save
 prompt · Chrome extension · Multipeer sync · paste chat box with duplicate check · Credential Exchange import ·

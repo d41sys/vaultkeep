@@ -4,7 +4,7 @@ import Testing
 @testable import VaultCore
 
 /// Cheap KDF so tests run fast; production uses KDFParams.standard().
-private func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations: 1, parallelism: 1, salt: randomBytes(16)) }
+func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations: 1, parallelism: 1, salt: randomBytes(16)) }
 
 @Suite struct CryptoTests {
     @Test func argon2idMatchesReferenceVector() throws {
@@ -60,13 +60,13 @@ private func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations:
 
         var flipped = original
         flipped.records[0].box[20] ^= 0x01
-        #expect(throws: VaultError.wrongPasswordOrCorrupted) {
+        #expect(throws: VaultError.damaged) {
             try UnlockedVault.open(JSONEncoder().encode(flipped), password: "pw")
         }
 
         var swapped = original
         (swapped.records[0].box, swapped.records[1].box) = (original.records[1].box, original.records[0].box)
-        #expect(throws: VaultError.wrongPasswordOrCorrupted) {
+        #expect(throws: VaultError.damaged) {
             try UnlockedVault.open(JSONEncoder().encode(swapped), password: "pw")
         }
     }
@@ -186,12 +186,21 @@ private func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations:
         var file = try JSONSerialization.jsonObject(with: b.serialized()) as! [String: Any]
         file["passwordKey"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(replayed))
         let tampered = try JSONSerialization.data(withJSONObject: file)
-        #expect(throws: VaultError.wrongPasswordOrCorrupted) { try UnlockedVault.open(tampered, vaultKey: b.vaultKeyData) }
+        #expect(throws: VaultError.damaged) { try UnlockedVault.open(tampered, vaultKey: b.vaultKeyData) }
     }
 
     @Test func kdfParametersBeyondTheLimitsAreRefusedBeforeRunning() {
         let huge = KDFParams(memoryKiB: .max, iterations: .max, parallelism: 1, salt: randomBytes(16))
         #expect(throws: VaultError.unsupportedKDF) { try huge.deriveKey(password: "p") }
+        // One changed bit makes 0 of the usual 4.
+        let changes: [(inout KDFParams) -> Void] = [
+            { $0.iterations = 0 }, { $0.parallelism = 0 }, { $0.memoryKiB = 31 }, { $0.salt = Data(count: 7) },
+        ]
+        for change in changes {
+            var small = KDFParams.standard()
+            change(&small)
+            #expect(throws: VaultError.unsupportedKDF) { try small.deriveKey(password: "p") }
+        }
     }
 
     @Test func clockStaysMonotonicWhenWallClockGoesBack() {
@@ -264,11 +273,59 @@ private func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations:
         let gh = v.add(CredentialDraft(title: "GitHub", urls: ["https://github.com"], username: "Me@x.com", password: "a"))
         #expect(v.duplicates(of: CredentialDraft(urls: ["https://gist.github.com"], username: "me@x.com")).map(\.id) == [gh.id])
         #expect(v.duplicates(of: CredentialDraft(urls: ["https://github.com"], username: "other")).isEmpty)
-        #expect(v.duplicates(of: CredentialDraft(title: "github", username: "me@x.com")).isEmpty, "no site and different shape")
+        for title in ["github", " GitHub", "github.com", "www.github.com"] {
+            #expect(v.duplicates(of: CredentialDraft(title: title, username: "me@x.com")).map(\.id) == [gh.id], "\(title)")
+        }
+        #expect(v.duplicates(of: CredentialDraft(title: "github", username: "me@x.com ")).map(\.id) == [gh.id], "as it is saved")
+        for title in ["", "com", "git", "gist.github.com", "www", "www.github"] {
+            #expect(v.duplicates(of: CredentialDraft(title: title, username: "me@x.com")).isEmpty, "\(title)")
+        }
+        #expect(v.duplicates(of: CredentialDraft(title: "github", username: "other")).isEmpty)
+        #expect(v.duplicates(of: CredentialDraft(title: "GitHub", urls: ["https://example.com"], username: "me@x.com")).isEmpty)
+
+        // A login lost from the vault is not still there because of another one's website.
+        let other = try UnlockedVault.create(password: "p", kdf: fastKDF())
+        let lost = other.add(CredentialDraft(title: "GitHub", username: "me@x.com", password: "old"))
+        let same = other.add(CredentialDraft(urls: ["https://github.com"], username: "me@x.com", password: "old"))
+        let app = other.add(CredentialDraft(title: "GitHub", urls: ["androidapp://com.github.android"], username: "me@x.com", password: "old"))
+        #expect(v.stillHas([lost, same, app]) == [same.id])
+
+        let work = v.add(CredentialDraft(title: "Work", urls: ["https://www.accounts.google.co.uk/x"], username: "me@x.com"))
+        for title in ["work", "Google", "accounts", "accounts.google.co.uk"] {
+            #expect(v.duplicates(of: CredentialDraft(title: title, username: "me@x.com")).map(\.id) == [work.id], "\(title)")
+        }
+        #expect(v.duplicates(of: CredentialDraft(title: "uk", username: "me@x.com")).isEmpty)
 
         try v.learn(url: "https://github.enterprise.io/login", for: gh.id)
         try v.learn(url: "https://github.com/settings", for: gh.id) // already matches: no change
         #expect(v[gh.id]?.urls.value == ["https://github.com", "https://github.enterprise.io"])
+    }
+}
+
+@Suite struct NewLoginTests {
+    /// "Save all" saves these.
+    @Test func eachDraftIsComparedWithTheVaultAndTheDraftsBeforeIt() throws {
+        let v = try UnlockedVault.create(password: "p", kdf: fastKDF())
+        v.add(CredentialDraft(title: "GitHub", urls: ["https://github.com"], username: "me", password: "a"))
+        let drafts = [
+            CredentialDraft(title: "github", username: "me", password: "b"),                        // in the vault
+            CredentialDraft(title: "Shop", urls: ["https://shop.example"], username: "me"),
+            CredentialDraft(title: "Shop", urls: ["https://shop.example"], username: "me"),         // equal
+            CredentialDraft(title: "shop", username: "Me", password: "x"),                          // the one before, without its site
+            CredentialDraft(title: "Shop", username: "other"),
+            CredentialDraft(username: "anna", password: "1"),
+            CredentialDraft(username: "anna ", password: "1"),                                      // equal once cleaned up
+            CredentialDraft(username: "anna", password: "2"),
+            CredentialDraft(title: "Mail", username: "me", totpSecret: "not a secret!"),            // cannot be saved
+            CredentialDraft(title: "Mail", username: "me"),
+        ]
+        #expect(v.newLogins(among: drafts) == [1, 4, 5, 7, 9])
+        #expect(v.credentials.count == 1)
+
+        for i in v.newLogins(among: drafts) { v.add(try drafts[i].cleaned()) }
+        #expect(v.credentials.count == 6)
+        // Pressing it again saves nothing, also of the drafts that were left out.
+        #expect(v.newLogins(among: drafts).isEmpty)
     }
 }
 
@@ -289,7 +346,7 @@ private func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations:
         v.add(CredentialDraft(title: "two"))
         try store.save(v, now: t0.addingTimeInterval(120)) // within 15 min: no new backup
         #expect(try store.backups().count == 1)
-        #expect(try store.newestBackupDate() == t0.addingTimeInterval(60))
+        #expect(try store.datedBackups().map(\.date) == [t0.addingTimeInterval(60)])
 
         v.add(CredentialDraft(title: "three"))
         try store.save(v, now: t0.addingTimeInterval(60 + 15 * 60))
@@ -309,9 +366,9 @@ private func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations:
         // The app and the AutoFill extension each open the file, then edit independently.
         let app = try UnlockedVault.open(store.load(), password: "p")
         let ext = try UnlockedVault.open(store.load(), password: "p")
-        let peerWatermark = app.sequence // a paired phone has pulled everything up to here
         let fromApp = app.add(CredentialDraft(title: "From app"))
         try store.save(app)
+        let peerWatermark = app.sequence // a paired phone has pulled everything up to here
         var d = CredentialDraft(ext[shared.id]!); d.password = "new"; try ext.update(shared.id, to: d)
         let absorbed = try store.save(ext)
 
@@ -321,6 +378,87 @@ private func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations:
         #expect(final[shared.id]?.password.value == "new")
         #expect(Set(final.changes(since: peerWatermark).map(\.id)) == [fromApp.id, shared.id],
                 "the extension's edit must be numbered above everything the peer already pulled")
+    }
+
+    @Test func aChangeByAnotherProcessIsStillOfferedToAPeerThatIsAhead() throws {
+        let store = tempStore()
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        let app = try UnlockedVault.create(password: "p", kdf: fastKDF())
+        try store.save(app)
+        let ext = try UnlockedVault.open(store.load(), password: "p")
+        let fromExtension = ext.add(CredentialDraft(title: "From extension"))
+        try store.save(ext)
+
+        // Meanwhile the app received several changes from a phone, which now holds everything up to the app's counter.
+        let phone = UnlockedVault.join(app.identity)
+        for i in 0..<3 { phone.add(CredentialDraft(title: "From phone \(i)")) }
+        app.merge(phone.changes(since: 0))
+        let phoneWatermark = app.sequence
+        try store.save(app)
+
+        #expect(app.changes(since: phoneWatermark).map(\.id).contains(fromExtension.id))
+        let reopened = try UnlockedVault.open(store.load(), password: "p")
+        #expect(reopened.changes(since: phoneWatermark).map(\.id).contains(fromExtension.id))
+    }
+
+    @Test func anOlderFilePutBackLeavesTheOpenVaultUnsaved() throws {
+        let store = tempStore()
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        let vault = try UnlockedVault.create(password: "p", kdf: fastKDF())
+        try store.save(vault)
+        let older = try store.load()
+        vault.add(CredentialDraft(title: "Newer"))
+        try store.save(vault)
+        #expect(!vault.hasUnsavedChanges)
+
+        try vault.absorb(older)
+
+        #expect(vault.hasUnsavedChanges)
+    }
+
+    /// A peer may know the higher number, so it has to reach the file even if the file has the same contents.
+    @Test func aRecordNumberedAboveTheFilesIsUnsaved() throws {
+        let store = tempStore()
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        let app = try UnlockedVault.create(password: "p", kdf: fastKDF())
+        let login = app.add(CredentialDraft(title: "Login"))
+        try store.save(app)
+        let older = try store.load()
+        for name in ["a", "b", "c"] { try app.update(login.id, to: CredentialDraft(title: "Login", username: name)) }
+        try store.save(app)
+        let known = app.sequence
+
+        // The older file is put back, and another process goes on from there.
+        Thread.sleep(forTimeInterval: 0.01) // so that its changes are the later ones
+        let other = try UnlockedVault.open(older, password: "p")
+        try other.update(login.id, to: CredentialDraft(title: "Login", username: "d"))
+        let second = other.add(CredentialDraft(title: "Second"))
+        for i in 0..<10 { try other.update(second.id, to: CredentialDraft(title: "Second", username: "\(i)")) }
+        try app.absorb(other.serialized())
+
+        #expect(app.credentials == other.credentials)
+        #expect(app.sequence == other.sequence)
+        #expect(app.changes(since: known).contains { $0.id == login.id })
+        #expect(app.hasUnsavedChanges)
+    }
+
+    @Test func takingOverTheFilesChangesLeavesNothingUnsaved() throws {
+        let store = tempStore()
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        let app = try UnlockedVault.create(password: "p", kdf: fastKDF())
+        let kept = app.add(CredentialDraft(title: "Kept"))
+        try store.save(app)
+        let ext = try UnlockedVault.open(store.load(), password: "p")
+        for i in 0..<20 { ext.add(CredentialDraft(title: "From extension \(i)")) }
+        try ext.changePassword(to: "q", kdf: fastKDF())
+        try store.save(ext)
+
+        try app.absorb(store.load())
+        #expect(!app.hasUnsavedChanges)
+
+        try app.delete(kept.id)
+        try app.absorb(store.load())
+        #expect(app.hasUnsavedChanges)
     }
 
     @Test func prunesToLimit() throws {
@@ -345,6 +483,52 @@ private func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations:
         """)
         #expect(r == [CredentialDraft(title: "netflix.com", urls: ["https://www.netflix.com/login"],
                                       username: "me@example.com", password: "p@ss: word!")])
+    }
+
+    /// Several labeled fields on one line, as people type them into chat messages.
+    @Test func labelsOnOneLine() {
+        #expect(PasteParser.parse("GitHub user: me@example.com pass: hunter2-Correct-Horse url: github.com")
+            == [CredentialDraft(title: "GitHub", urls: ["https://github.com"], username: "me@example.com",
+                                password: "hunter2-Correct-Horse")])
+        #expect(PasteParser.parse("username=bob password=a b=c")
+            == [CredentialDraft(username: "bob", password: "a b=c")])
+        // One label stays one field, colons in the value included.
+        #expect(PasteParser.parse("Password: p@ss: word!")
+            == [CredentialDraft(password: "p@ss: word!")])
+    }
+
+    /// The first line is the one Paste & Parse shows as its example.
+    @Test(arguments: ["GitHub — https://github.com", "GitHub - https://github.com", "GitHub: https://github.com"])
+    func aNameAndALinkOnOneLine(heading: String) {
+        #expect(PasteParser.parse("\(heading)\nusername: alice@example.com\npassword: correct-horse")
+            == [CredentialDraft(title: "GitHub", urls: ["https://github.com"], username: "alice@example.com",
+                                password: "correct-horse")])
+        // Without labels the heading still counts as the line above the password.
+        #expect(PasteParser.parse("\(heading)\nhunter2-xyz")
+            == [CredentialDraft(title: "GitHub", urls: ["https://github.com"], password: "hunter2-xyz")])
+        #expect(PasteParser.parse("\(heading)\nalice\nhunter2-xyz")
+            == [CredentialDraft(title: "GitHub", urls: ["https://github.com"], username: "alice", password: "hunter2-xyz")])
+    }
+
+    /// A website decides where the login is filled, so a link that only comes along must not become one.
+    @Test(arguments: [
+        "username: alice\npassword: x1y2z3\nReset password: https://help.example/reset",
+        "username: alice\npassword: x1y2z3\n\nReset password: https://help.example/reset",
+        "username: alice\npassword: x1y2z3\n\nHelp example: https://help.example/reset",
+        "username: alice\npassword: x1y2z3\nHelp example: https://help.example/reset",
+        "Reset password: https://help.example/reset\nusername: alice\npassword: x1y2z3",
+        "Help: https://help.shop.co.uk/?to=https://help.example/reset\nusername: alice\npassword: x1y2z3",
+        "GitHub\nalice\nHelp: https://help.example/reset\npassword: x1y2z3",
+    ])
+    func aLinkToHelpIsNoWebsite(text: String) throws {
+        let drafts = PasteParser.parse(text)
+        let draft = try #require(drafts.first)
+        #expect(drafts.count == 1 && draft.urls.isEmpty)
+        #expect(draft.username == "alice" || draft.title == "GitHub")
+        #expect(draft.password == "x1y2z3")
+        #expect((draft.title + "\n" + draft.notes).contains("https://help.example/reset"))
+        let named = try #require(PasteParser.parse(text + "\nwebsite: https://github.com").first)
+        #expect(named.urls == ["https://github.com"])
     }
 
     @Test func unlabeledSiteUserPassword() {

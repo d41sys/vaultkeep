@@ -3,19 +3,33 @@ import SwiftUI
 import VaultCore
 import VaultPlatform
 
-/// The app's whole window: onboarding, the lock screen, or the vault, depending on the session state.
+/// The app's whole window: onboarding, the lock screen, recovery, or the vault, depending on the session state.
 /// Nothing from the vault is part of the view tree while it is locked.
 public struct RootView: View {
     let model: AppModel
+    #if os(iOS)
+    private let isNarrow = true
+    #else
+    private let isNarrow = false
+    #endif
 
     public init(model: AppModel) {
         self.model = model
     }
 
     public var body: some View {
-        content
-            .privacyCover()
-            .errorAlert(Binding(get: { model.errorMessage }, set: { model.errorMessage = $0 }))
+        VStack(spacing: 0) {
+            content
+            SaveNotices(model: model, inset: VKSpace.sm, isCompact: isNarrow)
+        }
+        #if os(macOS)
+        .vkWindowChrome()
+        #endif
+        .privacyCover()
+        .errorAlert(Binding(get: { model.errorMessage }, set: { model.errorMessage = $0 }))
+        #if os(iOS)
+        .modifier(UnsavedLockAlert(model: model))
+        #endif
     }
 
     @ViewBuilder
@@ -24,6 +38,7 @@ public struct RootView: View {
         case .noVault: OnboardingView(model: model)
         case .locked: UnlockView(model: model)
         case .unlocked: MainView(model: model)
+        case .recovery(let problem): RecoveryView(model: model, problem: problem)
         }
     }
 }
@@ -32,7 +47,7 @@ struct PrivacyCover: View {
     var body: some View {
         ZStack {
             Rectangle().fill(.background)
-            VStack(spacing: 12) {
+            VStack(spacing: VKSpace.sm) {
                 Image(systemName: "lock.shield.fill")
                     .font(.system(size: 64))
                     .foregroundStyle(.tint)
@@ -121,7 +136,7 @@ struct ImportReviewView: View {
 
     private func loaded(_ preview: CredentialExchangeImport.Preview) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: VKSpace.sm) {
                 Text("\(preview.candidates.count) items from \(preview.exporterDisplayName). Review each one, then save it.")
                     .foregroundStyle(.secondary)
                 if preview.skippedPasskeys > 0 {

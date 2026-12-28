@@ -1,6 +1,7 @@
+import CryptoKit
 import Foundation
+import LocalTransport
 import Observation
-import Security
 import VaultCore
 #if canImport(UIKit)
 import UIKit
@@ -12,8 +13,15 @@ import AppKit
 ///
 /// Persistence is immediate: every mutation helper (and `save()`, for changes made directly on `vault`, such as
 /// sync merges) writes the whole vault through `VaultStore` before returning, so nothing is lost if the app is
-/// killed. A vault serializes in milliseconds, and `VaultStore` throttles backups itself. If a save throws, the
-/// change stays in memory and is written by the next successful save.
+/// killed. A vault serializes in milliseconds, and `VaultStore` throttles backups itself.
+///
+/// If a save fails, the change stays in the open vault and `failedSave` is set until a save succeeds. The mutation
+/// helpers do not throw for it, because the change was made: a caller that repeated it would add a login twice. A
+/// caller whose user cannot see `failedSave` checks it afterwards.
+///
+/// Recovery: with no vault in memory, a damaged file, or a missing one with backups, shows as `recovery`, and no vault
+/// can be created or joined over it. With the vault open, a damaged or missing file is written again from memory
+/// before the vault leaves it.
 ///
 /// Auto-lock: the vault locks once `autoLockInterval` passes without `noteActivity()`, measured on the
 /// continuous clock (time asleep counts), and immediately on system sleep, screen lock, session switch, or (iOS)
@@ -26,12 +34,45 @@ public final class VaultSession {
         case noVault
         case locked
         case unlocked(UnlockedVault)
+        /// There is a vault, but only a backup can bring it back.
+        case recovery(Recovery)
+    }
+
+    public enum Recovery: Equatable, Sendable {
+        /// The file does not decode, or the right password showed that its contents do not verify. It stays in place.
+        case damaged
+        /// There is no file, but there are backups.
+        case missing
     }
 
     public enum SessionError: Error, Equatable {
         case locked
         case noVault
         case vaultExists
+        /// The vault file is gone, but there are backups.
+        case needsRecovery
+        /// The vault file is no longer the one the user agreed to replace.
+        case fileChanged
+    }
+
+    /// Changes that are only in memory because they could not be written.
+    public struct FailedSave {
+        /// When the first of these changes failed to save.
+        public let since: Date
+        /// Everything newer than this is only in memory: `since`, or, if the file no longer holds this vault, the time of
+        /// the last change that the vault's newest backup has. Nil if there is no backup.
+        public let savedUntil: Date?
+        public let lastTried: Date
+        public let error: any Error
+        /// The vault's change counter at the last attempt.
+        fileprivate let sequence: UInt64
+    }
+
+    /// Changes that were dropped because the vault locked while it could not be saved, or before a batch was.
+    public struct LostChanges: Codable, Equatable, Sendable {
+        /// Nil if nothing of the vault was left on disk.
+        public let since: Date?
+        public let until: Date
     }
 
     public private(set) var state: State
@@ -42,31 +83,72 @@ public final class VaultSession {
     /// Increments whenever vault contents may have changed (unlock, local edit, merge from disk or sync).
     /// `UnlockedVault` is not observable, so views read this to re-render.
     public private(set) var revision = 0
+    /// Set while the open vault holds changes that failed to save.
+    public private(set) var failedSave: FailedSave?
+    /// What automatic locking dropped, until `dismissLostChanges()`. Kept in `defaults`, so it also outlives the app.
+    public private(set) var lostChanges: LostChanges? {
+        didSet { defaults.set(lostChanges.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.lostChangesKey) }
+    }
+    private static let lostChangesKey = "VaultKeepLostChanges"
+    /// The name of the copy kept of a damaged file the open vault was written over, until `dismissKeptDamagedCopy()`.
+    /// Kept in `defaults`.
+    public private(set) var keptDamagedCopy: String? {
+        didSet { defaults.set(keptDamagedCopy, forKey: Self.keptDamagedCopyKey) }
+    }
+    private static let keptDamagedCopyKey = "VaultKeepKeptDamagedCopy"
+    /// Whether the vault file could not be opened and there are backups: the lock screen then offers to open one.
+    public private(set) var offersBackup = false
+    /// The digest of the file the right password or the open vault last showed to be damaged, so that it is still known
+    /// once the vault is locked or the app restarted.
+    private static let damagedFileKey = "VaultKeepDamagedFile"
+    /// A backup opened with no vault open, to look at until the user confirms replacing the vault file with it.
+    public internal(set) var openedBackup: OpenedBackup?
+    /// Raised to make a backup that is still opening come to nothing, like `lockCount` for unlocking.
+    @ObservationIgnored var backupRequest = 0
+    /// Runs before the vault file is replaced with a backup: what was synced from other devices has to be asked for
+    /// again.
+    @ObservationIgnored var willReplaceVaultFile: (() -> Void)?
+    /// Run at every lock, for what was allowed only while the vault was open.
+    @ObservationIgnored private var lockHandlers: [() -> Void] = []
 
     @ObservationIgnored public let store: VaultStore
-    @ObservationIgnored public let biometrics: BiometricKeyStore
+    @ObservationIgnored public let biometrics: any BiometricKeyStoring
     @ObservationIgnored public let clipboard: ClipboardService
-    @ObservationIgnored public var publishesAutoFillIdentities: Bool
+    @ObservationIgnored private let defaults: UserDefaults
+    /// Whether saving updates the system's AutoFill suggestions. By default only in an app with the extension that
+    /// can fill them in.
+    @ObservationIgnored public let publishesAutoFillIdentities: Bool
     /// Nil disables idle locking (system events still lock).
     @ObservationIgnored public var autoLockInterval: Duration? {
         didSet { scheduleAutoLock() }
     }
     @ObservationIgnored public var locksOnBackground = true
 
+    /// Counts locks, also those made while the session is locked. Unlocking takes time, so every way of
+    /// unlocking notes the count when it starts and passes it to `finishUnlock`.
+    @ObservationIgnored public private(set) var lockCount = 0
+    /// Counts the batches `apply` wrote, so that an unlock can tell that one was written while it ran.
+    @ObservationIgnored private var batchesSaved = 0
     @ObservationIgnored private var lastActivity = ContinuousClock.now
     @ObservationIgnored private var autoLockTask: Task<Void, Never>?
     @ObservationIgnored private var autoFillTask: Task<Void, Never>?
     @ObservationIgnored private var observers: NotificationObservers?
 
-    public init(store: VaultStore, biometrics: BiometricKeyStore = BiometricKeyStore(),
-                clipboard: ClipboardService = ClipboardService(), autoLockInterval: Duration? = .seconds(300),
-                publishesAutoFillIdentities: Bool = true, observesSystemEvents: Bool = true) {
+    public init(store: VaultStore, biometrics: any BiometricKeyStoring = BiometricKeyStore(),
+                clipboard: ClipboardService = ClipboardService(), defaults: UserDefaults = .standard,
+                autoLockInterval: Duration? = .seconds(300),
+                publishesAutoFillIdentities: Bool = Bundle.main.containsAutoFillExtension,
+                observesSystemEvents: Bool = true) {
         self.store = store
         self.biometrics = biometrics
         self.clipboard = clipboard
+        self.defaults = defaults
         self.autoLockInterval = autoLockInterval
         self.publishesAutoFillIdentities = publishesAutoFillIdentities
-        state = store.exists ? .locked : .noVault
+        state = Self.closedState(store: store, defaults: defaults)
+        keptDamagedCopy = defaults.string(forKey: Self.keptDamagedCopyKey)
+        lostChanges = defaults.data(forKey: Self.lostChangesKey)
+            .flatMap { try? JSONDecoder().decode(LostChanges.self, from: $0) }
         if let id = try? storedVaultID() { isBiometricUnlockEnabled = biometrics.hasKey(for: id) }
         if observesSystemEvents { observers = NotificationObservers(session: self) }
     }
@@ -78,53 +160,141 @@ public final class VaultSession {
     // MARK: Lifecycle
 
     /// Creates, saves and unlocks a new vault. If `enableBiometrics` is set and storing the key fails, the vault
-    /// still exists and stays unlocked; the error is rethrown.
+    /// still exists and stays unlocked; the error is rethrown. If `lock()` was called meanwhile, the vault is saved
+    /// but stays locked, and `enableBiometrics` throws `SessionError.locked`.
     public func createVault(password: String, enableBiometrics: Bool, kdf: KDFParams = .standard()) async throws {
-        guard !store.exists else { throw SessionError.vaultExists }
+        try expectNoVaultToReplace()
+        let lockCountAtStart = lockCount
         let vault = try await Self.create(password: password, kdf: kdf)
         try store.save(vault)
-        didUnlock(vault)
+        _ = finishUnlock(vault, lockCountAtStart: lockCountAtStart)
         publishAutoFill(vault)
         if enableBiometrics { try self.enableBiometrics() }
     }
 
     /// Saves and unlocks a replica received by pairing (`UnlockedVault.join`). It opens with the same master
-    /// password as the inviting device; records arrive with the first sync.
-    public func adoptJoinedVault(_ vault: UnlockedVault) throws {
-        guard !store.exists else { throw SessionError.vaultExists }
+    /// password as the inviting device; records arrive with the first sync. `lockCountAtStart` is `lockCount` when
+    /// the user started joining: if `lock()` was called since, the replica is saved but stays locked.
+    public func adoptJoinedVault(_ vault: UnlockedVault, lockCountAtStart: Int) throws {
+        try expectNoVaultToReplace()
         try store.save(vault)
-        didUnlock(vault)
+        _ = finishUnlock(vault, lockCountAtStart: lockCountAtStart)
     }
 
-    /// Key derivation runs off the main actor.
+    /// Key derivation runs off the main actor. Throws `SessionError.locked` if `lock()` was called meanwhile.
     public func unlock(password: String) async throws {
+        let lockCountAtStart = lockCount
+        let batchesAtStart = batchesSaved
         let data = try loadVaultData()
-        didUnlock(try await Self.open(data, password: password))
+        let vault: UnlockedVault
+        do {
+            vault = try await Self.open(data, password: password)
+        } catch VaultError.damaged {
+            noteDamaged(data)
+            throw VaultError.damaged
+        } catch let error as VaultError where error == .wrongPasswordOrCorrupted || error == .unsupportedKDF {
+            offerBackup()
+            throw error
+        }
+        guard finishUnlock(vault, lockCountAtStart: lockCountAtStart) else { throw SessionError.locked }
+        if batchesSaved != batchesAtStart { takeInSavedBatch() }
     }
 
     /// Shows the biometric prompt with `reason`. On `BiometricError.keyInvalidated` the stored key is gone or
     /// the enrollment changed: `isBiometricUnlockEnabled` turns false and the user must unlock with the password.
+    /// Throws `SessionError.locked` if `lock()` was called meanwhile, also while the prompt was showing.
     public func unlockWithBiometrics(reason: String) async throws {
+        let lockCountAtStart = lockCount
+        let batchesAtStart = batchesSaved
         let data = try loadVaultData()
-        let id = try UnlockedVault.vaultID(in: data)
-        let key: Data
+        let vault: UnlockedVault
         do {
-            key = try await biometrics.load(for: id, reason: reason)
-        } catch {
-            if error == .keyInvalidated {
-                try? biometrics.delete(for: id)
-                isBiometricUnlockEnabled = false
+            let id = try UnlockedVault.vaultID(in: data)
+            let key: Data
+            do {
+                key = try await biometrics.load(for: id, reason: reason)
+            } catch {
+                if error == .keyInvalidated {
+                    try? biometrics.delete(for: id)
+                    isBiometricUnlockEnabled = false
+                }
+                throw error
             }
-            throw error
+            vault = try await Self.open(data, vaultKey: key)
+        } catch VaultError.damaged {
+            noteDamaged(data)
+            throw VaultError.damaged
+        } catch VaultError.wrongPasswordOrCorrupted {
+            throw BiometricError.keyDoesNotFit
         }
-        didUnlock(try await Self.open(data, vaultKey: key))
+        guard finishUnlock(vault, lockCountAtStart: lockCountAtStart) else { throw SessionError.locked }
+        if batchesSaved != batchesAtStart { takeInSavedBatch() }
     }
 
+    func onLock(_ handler: @escaping () -> Void) {
+        lockHandlers.append(handler)
+    }
+
+    /// Locks whatever happens, for locks nobody can answer a question about (idle, sleep, screen lock). Tries to save
+    /// unsaved changes first; if that fails they are lost, which `lostChanges` then says. Also makes an unlock that is
+    /// still running end locked.
     public func lock() {
+        if let failure = endSession() { noteLostChanges(since: failure.savedUntil) }
+    }
+
+    /// Adds to what was lost before and not dismissed yet.
+    private func noteLostChanges(since: Date?) {
+        var since = since
+        if let earlier = lostChanges {
+            since = if let a = since, let b = earlier.since { min(a, b) } else { nil }
+        }
+        lostChanges = LostChanges(since: since, until: .now)
+    }
+
+    /// The lock a user asks for. If unsaved changes cannot be saved, throws and stays unlocked, so that the user can
+    /// be asked before `lockDiscardingChanges()`.
+    public func lockAfterSaving() throws {
+        try ensureSaved()
+        _ = endSession(saving: false)
+    }
+
+    /// Like `lock()`, once the user agreed to lose what cannot be saved: does not report it again.
+    public func lockDiscardingChanges() {
+        _ = endSession()
+    }
+
+    /// Returns what could not be saved.
+    private func endSession(saving: Bool = true) -> FailedSave? {
+        lockCount += 1
         autoLockTask?.cancel()
         autoLockTask = nil
         clipboard.clearIfUnchanged()
-        if case .unlocked = state { state = .locked }
+        closeBackup()
+        lockHandlers.forEach { $0() }
+        guard case .unlocked = state else { return nil }
+        if saving { try? ensureSaved() }
+        let failure = failedSave
+        failedSave = nil
+        // Not simply locked: the file may be one that could not be put right.
+        state = Self.closedState(store: store, defaults: defaults)
+        return failure
+    }
+
+    /// Whether there is a lasting problem with the vault file that the user has not seen to.
+    public var hasSaveNotice: Bool {
+        failedSave != nil || lostChanges != nil || keptDamagedCopy != nil
+    }
+
+    /// While `apply` is writing a batch of logins, which goes on if the vault locks meanwhile.
+    public var isSavingBatch: Bool { batchesBeingSaved > 0 }
+    @ObservationIgnored private var batchesBeingSaved = 0
+
+    public func dismissLostChanges() {
+        lostChanges = nil
+    }
+
+    public func dismissKeptDamagedCopy() {
+        keptDamagedCopy = nil
     }
 
     /// Stores the vault key behind the current biometric enrollment.
@@ -141,6 +311,12 @@ public final class VaultSession {
 
     // MARK: Auto-lock
 
+    /// The idle time the user picks. Picking is using the app: a shorter one must not be over at once.
+    public func chooseAutoLockInterval(_ interval: Duration?) {
+        noteActivity()
+        autoLockInterval = interval
+    }
+
     /// Call on user interaction; restarts the idle interval.
     public func noteActivity() {
         lastActivity = .now
@@ -155,12 +331,12 @@ public final class VaultSession {
     }
 
     private var autoLockDeadline: ContinuousClock.Instant? {
-        guard case .unlocked = state, let autoLockInterval else { return nil }
+        guard vault != nil || openedBackup != nil, let autoLockInterval else { return nil }
         return lastActivity.advanced(by: autoLockInterval)
     }
 
     /// Sleeps until the current deadline, then re-checks: activity in the meantime pushes the deadline out.
-    private func scheduleAutoLock() {
+    func scheduleAutoLock() {
         autoLockTask?.cancel()
         autoLockTask = Task { [weak self] in
             while let deadline = self?.autoLockDeadline {
@@ -173,6 +349,7 @@ public final class VaultSession {
     fileprivate func systemWillSuspendOrSleep() { lock() }
     fileprivate func appDidEnterBackground() { if locksOnBackground { lock() } }
     fileprivate func appDidBecomeActive() { lockIfIdle() }
+    fileprivate func appWillTerminate() { clipboard.clearIfUnchanged() }
 
     // MARK: Mutations
 
@@ -181,55 +358,221 @@ public final class VaultSession {
         let vault = try unlockedVault()
         noteActivity()
         let credential = vault.add(draft)
-        try save()
+        try? save()
         return credential
     }
 
     public func update(_ id: UUID, to draft: CredentialDraft) throws {
         try unlockedVault().update(id, to: draft)
         noteActivity()
-        try save()
+        try? save()
     }
 
     public func delete(_ id: UUID) throws {
         try unlockedVault().delete(id)
         noteActivity()
-        try save()
+        try? save()
     }
 
     /// Self-learning AutoFill: remembers that the user picked `id` for `url`.
     public func learn(url: String, for id: UUID) throws {
         try unlockedVault().learn(url: url, for: id)
         noteActivity()
-        try save()
+        try? save()
+    }
+
+    /// Saves many changes at once, for an import: a backup first, then one save, all off the main actor, so that the
+    /// window stays responsive. Returns the logins that were added. Throws if it cannot be done, and then none of the
+    /// changes are in the vault.
+    ///
+    /// `changes` gets the vault as the file holds it right before the save, with what other processes wrote, and makes
+    /// the batch and whatever the caller wants back. If it returns nil, nothing is saved. A lock while this runs does
+    /// not stop the save, and the session stays locked. If nothing is saved then, `lostChanges` says so.
+    @discardableResult
+    public func apply<Result: Sendable>(
+        _ changes: @escaping @Sendable (UnlockedVault) throws -> (LoginBatch, Result)?
+    ) async throws -> (result: Result, added: [Credential])? {
+        let vault = try unlockedVault()
+        noteActivity()
+        // The copy is made from the file, which must have everything this session has.
+        try saveUnsavedChanges()
+        let store = store, key = vault.vaultKeyData, start = Date()
+        var outcome: BatchOutcome<Result>?
+        batchesBeingSaved += 1
+        defer {
+            batchesBeingSaved -= 1
+            // The lock closed the view that asked for this and would have shown the error.
+            if outcome == nil, self.vault !== vault { noteLostChanges(since: start) }
+        }
+        do {
+            outcome = try await Self.saveBatch(store: store, key: key, changes)
+        } catch let error where [.damaged, .wrongPasswordOrCorrupted].contains(error as? VaultError)
+            || (error as? CocoaError)?.code == .fileReadNoSuchFile {
+            // A damaged or missing file is written again from memory first.
+            try ensureSaved()
+            outcome = try await Self.saveBatch(store: store, key: key, changes)
+        }
+        guard let outcome else { return nil }
+        if !outcome.saved.isEmpty {
+            batchesSaved += 1
+            if self.vault === vault {
+                vault.adopt(outcome.saved)
+                revision += 1
+                publishAutoFill(vault)
+            } else {
+                takeInSavedBatch()
+            }
+        }
+        return (outcome.result, outcome.added)
+    }
+
+    /// For a session unlocked again since the batch started, which may have read the file from before it.
+    private func takeInSavedBatch() {
+        guard vault != nil else { return }
+        // If this fails, the logins are on disk, and the next save or reload brings them in.
+        try? reloadFromDisk()
+        if let vault { publishAutoFill(vault) }
+    }
+
+    /// "Save all": saves in one batch, each as `pastedAsNew()`, those of `drafts` that are new to the vault as it is
+    /// right before the save. Returns each saved login with the index of its draft.
+    public func addNew(_ drafts: [CredentialDraft]) async throws -> [(Int, Credential)] {
+        let done = try await apply { vault in
+            let new = vault.newLogins(among: drafts)
+            return (LoginBatch(added: try new.map { try drafts[$0].cleaned().pastedAsNew() }), new)
+        }
+        guard let done else { return [] }
+        // Another process saved the others, which then show as saved.
+        if done.result.count < drafts.count, vault != nil { try? reloadFromDisk() }
+        return Array(zip(done.result, done.added))
+    }
+
+    private struct BatchOutcome<Result: Sendable>: Sendable {
+        let result: Result
+        let added: [Credential]
+        let saved: [SavedLogin]
+    }
+
+    private nonisolated static func saveBatch<Result: Sendable>(
+        store: VaultStore, key: Data, _ changes: @Sendable (UnlockedVault) throws -> (LoginBatch, Result)?
+    ) async throws -> BatchOutcome<Result>? {
+        let copy = try UnlockedVault.open(store.load(), vaultKey: key)
+        guard let (batch, result) = try changes(copy) else { return nil }
+        guard !batch.added.isEmpty || !batch.updated.isEmpty else {
+            return BatchOutcome(result: result, added: [], saved: [])
+        }
+        try store.makeBackup(of: copy)
+        let before = copy.sequence
+        let added = copy.apply(batch)
+        try store.save(copy)
+        // After the save, which numbers the logins again if another process saved meanwhile.
+        let changed = copy.saved(since: before)
+        return BatchOutcome(result: result, added: added, saved: changed)
     }
 
     /// Merges changes another process (the AutoFill extension) saved, writes the vault and republishes AutoFill
-    /// identities. Mutation helpers call this; call it yourself after changing `vault` directly (sync merges,
-    /// password change). It does not count as user activity, so merges from other devices never postpone auto-lock.
-    public func save() throws {
+    /// identities. Mutation helpers call this; call it yourself after changing `vault` directly (sync merges). It does
+    /// not count as user activity, so merges from other devices never postpone auto-lock.
+    /// A `generated` password is kept only if the save succeeds, and is not a change at risk if it fails; the same
+    /// goes for a `change` of the master password.
+    public func save(adding generated: (password: String, site: String)? = nil,
+                     changing change: PasswordChange? = nil) throws {
         let vault = try unlockedVault()
-        try store.save(vault)
+        do {
+            try store.save(vault, adding: generated, changing: change) { keptDamagedCopy = $0.lastPathComponent }
+        } catch {
+            // Show a change that is only in memory, but do not count retries: sync tries again on every revision.
+            if failedSave?.sequence != vault.sequence { revision += 1 }
+            if vault.hasUnsavedChanges {
+                let now = Date(), since = failedSave?.since ?? now
+                let savedUntil = fileHolds(vault) ? since : lastChangeInBackups(of: vault).map { min($0, since) }
+                failedSave = FailedSave(since: since, savedUntil: savedUntil, lastTried: now, error: error,
+                                        sequence: vault.sequence)
+            } else {
+                failedSave = nil
+            }
+            throw error
+        }
+        failedSave = nil
         revision += 1
         publishAutoFill(vault)
     }
 
+    /// Whether what was saved of `vault` earlier is still in the vault file.
+    private func fileHolds(_ vault: UnlockedVault) -> Bool {
+        guard let data = try? store.load() else { return false }
+        do {
+            return try vault.openCopy(data) != nil
+        } catch VaultError.unsupportedFormat(_) {
+            // A newer version took the vault over.
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// The date of a backup is that of the copy, which can lack changes made before it. The change in turn can be dated
+    /// in the future, by a device whose clock was ahead.
+    private func lastChangeInBackups(of vault: UnlockedVault) -> Date? {
+        for backup in (try? store.datedBackups()) ?? [] {
+            if let data = try? Data(contentsOf: backup.url), let copy = try? vault.openCopy(data) {
+                return min(copy.lastChange, backup.date)
+            }
+        }
+        return nil
+    }
+
+    /// Does nothing if everything is on disk, as far as this session knows. If it throws, `failedSave` says what is at
+    /// risk.
+    public func saveUnsavedChanges() throws {
+        guard let vault, vault.hasUnsavedChanges else { return }
+        do {
+            try save()
+        } catch {
+            // Reading the file can show that it has every change already.
+            if vault.hasUnsavedChanges { throw error }
+        }
+    }
+
+    /// `saveUnsavedChanges`, but looks at the file first: one that another program damaged or removed is written again,
+    /// which only the open vault can do. For when the vault is about to leave memory, and for another try.
+    public func ensureSaved() throws {
+        // If this fails, `failedSave` says so, or a newer version wrote the file.
+        try? reloadFromDisk()
+        try saveUnsavedChanges()
+    }
+
     /// Catches up with what another process did to the vault file. Unlocked: merges the changes the AutoFill
-    /// extension (or the app) saved. Otherwise: notices a vault that was created or removed, and biometric unlock
-    /// that was switched on or off, since this session started.
+    /// extension (or the app) saved, and writes a damaged or missing file again. Otherwise: notices a vault that was
+    /// created, removed, damaged or repaired, and biometric unlock that was switched on or off, since this session
+    /// started.
     public func reloadFromDisk() throws {
         guard case .unlocked(let vault) = state else {
-            switch (state, store.exists) {
-            case (.noVault, true): state = .locked
-            case (.locked, false): state = .noVault
-            default: break
+            switch (state, Self.closedState(store: store, defaults: defaults)) {
+            case (.noVault, .noVault), (.locked, .locked): break
+            case (.recovery(let shown), .recovery(let problem)) where shown == problem: break
+            case (_, let now):
+                state = now
+                closeBackup()
             }
             let enabled = (try? storedVaultID()).map(biometrics.hasKey(for:)) ?? false
             if enabled != isBiometricUnlockEnabled { isBiometricUnlockEnabled = enabled }
             return
         }
-        guard store.exists, !(try vault.absorb(store.load())).isEmpty else { return }
-        revision += 1
+        // Missing, or there but unreadable: saving puts the one right and notes the other in `failedSave`.
+        guard let data = try? store.load() else { return try save() }
+        let generated = vault.generatedPasswords
+        let changed: Set<UUID>
+        do {
+            changed = try vault.absorb(data)
+        } catch VaultError.damaged {
+            // In case it cannot be written again now.
+            rememberDamaged(data)
+            return try save()
+        }
+        // What another process wrote can replace the change that failed to save.
+        if !vault.hasUnsavedChanges { failedSave = nil }
+        if !changed.isEmpty || vault.generatedPasswords != generated { revision += 1 }
     }
 
     // MARK: Helpers
@@ -237,30 +580,88 @@ public final class VaultSession {
     private func unlockedVault() throws(SessionError) -> UnlockedVault {
         switch state {
         case .unlocked(let vault): vault
-        case .locked: throw .locked
+        case .locked, .recovery: throw .locked
         case .noVault: throw .noVault
         }
     }
 
+    /// What the session shows while no vault is in memory.
+    private static func closedState(store: VaultStore, defaults: UserDefaults) -> State {
+        guard store.exists else {
+            // Backups that cannot be listed may well be there.
+            return (try? store.datedBackups())?.isEmpty == true ? .noVault : .recovery(.missing)
+        }
+        // A file that cannot be read now is not known to be damaged: unlocking says what is wrong with it.
+        guard let data = try? store.load() else { return .locked }
+        if defaults.data(forKey: damagedFileKey) == digest(data) { return .recovery(.damaged) }
+        do {
+            _ = try UnlockedVault.vaultID(in: data)
+        } catch VaultError.damaged {
+            return .recovery(.damaged)
+        } catch {}
+        return .locked
+    }
+
+    /// Creating and joining write a new vault file, which must never happen where a vault is or was.
+    private func expectNoVaultToReplace() throws(SessionError) {
+        guard case .noVault = Self.closedState(store: store, defaults: defaults) else { throw .vaultExists }
+    }
+
+    private func noteDamaged(_ data: Data) {
+        rememberDamaged(data)
+        // Never in place of a vault that another screen unlocked meanwhile.
+        if vault == nil { try? reloadFromDisk() }
+    }
+
+    private func rememberDamaged(_ data: Data) {
+        defaults.set(Self.digest(data), forKey: Self.damagedFileKey)
+    }
+
+    nonisolated static func digest(_ data: Data) -> Data { Data(SHA256.hash(data: data)) }
+
+    private func offerBackup() {
+        offersBackup = vault == nil && (try? store.datedBackups())?.isEmpty == false
+    }
+
     private func loadVaultData() throws -> Data {
-        guard store.exists else { throw SessionError.noVault }
-        return try store.load()
+        guard store.exists else {
+            // Removed since this session last looked: with backups, the lock screen gives way to recovery.
+            try? reloadFromDisk()
+            if case .recovery = state { throw SessionError.needsRecovery }
+            throw SessionError.noVault
+        }
+        do {
+            return try store.load()
+        } catch {
+            offerBackup()
+            throw error
+        }
     }
 
     private func storedVaultID() throws -> UUID {
-        try UnlockedVault.vaultID(in: loadVaultData())
+        try UnlockedVault.vaultID(in: store.load())
     }
 
-    private func didUnlock(_ vault: UnlockedVault) {
-        state = .unlocked(vault)
+    /// The only place that unlocks the session. A lock always wins: if there was one after the unlock started, this
+    /// returns false, and a vault saved for the first time shows as locked.
+    func finishUnlock(_ vault: UnlockedVault, lockCountAtStart: Int) -> Bool {
+        guard lockCount == lockCountAtStart else {
+            if case .noVault = state, store.exists { state = .locked }
+            return false
+        }
+        // Two screens can be unlocking at once. The vault already in use may hold changes that are not on disk.
+        if self.vault == nil { state = .unlocked(vault) }
+        closeBackup()
+        offersBackup = false
         revision += 1
         isBiometricUnlockEnabled = biometrics.hasKey(for: vault.vaultID)
         noteActivity()
         scheduleAutoLock()
+        return true
     }
 
     /// Identity-store updates run in order, so an older snapshot can never overwrite a newer one.
-    private func publishAutoFill(_ vault: UnlockedVault) {
+    func publishAutoFill(_ vault: UnlockedVault) {
         guard publishesAutoFillIdentities else { return }
         let credentials = vault.credentials
         let previous = autoFillTask
@@ -279,7 +680,7 @@ public final class VaultSession {
         try UnlockedVault.create(password: password, kdf: kdf)
     }
 
-    private nonisolated static func open(_ data: Data, password: String) async throws -> sending UnlockedVault {
+    nonisolated static func open(_ data: Data, password: String) async throws -> sending UnlockedVault {
         try UnlockedVault.open(data, password: password)
     }
 
@@ -290,27 +691,17 @@ public final class VaultSession {
     // MARK: Location
 
     /// `<App Group container>/Vault` when the process is entitled to `appGroup`, so the app and its AutoFill
-    /// extension share one file; otherwise `<Application Support>/VaultKeep` (unsigned development builds).
+    /// extension share one file; otherwise `<Application Support>/VaultKeep` (unsigned development builds and
+    /// the ad-hoc signed release). In a trial run, `VaultKeep` in the `TrialDirectory`.
     public nonisolated static func vaultDirectory(appGroup: String?) -> URL {
-        if let appGroup, isEntitled(toAppGroup: appGroup),
+        if let trial = TrialDirectory.url() { return trial.appending(path: "VaultKeep", directoryHint: .isDirectory) }
+        if let appGroup, SocketLocation.isEntitled(toAppGroup: appGroup),
            let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) {
             return container.appending(path: "Vault", directoryHint: .isDirectory)
         }
         return URL.applicationSupportDirectory.appending(path: "VaultKeep", directoryHint: .isDirectory)
     }
 
-    /// iOS returns no container without the entitlement. macOS returns a path regardless, so the entitlement is
-    /// read from the code signature.
-    private nonisolated static func isEntitled(toAppGroup group: String) -> Bool {
-        #if os(macOS)
-        guard let task = SecTaskCreateFromSelf(nil),
-              let groups = SecTaskCopyValueForEntitlement(task, "com.apple.security.application-groups" as CFString, nil)
-        else { return false }
-        return (groups as? [String])?.contains(group) ?? false
-        #else
-        return true
-        #endif
-    }
 }
 
 /// Registers the system notifications that lock or re-check the session, and unregisters them when released.
@@ -342,6 +733,7 @@ private final class NotificationObservers: @unchecked Sendable {
             $0.systemWillSuspendOrSleep()
         }
         observe(NotificationCenter.default, NSApplication.didBecomeActiveNotification) { $0.appDidBecomeActive() }
+        observe(NotificationCenter.default, NSApplication.willTerminateNotification) { $0.appWillTerminate() }
         #endif
     }
 

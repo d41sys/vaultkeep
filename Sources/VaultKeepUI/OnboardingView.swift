@@ -10,35 +10,34 @@ struct OnboardingView: View {
 
     private enum Route: Hashable { case create, join }
 
+    #if os(macOS)
+    @State private var route: Route?
+
+    var body: some View {
+        Group {
+            switch route {
+            case nil:
+                welcome {
+                    Button("Create a New Vault") { route = .create }
+                        .buttonStyle(.vk(isPrimary: true, fillsWidth: true))
+                    Button { route = .join } label: { experimental("Join from Another Device") }
+                        .buttonStyle(.vk(isPrimary: false, fillsWidth: true))
+                }
+            case .create: CreateVaultView(model: model, onBack: { route = nil })
+            case .join: JoinVaultView(model: model, onBack: { route = nil })
+            }
+        }
+        .ignoresSafeArea(.container, edges: .top)
+    }
+    #else
     var body: some View {
         NavigationStack {
-            VStack(spacing: 24) {
-                Spacer()
-                Image(systemName: "lock.shield.fill")
-                    .font(.system(size: 72))
-                    .foregroundStyle(.tint)
-                VStack(spacing: 8) {
-                    Text("Welcome to VaultKeep")
-                        .font(.largeTitle.bold())
-                    Text("Your passwords stay on your devices and sync directly between them. No account, no server.")
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                VStack(spacing: 12) {
-                    NavigationLink(value: Route.create) {
-                        Text("Create a new vault").frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    NavigationLink(value: Route.join) {
-                        Text("Join from another device").frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                }
-                .controlSize(.large)
+            welcome {
+                NavigationLink("Create a new vault", value: Route.create)
+                    .buttonStyle(.vk(isPrimary: true, fillsWidth: true))
+                NavigationLink(value: Route.join) { experimental("Join from another device") }
+                    .buttonStyle(.vk(isPrimary: false, fillsWidth: true))
             }
-            .frame(maxWidth: 420)
-            .padding(32)
             .navigationDestination(for: Route.self) { route in
                 switch route {
                 case .create: CreateVaultView(model: model)
@@ -47,17 +46,50 @@ struct OnboardingView: View {
             }
         }
     }
+    #endif
+
+    /// Joining needs sync, which the first screen already has to say is experimental.
+    private func experimental(_ title: String) -> some View {
+        HStack(spacing: VKSpace.xs) {
+            Text(title)
+            ExperimentalPill()
+        }
+    }
+
+    private func welcome(@ViewBuilder buttons: () -> some View) -> some View {
+        VStack(spacing: VKSpace.xl) {
+            VaultShieldEmblem(symbol: "lock.shield.fill", size: 72)
+            VStack(spacing: VKSpace.xs) {
+                Text("Welcome to VaultKeep")
+                    .font(.title.weight(.semibold))
+                Text("Your passwords stay on your devices. No account, no server.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .multilineTextAlignment(.center)
+            VStack(spacing: VKSpace.xs, content: buttons)
+        }
+        .frame(maxWidth: VKLayout.signInWidth)
+        .padding(VKSpace.xl)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
 }
 
 struct CreateVaultView: View {
     let model: AppModel
+    #if os(macOS)
+    let onBack: () -> Void
+    #endif
     @State private var password = ""
     @State private var confirmation = ""
     @State private var enableBiometrics = BiometricKeyStore.isBiometryAvailable
     @State private var isCreating = false
     @State private var errorMessage: String?
+    #if os(macOS)
+    @FocusState private var passwordFocused: Bool
+    #endif
 
-    private static let minimumLength = 8
+    static let minimumLength = 8
     private let biometryAvailable = BiometricKeyStore.isBiometryAvailable
 
     private var isValid: Bool {
@@ -65,6 +97,85 @@ struct CreateVaultView: View {
     }
 
     var body: some View {
+        #if os(macOS)
+        macBody
+        #else
+        iosBody
+        #endif
+    }
+
+    #if os(macOS)
+    private var macBody: some View {
+        VStack(spacing: 0) {
+            VKPageHeader(title: "Create a Vault", onBack: onBack) {}
+                .disabled(isCreating)
+            ScrollView {
+                VStack(alignment: .leading, spacing: VKSpace.lg) {
+                    VStack(alignment: .leading, spacing: VKSpace.xs) {
+                        Text("Choose a master password")
+                            .font(.title2.weight(.semibold))
+                        Text("This is the only password you need to remember. It never leaves this device and cannot be recovered: if you forget it, the vault cannot be opened.")
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    VStack(alignment: .leading, spacing: VKSpace.xs) {
+                        SecureField("Master password", text: $password)
+                            .textContentType(.newPassword)
+                            .focused($passwordFocused)
+                            .focusedOnAppear($passwordFocused)
+                            .vkField("Master password")
+                        SecureField("Confirm master password", text: $confirmation)
+                            .textContentType(.newPassword)
+                            .onSubmit(create)
+                            .vkField("Confirm master password")
+                        if !password.isEmpty { StrengthMeter(password: password) }
+                        if !password.isEmpty, password.count < Self.minimumLength {
+                            Text("Use at least \(Self.minimumLength) characters. A few unrelated words make a strong, memorable password.")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else if !confirmation.isEmpty, password != confirmation {
+                            Label("The passwords do not match.", systemImage: "exclamationmark.circle.fill")
+                                .font(.callout)
+                                .foregroundStyle(VKTextColor.danger)
+                        }
+                    }
+
+                    if biometryAvailable {
+                        VStack(alignment: .leading, spacing: VKSpace.xxs) {
+                            Toggle("Unlock with \(Biometry.name)", isOn: $enableBiometrics)
+                            Text("You can change this later in Settings.")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        BiometryUnavailableNote()
+                    }
+                }
+                .disabled(isCreating)
+                .padding(VKSpace.xl)
+                .frame(maxWidth: VKLayout.onboardingWidth + 2 * VKSpace.xl)
+                .frame(maxWidth: .infinity)
+            }
+            .vkBelowHeader()
+            VKActionBar(actions: [VKAction(title: "Create Vault", systemImage: "checkmark", shortcut: .defaultAction,
+                                           isEnabled: isValid && !isCreating, perform: create)]) {
+                if isCreating {
+                    ProgressView().controlSize(.small).padding(.leading, VKSpace.xs)
+                    Text("Creating vault…").font(.callout).foregroundStyle(.secondary)
+                } else {
+                    VKBarTitle(title: "VaultKeep", systemImage: "lock.shield.fill")
+                }
+            }
+        }
+        // The field loses the keyboard while it is disabled.
+        .onChange(of: isCreating) { if !isCreating { passwordFocused = true } }
+        .errorAlert($errorMessage)
+    }
+    #endif
+
+    private var iosBody: some View {
         Form {
             Section {
                 SecureField("Master password", text: $password)
@@ -82,19 +193,23 @@ struct CreateVaultView: View {
                 } else if !confirmation.isEmpty, password != confirmation {
                     Text("The passwords do not match.")
                         .font(.caption)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(VKTextColor.danger)
                 }
             } header: {
                 Text("Master password")
             } footer: {
                 Text("This is the only password you need to remember. It never leaves this device and cannot be recovered: if you forget it, the vault cannot be opened.")
+                    .vkFooter()
             }
             if biometryAvailable {
                 Section {
                     Toggle("Unlock with \(Biometry.name)", isOn: $enableBiometrics)
                 } footer: {
                     Text("You can change this later in Settings.")
+                        .vkFooter()
                 }
+            } else if Biometry.unavailableInThisBuild != nil {
+                Section { BiometryUnavailableNote() }
             }
             Section {
                 Button(action: create) {
@@ -126,12 +241,16 @@ struct CreateVaultView: View {
             do {
                 try await model.session.createVault(password: password, enableBiometrics: biometrics)
             } catch {
-                let message = ErrorText.message(for: error)
-                if model.session.vault != nil {
-                    // The vault exists and is open; this screen is gone, so report at the root.
-                    model.errorMessage = "Your vault was created, but \(Biometry.name) could not be turned on: \(message) You can try again in Settings."
-                } else {
+                var message = ErrorText.message(for: error)
+                if error is BiometricError || error as? VaultSession.SessionError == .locked {
+                    // Only the step after saving throws these: the vault exists, unlocked or already locked again.
+                    message = "Your vault was created, but \(Biometry.name) could not be turned on: \(message) You can try again in Settings."
+                }
+                if case .noVault = model.session.state {
                     errorMessage = message
+                } else {
+                    // There is a vault now, so this screen is gone: report at the root.
+                    model.errorMessage = message
                 }
             }
         }
@@ -140,12 +259,36 @@ struct CreateVaultView: View {
 
 struct JoinVaultView: View {
     let model: AppModel
+    #if os(macOS)
+    let onBack: () -> Void
+    #endif
 
     var body: some View {
+        #if os(macOS)
+        VStack(spacing: 0) {
+            VKPageHeader(title: "Join a Vault", onBack: onBack) {}
+            form
+                .scrollContentBackground(.hidden)
+                .frame(maxWidth: VKLayout.settingsWidth)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .vkBelowHeader()
+        }
+        #else
+        form
+        #endif
+    }
+
+    private var form: some View {
         Form {
             Section {
-                Text("On a device that already has your vault, open VaultKeep › Devices › Pair a new device. Scan or paste the code it shows. Afterwards this device opens with the same master password.")
+                Text("On a device that already has your vault, open VaultKeep and go to Devices & Sync (Devices on iPhone and iPad), turn on sync and choose Pair a new device. Scan or enter the code it shows. Afterwards this device opens with the same master password, and sync is on here too.")
                     .foregroundStyle(.secondary)
+                if !model.sync.keepsPairings { UnkeptPairingsNote() }
+            } header: {
+                HStack(spacing: VKSpace.xs) {
+                    Text("Device sync").accessibilityAddTraits(.isHeader)
+                    ExperimentalPill()
+                }
             }
             PairingContent(model: model, mode: .join)
         }
@@ -168,43 +311,73 @@ struct UnlockView: View {
     @MainActor private static var didAutoPromptThisLaunch = false
     #endif
     @State private var errorMessage: String?
+    @State private var showsBackups = false
     @FocusState private var passwordFocused: Bool
 
     var body: some View {
-        VStack(spacing: 20) {
-            Image(systemName: "lock.shield.fill")
-                .font(.system(size: 64))
-                .foregroundStyle(.tint)
-            Text("VaultKeep is locked")
-                .font(.title2.bold())
-            SecureField("Master password", text: $password)
-                .textContentType(.password)
-                .textFieldStyle(.roundedBorder)
-                .focused($passwordFocused)
-                .onSubmit(unlockWithPassword)
-                .disabled(isUnlocking)
-            Button(action: unlockWithPassword) {
-                HStack {
-                    if isUnlocking { ProgressView().controlSize(.small) }
-                    Text("Unlock")
+        VStack(spacing: VKSpace.xl) {
+            VaultShieldEmblem(symbol: "lock.fill", size: 72)
+
+            VStack(spacing: VKSpace.xxs) {
+                Text("VaultKeep is locked")
+                    .font(.title2.weight(.semibold))
+                // In place of the hint, so that the field stays where it is.
+                if let errorMessage {
+                    Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(VKTextColor.danger)
+                } else {
+                    Text("Enter your master password to unlock your vault.")
+                        .foregroundStyle(.secondary)
                 }
-                .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .disabled(password.isEmpty || isUnlocking)
-            if model.session.isBiometricUnlockEnabled {
-                Button {
-                    unlockWithBiometrics()
-                } label: {
-                    Label("Unlock with \(Biometry.name)", systemImage: Biometry.symbol)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+
+            VStack(spacing: VKSpace.xs) {
+                SecureField("Master password", text: $password)
+                    .textContentType(.password)
+                    #if os(iOS)
+                    .textFieldStyle(.roundedBorder)
+                    #endif
+                    .focused($passwordFocused)
+                    .onSubmit(unlockWithPassword)
+                    .disabled(isUnlocking)
+                    .vkField("Master password") {
+                        if isUnlocking {
+                            ProgressView()
+                                .controlSize(.small)
+                                .frame(width: VKLayout.iconButton, height: VKLayout.iconButton)
+                                .accessibilityLabel("Unlocking")
+                        } else {
+                            VKIconButton(title: "Unlock", systemImage: "arrow.right",
+                                         tint: password.isEmpty ? .secondary : .primary, shortcut: .defaultAction,
+                                         action: unlockWithPassword)
+                                .disabled(password.isEmpty)
+                        }
+                    }
+
+                if model.session.isBiometricUnlockEnabled {
+                    Button("Unlock with \(Biometry.name)", systemImage: Biometry.symbol, action: unlockWithBiometrics)
+                        .buttonStyle(.vk(isPrimary: false, fillsWidth: true))
+                        .disabled(isUnlocking)
                 }
-                .disabled(isUnlocking)
+
+                if model.session.offersBackup {
+                    Button("Open a Backup…") { showsBackups = true }
+                        #if os(macOS)
+                        .buttonStyle(.link)
+                        #endif
+                        .disabled(isUnlocking)
+                        .padding(.top, VKSpace.xs)
+                }
             }
         }
-        .frame(maxWidth: 360)
-        .padding(32)
+        .frame(maxWidth: VKLayout.signInWidth)
+        .padding(VKSpace.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        #if os(macOS)
+        .focusedOnAppear($passwordFocused)
+        #endif
         .onAppear {
             #if os(macOS)
             // On the Mac the lock screen appears right after Lock, idle auto-lock or screen lock, often while
@@ -228,7 +401,13 @@ struct UnlockView: View {
             }
         }
         #endif
-        .errorAlert($errorMessage)
+        // The field loses the keyboard while it is disabled.
+        .onChange(of: isUnlocking) { if !isUnlocking { passwordFocused = true } }
+        .onChange(of: password) { errorMessage = nil }
+        .sheet(isPresented: $showsBackups) {
+            BackupRecoverySheet(model: model)
+                .privacyCover()
+        }
     }
 
     private func autoPrompt() {
@@ -244,30 +423,40 @@ struct UnlockView: View {
     private func unlockWithPassword() {
         guard !password.isEmpty, !isUnlocking else { return }
         isUnlocking = true
+        errorMessage = nil
         let entered = password
         Task {
             defer { isUnlocking = false }
             do {
                 try await model.session.unlock(password: entered)
                 password = ""
+            } catch VaultSession.SessionError.locked {
+                // Locked meanwhile: this screen already says so. Do not keep the password in the field.
+                password = ""
             } catch {
-                errorMessage = ErrorText.message(for: error)
+                report(error)
             }
         }
+    }
+
+    private func report(_ error: any Error) {
+        let message = ErrorText.message(for: error)
+        errorMessage = message
+        announce(message)
     }
 
     private func unlockWithBiometrics() {
         guard !isUnlocking else { return }
         isUnlocking = true
+        errorMessage = nil
         Task {
             defer { isUnlocking = false }
             do {
                 try await model.session.unlockWithBiometrics(reason: "Unlock your passwords")
-            } catch BiometricError.cancelled, BiometricError.userFallback {
-                passwordFocused = true
+            } catch BiometricError.cancelled, BiometricError.userFallback, VaultSession.SessionError.locked {
+                // Back to the password field.
             } catch {
-                errorMessage = ErrorText.message(for: error)
-                passwordFocused = true
+                report(error)
             }
         }
     }

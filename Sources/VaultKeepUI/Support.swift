@@ -10,12 +10,6 @@ import VaultBrowser
 
 // MARK: Errors
 
-/// Problems with a draft the user is about to save.
-enum DraftError: Error {
-    case empty
-    case invalidTOTP
-}
-
 /// User-facing text for every error the app's APIs throw.
 enum ErrorText {
     static func message(for error: any Error) -> String {
@@ -26,18 +20,39 @@ enum ErrorText {
                 return "“\(id)” is not a Chrome extension ID. IDs are 32 letters from a to p, shown on chrome://extensions."
             case .relativeHostPath(let path):
                 return "The browser helper path is not absolute: \(path)"
+            case .temporaryLocation:
+                return "VaultKeep is running from a temporary or read-only location, so Chrome would lose it. Move VaultKeep to the Applications folder, open it from there and try again."
+            case .missingHost:
+                return "VaultKeep cannot find its browser helper. If you moved the app, quit it and open it from its new place. Otherwise build or download VaultKeep again."
             }
         }
         #endif
         switch error {
+        case let error as ImportError:
+            let supported = "VaultKeep imports the CSV file exported by \(ImportSource.all.map(\.name).formatted(.list(type: .or))), and other CSV files whose first row names the columns."
+            switch error {
+            case .tooLarge, .tooManyRows:
+                return "This file is too large. \(supported) The limit is \(CSVImport.byteLimit / 1_048_576) MB and \(CSVImport.rowLimit.formatted()) rows."
+            case .notText: return "This is not a UTF-8 text file. \(supported)"
+            case .badQuotes(let row):
+                return "Row \(row) has a quotation mark that is not closed or not doubled, so the file cannot be read reliably."
+            case .empty: return "The file is empty. \(supported)"
+            case .noLogins: return "The file has column names and no logins."
+            case .unknownColumns, .noHeader:
+                return "This file does not start with a row of column names, such as “title,website,username,password”, with its values separated by commas. \(supported)"
+            }
         case let error as DraftError:
             switch error {
             case .empty: return "Enter at least a title, a username or a password."
-            case .invalidTOTP: return "The one-time code secret is not a valid base32 key or otpauth:// link."
+            case .invalidTOTP:
+                return "VaultKeep cannot make codes from this one-time code secret. It needs a base32 key, or an otpauth://totp link using SHA1, SHA256 or SHA512 with 6 to 10 digits and a period in whole seconds."
             }
         case let error as VaultError:
             switch error {
-            case .wrongPasswordOrCorrupted: return "Wrong master password, or the vault file is damaged."
+            case .wrongPasswordOrCorrupted: return "Wrong master password, or the file is damaged."
+            case .damaged: return "The vault file is damaged."
+            case .otherVault: return "The vault file on this device is of a different vault. It was not replaced."
+            case .passwordChanged: return "The master password was changed meanwhile. Try again."
             case .kdfFailed(let code): return "Key derivation failed (code \(code))."
             case .unsupportedKDF: return "The vault file is damaged: its key settings are out of range."
             case .unsupportedFormat(let format):
@@ -49,11 +64,19 @@ enum ErrorText {
             case .locked: return "The vault is locked. Unlock it first."
             case .noVault: return "There is no vault on this device yet."
             case .vaultExists: return "This device already has a vault."
+            case .needsRecovery: return "Your vault file is missing. Open a backup in the VaultKeep window."
+            case .fileChanged: return "The vault file changed meanwhile. Open the backup again."
             }
         case let error as BiometricError:
             return message(for: error)
         case let error as SyncError:
             return message(for: error)
+        case is SyncCoordinator.SyncIsOff:
+            #if os(macOS)
+            return "Sync is off. Turn it on in Devices & Sync first."
+            #else
+            return "Sync is off. Turn it on in Devices first."
+            #endif
         case let error as PasswordGenerator.Failure:
             switch error {
             case .invalidLength: return "Choose a length of at least 1."
@@ -71,6 +94,7 @@ enum ErrorText {
         case .userFallback: "Use your master password."
         case .keyInvalidated:
             "Your \(Biometry.name) settings changed. Unlock with your master password, then turn \(Biometry.name) on again in Settings."
+        case .keyDoesNotFit: "\(Biometry.name) could not open the vault. Use your master password."
         case .notAvailable: "\(Biometry.name) is not available on this device right now."
         case .notEnrolled: "Set up \(Biometry.name) in the system settings first."
         case .lockout: "\(Biometry.name) is locked after too many attempts. Use your master password."
@@ -101,6 +125,18 @@ func reportingErrors(to message: Binding<String?>, _ work: () throws -> Void) {
     do { try work() } catch { message.wrappedValue = ErrorText.message(for: error) }
 }
 
+/// Has VoiceOver say what only the screen shows. It waits a moment: when the button that was pressed goes away,
+/// VoiceOver moves elsewhere, and what it says there cuts off a message that came first.
+@MainActor
+func announce(_ message: String) {
+    Task {
+        try? await Task.sleep(for: .seconds(0.7))
+        var message = AttributedString(message)
+        message.accessibilitySpeechAnnouncementPriority = .high
+        AccessibilityNotification.Announcement(message).post()
+    }
+}
+
 struct ErrorAlert: ViewModifier {
     @Binding var message: String?
 
@@ -108,7 +144,8 @@ struct ErrorAlert: ViewModifier {
         content.alert("Something went wrong",
                       isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } }),
                       presenting: message) { _ in
-            Button("OK", role: .cancel) {}
+            // Without the cancel role: with it, Return does nothing.
+            Button("OK") {}
         } message: { text in
             Text(text)
         }
@@ -134,6 +171,15 @@ struct PrivacyCoverModifier: ViewModifier {
 extension View {
     func privacyCover() -> some View {
         modifier(PrivacyCoverModifier())
+    }
+
+    /// Gives a field the keyboard when it appears, also on the first screen after launch and inside a scroll view, where
+    /// focus set in `onAppear` is lost: the field takes it only once the update that shows it is over.
+    func focusedOnAppear(_ focus: FocusState<Bool>.Binding) -> some View {
+        task {
+            await Task.yield()
+            focus.wrappedValue = true
+        }
     }
 
     func errorAlert(_ message: Binding<String?>) -> some View {
@@ -172,10 +218,26 @@ extension Binding {
 // MARK: Model helpers
 
 extension AppModel {
-    /// Copies through the session's clipboard, which clears it again after a while.
-    func copy(_ value: String) {
-        session.clipboard.copy(value)
+    /// Copies through the session's clipboard, which clears it again after a while. False if that failed, and then
+    /// nothing may say that it was copied.
+    @discardableResult
+    func copy(_ value: String) -> Bool {
         session.noteActivity()
+        guard session.clipboard.copy(value) else {
+            errorMessage = "VaultKeep could not write to the clipboard."
+            return false
+        }
+        return true
+    }
+}
+
+/// Shown next to a one-time-code secret or link that `TOTP` refuses.
+struct UnusableSecretLabel: View {
+    var text = "VaultKeep cannot make codes from this secret or link."
+
+    var body: some View {
+        Label(text, systemImage: "exclamationmark.triangle.fill")
+            .foregroundStyle(VKTextColor.warning)
     }
 }
 
@@ -188,57 +250,33 @@ extension Credential {
 
     var totp: TOTP? { totpSecret.value.isEmpty ? nil : TOTP(totpSecret.value) }
 
-    /// Case-insensitive match on title, username, websites and tags.
-    func matches(_ query: String) -> Bool {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return true }
-        func has(_ s: String) -> Bool { s.localizedCaseInsensitiveContains(q) }
-        return has(title.value) || has(username.value) || urls.value.contains(where: has) || tags.value.contains(where: has)
+    func titleStarts(with query: SearchQuery) -> Bool { query.begins(displayTitle) }
+}
+
+extension [Credential] {
+    /// The logins that match, those whose title starts with the query first.
+    func matching(_ query: SearchQuery) -> [Credential] {
+        guard !query.isEmpty else { return self }
+        var named: [Credential] = [], others: [Credential] = []
+        for login in self where login.matches(query) {
+            if login.titleStarts(with: query) { named.append(login) } else { others.append(login) }
+        }
+        return named + others
     }
 }
 
 extension CredentialDraft {
-    /// Trimmed, empty websites and tags dropped, title defaulted from the website; throws if nothing to save or
-    /// the TOTP secret does not parse.
-    func cleaned() throws -> CredentialDraft {
-        var d = self
-        let trim = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines) }
-        d.title = trim(d.title)
-        d.username = trim(d.username)
-        d.urls = d.urls.map(trim).filter { !$0.isEmpty }
-        d.totpSecret = trim(d.totpSecret)
-        var seen = Set<String>()
-        d.tags = d.tags.map(trim).filter { !$0.isEmpty && seen.insert($0).inserted }
-        d.customFields = d.customFields.filter { !trim($0.name).isEmpty || !$0.value.isEmpty }
-        if !d.totpSecret.isEmpty, TOTP(d.totpSecret) == nil { throw DraftError.invalidTOTP }
-        if d.title.isEmpty, let host = d.urls.lazy.compactMap({ URLMatcher.site($0)?.host }).first { d.title = host }
-        guard !d.title.isEmpty || !d.username.isEmpty || !d.password.isEmpty else { throw DraftError.empty }
-        return d
-    }
-
-    /// `existing` with this draft's non-empty values written over it; websites, tags, fields and notes are added.
-    func applied(to existing: Credential) -> CredentialDraft {
-        var d = CredentialDraft(existing)
-        if d.title.isEmpty { d.title = title }
-        if !username.isEmpty { d.username = username }
-        if !password.isEmpty { d.password = password }
-        if !totpSecret.isEmpty { d.totpSecret = totpSecret }
-        d.urls += urls.filter { !d.urls.contains($0) }
-        d.tags += tags.filter { !d.tags.contains($0) }
-        d.customFields += customFields.filter { !d.customFields.contains($0) }
-        if !notes.isEmpty, !d.notes.contains(notes) { d.notes = d.notes.isEmpty ? notes : d.notes + "\n\n" + notes }
-        return d
-    }
-
     /// Three-way merge for an edit form: `live` with every field the user changed (`edited` differs from
     /// `original`) replaced by this draft's value. Fields the user left alone keep whatever `live` holds now, so
     /// changes that arrived while the form was open are not reverted.
     func rebased(edited: CredentialDraft, original: CredentialDraft, onto live: CredentialDraft) -> CredentialDraft {
         var result = live
-        func take<V: Equatable>(_ field: WritableKeyPath<CredentialDraft, V>) {
-            if edited[keyPath: field] != original[keyPath: field] { result[keyPath: field] = self[keyPath: field] }
+        func take<V>(_ field: WritableKeyPath<CredentialDraft, V>, isSame: (V, V) -> Bool) {
+            if !isSame(edited[keyPath: field], original[keyPath: field]) { result[keyPath: field] = self[keyPath: field] }
         }
-        take(\.title); take(\.urls); take(\.username); take(\.password); take(\.notes)
+        func take<V: Equatable>(_ field: WritableKeyPath<CredentialDraft, V>) { take(field, isSame: ==) }
+        take(\.title); take(\.urls); take(\.notes)
+        take(\.username) { $0.hasSameBytes(as: $1) }; take(\.password) { $0.hasSameBytes(as: $1) }
         take(\.totpSecret); take(\.customFields); take(\.tags); take(\.favorite)
         return result
     }
@@ -280,6 +318,24 @@ enum Biometry {
         case .none: "lock.shield"
         }
     }
+
+    /// Set when the device has biometrics but this build cannot use them (no keychain entitlement: it is not
+    /// signed for one). Shown instead of the toggle, so the option never fails after the fact.
+    static var unavailableInThisBuild: String? {
+        guard !BiometricKeyStore.hasKeychainEntitlement, BiometricKeyStore.isBiometryHardwareReady else { return nil }
+        return "\(name) unlock needs the signed VaultKeep app. This build is not signed with a keychain entitlement, so it unlocks with the master password only."
+    }
+}
+
+/// The note `Biometry.unavailableInThisBuild` describes, or nothing.
+struct BiometryUnavailableNote: View {
+    var body: some View {
+        if let note = Biometry.unavailableInThisBuild {
+            Label(note, systemImage: "info.circle")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+    }
 }
 
 // MARK: Password strength
@@ -318,25 +374,53 @@ struct PasswordStrength {
         default: .green
         }
     }
+
+    var textColor: Color {
+        switch bits {
+        case ..<40: VKTextColor.danger
+        case ..<60: VKTextColor.warning
+        case ..<80: VKTextColor.caution
+        default: VKTextColor.success
+        }
+    }
 }
 
 struct StrengthMeter: View {
     let password: String
 
+    private var activeSegments: Int {
+        let bits = PasswordStrength(password).bits
+        switch bits {
+        case ..<40: return 1
+        case ..<60: return 2
+        case ..<80: return 3
+        default: return 4
+        }
+    }
+
     var body: some View {
         let strength = PasswordStrength(password)
-        HStack {
-            ProgressView(value: min(strength.bits, 100), total: 100)
-                .tint(strength.color)
+        HStack(spacing: VKSpace.xs) {
+            HStack(spacing: VKSpace.xxs) {
+                ForEach(1...4, id: \.self) { index in
+                    Capsule()
+                        .fill(index <= activeSegments ? strength.color : VKSurface.subtle)
+                        .frame(height: 4)
+                }
+            }
             Text("\(strength.label) · \(Int(strength.bits)) bits")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .font(.caption.monospacedDigit().weight(.medium))
+                .foregroundStyle(strength.textColor)
+                .fixedSize()
         }
         .accessibilityElement(children: .combine)
+        .accessibilityLabel("Password strength: \(strength.label), \(Int(strength.bits)) bits")
     }
 }
 
-/// A secret that shows as dots until revealed.
+/// A secret that shows as dots until revealed. Not selectable: ⌘C on selected text would bypass `AppModel.copy`, so
+/// the secret would reach other devices and never be cleared. The same goes for every other secret shown as text;
+/// one that can be edited uses `SecretTextField`.
 struct SecretText: View {
     let value: String
     let revealed: Bool
@@ -344,7 +428,6 @@ struct SecretText: View {
     var body: some View {
         Text(revealed ? value : String(repeating: "•", count: min(max(value.count, 8), 16)))
             .font(.body.monospaced())
-            .textSelection(.enabled)
             .lineLimit(revealed ? nil : 1)
     }
 }
@@ -353,169 +436,179 @@ struct SecretText: View {
 struct RevealableField: View {
     let title: String
     @Binding var text: String
+    let onCopy: (String) -> Bool
     @State private var revealed = false
 
     var body: some View {
-        HStack {
-            Group {
-                if revealed {
-                    TextField(title, text: $text).font(.body.monospaced())
-                } else {
-                    SecureField(title, text: $text)
-                }
+        Group {
+            if revealed {
+                SecretTextField(title: title, text: $text, onCopy: onCopy)
+            } else {
+                SecureField(title, text: $text).plainTextEntry()
             }
-            .plainTextEntry()
-            Button {
-                revealed.toggle()
-            } label: {
-                Image(systemName: revealed ? "eye.slash" : "eye")
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel(revealed ? "Hide" : "Show")
         }
-    }
-}
-
-struct CopyButton: View {
-    let label: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: "doc.on.doc")
-        }
-        .buttonStyle(.borderless)
-        .help("Copy \(label)")
-        .accessibilityLabel("Copy \(label)")
+        .vkField(title) { RevealButton(label: title.lowercased(), isRevealed: $revealed) }
     }
 }
 
 // MARK: Collection editors
 
+/// Adds another entry to a list of fields.
+private struct AddEntryButton: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        #if os(macOS)
+        Button(title, systemImage: "plus", action: action)
+            .buttonStyle(.vkSecondary)
+        #else
+        Button(title, systemImage: "plus.circle", action: action)
+            .buttonStyle(.borderless)
+        #endif
+    }
+}
+
 struct URLListEditor: View {
     @Binding var urls: [String]
+    @FocusState private var focused: Int?
 
     var body: some View {
         ForEach(Array(urls.indices), id: \.self) { index in
-            HStack {
-                TextField("https://example.com", text: $urls.element(index, default: ""))
-                    .urlEntry()
-                Button(role: .destructive) {
-                    if urls.indices.contains(index) { urls.remove(at: index) }
-                } label: {
-                    Image(systemName: "minus.circle.fill")
+            TextField("https://example.com", text: $urls.element(index, default: ""))
+                .urlEntry()
+                .focused($focused, equals: index)
+                .vkField("Website") {
+                    VKIconButton(title: "Remove website", systemImage: "minus.circle") {
+                        if urls.indices.contains(index) { urls.remove(at: index) }
+                    }
                 }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Remove website")
-            }
         }
-        Button {
+        AddEntryButton(title: "Add Website") {
             urls.append("")
-        } label: {
-            Label("Add website", systemImage: "plus.circle")
+            // The new field takes the keyboard once it is there.
+            Task { focused = urls.indices.last }
         }
-        .buttonStyle(.borderless)
     }
 }
 
 struct TagEditor: View {
     @Binding var tags: [String]
-    @State private var newTag = ""
-
-    private var trimmed: String { newTag.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// What is typed and not added yet. The form owns it, so that saving does not lose it.
+    @Binding var newTag: String
 
     var body: some View {
-        ForEach(tags, id: \.self) { tag in
-            HStack {
-                Label(tag, systemImage: "tag")
-                Spacer()
-                Button(role: .destructive) {
-                    tags.removeAll { $0 == tag }
-                } label: {
-                    Image(systemName: "minus.circle.fill")
+        if !tags.isEmpty {
+            TagFlowLayout(spacing: VKSpace.xxs) {
+                ForEach(tags, id: \.self) { tag in
+                    Button { tags.removeAll { $0 == tag } } label: {
+                        TagPill(text: tag, systemImage: "xmark")
+                    }
+                    .buttonStyle(.plain)
+                    .help("Remove tag \(tag)")
+                    .accessibilityLabel("Remove tag \(tag)")
                 }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Remove tag \(tag)")
             }
+            #if os(macOS)
+            // Level with the label of the row, like a field.
+            .frame(minHeight: VKLayout.fieldHeight)
+            #endif
         }
-        HStack {
-            TextField("New tag", text: $newTag)
-                .onSubmit(add)
-            Button("Add", action: add)
-                .disabled(trimmed.isEmpty)
-        }
+        TextField("New tag, then Return", text: $newTag)
+            .onSubmit(add)
+            .vkField("New tag") {
+                VKIconButton(title: "Add tag", systemImage: "plus", action: add)
+                    .disabled(newTag.allSatisfy(\.isWhitespace))
+            }
     }
 
     private func add() {
-        let tag = trimmed
-        guard !tag.isEmpty else { return }
-        if !tags.contains(tag) { tags.append(tag) }
+        tags.addTag(newTag)
         newTag = ""
+    }
+}
+
+extension [String] {
+    /// Adds what was typed as a tag, unless it is blank or there already.
+    mutating func addTag(_ typed: String) {
+        let tag = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !tag.isEmpty, !contains(tag) { append(tag) }
     }
 }
 
 struct CustomFieldsEditor: View {
     @Binding var fields: [CustomField]
+    /// Called with text copied from a secret field.
+    let onCopy: (String) -> Bool
+    @FocusState private var focused: Int?
 
     var body: some View {
         ForEach(Array(fields.indices), id: \.self) { index in
             let field = $fields.element(index, default: CustomField(name: "", value: ""))
-            VStack(alignment: .leading) {
-                HStack {
+            VStack(alignment: .leading, spacing: VKSpace.xs) {
+                HStack(spacing: VKSpace.sm) {
                     TextField("Name", text: field.name)
+                        .focused($focused, equals: index)
+                        .vkField("Name") {
+                            VKIconButton(title: "Remove field", systemImage: "minus.circle") {
+                                if fields.indices.contains(index) { fields.remove(at: index) }
+                            }
+                        }
                     Toggle("Secret", isOn: field.isSecret)
                         .fixedSize()
-                    Button(role: .destructive) {
-                        if fields.indices.contains(index) { fields.remove(at: index) }
-                    } label: {
-                        Image(systemName: "minus.circle.fill")
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Remove field")
                 }
                 if field.wrappedValue.isSecret {
-                    RevealableField(title: "Value", text: field.value)
+                    RevealableField(title: "Value", text: field.value, onCopy: onCopy)
                 } else {
-                    TextField("Value", text: field.value).plainTextEntry()
+                    TextField("Value", text: field.value).plainTextEntry().vkField("Value")
                 }
             }
         }
-        Button {
+        AddEntryButton(title: "Add Field") {
             fields.append(CustomField(name: "", value: ""))
-        } label: {
-            Label("Add field", systemImage: "plus.circle")
+            Task { focused = fields.indices.last }
         }
-        .buttonStyle(.borderless)
     }
 }
 
 /// The current code of a TOTP secret, refreshed every second, with the seconds left.
 struct TOTPCodeView: View {
     let totp: TOTP
-    var onCopy: ((String) -> Void)?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.vkAccent) private var accent
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let code = totp.code(at: context.date)
             let remaining = totp.remaining(at: context.date)
-            HStack {
+            let progress = max(0, min(1, Double(remaining) / Double(max(totp.period, 1))))
+            let isEnding = remaining <= 5
+
+            HStack(spacing: VKSpace.xs) {
                 Text(groupedCode(code))
-                    .font(.title2.monospacedDigit().weight(.semibold))
-                    .textSelection(.enabled)
-                Spacer()
-                Gauge(value: Double(remaining), in: 0...Double(totp.period)) {
-                    EmptyView()
-                } currentValueLabel: {
-                    Text("\(remaining)").font(.caption.monospacedDigit())
+                    .font(.title3.monospaced().weight(.semibold))
+                    .contentTransition(.numericText())
+                    .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: code)
+                HStack(spacing: VKSpace.xxs) {
+                    ZStack {
+                        Circle()
+                            .stroke(VKSurface.hover, lineWidth: 2.5)
+                        Circle()
+                            .trim(from: 0, to: progress)
+                            .stroke(isEnding ? .red : accent.swatchColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                            .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: remaining)
+                    }
+                    .frame(width: 14, height: 14)
+                    Text("\(remaining)s")
+                        .font(.callout.monospacedDigit())
+                        .contentTransition(.numericText(countsDown: true))
+                        .foregroundStyle(isEnding ? VKTextColor.danger : Color.secondary)
+                        // Two digits' room, so that the code does not move at nine seconds.
+                        .frame(minWidth: VKSpace.xl, alignment: .trailing)
                 }
-                .gaugeStyle(.accessoryCircularCapacity)
-                .tint(remaining <= 5 ? .red : .accentColor)
-                .scaleEffect(0.6)
-                .frame(width: 40, height: 40)
+                .accessibilityElement()
                 .accessibilityLabel("\(remaining) seconds left")
-                if let onCopy {
-                    CopyButton(label: "code") { onCopy(code) }
-                }
             }
         }
     }

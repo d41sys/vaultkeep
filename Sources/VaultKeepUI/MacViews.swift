@@ -11,9 +11,27 @@ public enum MacWindowID {
     public static let browserRequest = "browser-request"
 }
 
-/// Brings the main window forward, opening one if none is on screen.
+/// The main window's sizes.
+public enum MacWindowSize {
+    public static let initial = CGSize(width: 900, height: 580)
+    public static let minimum = CGSize(width: 760, height: 500)
+}
+
+/// Brings the main window forward, opening one if there is none. There is never a second one: two would share the
+/// import sheet and both listen to the menu bar.
 @MainActor
 public func showMainWindow(_ openWindow: OpenWindowAction) {
+    guard NSApp.isHidden else { return showUnhiddenMainWindow(openWindow) }
+    NSApp.unhideWithoutActivation()
+    Task {
+        // A hidden window looks like a closed one until the app is shown again, which takes a moment.
+        for _ in 0..<50 where NSApp.isHidden { try? await Task.sleep(for: .milliseconds(20)) }
+        showUnhiddenMainWindow(openWindow)
+    }
+}
+
+@MainActor
+private func showUnhiddenMainWindow(_ openWindow: OpenWindowAction) {
     if let window = NSApp.windows.first(where: {
         $0.identifier?.rawValue.hasPrefix(MacWindowID.main) == true && ($0.isVisible || $0.isMiniaturized)
     }) {
@@ -29,6 +47,35 @@ extension View {
     /// Opens the browser request window whenever the Chrome extension asks for something.
     public func presentsBrowserRequests(_ model: AppModel) -> some View {
         modifier(BrowserRequestPresenter(model: model))
+    }
+
+    /// Opens or brings forward the main window for a menu command that it carries out.
+    public func presentsMainWindowRequests(_ model: AppModel) -> some View {
+        modifier(MainWindowRequestPresenter(model: model))
+    }
+
+    /// Brings the main window and its warning forward when a login from Chrome could not be saved: Chrome is in front
+    /// then, and there may be no window.
+    public func presentsFailedBrowserSaves(_ model: AppModel) -> some View {
+        modifier(FailedBrowserSavePresenter(model: model))
+    }
+}
+
+struct MainWindowRequestPresenter: ViewModifier {
+    let model: AppModel
+    @Environment(\.openWindow) private var openWindow
+
+    func body(content: Content) -> some View {
+        content.onChange(of: model.windowRequests.count) { showMainWindow(openWindow) }
+    }
+}
+
+struct FailedBrowserSavePresenter: ViewModifier {
+    let model: AppModel
+    @Environment(\.openWindow) private var openWindow
+
+    func body(content: Content) -> some View {
+        content.onChange(of: model.browser.failedSaveCount) { showMainWindow(openWindow) }
     }
 }
 
@@ -54,12 +101,14 @@ struct BrowserRequestPresenter: ViewModifier {
 
 // MARK: Menu bar
 
-/// The menu bar window: search and copy while unlocked, unlock while locked.
+/// The menu bar window: search and copy while unlocked, unlock while locked. The same rows, highlight and action bar as
+/// the main window.
 public struct QuickSearchView: View {
     let model: AppModel
     @Environment(\.openWindow) private var openWindow
     @State private var query = ""
-    @State private var copied: String?
+    @State private var selection: UUID?
+    @State private var status = VKStatus()
     @State private var isUnlocking = false
     @State private var errorMessage: String?
     @FocusState private var searchFocused: Bool
@@ -69,130 +118,183 @@ public struct QuickSearchView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let results = results
+        let current = current
+        VStack(spacing: 0) {
             switch model.session.state {
-            case .unlocked: unlocked
+            case .unlocked: unlocked(results, current: current)
             case .locked: locked
             case .noVault:
-                Text("Set up VaultKeep to start saving passwords.")
-                Button("Open VaultKeep") { showMainWindow(openWindow) }
+                openApp("Set up VaultKeep to start saving passwords.", symbol: "lock.shield.fill")
+            case .recovery:
+                openApp("Your vault file needs recovery.", symbol: "exclamationmark.shield.fill")
             }
             if let errorMessage {
-                Text(errorMessage)
-                    .font(.caption)
-                    .foregroundStyle(.red)
+                Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(VKTextColor.danger)
+                    .padding(VKSpace.sm)
             }
-            Divider()
-            HStack {
-                Button("Open VaultKeep") { showMainWindow(openWindow) }
-                Spacer()
-                if model.session.vault != nil {
-                    Button("Lock") { model.session.lock() }
-                }
-                Button("Quit") { NSApp.terminate(nil) }
+            SaveNotices(model: model, inset: VKSpace.inset, isCompact: true)
+            VKActionBar(actions: current.map(barActions) ?? [], bindsShortcuts: false) {
+                VKStatusSwitcher(status: status) { appMenu }
             }
-            .buttonStyle(.borderless)
         }
-        .padding(12)
-        .frame(width: 360)
+        .frame(width: VKLayout.menuBarWidth)
     }
 
+    private var appMenu: some View {
+        Menu {
+            Button("Open VaultKeep", systemImage: "macwindow") { showMainWindow(openWindow) }
+            if model.session.vault != nil {
+                Button("Lock Vault", systemImage: "lock", action: model.lockVault)
+            }
+            Divider()
+            Button("Quit VaultKeep", systemImage: "power") { NSApp.terminate(nil) }
+        } label: {
+            VKBarTitle(title: "VaultKeep", systemImage: "lock.shield.fill")
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(VKBarButtonStyle())
+        .fixedSize()
+        .help("Open, lock or quit VaultKeep")
+    }
+
+    /// What the menu bar shows when only the main window can help.
+    private func openApp(_ message: String, symbol: String) -> some View {
+        prompt(message, symbol: symbol) {
+            Button("Open VaultKeep") { showMainWindow(openWindow) }
+                .buttonStyle(.vk(isPrimary: true, fillsWidth: true))
+        }
+    }
+
+    private var locked: some View {
+        prompt("VaultKeep is locked", symbol: "lock.fill") {
+            if model.session.isBiometricUnlockEnabled {
+                Button("Unlock with \(Biometry.name)", systemImage: Biometry.symbol, action: unlockWithBiometrics)
+                    .buttonStyle(.vk(isPrimary: true, fillsWidth: true))
+                    .disabled(isUnlocking)
+            }
+            Button("Unlock with Master Password…") { showMainWindow(openWindow) }
+                .buttonStyle(.vk(isPrimary: !model.session.isBiometricUnlockEnabled, fillsWidth: true))
+        }
+    }
+
+    private func prompt(_ message: String, symbol: String, @ViewBuilder buttons: () -> some View) -> some View {
+        VStack(spacing: VKSpace.md) {
+            VaultShieldEmblem(symbol: symbol, size: 48)
+            Text(message)
+                .font(.headline)
+                .multilineTextAlignment(.center)
+            VStack(spacing: VKSpace.xs, content: buttons)
+        }
+        .padding(VKSpace.lg)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var current: Credential? {
+        let results = results
+        return results.first { $0.id == selection } ?? results.first
+    }
+
+    private var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
     private var results: [Credential] {
-        let all = model.credentials
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matches = trimmed.isEmpty ? all.filter(\.favorite.value) : all.filter { $0.matches(trimmed) }
+        let matches = trimmed.isEmpty ? model.credentials.filter(\.favorite.value) : model.credentials.matching(SearchQuery(trimmed))
         return Array(matches.prefix(10))
     }
 
     @ViewBuilder
-    private var unlocked: some View {
-        TextField("Search logins", text: $query)
-            .textFieldStyle(.roundedBorder)
-            .focused($searchFocused)
-            .onAppear { searchFocused = true }
-            .onChange(of: query) { model.session.noteActivity() }
-        let results = results
+    private func unlocked(_ results: [Credential], current: Credential?) -> some View {
+        HStack(spacing: VKSpace.xxs) {
+            TextField("Search logins…", text: $query)
+                .accessibilityLabel("Search logins")
+                .textFieldStyle(.plain)
+                .font(.title3)
+                .focused($searchFocused)
+                .focusedOnAppear($searchFocused)
+                .onChange(of: query) {
+                    selection = nil
+                    model.session.noteActivity()
+                }
+                // `self.current`: the field may keep this closure from before the selection moved.
+                .onSubmit { if let current = self.current { barActions(current).first?.perform() } }
+                .vkMovesSelection(from: current?.id, in: results.map(\.id)) {
+                    selection = $0
+                    model.session.noteActivity()
+                }
+            if !query.isEmpty {
+                VKIconButton(title: "Clear search", systemImage: "xmark.circle.fill") { query = "" }
+            }
+        }
+        .padding(.leading, VKSpace.sm)
+        .padding(.trailing, VKSpace.inset)
+        .frame(height: VKLayout.metadataRowHeight)
+
+        Divider()
+
         if results.isEmpty {
-            Text(query.isEmpty ? "Type to search, or mark logins as favorites to list them here." : "No matching logins.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+            VKMessage(title: trimmed.isEmpty ? "No favorites yet" : "No matches",
+                      message: trimmed.isEmpty ? "Type to search, or star logins to keep them here."
+                                               : "No login matches “\(trimmed)”.",
+                      systemImage: trimmed.isEmpty ? "star" : "magnifyingglass")
         } else {
-            ScrollView {
-                VStack(spacing: 6) {
-                    ForEach(results) { credential in
-                        quickRow(credential)
-                    }
+            let rows = VKSelectableRows(sections: [VKRowSection(title: trimmed.isEmpty ? "Favorites" : "Results", items: results)],
+                                        selection: current?.id, onSelect: {
+                                            selection = $0.id
+                                            model.session.noteActivity()
+                                        }) { credential, isHighlighted in
+                LoginRow(credential: credential) {
+                    // On the highlighted row only; every row has them in its context menu.
+                    if isHighlighted { copyButtons(credential) }
                 }
+            } menu: { credential in
+                VKActionMenuItems(actions: copyActions(credential))
             }
-            .frame(maxHeight: 360)
-        }
-        if let copied {
-            Label("Copied \(copied)", systemImage: "checkmark")
-                .font(.caption)
-                .foregroundStyle(.green)
+            // A scroll view without a fixed height gets none in a menu bar window.
+            if results.count <= 6 {
+                rows.padding(VKSpace.inset)
+            } else {
+                VKSelectableList(rows: rows)
+                    .frame(height: VKLayout.menuBarScrollHeight)
+            }
         }
     }
 
-    private func quickRow(_ credential: Credential) -> some View {
-        HStack {
-            VStack(alignment: .leading) {
-                Text(credential.displayTitle).lineLimit(1)
-                if !credential.username.value.isEmpty {
-                    Text(credential.username.value)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-            Spacer()
-            if !credential.username.value.isEmpty {
-                Button {
-                    copy(credential.username.value, what: "username")
-                } label: {
-                    Image(systemName: "person")
-                }
-                .help("Copy username")
-            }
-            if !credential.password.value.isEmpty {
-                Button {
-                    copy(credential.password.value, what: "password")
-                } label: {
-                    Image(systemName: "key")
-                }
-                .help("Copy password")
-            }
-            if let totp = credential.totp {
-                Button {
-                    copy(totp.code(), what: "one-time code")
-                } label: {
-                    Image(systemName: "clock")
-                }
-                .help("Copy one-time code")
+    private func copyButtons(_ credential: Credential) -> some View {
+        HStack(spacing: 0) {
+            ForEach(copyActions(credential)) { action in
+                VKIconButton(title: action.title, systemImage: action.systemImage, action: action.perform)
             }
         }
-        .buttonStyle(.borderless)
-        .padding(6)
-        .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: 6))
+        // As far from the end of the row as from its top and bottom.
+        .padding(.trailing, VKLayout.rowEndPadding(for: VKLayout.iconButton))
     }
 
-    @ViewBuilder
-    private var locked: some View {
-        Label("VaultKeep is locked", systemImage: "lock.fill")
-            .font(.headline)
-        if model.session.isBiometricUnlockEnabled {
-            Button {
-                unlockWithBiometrics()
-            } label: {
-                Label("Unlock with \(Biometry.name)", systemImage: Biometry.symbol)
+    private func copyActions(_ credential: Credential) -> [VKAction] {
+        [LoginCommand.copyPassword, .copyUsername, .copyCode].compactMap { command in
+            command.source(in: credential).map { source in
+                VKAction(title: command.title, systemImage: command.systemImage) { copy(source.value(), source.name) }
             }
-            .disabled(isUnlocking)
         }
-        Button("Unlock with master password…") { showMainWindow(openWindow) }
     }
 
-    private func copy(_ value: String, what: String) {
-        model.copy(value)
-        copied = what
+    /// Return copies the password, and nothing when there is none.
+    private func barActions(_ credential: Credential) -> [VKAction] {
+        guard var primary = copyActions(credential).first, !credential.password.value.isEmpty else { return [] }
+        primary.shortcut = .init(.return, modifiers: [])
+        return [primary]
+    }
+
+    private func copy(_ value: String, _ name: String) {
+        if model.copy(value) {
+            status.show("Copied \(name)")
+        } else {
+            // Said here, so the main window must not bring it up later.
+            model.errorMessage = nil
+            status.show("Could not copy", isFailure: true)
+        }
     }
 
     private func unlockWithBiometrics() {
@@ -202,10 +304,12 @@ public struct QuickSearchView: View {
             defer { isUnlocking = false }
             do {
                 try await model.session.unlockWithBiometrics(reason: "Unlock your passwords")
-            } catch BiometricError.cancelled {
-                // The user closed the prompt; nothing to report.
+            } catch BiometricError.cancelled, VaultSession.SessionError.locked {
+                // The user closed the prompt or locked the vault meanwhile; nothing to report.
             } catch {
-                errorMessage = ErrorText.message(for: error)
+                let message = ErrorText.message(for: error)
+                errorMessage = message
+                announce(message)
             }
         }
     }
@@ -226,12 +330,16 @@ public struct BrowserRequestView: View {
     public var body: some View {
         Group {
             if let association = model.browser.pendingAssociation {
-                AssociationPrompt(request: association.request) { approved in
-                    model.browser.answerAssociation(approved)
+                AssociationPrompt(request: association.request,
+                                  isAuthenticating: association.isAuthenticating) { approved in
+                    model.browser.answerAssociation(association.id, allow: approved)
                     model.session.noteActivity()
                 }
+                // By ID, so that closing the window cannot answer a prompt other than the one it showed.
+                .id(association.id)
+                .onDisappear { model.browser.answerAssociation(association.id, allow: false) }
             } else if let save = model.browser.pendingSave {
-                SavePrompt(request: save.request) { decision in
+                SavePrompt(request: save.request, onCopy: { model.copy($0) }) { decision in
                     model.browser.answerSave(decision)
                     model.session.noteActivity()
                 }
@@ -239,10 +347,10 @@ public struct BrowserRequestView: View {
             } else {
                 Text("No browser requests are waiting.")
                     .foregroundStyle(.secondary)
-                    .padding(40)
+                    .padding(VKSpace.xxl)
             }
         }
-        .frame(width: 460)
+        .frame(width: VKLayout.promptWidth)
         .fixedSize(horizontal: false, vertical: true)
         // Closes after an answer and also when a request goes away by itself (e.g. declined because the vault locked).
         .onChange(of: model.browser.pendingAssociation == nil && model.browser.pendingSave == nil,
@@ -250,7 +358,6 @@ public struct BrowserRequestView: View {
             if idle { dismissWindow(id: MacWindowID.browserRequest) }
         }
         .onDisappear {
-            if model.browser.pendingAssociation != nil { model.browser.answerAssociation(false) }
             if model.browser.pendingSave != nil { model.browser.answerSave(.decline) }
         }
     }
@@ -258,87 +365,137 @@ public struct BrowserRequestView: View {
 
 struct AssociationPrompt: View {
     let request: BrowserAssociationRequest
+    let isAuthenticating: Bool
     let answer: (Bool) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Label("Connect a browser extension?", systemImage: "puzzlepiece.extension.fill")
-                .font(.title2.bold())
-            Text("“\(request.name)” wants to fill and save passwords from VaultKeep.")
-            Text("Approve only if you just clicked Connect in the VaultKeep extension. Extension ID: \(request.clientID)")
+        VStack(alignment: .leading, spacing: VKSpace.md) {
+            HStack(spacing: VKSpace.sm) {
+                VaultShieldEmblem(symbol: "puzzlepiece.extension.fill", size: 48)
+                VStack(alignment: .leading, spacing: VKSpace.hair) {
+                    Text("Connect browser extension?")
+                        .font(.title3.bold())
+                    Text("“\(request.name)” wants to fill and save passwords.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Text(verbatim: "\(request.code.prefix(3)) \(request.code.suffix(3))")
+                .font(.system(.largeTitle, design: .monospaced, weight: .semibold))
+                .frame(maxWidth: .infinity)
+                // Read as digits, not as two numbers.
+                .accessibilityLabel(Text(verbatim: request.code.map(String.init).joined(separator: " ")))
+
+            VStack(alignment: .leading, spacing: VKSpace.xxs) {
+                Text("Client ID")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Text(request.clientID)
+                    .font(.callout.monospaced())
+                    .textSelection(.enabled)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(VKSpace.sm)
+            .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.md))
+
+            Text("Approve only if you just clicked Connect in the VaultKeep browser extension, and its window shows this code.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
-                .textSelection(.enabled)
-            HStack {
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: VKSpace.xs) {
                 Spacer()
                 Button("Deny", role: .cancel) { answer(false) }
+                    .buttonStyle(.vkSecondary)
                     .keyboardShortcut(.cancelAction)
+                // No default button: this window comes to the front while the user may be typing elsewhere.
                 Button("Approve") { answer(true) }
-                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.vkPrimary)
+                    .disabled(isAuthenticating)
             }
         }
-        .padding(20)
+        .padding(VKSpace.lg)
     }
 }
 
 struct SavePrompt: View {
     let request: BrowserSaveRequest
+    let onCopy: (String) -> Bool
     let answer: (BrowserSaveDecision) -> Void
     @State private var draft: CredentialDraft
     @State private var updateTarget: UUID?
     @State private var errorMessage: String?
 
-    init(request: BrowserSaveRequest, answer: @escaping (BrowserSaveDecision) -> Void) {
+    init(request: BrowserSaveRequest, onCopy: @escaping (String) -> Bool,
+         answer: @escaping (BrowserSaveDecision) -> Void) {
         self.request = request
+        self.onCopy = onCopy
         self.answer = answer
         _draft = State(initialValue: request.draft)
-        _updateTarget = State(initialValue: request.duplicates.first?.id)
+        _updateTarget = State(initialValue: request.preselected)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Label("Save this login?", systemImage: "key.fill")
-                .font(.title2.bold())
-            Text(request.url)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-                .textSelection(.enabled)
-            Form {
+        VStack(alignment: .leading, spacing: VKSpace.md) {
+            HStack(spacing: VKSpace.sm) {
+                MonogramAvatar(title: draft.title.isEmpty ? request.url : draft.title,
+                               seed: draft.avatarSeed(title: draft.title), size: .medium)
+                VStack(alignment: .leading, spacing: VKSpace.hair) {
+                    Text("Save this login?")
+                        .font(.title3.bold())
+                    Text(request.url)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: VKSpace.xs) {
                 TextField("Title", text: $draft.title)
+                    .vkField("Title")
                 TextField("Username", text: $draft.username)
                     .autocorrectionDisabled()
-                RevealableField(title: "Password", text: $draft.password)
+                    .vkField("Username")
+                RevealableField(title: "Password", text: $draft.password, onCopy: onCopy)
             }
-            .formStyle(.grouped)
-            .scrollDisabled(true)
-            .fixedSize(horizontal: false, vertical: true)
+
             if !request.duplicates.isEmpty {
-                Picker("Or update", selection: $updateTarget) {
-                    ForEach(request.duplicates) { credential in
-                        Text(credential.username.value.isEmpty ? credential.displayTitle
-                                                               : "\(credential.displayTitle) · \(credential.username.value)")
-                            .tag(UUID?.some(credential.id))
+                VStack(alignment: .leading, spacing: VKSpace.inset) {
+                    Picker("Or update", selection: $updateTarget) {
+                        if request.preselected == nil {
+                            Text("Choose a login").tag(UUID?.none)
+                        }
+                        ForEach(request.duplicates) { credential in
+                            Text(credential.username.value.isEmpty ? credential.displayTitle
+                                                                   : "\(credential.displayTitle) · \(credential.username.value)")
+                                .tag(UUID?.some(credential.id))
+                        }
                     }
+                    Text("The submitted username and password replace the selected login's; its old password stays in its history.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-                Text("The submitted username and password replace the selected login's; its old password stays in its history.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
-            HStack {
+
+            HStack(spacing: VKSpace.xs) {
                 Button("Not now", role: .cancel) { answer(.decline) }
                     .keyboardShortcut(.cancelAction)
                 Spacer()
                 if let updateTarget, !request.duplicates.isEmpty {
                     Button("Update") { answer(.update(updateTarget, username: draft.username, password: draft.password)) }
                 }
+                // No default button: a page decides when this window appears, and a Return already on its way must
+                // not save anything.
                 Button("Save as new") {
                     reportingErrors(to: $errorMessage) { answer(.save(try draft.cleaned())) }
                 }
-                .keyboardShortcut(.defaultAction)
             }
+            .buttonStyle(.vkSecondary)
         }
-        .padding(20)
+        .padding(VKSpace.lg)
         .errorAlert($errorMessage)
     }
 }
