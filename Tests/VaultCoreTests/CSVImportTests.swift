@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import VaultCore
 
-/// Every file here is written by hand from the documented formats, with made-up data. None is a real export.
+/// All data is made up. The files are written by hand from the documented formats, except for `chromeExport`.
 @Suite struct CSVImportTests {
     private static let kdf = KDFParams(memoryKiB: 8, iterations: 1, parallelism: 1, salt: Data(repeating: 1, count: 16))
     private static let header = "name,url,username,password,note\n"
@@ -57,6 +57,43 @@ import Testing
     }
 
     // MARK: Reading
+
+    /// The very bytes that Google Chrome 159.0.8154.108 wrote on macOS 27, with Download file in its password manager.
+    private static let chromeExport = #"""
+        name,url,username,password,note
+        cloudkitchen.example,https://cloudkitchen.example/,linh.vo,"a,b""c' d;e","first line
+        second line, with a comma
+        ""quoted"" fourth"
+        cloudkitchen.example,https://cloudkitchen.example/,second.account, spaces around ,
+        http://192.168.1.1:8080,http://192.168.1.1:8080/,,=1+1,
+        mail.northwind.example,https://mail.northwind.example/login,mai.tran@example.com,made-up-1,
+        nganhang.example,https://nganhang.example/dang-nhap,0900000000,Mật khẩu giả ✓,Ghi chú tiếng Việt
+
+        """#
+
+    @Test func anExportThatChromeWroteIsReadWhole() throws {
+        let vault = try vault()
+        let preview = try importing(Self.chromeExport, into: vault)
+
+        #expect(preview.source?.name == "Chrome")
+        #expect(preview.unreadable.isEmpty)
+        #expect(preview.added.map(\.draft) == [
+            CredentialDraft(title: "cloudkitchen.example", urls: ["https://cloudkitchen.example/"], username: "linh.vo",
+                            password: "a,b\"c' d;e", notes: "first line\nsecond line, with a comma\n\"quoted\" fourth"),
+            CredentialDraft(title: "cloudkitchen.example", urls: ["https://cloudkitchen.example/"],
+                            username: "second.account", password: " spaces around "),
+            CredentialDraft(title: "http://192.168.1.1:8080", urls: ["http://192.168.1.1:8080/"], password: "=1+1"),
+            CredentialDraft(title: "mail.northwind.example", urls: ["https://mail.northwind.example/login"],
+                            username: "mai.tran@example.com", password: "made-up-1"),
+            CredentialDraft(title: "nganhang.example", urls: ["https://nganhang.example/dang-nhap"],
+                            username: "0900000000", password: "Mật khẩu giả ✓", notes: "Ghi chú tiếng Việt"),
+        ])
+        #expect(vault.credentials.count == 5)
+        // Two spellings of an accented letter are equal as strings.
+        let accented = try #require(vault.credentials.first { $0.username.value == "0900000000" })
+        #expect(Array(accented.password.value.utf8) == Array("Mật khẩu giả ✓".utf8))
+        #expect(Array(accented.notes.value.utf8) == Array("Ghi chú tiếng Việt".utf8))
+    }
 
     @Test func valuesSurviveUnchanged() throws {
         let password = "  =SUM(1),\"two\"\nlines  "

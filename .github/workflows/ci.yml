@@ -141,7 +141,7 @@ jobs:
           restarts. Intel Macs can build from source, which is not tested.
 
           CSV import recognises files from:
-          - Chrome: not yet confirmed with a real export.
+          - Chrome: confirmed with an export from Chrome 159 on a Mac.
 
           For any other CSV file whose first row names the columns, you say what each column holds.
 
