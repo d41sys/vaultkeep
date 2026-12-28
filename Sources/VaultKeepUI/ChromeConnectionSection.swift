@@ -68,6 +68,7 @@ struct ChromeConnectionSection: View {
         reportingErrors(to: $errorMessage) {
             written = []
             written = try register(ids)
+            announce("The browser helper is installed")
         }
     }
 }

@@ -21,7 +21,6 @@ struct CSVImportView: View {
         .task(id: session.revision) { await importer.compare() }
         .onChange(of: importer.choices) { session.noteActivity() }
         .onChange(of: importer.assignment) { session.noteActivity() }
-        .onChange(of: outcome) { if let outcome { announce(outcome) } }
     }
 
     /// What became of the last try to import, for VoiceOver.
@@ -50,8 +49,10 @@ struct CSVImportView: View {
             ProgressView("Reading \(importer.fileName)…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .refused(let error):
-            VKMessage(title: importer.fileName, message: ErrorText.message(for: error), systemImage: "doc.badge.ellipsis")
+            let reason = ErrorText.message(for: error)
+            VKMessage(title: importer.fileName, message: reason, systemImage: "doc.badge.ellipsis")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onAppear { announce("\(title). \(reason)") }
         case .assigning(let table):
             if table.asksAboutFirstRow(importer.assignment) {
                 FirstRowQuestion(table: table) { isNames in
@@ -104,7 +105,10 @@ struct CSVImportView: View {
                     + preview.conflicts.count(where: { importer.choices[$0.number] != .skip })
                 Button(importer.isSaving ? "Importing…" : count == 0 ? "Finish Without Importing"
                        : count == 1 ? "Import 1 Login" : "Import \(count) Logins") {
-                    Task { await importer.importLogins() }
+                    Task {
+                        await importer.importLogins()
+                        if let outcome { announce(outcome) }
+                    }
                 }
                 .disabled(importer.isSaving)
             }
@@ -278,6 +282,7 @@ struct ImportReportForm: View {
             }
         }
         .formStyle(.grouped)
+        .onChange(of: fileText) { announce(fileText) }
     }
 
     private var notImported: [String] {
@@ -286,33 +291,43 @@ struct ImportReportForm: View {
             + (report.leftOut.isEmpty ? [] : ["what is in \(columns(report.leftOut))"])
     }
 
+    private var fileText: String {
+        switch fileState {
+        case .kept:
+            "“\(fileName)” still holds your passwords in plain text. Anyone who can open it can read them."
+        case .deleted:
+            "“\(fileName)” was deleted. Other copies, for example in Time Machine or a synced folder, stay."
+        case .gone:
+            "“\(fileName)” is no longer where it was. If you moved it, it still holds your passwords in plain text."
+        case .changed:
+            "“\(fileName)” has changed since it was read, so it was not deleted. It holds passwords in plain text."
+        case .notDeleted(let error):
+            "“\(fileName)” could not be deleted and still holds your passwords in plain text. \(ErrorText.message(for: error))"
+        }
+    }
+
     @ViewBuilder
     private var file: some View {
         switch fileState {
         case .kept:
-            message("“\(fileName)” still holds your passwords in plain text. Anyone who can open it can read them.",
-                    systemImage: "doc.text")
+            message(systemImage: "doc.text")
             Button("Delete File", role: .destructive, action: onDelete)
                 .buttonStyle(.vkSecondary)
         case .deleted:
-            message("“\(fileName)” was deleted. Other copies, for example in Time Machine or a synced folder, stay.",
-                    systemImage: "checkmark.circle")
+            message(systemImage: "checkmark.circle")
         case .gone:
-            message("“\(fileName)” is no longer where it was. If you moved it, it still holds your passwords in plain text.",
-                    systemImage: "questionmark.folder")
+            message(systemImage: "questionmark.folder")
         case .changed:
-            message("“\(fileName)” has changed since it was read, so it was not deleted. It holds passwords in plain text.",
-                    systemImage: "exclamationmark.triangle")
-        case .notDeleted(let error):
-            message("“\(fileName)” could not be deleted and still holds your passwords in plain text. \(ErrorText.message(for: error))",
-                    systemImage: "exclamationmark.triangle")
+            message(systemImage: "exclamationmark.triangle")
+        case .notDeleted:
+            message(systemImage: "exclamationmark.triangle")
             Button("Try Again", role: .destructive, action: onDelete)
                 .buttonStyle(.vkSecondary)
         }
     }
 
-    private func message(_ text: String, systemImage: String) -> some View {
-        Label(text, systemImage: systemImage)
+    private func message(systemImage: String) -> some View {
+        Label(fileText, systemImage: systemImage)
             .fixedSize(horizontal: false, vertical: true)
     }
 }

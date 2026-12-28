@@ -104,15 +104,17 @@ struct BackupsForm: View {
     }
 
     private func copy(_ logins: [Credential]) {
+        let count = logins.count == 1 ? "1 login" : "\(logins.count) logins"
         do {
             try model.session.copyIntoVault(logins)
-            let message = "Copied \(logins.count == 1 ? "1 login" : "\(logins.count) logins") into your vault."
+            let message = "Copied \(count) into your vault."
             copiedMessage = message
             announce(message)
         } catch let error as VaultSession.SessionError {
             errorMessage = ErrorText.message(for: error)
         } catch {
             // The logins are in the vault, and the notice above the list says they are not saved.
+            announce("\(count) not saved yet")
         }
     }
 }
