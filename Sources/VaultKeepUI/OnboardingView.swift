@@ -442,7 +442,7 @@ struct UnlockView: View {
     private func report(_ error: any Error) {
         let message = ErrorText.message(for: error)
         errorMessage = message
-        AccessibilityNotification.Announcement(message).post()
+        announce(message)
     }
 
     private func unlockWithBiometrics() {

@@ -125,6 +125,15 @@ func reportingErrors(to message: Binding<String?>, _ work: () throws -> Void) {
     do { try work() } catch { message.wrappedValue = ErrorText.message(for: error) }
 }
 
+/// Has VoiceOver say what only the screen shows. At a lower priority it drops the message for whatever it moves
+/// to, as when the button that was pressed goes away.
+@MainActor
+func announce(_ message: String) {
+    var message = AttributedString(message)
+    message.accessibilitySpeechAnnouncementPriority = .high
+    AccessibilityNotification.Announcement(message).post()
+}
+
 struct ErrorAlert: ViewModifier {
     @Binding var message: String?
 

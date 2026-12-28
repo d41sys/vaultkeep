@@ -247,6 +247,6 @@ struct ChangeMasterPasswordView: View {
 
     private func fail(_ message: String) {
         errorMessage = message
-        AccessibilityNotification.Announcement(message).post()
+        announce(message)
     }
 }

@@ -10,14 +10,6 @@ final class DraftItem: Identifiable {
         case saved(String)
         case updated(String)
         case discarded
-
-        var text: String {
-            switch self {
-            case .saved(let title): "Saved “\(title)”"
-            case .updated(let title): "Updated “\(title)”"
-            case .discarded: "Discarded"
-            }
-        }
     }
 
     let id = UUID()
@@ -42,6 +34,16 @@ final class DraftItem: Identifiable {
 
     func isUnsaved(in session: VaultSession) -> Bool {
         failingSince != nil && failingSince == session.failedSave?.since
+    }
+
+    func text(of outcome: Outcome, in session: VaultSession) -> String {
+        switch outcome {
+        case .saved(let title) where isUnsaved(in: session), .updated(let title) where isUnsaved(in: session):
+            "“\(title)” is not saved yet"
+        case .saved(let title): "Saved “\(title)”"
+        case .updated(let title): "Updated “\(title)”"
+        case .discarded: "Discarded"
+        }
     }
 }
 
@@ -86,22 +88,22 @@ struct DraftCard: View {
 
     @ViewBuilder
     private func summary(_ outcome: DraftItem.Outcome) -> some View {
+        let text = item.text(of: outcome, in: model.session)
         switch outcome {
-        case .saved(let title) where item.isUnsaved(in: model.session),
-             .updated(let title) where item.isUnsaved(in: model.session):
-            Label("“\(title)” is not saved yet", systemImage: "exclamationmark.triangle.fill")
+        case .saved where item.isUnsaved(in: model.session), .updated where item.isUnsaved(in: model.session):
+            Label(text, systemImage: "exclamationmark.triangle.fill")
                 .font(.callout.weight(.medium))
                 .foregroundStyle(VKTextColor.warning)
         case .saved:
-            Label(outcome.text, systemImage: "checkmark.circle.fill")
+            Label(text, systemImage: "checkmark.circle.fill")
                 .font(.callout.weight(.medium))
                 .foregroundStyle(VKTextColor.success)
         case .updated:
-            Label(outcome.text, systemImage: "arrow.triangle.2.circlepath.circle.fill")
+            Label(text, systemImage: "arrow.triangle.2.circlepath.circle.fill")
                 .font(.callout.weight(.medium))
                 .foregroundStyle(VKTextColor.success)
         case .discarded:
-            let label = Label(outcome.text, systemImage: "xmark.circle")
+            let label = Label(text, systemImage: "xmark.circle")
                 .font(.callout)
                 .foregroundStyle(.secondary)
             let undo = Button("Undo") { item.outcome = nil }
@@ -244,19 +246,12 @@ struct DraftCard: View {
     }
 
     private func discard() {
-        item.outcome = .discarded
-        announce(.discarded)
+        settle(.discarded)
     }
 
     private func settle(_ outcome: DraftItem.Outcome) {
         item.settle(outcome, in: model.session)
-        // The notice about changes that are not saved has its own announcement.
-        if !item.isUnsaved(in: model.session) { announce(outcome) }
-    }
-
-    /// The button that was pressed is gone then, with no other sign of it for VoiceOver.
-    private func announce(_ outcome: DraftItem.Outcome) {
-        AccessibilityNotification.Announcement(outcome.text).post()
+        announce(item.text(of: outcome, in: model.session))
     }
 
     private func update(_ duplicates: [Credential]) {
@@ -302,10 +297,8 @@ struct SaveAllNewButton: View {
                         for (index, login) in saved {
                             open[index].settle(.saved(login.displayTitle), in: model.session)
                         }
-                        if model.session.failedSave == nil {
-                            AccessibilityNotification.Announcement(saved.count == 1 ? "Saved 1 login"
-                                                                                    : "Saved \(saved.count) logins").post()
-                        }
+                        let logins = saved.count == 1 ? "1 login" : "\(saved.count) logins"
+                        announce(model.session.failedSave == nil ? "Saved \(logins)" : "\(logins) not saved yet")
                     } catch {
                         errorMessage = ErrorText.message(for: error)
                     }
@@ -416,7 +409,10 @@ struct PasteChatView: View {
                 }
                 // Margins, not padding: what is scrolled to keeps its distance from the header too.
                 .contentMargins(.vertical, VKSpace.lg, for: .scrollContent)
-                .onChange(of: conversation.entries.count) { showLatest(proxy) }
+                .onChange(of: conversation.entries.count) {
+                    showLatest(proxy)
+                    announceAnswer()
+                }
                 .onChange(of: conversation.isParsing) { showLatest(proxy) }
             }
 
@@ -432,6 +428,14 @@ struct PasteChatView: View {
             } else {
                 proxy.scrollTo(Self.bottomID, anchor: .bottom)
             }
+        }
+    }
+
+    private func announceAnswer() {
+        switch conversation.entries.last?.kind {
+        case .parsed(let items, _): announce(Self.foundText(items.count))
+        case .nothingFound: announce(Self.nothingFoundText)
+        case .pasted, nil: break
         }
     }
 
@@ -565,8 +569,6 @@ struct PasteChatView: View {
             conversation.entries.append(.init(kind: result.drafts.isEmpty
                 ? .nothingFound
                 : .parsed(result.drafts.map(DraftItem.init), result.source)))
-            AccessibilityNotification.Announcement(result.drafts.isEmpty ? Self.nothingFoundText
-                                                                         : Self.foundText(result.drafts.count)).post()
         }
     }
 }

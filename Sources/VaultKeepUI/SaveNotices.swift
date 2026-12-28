@@ -45,7 +45,7 @@ struct SaveNotices: View {
             try model.session.ensureSaved()
         } catch {
             // The notice stays on screen, with the time of this attempt.
-            AccessibilityNotification.Announcement("Your changes could not be saved").post()
+            announce("Your changes could not be saved")
         }
     }
 }

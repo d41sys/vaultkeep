@@ -90,7 +90,7 @@ struct BackupRecoveryForm: View {
 
     private func report(_ message: String) {
         errorMessage = message
-        AccessibilityNotification.Announcement(message).post()
+        announce(message)
     }
 
     private var hasNoBackups: Bool { backups?.isEmpty == true }
