@@ -77,7 +77,7 @@ VaultKeep imports CSV files, UTF-8 text with commas between the values. It recog
 
 | File from | State |
 |---|---|
-| Chrome ([how to export](https://support.google.com/chrome/answer/95606)) | Recognised. Not yet confirmed with a real export |
+| Chrome ([how to export](https://support.google.com/chrome/answer/95606)) | Recognised. Confirmed with an export from Chrome 159 on a Mac |
 | Anything else | You say what each column holds |
 
 To export from Chrome, open Google Password Manager, choose Settings and, next to Export Passwords, Download file.
