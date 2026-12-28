@@ -139,6 +139,7 @@ struct DevicesView: View {
                     }
                 } footer: {
                     Text(syncStateText)
+                        .vkFooter()
                 }
                 Section {
                     if model.sync.pairedDevices.isEmpty {
@@ -172,6 +173,7 @@ struct DevicesView: View {
                     }
                 } footer: {
                     Text("With sync on, devices sync whenever VaultKeep is open on both. Nothing passes through a server.")
+                        .vkFooter()
                 }
                 .disabled(!model.sync.isEnabled)
                 Section("This device") {
@@ -303,6 +305,7 @@ struct PairingContent: View {
                     Button("Cancel", role: .cancel) { model.sync.cancelPairing() }
                 } footer: {
                     Text("Keep VaultKeep open on both devices, close to each other or on the same Wi-Fi.")
+                        .vkFooter()
                 }
             case .paired(let name):
                 Section {
@@ -358,6 +361,7 @@ struct PairingContent: View {
             .padding(.vertical, VKSpace.inset)
         } footer: {
             Text("On the new device, open VaultKeep and choose “Join from another device” (or turn on sync in Devices & Sync, called Devices on iPhone and iPad, and choose “Join another device”), then scan this code. Each code works once.")
+                .vkFooter()
         }
         Section("Or enter the code by hand") {
             Text(invite.encoded)
@@ -414,6 +418,7 @@ struct PairingContent: View {
             Text("Pairing code")
         } footer: {
             Text("Enter the code shown under the QR code on the other device. A code copied there stays on that device.")
+                .vkFooter()
         }
     }
 

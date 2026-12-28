@@ -548,7 +548,35 @@ import Testing
         let login = vault.add(try pasted.cleaned().pastedAsNew())
 
         #expect(vault.newLogins(among: [pasted]).isEmpty)
-        #expect(vault.duplicates(of: pasted.pastedAsNew()).map(\.id) == [login.id])
+        #expect(vault.duplicates(ofPasted: pasted).map(\.id) == [login.id])
+    }
+
+    /// Without a title or a website only the values tell, and the choice changes where the code is among them.
+    @Test(arguments: [false, true])
+    func aLoginIsFoundAgainWhateverWasChosenForItsCode(wasConfirmed: Bool) throws {
+        let vault = try UnlockedVault.create(password: "pw", kdf: fastKDF())
+        var before = CredentialDraft(username: "alice", password: "pw", totpSecret: "ABCDEFGHABCDEFGH")
+        before.isCodeConfirmed = wasConfirmed
+        var now = before
+        now.isCodeConfirmed = !wasConfirmed
+        #expect(vault.newLogins(among: [before, now]) == [0])
+
+        let login = vault.add(try before.cleaned().pastedAsNew())
+
+        #expect(vault.duplicates(ofPasted: now).map(\.id) == [login.id])
+        #expect(vault.newLogins(among: [now]).isEmpty)
+
+        try vault.update(login.id, to: now.pasted(over: login))
+
+        #expect(vault[login.id]?.totpSecret.value == "ABCDEFGHABCDEFGH")
+        for draft in [before, now] {
+            #expect(vault.duplicates(ofPasted: draft).map(\.id) == [login.id])
+            #expect(vault.newLogins(among: [draft]).isEmpty)
+        }
+
+        now.password = "another"
+        #expect(vault.duplicates(ofPasted: now).isEmpty)
+        #expect(vault.newLogins(among: [now]) == [0])
     }
 
     /// A column of a file that is imported as codes holds codes, also short ones, as for a login the import adds.

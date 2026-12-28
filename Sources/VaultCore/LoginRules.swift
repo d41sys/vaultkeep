@@ -56,6 +56,19 @@ extension CredentialDraft {
         return d
     }
 
+    /// What may have been saved of the same text before: a word is the code or a secret field, depending on what the
+    /// user chose then, or both, if an update made the code of a login that had the field. The last one is without the
+    /// confirmation.
+    var pastedEitherWay: [CredentialDraft] {
+        var asCode = self
+        asCode.isCodeConfirmed = false
+        guard hasDoubtfulCode else { return [asCode] }
+        let asField = asCode.pastedAsNew()
+        var asBoth = asField
+        asBoth.totpSecret = totpSecret
+        return [asCode, asBoth, asField]
+    }
+
     /// `applied(to:)` for a draft read from pasted text: a login without a code gets none from a word either.
     public func pasted(over existing: Credential) -> CredentialDraft {
         var d = existing.totpSecret.value.isEmpty ? pastedAsNew() : self

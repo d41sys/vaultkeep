@@ -199,12 +199,14 @@ struct CreateVaultView: View {
                 Text("Master password")
             } footer: {
                 Text("This is the only password you need to remember. It never leaves this device and cannot be recovered: if you forget it, the vault cannot be opened.")
+                    .vkFooter()
             }
             if biometryAvailable {
                 Section {
                     Toggle("Unlock with \(Biometry.name)", isOn: $enableBiometrics)
                 } footer: {
                     Text("You can change this later in Settings.")
+                        .vkFooter()
                 }
             } else if Biometry.unavailableInThisBuild != nil {
                 Section { BiometryUnavailableNote() }

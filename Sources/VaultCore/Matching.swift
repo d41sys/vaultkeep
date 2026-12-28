@@ -68,6 +68,17 @@ extension UnlockedVault {
             .flatMap(\.self)
     }
 
+    /// `duplicates(of:)` for a draft read from pasted text. Whether the user confirmed its code makes no difference, nor
+    /// whether they did when the login was saved.
+    public func duplicates(ofPasted draft: CredentialDraft) -> [Credential] {
+        var found: [Credential] = []
+        for draft in ((try? draft.cleaned()) ?? draft).pastedEitherWay {
+            let known = Set(found.map(\.id))
+            found += Self.duplicates(of: draft, among: credentials).filter { !known.contains($0.id) }
+        }
+        return Self.byCloseness(found, to: draft.username).flatMap(\.self)
+    }
+
     /// `duplicates` in groups: those with this very username, those that differ only in the spaces around it, and the
     /// others, in another case or Unicode spelling. No group is empty.
     static func byCloseness(_ duplicates: [Credential], to username: String) -> [[Credential]] {
@@ -92,9 +103,9 @@ extension UnlockedVault {
         let byUser = Dictionary(grouping: credentials) { $0.username.value.usernameKey }
         var added: [String: [CredentialDraft]] = [:]
         return drafts.indices.filter { i in
-            guard let draft = try? drafts[i].cleaned().pastedAsNew() else { return false }
+            guard let eitherWay = try? drafts[i].cleaned().pastedEitherWay, let draft = eitherWay.last else { return false }
             let user = draft.username.usernameKey, hosts = Self.hosts(of: draft.urls)
-            guard Self.duplicates(of: draft, among: byUser[user] ?? []).isEmpty,
+            guard eitherWay.allSatisfy({ Self.duplicates(of: $0, among: byUser[user] ?? []).isEmpty }),
                   !added[user, default: []].contains(where: {
                       Self.hasSameValues($0, draft) || Self.isSame(draft, at: hosts, title: $0.title, username: $0.username, urls: $0.urls)
                   })

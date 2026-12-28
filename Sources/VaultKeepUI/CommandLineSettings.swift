@@ -39,6 +39,7 @@ struct CommandLineSettings: View {
             Label("Command Line", systemImage: "terminal")
         } footer: {
             Text("Lets the vaultkeep command in a terminal read, add and change your logins once you approve that terminal, and lock the vault. While this is off, nothing listens for it.")
+                .vkFooter()
         }
 
         if let until = model.commands.pausedUntil {
@@ -51,6 +52,7 @@ struct CommandLineSettings: View {
             AutoLockPicker(model: model)
         } footer: {
             Text("Locking the vault ends every terminal approval. Commands run in a terminal do not put off the automatic lock.")
+                .vkFooter()
         }
     }
 }
@@ -77,6 +79,7 @@ private struct CommandGrantsSection: View {
             Label("Approved Terminals", systemImage: "checkmark.shield")
         } footer: {
             Text("An approval ends after 10 minutes without use, and after 12 hours in any case.")
+                .vkFooter()
         }
         // Time ends a grant, or the pause, without anything changing that the view would notice.
         .task {
@@ -105,6 +108,7 @@ private struct CommandPauseSection: View {
             Label("Paused", systemImage: "pause.circle")
         } footer: {
             Text("A request was refused or left unanswered, so VaultKeep does not ask again for a minute. Approved terminals keep working.")
+                .vkFooter()
         }
     }
 }

@@ -256,12 +256,15 @@ struct ImportReportForm: View {
             Section {
                 file
             } footer: {
-                if case .kept = fileState, !notImported.isEmpty {
-                    Label("Not in your vault: \(notImported.formatted(.list(type: .and))). Delete the file only once you no longer need them.",
-                          systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
+                Group {
+                    if case .kept = fileState, !notImported.isEmpty {
+                        Label("Not in your vault: \(notImported.formatted(.list(type: .and))). Delete the file only once you no longer need them.",
+                              systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
+                .vkFooter()
             }
         }
         .formStyle(.grouped)

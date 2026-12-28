@@ -13,6 +13,23 @@ extension View {
     }
 }
 
+// MARK: - Form Footer
+
+extension View {
+    /// For whatever stands in the footer of a form section: small gray text that starts where the text of the rows does.
+    /// A Mac app built with the macOS 26 SDK gets that by itself. With the next one a footer looks like the text of a
+    /// row, ends at the trailing edge and starts outside the rows.
+    func vkFooter() -> some View {
+        multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            #if os(macOS)
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .padding(.leading, VKLayout.footerInset)
+            #endif
+    }
+}
+
 // MARK: - Warning Surface and Notice
 
 private extension View {
