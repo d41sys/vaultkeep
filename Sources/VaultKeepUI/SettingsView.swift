@@ -10,7 +10,9 @@ public struct SettingsView: View {
     @State private var errorMessage: String?
     @State private var changesPassword = false
     #if os(macOS)
-    private enum SettingsTab: String, Hashable {
+    private enum SettingsTab: String {
+        static let key = "VaultKeepSettingsTab"
+
         case general
         case appearance
         case backups
@@ -19,7 +21,7 @@ public struct SettingsView: View {
         case shortcuts
     }
 
-    @AppStorage private var selectedTab: String
+    @State private var selectedTab: SettingsTab
     @State private var pendingRevoke: BrowserClient?
     #endif
 
@@ -28,14 +30,15 @@ public struct SettingsView: View {
     public init(model: AppModel) {
         self.model = model
         #if os(macOS)
-        _selectedTab = AppStorage(wrappedValue: SettingsTab.general.rawValue, "VaultKeepSettingsTab", store: model.defaults)
+        let last = model.defaults.string(forKey: SettingsTab.key).flatMap(SettingsTab.init)
+        _selectedTab = State(initialValue: last ?? .general)
         #endif
     }
 
     public var body: some View {
         #if os(macOS)
         TabView(selection: $selectedTab) {
-            Tab("General", systemImage: "gearshape", value: SettingsTab.general.rawValue) {
+            Tab("General", systemImage: "gearshape", value: SettingsTab.general) {
                 Form {
                     security
                     autoFill
@@ -46,7 +49,7 @@ public struct SettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
 
-            Tab("Appearance", systemImage: "paintpalette", value: SettingsTab.appearance.rawValue) {
+            Tab("Appearance", systemImage: "paintpalette", value: SettingsTab.appearance) {
                 Form {
                     appearance
                 }
@@ -56,11 +59,11 @@ public struct SettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
 
-            Tab("Backups", systemImage: "clock.arrow.circlepath", value: SettingsTab.backups.rawValue) {
+            Tab("Backups", systemImage: "clock.arrow.circlepath", value: SettingsTab.backups) {
                 BackupsForm(model: model)
             }
 
-            Tab("Browser", systemImage: "puzzlepiece.extension", value: SettingsTab.browser.rawValue) {
+            Tab("Browser", systemImage: "puzzlepiece.extension", value: SettingsTab.browser) {
                 Form {
                     browser
                 }
@@ -70,7 +73,7 @@ public struct SettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
 
-            Tab("Command Line", systemImage: "terminal", value: SettingsTab.commandLine.rawValue) {
+            Tab("Command Line", systemImage: "terminal", value: SettingsTab.commandLine) {
                 Form {
                     CommandLineSettings(model: model)
                 }
@@ -80,7 +83,7 @@ public struct SettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
 
-            Tab("Shortcuts", systemImage: "keyboard", value: SettingsTab.shortcuts.rawValue) {
+            Tab("Shortcuts", systemImage: "keyboard", value: SettingsTab.shortcuts) {
                 Form {
                     shortcuts
                 }
@@ -90,6 +93,7 @@ public struct SettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .onChange(of: selectedTab) { model.defaults.set(selectedTab.rawValue, forKey: SettingsTab.key) }
         .sheet(isPresented: $changesPassword) { passwordSheet }
         .errorAlert($errorMessage)
         #else
