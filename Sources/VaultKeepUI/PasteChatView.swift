@@ -35,6 +35,16 @@ final class DraftItem: Identifiable {
     func isUnsaved(in session: VaultSession) -> Bool {
         failingSince != nil && failingSince == session.failedSave?.since
     }
+
+    func text(of outcome: Outcome, in session: VaultSession) -> String {
+        switch outcome {
+        case .saved(let title) where isUnsaved(in: session), .updated(let title) where isUnsaved(in: session):
+            "“\(title)” is not saved yet"
+        case .saved(let title): "Saved “\(title)”"
+        case .updated(let title): "Updated “\(title)”"
+        case .discarded: "Discarded"
+        }
+    }
 }
 
 /// Editable card for a parsed or imported login, flagging logins it would duplicate.
@@ -78,22 +88,22 @@ struct DraftCard: View {
 
     @ViewBuilder
     private func summary(_ outcome: DraftItem.Outcome) -> some View {
+        let text = item.text(of: outcome, in: model.session)
         switch outcome {
-        case .saved(let title) where item.isUnsaved(in: model.session),
-             .updated(let title) where item.isUnsaved(in: model.session):
-            Label("“\(title)” is not saved yet", systemImage: "exclamationmark.triangle.fill")
+        case .saved where item.isUnsaved(in: model.session), .updated where item.isUnsaved(in: model.session):
+            Label(text, systemImage: "exclamationmark.triangle.fill")
                 .font(.callout.weight(.medium))
                 .foregroundStyle(VKTextColor.warning)
-        case .saved(let title):
-            Label("Saved “\(title)”", systemImage: "checkmark.circle.fill")
+        case .saved:
+            Label(text, systemImage: "checkmark.circle.fill")
                 .font(.callout.weight(.medium))
                 .foregroundStyle(VKTextColor.success)
-        case .updated(let title):
-            Label("Updated “\(title)”", systemImage: "arrow.triangle.2.circlepath.circle.fill")
+        case .updated:
+            Label(text, systemImage: "arrow.triangle.2.circlepath.circle.fill")
                 .font(.callout.weight(.medium))
                 .foregroundStyle(VKTextColor.success)
         case .discarded:
-            let label = Label("Discarded", systemImage: "xmark.circle")
+            let label = Label(text, systemImage: "xmark.circle")
                 .font(.callout)
                 .foregroundStyle(.secondary)
             let undo = Button("Undo") { item.outcome = nil }
@@ -119,17 +129,17 @@ struct DraftCard: View {
             MonogramAvatar(title: previewTitle, seed: item.draft.avatarSeed(title: previewTitle), size: .medium)
             TextField("Title", text: $item.draft.title)
                 .font(.headline)
-                .vkField()
+                .vkField("Title")
         }
 
         VStack(alignment: .leading, spacing: VKSpace.xs) {
             TextField("Username or email", text: $item.draft.username)
                 .plainTextEntry()
-                .vkField()
+                .vkField("Username or email")
             RevealableField(title: "Password", text: $item.draft.password) { model.copy($0) }
             URLListEditor(urls: $item.draft.urls)
             SecretTextField(title: "One-time code secret", text: $item.draft.totpSecret) { model.copy($0) }
-                .vkField()
+                .vkField("One-time code secret")
             if !item.draft.totpSecret.isEmpty, TOTP(item.draft.totpSecret) == nil {
                 UnusableSecretLabel()
                     .font(.callout)
@@ -143,7 +153,7 @@ struct DraftCard: View {
             }
             TextField("Notes", text: $item.draft.notes, axis: .vertical)
                 .lineLimit(1...5)
-                .vkField()
+                .vkField("Notes")
         }
 
         if !item.draft.customFields.isEmpty {
@@ -161,7 +171,7 @@ struct DraftCard: View {
             VKButtonRow { fillsWidth in
                 Button("Save", action: saveNew)
                     .buttonStyle(.vk(isPrimary: true, fillsWidth: fillsWidth))
-                Button("Discard") { item.outcome = .discarded }
+                Button("Discard", action: discard)
                     .buttonStyle(.vk(isPrimary: false, fillsWidth: fillsWidth))
             }
             .padding(.top, VKSpace.hair)
@@ -194,7 +204,7 @@ struct DraftCard: View {
                         .buttonStyle(.vk(isPrimary: true, fillsWidth: fillsWidth))
                     Button("Save as new", action: saveNew)
                         .buttonStyle(.vk(isPrimary: false, fillsWidth: fillsWidth))
-                    Button("Discard") { item.outcome = .discarded }
+                    Button("Discard", action: discard)
                         .buttonStyle(.vk(isPrimary: false, fillsWidth: fillsWidth))
                 }
             }
@@ -231,8 +241,17 @@ struct DraftCard: View {
     private func saveNew() {
         reportingErrors(to: $errorMessage) {
             let saved = try model.session.add(item.draft.cleaned().pastedAsNew())
-            item.settle(.saved(saved.displayTitle), in: model.session)
+            settle(.saved(saved.displayTitle))
         }
+    }
+
+    private func discard() {
+        settle(.discarded)
+    }
+
+    private func settle(_ outcome: DraftItem.Outcome) {
+        item.settle(outcome, in: model.session)
+        announce(item.text(of: outcome, in: model.session))
     }
 
     private func update(_ duplicates: [Credential]) {
@@ -241,7 +260,7 @@ struct DraftCard: View {
             guard let existing = model.credential(targetID) else { throw VaultError.unknownRecord(targetID) }
             let cleaned = try item.draft.cleaned(savedSecret: existing.totpSecret.value)
             try model.session.update(targetID, to: cleaned.pasted(over: existing))
-            item.settle(.updated(existing.displayTitle), in: model.session)
+            settle(.updated(existing.displayTitle))
         }
     }
 }
@@ -274,9 +293,14 @@ struct SaveAllNewButton: View {
                         for item in open { item.isSaving = false }
                     }
                     do {
-                        for (index, login) in try await model.session.addNew(open.map(\.draft)) {
+                        let saved = try await model.session.addNew(open.map(\.draft))
+                        for (index, login) in saved {
                             open[index].settle(.saved(login.displayTitle), in: model.session)
                         }
+                        let logins = saved.count == 1 ? "1 login" : "\(saved.count) logins"
+                        // None are new if another process has saved them meanwhile.
+                        announce(saved.isEmpty ? "Already in your vault"
+                                 : model.session.failedSave == nil ? "Saved \(logins)" : "\(logins) not saved yet")
                     } catch {
                         errorMessage = ErrorText.message(for: error)
                     }
@@ -387,7 +411,10 @@ struct PasteChatView: View {
                 }
                 // Margins, not padding: what is scrolled to keeps its distance from the header too.
                 .contentMargins(.vertical, VKSpace.lg, for: .scrollContent)
-                .onChange(of: conversation.entries.count) { showLatest(proxy) }
+                .onChange(of: conversation.entries.count) {
+                    showLatest(proxy)
+                    announceAnswer()
+                }
                 .onChange(of: conversation.isParsing) { showLatest(proxy) }
             }
 
@@ -403,6 +430,14 @@ struct PasteChatView: View {
             } else {
                 proxy.scrollTo(Self.bottomID, anchor: .bottom)
             }
+        }
+    }
+
+    private func announceAnswer() {
+        switch conversation.entries.last?.kind {
+        case .parsed(let items, _): announce(Self.foundText(items.count))
+        case .nothingFound: announce(Self.nothingFoundText)
+        case .pasted, nil: break
         }
     }
 
@@ -438,7 +473,7 @@ struct PasteChatView: View {
                 #if os(iOS)
                 .textFieldStyle(.roundedBorder)
                 #endif
-                .vkField {
+                .vkField("Login details") {
                     PasteButton(payloadType: String.self) { strings in
                         Task { @MainActor in submit(strings.joined(separator: "\n")) }
                     }
@@ -483,8 +518,7 @@ struct PasteChatView: View {
             // Its own identity: the entry's is on every card too.
             assistantBubble {
                 VStack(alignment: .leading, spacing: VKSpace.xxs) {
-                    Text(items.count == 1 ? "Found 1 login. Review the details below, then save."
-                                          : "Found \(items.count) logins. Review each one, then save.")
+                    Text(Self.foundText(items.count))
                         .font(.callout.weight(.medium))
                     if source == .onDeviceModel {
                         Label("Parsed by Apple Intelligence on this device", systemImage: "sparkles")
@@ -500,11 +534,18 @@ struct PasteChatView: View {
             }
         case .nothingFound:
             assistantBubble {
-                Text("Couldn't find a username, password or one-time code in that text. Try labels like “username: …” and “password: …”, or one login per line as “user / password”.")
+                Text(Self.nothingFoundText)
                     .font(.callout)
             }
         }
     }
+
+    private static func foundText(_ count: Int) -> String {
+        count == 1 ? "Found 1 login. Review the details below, then save."
+                   : "Found \(count) logins. Review each one, then save."
+    }
+
+    private static let nothingFoundText = "Couldn't find a username, password or one-time code in that text. Try labels like “username: …” and “password: …”, or one login per line as “user / password”."
 
     private func assistantBubble(@ViewBuilder _ content: () -> some View) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: VKSpace.xs) {

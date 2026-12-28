@@ -77,7 +77,7 @@ struct VKNotice: View {
         }
         .vkWarningSurface()
         .transition(.opacity)
-        .onAppear { AccessibilityNotification.Announcement(title).post() }
+        .onAppear { announce(title) }
     }
 }
 

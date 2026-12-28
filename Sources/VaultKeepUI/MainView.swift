@@ -204,6 +204,7 @@ struct MainView: View {
                 search = $0
                 selection = nil
             }))
+            .accessibilityLabel("Search logins and tools")
             .textFieldStyle(.plain)
             .font(.title3)
             .focused($searchFocused)

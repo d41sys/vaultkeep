@@ -45,6 +45,7 @@ struct VKActionPanel: View {
             Divider()
 
             TextField("Search for actions…", text: $query)
+                .accessibilityLabel("Search for actions")
                 .textFieldStyle(.plain)
                 .focused($isFocused)
                 .padding(.horizontal, VKSpace.sm)

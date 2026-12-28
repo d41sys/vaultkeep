@@ -152,6 +152,7 @@ struct UnlockView: View {
             }
             VStack(spacing: 10) {
                 SecureField("Master password", text: $password)
+                    .accessibilityLabel("Master password")
                     .textFieldStyle(.roundedBorder)
                     .focused($passwordFocused)
                     .onSubmit(submit)
@@ -316,6 +317,7 @@ struct SearchField: View {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
             TextField("Search", text: $text)
+                .accessibilityLabel("Search")
                 .textFieldStyle(.plain)
                 .autocorrectionDisabled()
                 #if os(iOS)

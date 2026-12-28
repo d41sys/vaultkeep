@@ -90,7 +90,7 @@ struct BackupRecoveryForm: View {
 
     private func report(_ message: String) {
         errorMessage = message
-        AccessibilityNotification.Announcement(message).post()
+        announce(message)
     }
 
     private var hasNoBackups: Bool { backups?.isEmpty == true }
@@ -127,7 +127,7 @@ struct BackupRecoveryForm: View {
                 .focused($passwordFocused)
                 .onSubmit(open)
                 .disabled(isOpening)
-                .vkField()
+                .vkField("Master password of the backup")
             Button(action: open) {
                 HStack(spacing: VKSpace.xs) {
                     if isOpening { ProgressView().controlSize(.small) }

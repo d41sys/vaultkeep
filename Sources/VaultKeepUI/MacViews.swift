@@ -209,6 +209,7 @@ public struct QuickSearchView: View {
     private func unlocked(_ results: [Credential], current: Credential?) -> some View {
         HStack(spacing: VKSpace.xxs) {
             TextField("Search logins…", text: $query)
+                .accessibilityLabel("Search logins")
                 .textFieldStyle(.plain)
                 .font(.title3)
                 .focused($searchFocused)
@@ -306,7 +307,9 @@ public struct QuickSearchView: View {
             } catch BiometricError.cancelled, VaultSession.SessionError.locked {
                 // The user closed the prompt or locked the vault meanwhile; nothing to report.
             } catch {
-                errorMessage = ErrorText.message(for: error)
+                let message = ErrorText.message(for: error)
+                errorMessage = message
+                announce(message)
             }
         }
     }
@@ -452,10 +455,10 @@ struct SavePrompt: View {
 
             VStack(alignment: .leading, spacing: VKSpace.xs) {
                 TextField("Title", text: $draft.title)
-                    .vkField()
+                    .vkField("Title")
                 TextField("Username", text: $draft.username)
                     .autocorrectionDisabled()
-                    .vkField()
+                    .vkField("Username")
                 RevealableField(title: "Password", text: $draft.password, onCopy: onCopy)
             }
 

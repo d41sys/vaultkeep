@@ -76,6 +76,7 @@ struct BackupsForm: View {
             }
         } header: {
             Label("Backups", systemImage: "clock.arrow.circlepath")
+                .accessibilityAddTraits(.isHeader)
         } footer: {
             VStack(alignment: .leading, spacing: VKSpace.xxs) {
                 Text(hint)
@@ -103,13 +104,17 @@ struct BackupsForm: View {
     }
 
     private func copy(_ logins: [Credential]) {
+        let count = logins.count == 1 ? "1 login" : "\(logins.count) logins"
         do {
             try model.session.copyIntoVault(logins)
-            copiedMessage = "Copied \(logins.count == 1 ? "1 login" : "\(logins.count) logins") into your vault."
+            let message = "Copied \(count) into your vault."
+            copiedMessage = message
+            announce(message)
         } catch let error as VaultSession.SessionError {
             errorMessage = ErrorText.message(for: error)
         } catch {
             // The logins are in the vault, and the notice above the list says they are not saved.
+            announce("\(count) not saved yet")
         }
     }
 }
@@ -283,10 +288,15 @@ private struct BackupSheet: View {
                 contents = BackupContents(opened, comparedTo: model.session.vault)
                 password = ""
             } catch VaultError.wrongPasswordOrCorrupted, VaultError.damaged, VaultError.unsupportedKDF {
-                passwordError = "Wrong master password, or the backup is damaged."
+                fail("Wrong master password, or the backup is damaged.")
             } catch {
-                passwordError = ErrorText.message(for: error)
+                fail(ErrorText.message(for: error))
             }
         }
+    }
+
+    private func fail(_ message: String) {
+        passwordError = message
+        announce(message)
     }
 }

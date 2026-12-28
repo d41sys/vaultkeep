@@ -23,6 +23,13 @@ struct CSVImportView: View {
         .onChange(of: importer.assignment) { session.noteActivity() }
     }
 
+    /// What became of the last try to import, for VoiceOver.
+    private var outcome: String? {
+        if case .imported = importer.phase { return title }
+        if let error = importer.saveError { return ImportPreviewList.failedText(ErrorText.message(for: error)) }
+        return importer.vaultChanged ? ImportPreviewList.vaultChangedText : nil
+    }
+
     private var title: String {
         switch importer.phase {
         case .idle, .reading: "Import"
@@ -42,8 +49,10 @@ struct CSVImportView: View {
             ProgressView("Reading \(importer.fileName)…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .refused(let error):
-            VKMessage(title: importer.fileName, message: ErrorText.message(for: error), systemImage: "doc.badge.ellipsis")
+            let reason = ErrorText.message(for: error)
+            VKMessage(title: importer.fileName, message: reason, systemImage: "doc.badge.ellipsis")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onAppear { announce("\(title). \(reason)") }
         case .assigning(let table):
             if table.asksAboutFirstRow(importer.assignment) {
                 FirstRowQuestion(table: table) { isNames in
@@ -96,7 +105,10 @@ struct CSVImportView: View {
                     + preview.conflicts.count(where: { importer.choices[$0.number] != .skip })
                 Button(importer.isSaving ? "Importing…" : count == 0 ? "Finish Without Importing"
                        : count == 1 ? "Import 1 Login" : "Import \(count) Logins") {
-                    Task { await importer.importLogins() }
+                    Task {
+                        await importer.importLogins()
+                        if let outcome { announce(outcome) }
+                    }
                 }
                 .disabled(importer.isSaving)
             }
@@ -119,15 +131,17 @@ struct ImportPreviewList: View {
     var vaultChanged = false
     @Binding var choices: [Int: ConflictChoice]
 
+    static let vaultChangedText = "The vault changed, so nothing was imported yet. Check the list, then import again."
+    static func failedText(_ error: String) -> String { "Nothing was imported. \(error)" }
+
     var body: some View {
         // A list, not a form: it makes only the rows on screen, and there can be thousands of conflicts.
         List {
             if vaultChanged {
-                Label("The vault changed, so nothing was imported yet. Check the list, then import again.",
-                      systemImage: "arrow.triangle.2.circlepath")
+                Label(Self.vaultChangedText, systemImage: "arrow.triangle.2.circlepath")
             }
             if let saveError {
-                Label("Nothing was imported. \(saveError)", systemImage: "exclamationmark.triangle.fill")
+                Label(Self.failedText(saveError), systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -268,6 +282,7 @@ struct ImportReportForm: View {
             }
         }
         .formStyle(.grouped)
+        .onChange(of: fileText) { announce(fileText) }
     }
 
     private var notImported: [String] {
@@ -276,33 +291,43 @@ struct ImportReportForm: View {
             + (report.leftOut.isEmpty ? [] : ["what is in \(columns(report.leftOut))"])
     }
 
+    private var fileText: String {
+        switch fileState {
+        case .kept:
+            "“\(fileName)” still holds your passwords in plain text. Anyone who can open it can read them."
+        case .deleted:
+            "“\(fileName)” was deleted. Other copies, for example in Time Machine or a synced folder, stay."
+        case .gone:
+            "“\(fileName)” is no longer where it was. If you moved it, it still holds your passwords in plain text."
+        case .changed:
+            "“\(fileName)” has changed since it was read, so it was not deleted. It holds passwords in plain text."
+        case .notDeleted(let error):
+            "“\(fileName)” could not be deleted and still holds your passwords in plain text. \(ErrorText.message(for: error))"
+        }
+    }
+
     @ViewBuilder
     private var file: some View {
         switch fileState {
         case .kept:
-            message("“\(fileName)” still holds your passwords in plain text. Anyone who can open it can read them.",
-                    systemImage: "doc.text")
+            message(systemImage: "doc.text")
             Button("Delete File", role: .destructive, action: onDelete)
                 .buttonStyle(.vkSecondary)
         case .deleted:
-            message("“\(fileName)” was deleted. Other copies, for example in Time Machine or a synced folder, stay.",
-                    systemImage: "checkmark.circle")
+            message(systemImage: "checkmark.circle")
         case .gone:
-            message("“\(fileName)” is no longer where it was. If you moved it, it still holds your passwords in plain text.",
-                    systemImage: "questionmark.folder")
+            message(systemImage: "questionmark.folder")
         case .changed:
-            message("“\(fileName)” has changed since it was read, so it was not deleted. It holds passwords in plain text.",
-                    systemImage: "exclamationmark.triangle")
-        case .notDeleted(let error):
-            message("“\(fileName)” could not be deleted and still holds your passwords in plain text. \(ErrorText.message(for: error))",
-                    systemImage: "exclamationmark.triangle")
+            message(systemImage: "exclamationmark.triangle")
+        case .notDeleted:
+            message(systemImage: "exclamationmark.triangle")
             Button("Try Again", role: .destructive, action: onDelete)
                 .buttonStyle(.vkSecondary)
         }
     }
 
-    private func message(_ text: String, systemImage: String) -> some View {
-        Label(text, systemImage: systemImage)
+    private func message(systemImage: String) -> some View {
+        Label(fileText, systemImage: systemImage)
             .fixedSize(horizontal: false, vertical: true)
     }
 }

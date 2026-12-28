@@ -53,6 +53,7 @@ struct ChromeConnectionSection: View {
             }
         } header: {
             Label("Browser Integration", systemImage: "arrow.down.app")
+                .accessibilityAddTraits(.isHeader)
         } footer: {
             Text("Then load the VaultKeep extension on chrome://extensions (Developer mode, Load unpacked) and click Connect to VaultKeep in its popup.")
                 .vkFooter()
@@ -67,6 +68,7 @@ struct ChromeConnectionSection: View {
         reportingErrors(to: $errorMessage) {
             written = []
             written = try register(ids)
+            announce("The browser helper is installed")
         }
     }
 }

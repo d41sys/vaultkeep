@@ -73,7 +73,7 @@ final class VKStatus {
     func show(_ text: String, isFailure: Bool = false) {
         self.text = text
         self.isFailure = isFailure
-        AccessibilityNotification.Announcement(text).post()
+        announce(text)
         reset?.cancel()
         reset = Task {
             try? await Task.sleep(for: .seconds(2.2))

@@ -27,7 +27,7 @@ The Mac app follows a launcher: one window, one search field that keeps the keyb
 | `ActionPanel.swift` | Mac: `VKActionPanel`, every action for the selected login, opened with `⌘K` |
 | `KeyCaps.swift` | `KeyCaps`: a shortcut drawn as one cap per key |
 | `MetadataRow.swift` | `VKMetadataRow`, `VKRowDivider`: label at one end, value and its buttons at the other; `.vkPageWidth()` keeps a page of them readable in a wide window |
-| `Field.swift` | `.vkField()`: filled text field, with an optional button inside its trailing edge; it scrolls into view when it gets the keyboard |
+| `Field.swift` | `.vkField("Name")`: filled text field, with an optional button inside its trailing edge; VoiceOver says the name, and it scrolls into view when it gets the keyboard |
 | `Buttons.swift` | `.vkPrimary`, `.vkSecondary`, `VKButtonRow` (side by side, or stacked where the words do not fit), `VKBarButtonStyle`, `VKIconButton`, `RevealButton` |
 | `Components.swift` | `VKMessage` (empty states), `VKNotice`, `MonogramAvatar`, `VaultShieldEmblem`, `TagPill`, `ExperimentalPill`, `CopyFeedbackButton`, `.vkCard()`, `.vkHoverFill()`, `.vkFooter()` (on the content of every form footer in `VaultKeepUI`, which otherwise looks different from one macOS SDK to the next) |
 
@@ -43,7 +43,7 @@ The Mac app follows a launcher: one window, one search field that keeps the keyb
 8. **Motion:** Route every animation through `VKMotion`. Buttons that stand alone sink when pressed; rows, menus and disclosures do not. Never animate search filtering or initial layout.
 9. **Keyboard:** Everything works without the mouse. A screen that asks for one thing has the keyboard in that field as soon as it appears (`.focusedOnAppear`). Every action on a login has a shortcut, shown as key caps where the action is offered; tools open from the search with Return. A bare Return is never a menu bar shortcut, because it would swallow every Return typed in the window.
 10. **Menu Bar:** Every action on a login also lives in `.commands`. While an editor or the pairing sheet is open, nothing in the menu bar may close or replace it. The Login menu sends a `LoginCommand` to the main window and keeps the same items for every login.
-11. **Accessibility:** Every icon-only button has a title, a `.help("Verb phrase (Shortcut)")` and at least a `28 × 28 pt` hit area on macOS (`44 × 44 pt` on iOS); `VKIconButton` does this.
+11. **Accessibility:** Every icon-only button has a title, a `.help("Verb phrase (Shortcut)")` and at least a `28 × 28 pt` hit area on macOS (`44 × 44 pt` on iOS); `VKIconButton` does this. The placeholder of a text field is not its name for VoiceOver: `.vkField("Name")` gives it one, a field outside a form needs `.accessibilityLabel`. The header of a form section that is not a plain `Text` needs `.accessibilityAddTraits(.isHeader)`.
 12. **Lasting Warnings:** A problem that stays true (unsaved changes, lost changes) is a `VKNotice` with one action, shown until it is resolved or dismissed, never an alert. Ask with an alert only before the user does something that loses data. A wrong master password is said next to its field.
 13. **MenuBarExtra Popover:** Never use an unbounded `ScrollView.frame(maxHeight:)` inside `MenuBarExtra(.window)` — render `≤ 6` rows in a direct `VStack` and `> 6` in a `ScrollView` with explicit `.frame(height: VKLayout.menuBarScrollHeight)`.
 
