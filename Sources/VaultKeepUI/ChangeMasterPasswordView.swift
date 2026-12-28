@@ -120,10 +120,16 @@ struct ChangeMasterPasswordView: View {
         }
     }
 
+    private static let changedText = "Your master password has been changed."
+    private static func deletedText(_ count: Int) -> String {
+        count == 1 ? "Deleted 1 old backup and made a new one."
+                   : "Deleted \(count) old backups and made a new one."
+    }
+
     private var done: some View {
         Section {
             Label {
-                Text("Your master password has been changed.")
+                Text(Self.changedText)
             } icon: {
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(.green)
@@ -141,8 +147,7 @@ struct ChangeMasterPasswordView: View {
                         .disabled(isWorking)
                 }
             } else if let deletedCount {
-                Text(deletedCount == 1 ? "Deleted 1 old backup and made a new one."
-                                       : "Deleted \(deletedCount) old backups and made a new one.")
+                Text(Self.deletedText(deletedCount))
             } else if oldCopies != nil {
                 Text("VaultKeep found no backup that opens with an earlier password. A backup it cannot read stays.")
             }
@@ -203,6 +208,7 @@ struct ChangeMasterPasswordView: View {
             do {
                 try await model.session.changeMasterPassword(from: current, to: password)
                 isChanged = true
+                announce(Self.changedText)
                 listOldCopies()
             } catch VaultError.wrongPasswordOrCorrupted {
                 fail("The current password is wrong. Nothing was changed.")
@@ -224,6 +230,7 @@ struct ChangeMasterPasswordView: View {
                 try await model.session.deleteOldBackups(password: password)
                 listOldCopies()
                 deletedCount = before.count
+                announce(Self.deletedText(before.count))
             } catch {
                 // Some may be gone already.
                 listOldCopies()

@@ -309,8 +309,7 @@ struct PairingContent: View {
                 }
             case .paired(let name):
                 Section {
-                    Label("Paired with \(name). Your vault now syncs between the two devices.",
-                          systemImage: "checkmark.circle.fill")
+                    Label(Self.pairedText(name), systemImage: "checkmark.circle.fill")
                         .foregroundStyle(VKTextColor.success)
                 }
             case .failed(let message):
@@ -327,7 +326,18 @@ struct PairingContent: View {
         .onAppear {
             if mode == .host, model.sync.pairingStatus == .idle { host() }
         }
+        .onChange(of: model.sync.pairingStatus) {
+            switch model.sync.pairingStatus {
+            case .paired(let name): announce(Self.pairedText(name))
+            case .failed(let message): announce(message)
+            case .idle, .hosting, .joining: break
+            }
+        }
         .errorAlert($errorMessage)
+    }
+
+    private static func pairedText(_ name: String) -> String {
+        "Paired with \(name). Your vault now syncs between the two devices."
     }
 
     private var startHosting: some View {

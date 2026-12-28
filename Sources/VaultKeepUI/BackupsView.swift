@@ -106,7 +106,9 @@ struct BackupsForm: View {
     private func copy(_ logins: [Credential]) {
         do {
             try model.session.copyIntoVault(logins)
-            copiedMessage = "Copied \(logins.count == 1 ? "1 login" : "\(logins.count) logins") into your vault."
+            let message = "Copied \(logins.count == 1 ? "1 login" : "\(logins.count) logins") into your vault."
+            copiedMessage = message
+            announce(message)
         } catch let error as VaultSession.SessionError {
             errorMessage = ErrorText.message(for: error)
         } catch {
@@ -284,10 +286,15 @@ private struct BackupSheet: View {
                 contents = BackupContents(opened, comparedTo: model.session.vault)
                 password = ""
             } catch VaultError.wrongPasswordOrCorrupted, VaultError.damaged, VaultError.unsupportedKDF {
-                passwordError = "Wrong master password, or the backup is damaged."
+                fail("Wrong master password, or the backup is damaged.")
             } catch {
-                passwordError = ErrorText.message(for: error)
+                fail(ErrorText.message(for: error))
             }
         }
+    }
+
+    private func fail(_ message: String) {
+        passwordError = message
+        announce(message)
     }
 }

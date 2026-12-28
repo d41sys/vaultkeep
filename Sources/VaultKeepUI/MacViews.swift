@@ -307,7 +307,9 @@ public struct QuickSearchView: View {
             } catch BiometricError.cancelled, VaultSession.SessionError.locked {
                 // The user closed the prompt or locked the vault meanwhile; nothing to report.
             } catch {
-                errorMessage = ErrorText.message(for: error)
+                let message = ErrorText.message(for: error)
+                errorMessage = message
+                announce(message)
             }
         }
     }

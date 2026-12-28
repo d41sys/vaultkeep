@@ -21,6 +21,14 @@ struct CSVImportView: View {
         .task(id: session.revision) { await importer.compare() }
         .onChange(of: importer.choices) { session.noteActivity() }
         .onChange(of: importer.assignment) { session.noteActivity() }
+        .onChange(of: outcome) { if let outcome { announce(outcome) } }
+    }
+
+    /// What became of the last try to import, for VoiceOver.
+    private var outcome: String? {
+        if case .imported = importer.phase { return title }
+        if let error = importer.saveError { return ImportPreviewList.failedText(ErrorText.message(for: error)) }
+        return importer.vaultChanged ? ImportPreviewList.vaultChangedText : nil
     }
 
     private var title: String {
@@ -119,15 +127,17 @@ struct ImportPreviewList: View {
     var vaultChanged = false
     @Binding var choices: [Int: ConflictChoice]
 
+    static let vaultChangedText = "The vault changed, so nothing was imported yet. Check the list, then import again."
+    static func failedText(_ error: String) -> String { "Nothing was imported. \(error)" }
+
     var body: some View {
         // A list, not a form: it makes only the rows on screen, and there can be thousands of conflicts.
         List {
             if vaultChanged {
-                Label("The vault changed, so nothing was imported yet. Check the list, then import again.",
-                      systemImage: "arrow.triangle.2.circlepath")
+                Label(Self.vaultChangedText, systemImage: "arrow.triangle.2.circlepath")
             }
             if let saveError {
-                Label("Nothing was imported. \(saveError)", systemImage: "exclamationmark.triangle.fill")
+                Label(Self.failedText(saveError), systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
             }

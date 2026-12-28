@@ -298,7 +298,9 @@ struct SaveAllNewButton: View {
                             open[index].settle(.saved(login.displayTitle), in: model.session)
                         }
                         let logins = saved.count == 1 ? "1 login" : "\(saved.count) logins"
-                        announce(model.session.failedSave == nil ? "Saved \(logins)" : "\(logins) not saved yet")
+                        // None are new if another process has saved them meanwhile.
+                        announce(saved.isEmpty ? "Already in your vault"
+                                 : model.session.failedSave == nil ? "Saved \(logins)" : "\(logins) not saved yet")
                     } catch {
                         errorMessage = ErrorText.message(for: error)
                     }
