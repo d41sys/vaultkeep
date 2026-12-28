@@ -89,6 +89,10 @@ import Testing
                             username: "0900000000", password: "Mật khẩu giả ✓", notes: "Ghi chú tiếng Việt"),
         ])
         #expect(vault.credentials.count == 5)
+        // Two spellings of an accented letter are equal as strings.
+        let accented = try #require(vault.credentials.first { $0.username.value == "0900000000" })
+        #expect(Array(accented.password.value.utf8) == Array("Mật khẩu giả ✓".utf8))
+        #expect(Array(accented.notes.value.utf8) == Array("Ghi chú tiếng Việt".utf8))
     }
 
     @Test func valuesSurviveUnchanged() throws {
