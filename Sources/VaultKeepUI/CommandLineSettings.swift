@@ -37,6 +37,7 @@ struct CommandLineSettings: View {
                 set: { model.commands.isAccessEnabled = $0 }))
         } header: {
             Label("Command Line", systemImage: "terminal")
+                .accessibilityAddTraits(.isHeader)
         } footer: {
             Text("Lets the vaultkeep command in a terminal read, add and change your logins once you approve that terminal, and lock the vault. While this is off, nothing listens for it.")
                 .vkFooter()
@@ -77,6 +78,7 @@ private struct CommandGrantsSection: View {
             }
         } header: {
             Label("Approved Terminals", systemImage: "checkmark.shield")
+                .accessibilityAddTraits(.isHeader)
         } footer: {
             Text("An approval ends after 10 minutes without use, and after 12 hours in any case.")
                 .vkFooter()
@@ -106,6 +108,7 @@ private struct CommandPauseSection: View {
             }
         } header: {
             Label("Paused", systemImage: "pause.circle")
+                .accessibilityAddTraits(.isHeader)
         } footer: {
             Text("A request was refused or left unanswered, so VaultKeep does not ask again for a minute. Approved terminals keep working.")
                 .vkFooter()

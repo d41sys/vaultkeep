@@ -76,6 +76,7 @@ struct BackupsForm: View {
             }
         } header: {
             Label("Backups", systemImage: "clock.arrow.circlepath")
+                .accessibilityAddTraits(.isHeader)
         } footer: {
             VStack(alignment: .leading, spacing: VKSpace.xxs) {
                 Text(hint)

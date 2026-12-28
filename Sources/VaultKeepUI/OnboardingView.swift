@@ -124,11 +124,11 @@ struct CreateVaultView: View {
                             .textContentType(.newPassword)
                             .focused($passwordFocused)
                             .focusedOnAppear($passwordFocused)
-                            .vkField()
+                            .vkField("Master password")
                         SecureField("Confirm master password", text: $confirmation)
                             .textContentType(.newPassword)
                             .onSubmit(create)
-                            .vkField()
+                            .vkField("Confirm master password")
                         if !password.isEmpty { StrengthMeter(password: password) }
                         if !password.isEmpty, password.count < Self.minimumLength {
                             Text("Use at least \(Self.minimumLength) characters. A few unrelated words make a strong, memorable password.")
@@ -286,7 +286,7 @@ struct JoinVaultView: View {
                 if !model.sync.keepsPairings { UnkeptPairingsNote() }
             } header: {
                 HStack(spacing: VKSpace.xs) {
-                    Text("Device sync")
+                    Text("Device sync").accessibilityAddTraits(.isHeader)
                     ExperimentalPill()
                 }
             }
@@ -342,7 +342,7 @@ struct UnlockView: View {
                     .focused($passwordFocused)
                     .onSubmit(unlockWithPassword)
                     .disabled(isUnlocking)
-                    .vkField {
+                    .vkField("Master password") {
                         if isUnlocking {
                             ProgressView()
                                 .controlSize(.small)

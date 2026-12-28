@@ -134,7 +134,7 @@ struct DevicesView: View {
                     if !model.sync.keepsPairings { UnkeptPairingsNote() }
                 } header: {
                     HStack(spacing: VKSpace.xs) {
-                        Text("Device sync")
+                        Text("Device sync").accessibilityAddTraits(.isHeader)
                         ExperimentalPill()
                     }
                 } footer: {

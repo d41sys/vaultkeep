@@ -435,7 +435,7 @@ struct RevealableField: View {
                 SecureField(title, text: $text).plainTextEntry()
             }
         }
-        .vkField { RevealButton(label: title.lowercased(), isRevealed: $revealed) }
+        .vkField(title) { RevealButton(label: title.lowercased(), isRevealed: $revealed) }
     }
 }
 
@@ -466,7 +466,7 @@ struct URLListEditor: View {
             TextField("https://example.com", text: $urls.element(index, default: ""))
                 .urlEntry()
                 .focused($focused, equals: index)
-                .vkField {
+                .vkField("Website") {
                     VKIconButton(title: "Remove website", systemImage: "minus.circle") {
                         if urls.indices.contains(index) { urls.remove(at: index) }
                     }
@@ -504,7 +504,7 @@ struct TagEditor: View {
         }
         TextField("New tag, then Return", text: $newTag)
             .onSubmit(add)
-            .vkField {
+            .vkField("New tag") {
                 VKIconButton(title: "Add tag", systemImage: "plus", action: add)
                     .disabled(newTag.allSatisfy(\.isWhitespace))
             }
@@ -537,7 +537,7 @@ struct CustomFieldsEditor: View {
                 HStack(spacing: VKSpace.sm) {
                     TextField("Name", text: field.name)
                         .focused($focused, equals: index)
-                        .vkField {
+                        .vkField("Name") {
                             VKIconButton(title: "Remove field", systemImage: "minus.circle") {
                                 if fields.indices.contains(index) { fields.remove(at: index) }
                             }
@@ -548,7 +548,7 @@ struct CustomFieldsEditor: View {
                 if field.wrappedValue.isSecret {
                     RevealableField(title: "Value", text: field.value, onCopy: onCopy)
                 } else {
-                    TextField("Value", text: field.value).plainTextEntry().vkField()
+                    TextField("Value", text: field.value).plainTextEntry().vkField("Value")
                 }
             }
         }

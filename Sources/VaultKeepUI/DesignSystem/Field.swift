@@ -3,17 +3,21 @@ import SwiftUI
 extension View {
     /// The quiet filled look of a text field on the Mac, with a ring while it is edited. On iOS the field keeps the
     /// style of its form.
-    func vkField() -> some View {
-        modifier(VKFieldModifier(accessory: EmptyView()))
+    ///
+    /// VoiceOver says `name`. The title of the text field is only its placeholder here, and is not said any more once
+    /// something is typed.
+    func vkField(_ name: String) -> some View {
+        modifier(VKFieldModifier(name: name, accessory: EmptyView()))
     }
 
     /// `vkField` with a small button inside its trailing edge.
-    func vkField(@ViewBuilder accessory: () -> some View) -> some View {
-        modifier(VKFieldModifier(accessory: accessory()))
+    func vkField(_ name: String, @ViewBuilder accessory: () -> some View) -> some View {
+        modifier(VKFieldModifier(name: name, accessory: accessory()))
     }
 }
 
 private struct VKFieldModifier<Accessory: View>: ViewModifier {
+    let name: String
     let accessory: Accessory
     @FocusState private var isFocused: Bool
     @Environment(\.vkAccent) private var accent
@@ -26,6 +30,7 @@ private struct VKFieldModifier<Accessory: View>: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: VKRadius.field)
         HStack(spacing: VKSpace.xxs) {
             content
+                .accessibilityLabel(name)
                 .textFieldStyle(.plain)
                 .focused($isFocused)
                 .padding(.vertical, VKSpace.xs)
@@ -44,6 +49,7 @@ private struct VKFieldModifier<Accessory: View>: ViewModifier {
         #else
         HStack {
             content
+                .accessibilityLabel(name)
             accessory
         }
         #endif

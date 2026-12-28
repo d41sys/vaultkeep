@@ -127,7 +127,7 @@ struct BackupRecoveryForm: View {
                 .focused($passwordFocused)
                 .onSubmit(open)
                 .disabled(isOpening)
-                .vkField()
+                .vkField("Master password of the backup")
             Button(action: open) {
                 HStack(spacing: VKSpace.xs) {
                     if isOpening { ProgressView().controlSize(.small) }

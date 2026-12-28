@@ -64,13 +64,13 @@ struct CredentialEditorView: View {
             ScrollView {
                 VStack(spacing: VKSpace.sm) {
                     row("Title") {
-                        TextField("Title", text: $draft.title).vkField()
+                        TextField("Title", text: $draft.title).vkField("Title")
                     }
                     row("Username") {
                         TextField("Username or email", text: $draft.username)
                             .textContentType(.username)
                             .plainTextEntry()
-                            .vkField()
+                            .vkField("Username or email")
                     }
                     row("Password") {
                         HStack(spacing: VKSpace.xs) {
@@ -85,7 +85,7 @@ struct CredentialEditorView: View {
                     row("Websites") { URLListEditor(urls: $draft.urls) }
                     row("One-time code") {
                         SecretTextField(title: "Secret key or otpauth:// link", text: $draft.totpSecret) { model.copy($0) }
-                            .vkField()
+                            .vkField("One-time code secret")
                         if totpSecret.isEmpty {
                             Text("The setup key a website shows when you turn on two-factor authentication.")
                                 .font(.callout)
@@ -106,7 +106,7 @@ struct CredentialEditorView: View {
                     row("Notes") {
                         TextField("Notes", text: $draft.notes, axis: .vertical)
                             .lineLimit(3...10)
-                            .vkField()
+                            .vkField("Notes")
                     }
                 }
                 .padding(VKSpace.lg)

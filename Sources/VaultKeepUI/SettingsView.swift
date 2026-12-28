@@ -152,6 +152,7 @@ public struct SettingsView: View {
             }
         } header: {
             Label("Security", systemImage: "lock.shield")
+                .accessibilityAddTraits(.isHeader)
         } footer: {
             Text(isUnlocked || !(biometryAvailable || model.session.isBiometricUnlockEnabled)
                  ? Self.alwaysLocks
@@ -209,6 +210,7 @@ public struct SettingsView: View {
             }
         } header: {
             Label("Accent Color", systemImage: "paintpalette")
+                .accessibilityAddTraits(.isHeader)
         } footer: {
             Text("System follows the accent color chosen in System Settings. Light and Dark appearance automatically follow macOS.")
                 .vkFooter()
@@ -235,6 +237,7 @@ public struct SettingsView: View {
         } header: {
             HStack(spacing: VKSpace.xs) {
                 Label("AutoFill", systemImage: "rectangle.and.pencil.and.ellipsis")
+                    .accessibilityAddTraits(.isHeader)
                 ExperimentalPill()
             }
         }
@@ -266,6 +269,7 @@ public struct SettingsView: View {
             }
         } header: {
             Label("Connected Browsers", systemImage: "puzzlepiece.extension")
+                .accessibilityAddTraits(.isHeader)
         }
         .confirmationDialog("Disconnect “\(pendingRevoke?.name ?? "")”?",
                             isPresented: Binding(get: { pendingRevoke != nil }, set: { if !$0 { pendingRevoke = nil } }),
@@ -292,6 +296,7 @@ public struct SettingsView: View {
             shortcutRow("Settings", .init(",", modifiers: .command))
         } header: {
             Label("Keyboard Shortcuts", systemImage: "keyboard")
+                .accessibilityAddTraits(.isHeader)
         } footer: {
             Text("The Login menu in the menu bar lists every action for the selected login.")
                 .vkFooter()

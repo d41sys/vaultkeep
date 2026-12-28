@@ -119,17 +119,17 @@ struct DraftCard: View {
             MonogramAvatar(title: previewTitle, seed: item.draft.avatarSeed(title: previewTitle), size: .medium)
             TextField("Title", text: $item.draft.title)
                 .font(.headline)
-                .vkField()
+                .vkField("Title")
         }
 
         VStack(alignment: .leading, spacing: VKSpace.xs) {
             TextField("Username or email", text: $item.draft.username)
                 .plainTextEntry()
-                .vkField()
+                .vkField("Username or email")
             RevealableField(title: "Password", text: $item.draft.password) { model.copy($0) }
             URLListEditor(urls: $item.draft.urls)
             SecretTextField(title: "One-time code secret", text: $item.draft.totpSecret) { model.copy($0) }
-                .vkField()
+                .vkField("One-time code secret")
             if !item.draft.totpSecret.isEmpty, TOTP(item.draft.totpSecret) == nil {
                 UnusableSecretLabel()
                     .font(.callout)
@@ -143,7 +143,7 @@ struct DraftCard: View {
             }
             TextField("Notes", text: $item.draft.notes, axis: .vertical)
                 .lineLimit(1...5)
-                .vkField()
+                .vkField("Notes")
         }
 
         if !item.draft.customFields.isEmpty {
@@ -438,7 +438,7 @@ struct PasteChatView: View {
                 #if os(iOS)
                 .textFieldStyle(.roundedBorder)
                 #endif
-                .vkField {
+                .vkField("Login details") {
                     PasteButton(payloadType: String.self) { strings in
                         Task { @MainActor in submit(strings.joined(separator: "\n")) }
                     }
