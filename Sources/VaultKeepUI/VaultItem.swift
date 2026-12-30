@@ -166,6 +166,8 @@ struct LoginRow<Marks: View, Trailing: View>: View {
                                 .fontWeight(.regular)
                                 .foregroundStyle(.secondary)
                                 .truncationMode(.middle)
+                                // Text that was shortened leaves a few points free, by default at its end.
+                                .multilineTextAlignment(accountAlignment == .trailing ? .trailing : .leading)
                                 .frame(minWidth: VKLayout.rowAccountMinWidth, idealWidth: VKLayout.rowAccountMinWidth,
                                        maxWidth: .infinity, alignment: accountAlignment)
                         }
