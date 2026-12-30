@@ -161,12 +161,8 @@ struct CreateVaultView: View {
             .vkBelowHeader()
             VKActionBar(actions: [VKAction(title: "Create Vault", systemImage: "checkmark", shortcut: .defaultAction,
                                            isEnabled: isValid && !isCreating, perform: create)]) {
-                if isCreating {
-                    ProgressView().controlSize(.small).padding(.leading, VKSpace.xs)
-                    Text("Creating vault…").font(.callout).foregroundStyle(.secondary)
-                } else {
-                    VKBarTitle(title: "VaultKeep", systemImage: "lock.shield.fill")
-                }
+                VKBarTitle(title: isCreating ? "Creating vault…" : "VaultKeep",
+                           systemImage: isCreating ? nil : "lock.shield.fill")
             }
         }
         // The field loses the keyboard while it is disabled.
