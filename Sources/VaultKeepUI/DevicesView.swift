@@ -223,13 +223,14 @@ struct DeviceRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: VKSpace.xs) {
-            Circle()
-                .fill(isSyncOn && status?.isConnected == true ? Color.green : Color.secondary)
-                .frame(width: 8, height: 8)
-                // Centered on the line of the name.
-                .alignmentGuide(.firstTextBaseline) { $0.height / 2 + VKLayout.bodyBaseline }
+            // A symbol, which stays centered on the line of the name at every text size.
+            Image(systemName: "circle.fill")
+                .font(.headline)
+                .imageScale(.small)
+                .foregroundStyle(isSyncOn && status?.isConnected == true ? Color.green : Color.secondary)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: VKSpace.xxs) {
-                HStack {
+                HStack(alignment: .firstTextBaseline) {
                     Text(device.name).font(.headline)
                     Spacer()
                     Text(connectionText)

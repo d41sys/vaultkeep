@@ -27,8 +27,9 @@ struct VKMetadataRow<Value: View, Accessory: View>: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            // Two lines before it is cut, and then in the middle: the end of a website is what tells it apart.
-            .lineLimit(2)
+            // Cut in the middle, if at all: the end of a website is what tells it apart. A column is narrow, and the
+            // name of a custom field can be long.
+            .lineLimit(isInColumns ? 4 : 2)
             .truncationMode(.middle)
             .frame(width: isInColumns ? VKLayout.labelWidth : nil, alignment: .leading)
             HStack(alignment: isInColumns ? .firstTextBaseline : .center, spacing: VKSpace.xxs) {

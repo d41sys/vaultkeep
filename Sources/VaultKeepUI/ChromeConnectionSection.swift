@@ -31,7 +31,7 @@ struct ChromeConnectionSection: View {
                     }
                 } icon: {
                     Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(VKTextColor.success)
+                        .foregroundStyle(.green)
                 }
             }
             DisclosureGroup(isExpanded: $showsAdvanced) {

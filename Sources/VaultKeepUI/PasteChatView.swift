@@ -143,12 +143,14 @@ struct DraftCard: View {
                 UnusableSecretLabel()
                     .font(.callout)
             } else if (try? item.draft.cleaned())?.hasDoubtfulCode == true {
+                let note = doubtfulCodeNote(among: duplicates)
                 // The second text of a toggle's label starts where the first does, not under the box.
                 Toggle(isOn: $item.draft.isCodeConfirmed) {
                     Text("Use as one-time code")
-                    Text(doubtfulCodeNote(among: duplicates))
+                    Text(note)
                 }
                 .accessibilityLabel("Use as one-time code")
+                .accessibilityHint(note)
             }
             TextField("Notes", text: $item.draft.notes, axis: .vertical)
                 .lineLimit(1...5)
@@ -189,7 +191,7 @@ struct DraftCard: View {
                     }
                 } icon: {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(VKTextColor.warning)
+                        .foregroundStyle(.orange)
                 }
                 .font(.callout)
                 if duplicates.count > 1 {
