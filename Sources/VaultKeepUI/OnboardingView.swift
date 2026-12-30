@@ -109,7 +109,7 @@ struct CreateVaultView: View {
         VStack(spacing: 0) {
             VKPageHeader(title: "Create a Vault", onBack: onBack) {}
                 .disabled(isCreating)
-            ScrollView {
+            VKPageScroll {
                 VStack(alignment: .leading, spacing: VKSpace.lg) {
                     VStack(alignment: .leading, spacing: VKSpace.xs) {
                         Text("Choose a master password")

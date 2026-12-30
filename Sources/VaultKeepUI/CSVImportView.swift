@@ -142,7 +142,7 @@ struct ImportPreviewList: View {
             }
             if let saveError {
                 Label(Self.failedText(saveError), systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red)
+                    .foregroundStyle(VKTextColor.danger)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Section {
@@ -274,7 +274,7 @@ struct ImportReportForm: View {
                     if case .kept = fileState, !notImported.isEmpty {
                         Label("Not in your vault: \(notImported.formatted(.list(type: .and))). Delete the file only once you no longer need them.",
                               systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(VKTextColor.warning)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }

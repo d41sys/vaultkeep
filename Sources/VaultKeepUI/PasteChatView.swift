@@ -125,14 +125,13 @@ struct DraftCard: View {
     @ViewBuilder
     private var editor: some View {
         let duplicates = duplicates
-        HStack(spacing: VKSpace.xs) {
-            MonogramAvatar(title: previewTitle, seed: item.draft.avatarSeed(title: previewTitle), size: .medium)
-            TextField("Title", text: $item.draft.title)
-                .font(.headline)
-                .vkField("Title")
-        }
-
         VStack(alignment: .leading, spacing: VKSpace.xs) {
+            HStack(spacing: VKSpace.xs) {
+                MonogramAvatar(title: previewTitle, seed: item.draft.avatarSeed(title: previewTitle), size: .medium)
+                TextField("Title", text: $item.draft.title)
+                    .font(.headline)
+                    .vkField("Title")
+            }
             TextField("Username or email", text: $item.draft.username)
                 .plainTextEntry()
                 .vkField("Username or email")
@@ -144,12 +143,12 @@ struct DraftCard: View {
                 UnusableSecretLabel()
                     .font(.callout)
             } else if (try? item.draft.cleaned())?.hasDoubtfulCode == true {
-                VStack(alignment: .leading, spacing: VKSpace.xxs) {
-                    Toggle("Use as one-time code", isOn: $item.draft.isCodeConfirmed)
+                // The second text of a toggle's label starts where the first does, not under the box.
+                Toggle(isOn: $item.draft.isCodeConfirmed) {
+                    Text("Use as one-time code")
                     Text(doubtfulCodeNote(among: duplicates))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
+                .accessibilityLabel("Use as one-time code")
             }
             TextField("Notes", text: $item.draft.notes, axis: .vertical)
                 .lineLimit(1...5)
@@ -177,10 +176,22 @@ struct DraftCard: View {
             .padding(.top, VKSpace.hair)
         } else {
             VStack(alignment: .leading, spacing: VKSpace.xs) {
-                Label(duplicates.count == 1 ? "Already in your vault" : "\(duplicates.count) similar logins in your vault",
-                      systemImage: "exclamationmark.triangle.fill")
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(VKTextColor.warning)
+                Label {
+                    VStack(alignment: .leading, spacing: VKSpace.xxs) {
+                        Text(duplicates.count == 1 ? "Already in your vault"
+                             : "\(duplicates.count) similar logins in your vault")
+                            .fontWeight(.medium)
+                            .foregroundStyle(VKTextColor.warning)
+                        if duplicates.count == 1 {
+                            Text(label(for: duplicates[0]))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(VKTextColor.warning)
+                }
+                .font(.callout)
                 if duplicates.count > 1 {
                     Picker("Update", selection: Binding(
                         get: { item.updateTarget ?? duplicates[0].id },
@@ -189,10 +200,6 @@ struct DraftCard: View {
                             Text(label(for: duplicate)).tag(duplicate.id)
                         }
                     }
-                } else {
-                    Text(label(for: duplicates[0]))
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
                 }
                 if let note = codeNote(updating: target(among: duplicates)) {
                     Text(note)
@@ -387,7 +394,7 @@ struct PasteChatView: View {
     private var workspace: some View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
-                ScrollView {
+                VKPageScroll {
                     LazyVStack(alignment: .leading, spacing: VKSpace.md) {
                         if conversation.entries.isEmpty {
                             welcomeCard

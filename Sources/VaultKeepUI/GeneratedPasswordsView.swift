@@ -46,7 +46,7 @@ struct GeneratedPasswordsList: View {
     let save: (GeneratedPassword) -> Void
 
     var body: some View {
-        ScrollView {
+        VKPageScroll {
             LazyVStack(spacing: 0) {
                 ForEach(passwords) { entry in
                     GeneratedPasswordRow(entry: entry, reveal: reveal, copy: { copy(entry) }, save: { save(entry) })

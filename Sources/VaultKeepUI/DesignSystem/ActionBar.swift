@@ -37,7 +37,7 @@ struct VKActionBar<Leading: View>: View {
     }
 }
 
-/// The name of the screen, for the leading edge of an action bar.
+/// The name of the screen, for the leading edge of an action bar. Its symbol and words stand under those of the rows.
 struct VKBarTitle: View {
     let title: String
     let systemImage: String
@@ -48,15 +48,18 @@ struct VKBarTitle: View {
             .font(.callout.weight(.medium))
             .foregroundStyle(.secondary)
             .lineLimit(1)
-            .padding(.horizontal, VKSpace.xs)
+            .padding(.leading, VKSpace.inset)
+            .padding(.trailing, VKSpace.xs)
             .frame(height: VKLayout.macControlHitArea)
     }
 }
 
 struct VKBarLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: VKSpace.inset) {
-            configuration.icon.foregroundStyle(.tint)
+        HStack(spacing: VKSpace.xs) {
+            configuration.icon
+                .foregroundStyle(.tint)
+                .frame(width: VKLayout.rowIcon)
             configuration.title
         }
     }

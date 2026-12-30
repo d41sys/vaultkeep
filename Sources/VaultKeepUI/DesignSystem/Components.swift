@@ -115,13 +115,13 @@ extension View {
 struct MonogramAvatar: View {
     enum Size {
         case small   // 24 pt (one-line rows)
-        case medium  // 34 pt (two-line rows)
+        case medium  // 36 pt (beside a field or two lines)
         case large   // 48 pt (detail header)
 
         var dimension: CGFloat {
             switch self {
             case .small: VKLayout.rowIcon
-            case .medium: 34
+            case .medium: 36
             case .large: 48
             }
         }
@@ -129,7 +129,7 @@ struct MonogramAvatar: View {
         var cornerRadius: CGFloat {
             switch self {
             case .small: VKRadius.xs
-            case .medium: VKRadius.sm
+            case .medium: VKRadius.field
             case .large: VKRadius.md
             }
         }

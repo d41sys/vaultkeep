@@ -245,7 +245,7 @@ public struct QuickSearchView: View {
                                             selection = $0.id
                                             model.session.noteActivity()
                                         }) { credential, isHighlighted in
-                LoginRow(credential: credential) {
+                LoginRow(credential: credential, accountAlignment: .leading) {} trailing: {
                     // On the highlighted row only; every row has them in its context menu.
                     if isHighlighted { copyButtons(credential) }
                 }
