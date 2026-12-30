@@ -115,12 +115,15 @@ struct VKSelectableList<Item: Identifiable, Row: View, Menu: View>: View {
             // Margins, not padding: a row scrolled into view keeps its distance from the edges too.
             .contentMargins(VKSpace.inset, for: .scrollContent)
             .onChange(of: rows.selection) { showSelection(proxy) }
-            .onAppear { showSelection(proxy) }
+            // A list opens at its top. Scrolling there before it is laid out hides the first rows on macOS 26.
+            .onAppear { if !isFirstSelected { showSelection(proxy) } }
         }
     }
 
+    private var isFirstSelected: Bool { rows.selection == rows.sections.first?.items.first?.id }
+
     private func showSelection(_ proxy: ScrollViewProxy) {
-        if rows.selection == rows.sections.first?.items.first?.id {
+        if isFirstSelected {
             proxy.scrollTo(Edge.top, anchor: .top)
         } else if let selection = rows.selection {
             proxy.scrollTo(selection)

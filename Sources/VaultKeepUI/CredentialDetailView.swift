@@ -41,7 +41,7 @@ struct CredentialDetailView: View {
     }
 
     private func details(_ c: Credential) -> some View {
-        ScrollView {
+        VKPageScroll {
             VStack(alignment: .leading, spacing: 0) {
                 header(c)
                 account(c)
@@ -189,6 +189,13 @@ struct CredentialDetailView: View {
     private func notes(_ c: Credential) -> some View {
         if !c.notes.value.isEmpty {
             VKRowDivider()
+            #if os(macOS)
+            VKMetadataRow(label: "Notes") {
+                Text(c.notes.value).textSelection(.enabled)
+            } accessory: {
+                copyButton("notes", c.notes.value)
+            }
+            #else
             VStack(alignment: .leading, spacing: 0) {
                 VKMetadataRow(label: "Notes") {
                     Color.clear.frame(height: 0)
@@ -201,6 +208,7 @@ struct CredentialDetailView: View {
                     .padding(.horizontal, VKSpace.sm)
                     .padding(.bottom, VKSpace.xs)
             }
+            #endif
         }
     }
 
@@ -213,7 +221,7 @@ struct CredentialDetailView: View {
                 model.session.noteActivity()
             } label: {
                 VKMetadataRow(label: "Previous passwords") {
-                    HStack(spacing: VKSpace.xs) {
+                    HStack(alignment: .firstTextBaseline, spacing: VKSpace.xs) {
                         Text("\(c.passwordHistory.count)").monospacedDigit()
                         Image(systemName: "chevron.right")
                             .font(.caption.weight(.semibold))
@@ -287,6 +295,13 @@ struct TagFlowLayout: Layout {
             subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
                           proposal: ProposedViewSize(frame.size))
         }
+    }
+
+    /// Beside a label, the middle of the first line of chips is level with the middle of the label's text.
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+                           subviews: Subviews, cache: inout ()) -> CGFloat? {
+        guard guide == .firstTextBaseline, let first = subviews.first else { return nil }
+        return bounds.minY + first.sizeThatFits(.unspecified).height / 2 + VKLayout.bodyBaseline
     }
 
     private func frames(of subviews: Subviews, width: CGFloat) -> [CGRect] {

@@ -155,8 +155,7 @@ public struct SettingsView: View {
                     .disabled(!isUnlocked)
             }
         } header: {
-            Label("Security", systemImage: "lock.shield")
-                .accessibilityAddTraits(.isHeader)
+            Text("Security")
         } footer: {
             Text(isUnlocked || !(biometryAvailable || model.session.isBiometricUnlockEnabled)
                  ? Self.alwaysLocks
@@ -207,14 +206,15 @@ public struct SettingsView: View {
                         .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
                 }
+                // The circles, not the room around them, end where the other values do.
+                .padding(.trailing, -VKSpace.xxs)
             }
             LabeledContent("Selected") {
                 Text(model.theme.accent.name)
                     .foregroundStyle(.secondary)
             }
         } header: {
-            Label("Accent Color", systemImage: "paintpalette")
-                .accessibilityAddTraits(.isHeader)
+            Text("Accent Color")
         } footer: {
             Text("System follows the accent color chosen in System Settings. Light and Dark appearance automatically follow macOS.")
                 .vkFooter()
@@ -240,7 +240,7 @@ public struct SettingsView: View {
             }
         } header: {
             HStack(spacing: VKSpace.xs) {
-                Label("AutoFill", systemImage: "rectangle.and.pencil.and.ellipsis")
+                Text("AutoFill")
                     .accessibilityAddTraits(.isHeader)
                 ExperimentalPill()
             }
@@ -272,8 +272,7 @@ public struct SettingsView: View {
                 }
             }
         } header: {
-            Label("Connected Browsers", systemImage: "puzzlepiece.extension")
-                .accessibilityAddTraits(.isHeader)
+            Text("Connected Browsers")
         }
         .confirmationDialog("Disconnect “\(pendingRevoke?.name ?? "")”?",
                             isPresented: Binding(get: { pendingRevoke != nil }, set: { if !$0 { pendingRevoke = nil } }),
@@ -299,8 +298,7 @@ public struct SettingsView: View {
             shortcutRow("Lock Vault", .init("l", modifiers: [.control, .command]))
             shortcutRow("Settings", .init(",", modifiers: .command))
         } header: {
-            Label("Keyboard Shortcuts", systemImage: "keyboard")
-                .accessibilityAddTraits(.isHeader)
+            Text("Keyboard Shortcuts")
         } footer: {
             Text("The Login menu in the menu bar lists every action for the selected login.")
                 .vkFooter()

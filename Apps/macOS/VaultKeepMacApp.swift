@@ -10,7 +10,10 @@ struct VaultKeepMacApp: App {
     init() {
         // The system keeps the title bar of a window it reopens in full screen pinned over the header. Without its
         // saved state the app opens as a normal window; `restorationBehavior(.disabled)` would open none.
-        UserDefaults.standard.register(defaults: ["ApplePersistenceIgnoreState": true])
+        // With a mouse attached, the system gives every scroll bar a strip of its own, which pushes the pages off
+        // center. Registered, not set: a user who chose to always show scroll bars still gets them.
+        UserDefaults.standard.register(defaults: ["ApplePersistenceIgnoreState": true,
+                                                  "AppleShowScrollBars": "WhenScrolling"])
         // A tab would be a second main window.
         NSWindow.allowsAutomaticWindowTabbing = false
         let model = AppModel()

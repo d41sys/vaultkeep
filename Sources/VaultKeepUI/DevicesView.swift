@@ -62,7 +62,7 @@ struct DevicesView: View {
     private var macBody: some View {
         VStack(spacing: 0) {
             VKPageHeader(title: VaultTool.devices.title, isExperimental: true, onBack: onBack) {}
-            ScrollView {
+            VKPageScroll {
                 VStack(alignment: .leading, spacing: 0) {
                     if let storageError = model.sync.storageError {
                         Label("Pairing data could not be read or saved: \(storageError)",
@@ -222,30 +222,35 @@ struct DeviceRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: VKSpace.xxs) {
-            HStack {
-                Circle()
-                    .fill(isSyncOn && status?.isConnected == true ? Color.green : Color.secondary)
-                    .frame(width: 8, height: 8)
-                Text(device.name).font(.headline)
-                Spacer()
-                Text(connectionText)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Group {
-                if let lastSync = status?.lastSync {
-                    Text("Last synced \(lastSync.formatted(.relative(presentation: .named)))")
-                } else {
-                    Text("Paired \(device.pairedAt.formatted(date: .abbreviated, time: .omitted)), not synced since this app started")
+        HStack(alignment: .firstTextBaseline, spacing: VKSpace.xs) {
+            // A symbol, which stays centered on the line of the name at every text size.
+            Image(systemName: "circle.fill")
+                .font(.headline)
+                .imageScale(.small)
+                .foregroundStyle(isSyncOn && status?.isConnected == true ? Color.green : Color.secondary)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: VKSpace.xxs) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(device.name).font(.headline)
+                    Spacer()
+                    Text(connectionText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            if let error = status?.lastError {
-                Text(error)
-                    .font(.caption)
-                    .foregroundStyle(VKTextColor.danger)
+                Group {
+                    if let lastSync = status?.lastSync {
+                        Text("Last synced \(lastSync.formatted(.relative(presentation: .named)))")
+                    } else {
+                        Text("Paired \(device.pairedAt.formatted(date: .abbreviated, time: .omitted)), not synced since this app started")
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                if let error = status?.lastError {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(VKTextColor.danger)
+                }
             }
         }
         .accessibilityElement(children: .combine)

@@ -113,7 +113,7 @@ struct VaultItemRow: View {
     var body: some View {
         switch item {
         case .login(let credential):
-            LoginRow(credential: credential) {
+            LoginRow(credential: credential, accountAlignment: .trailing) {
                 if marksFavorite, credential.favorite.value {
                     Image(systemName: "star.fill")
                         .help("Favorite")
@@ -124,7 +124,7 @@ struct VaultItemRow: View {
                         .help("Has one-time code")
                         .accessibilityLabel("Has one-time code")
                 }
-            }
+            } trailing: {}
         case .tool(let tool):
             HStack(spacing: VKSpace.xs) {
                 Image(systemName: tool.systemImage)
@@ -140,9 +140,13 @@ struct VaultItemRow: View {
     }
 }
 
-/// A login on one line: monogram, title, the account beside it, and what the caller adds at the end.
-struct LoginRow<Trailing: View>: View {
+/// A login on one line: monogram, title with its marks, the account, and what the caller adds at the end.
+struct LoginRow<Marks: View, Trailing: View>: View {
     let credential: Credential
+    /// At the trailing edge the accounts of a list end in one line. Beside the title they stay where they are when
+    /// `trailing` comes and goes.
+    let accountAlignment: Alignment
+    @ViewBuilder let marks: Marks
     @ViewBuilder let trailing: Trailing
 
     var body: some View {
@@ -151,31 +155,40 @@ struct LoginRow<Trailing: View>: View {
             MonogramAvatar(title: credential.displayTitle, seed: credential.avatarSeed, size: .small)
             Group {
                 if account.isEmpty || account == credential.displayTitle {
-                    Text(credential.displayTitle)
+                    title(spoken: credential.displayTitle)
                 } else {
                     // Beside a long title the account would be a sliver, so then the title stands alone.
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: VKSpace.xs) {
-                            Text(credential.displayTitle)
+                            title(spoken: credential.displayTitle)
                                 .layoutPriority(1)
                             Text(account)
                                 .fontWeight(.regular)
                                 .foregroundStyle(.secondary)
                                 .truncationMode(.middle)
+                                // Text that was shortened leaves a few points free, by default at its end.
+                                .multilineTextAlignment(accountAlignment == .trailing ? .trailing : .leading)
                                 .frame(minWidth: VKLayout.rowAccountMinWidth, idealWidth: VKLayout.rowAccountMinWidth,
-                                       maxWidth: .infinity, alignment: .leading)
+                                       maxWidth: .infinity, alignment: accountAlignment)
                         }
-                        Text(credential.displayTitle)
-                            .accessibilityLabel("\(credential.displayTitle), \(account)")
+                        title(spoken: "\(credential.displayTitle), \(account)")
                     }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             trailing
+        }
+        .lineLimit(1)
+    }
+
+    private func title(spoken: String) -> some View {
+        HStack(spacing: VKSpace.xxs) {
+            Text(credential.displayTitle)
+                .accessibilityLabel(spoken)
+            marks
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .lineLimit(1)
     }
 }
 #endif
