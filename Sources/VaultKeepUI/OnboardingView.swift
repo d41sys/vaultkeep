@@ -109,7 +109,7 @@ struct CreateVaultView: View {
         VStack(spacing: 0) {
             VKPageHeader(title: "Create a Vault", onBack: onBack) {}
                 .disabled(isCreating)
-            ScrollView {
+            VKPageScroll {
                 VStack(alignment: .leading, spacing: VKSpace.lg) {
                     VStack(alignment: .leading, spacing: VKSpace.xs) {
                         Text("Choose a master password")
@@ -161,12 +161,8 @@ struct CreateVaultView: View {
             .vkBelowHeader()
             VKActionBar(actions: [VKAction(title: "Create Vault", systemImage: "checkmark", shortcut: .defaultAction,
                                            isEnabled: isValid && !isCreating, perform: create)]) {
-                if isCreating {
-                    ProgressView().controlSize(.small).padding(.leading, VKSpace.xs)
-                    Text("Creating vault…").font(.callout).foregroundStyle(.secondary)
-                } else {
-                    VKBarTitle(title: "VaultKeep", systemImage: "lock.shield.fill")
-                }
+                VKBarTitle(title: isCreating ? "Creating vault…" : "VaultKeep",
+                           systemImage: isCreating ? nil : "lock.shield.fill")
             }
         }
         // The field loses the keyboard while it is disabled.

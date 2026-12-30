@@ -26,7 +26,10 @@ enum VKLayout {
     static let footerInset: CGFloat = 0
     #endif
     #endif
-    static let formLabelWidth: CGFloat = 128
+    /// The column of labels beside the fields of the editor and the values of a page.
+    static let labelWidth: CGFloat = 128
+    /// From the middle of a line of body text down to its baseline.
+    static let bodyBaseline: CGFloat = 4.5
     static let keyCap: CGFloat = 20
     static let keyCapGap: CGFloat = 2
     static let actionPanelWidth: CGFloat = 330

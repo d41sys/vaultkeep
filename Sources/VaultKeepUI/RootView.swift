@@ -135,7 +135,7 @@ struct ImportReviewView: View {
     }
 
     private func loaded(_ preview: CredentialExchangeImport.Preview) -> some View {
-        ScrollView {
+        VKPageScroll {
             VStack(alignment: .leading, spacing: VKSpace.sm) {
                 Text("\(preview.candidates.count) items from \(preview.exporterDisplayName). Review each one, then save it.")
                     .foregroundStyle(.secondary)

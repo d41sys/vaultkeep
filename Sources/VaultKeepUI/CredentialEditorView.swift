@@ -55,13 +55,14 @@ struct CredentialEditorView: View {
                              systemImage: draft.favorite ? "star.fill" : "star",
                              tint: draft.favorite ? .yellow : .secondary) { draft.favorite.toggle() }
             }
-            .padding(.leading, VKSpace.md)
+            .padding(.leading, VKSpace.lg)
+            // The star itself, not the room around it, ends where the fields do.
             .padding(.trailing, VKSpace.sm)
             .frame(height: VKLayout.headerHeight)
 
             Divider()
 
-            ScrollView {
+            VKPageScroll {
                 VStack(spacing: VKSpace.sm) {
                     row("Title") {
                         TextField("Title", text: $draft.title).vkField("Title")
@@ -135,7 +136,7 @@ struct CredentialEditorView: View {
         HStack(alignment: .top, spacing: VKSpace.md) {
             Text(label)
                 .foregroundStyle(.secondary)
-                .frame(width: VKLayout.formLabelWidth, height: VKLayout.fieldHeight, alignment: .trailing)
+                .frame(width: VKLayout.labelWidth, height: VKLayout.fieldHeight, alignment: .trailing)
             VStack(alignment: .leading, spacing: VKSpace.xs, content: fields)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }

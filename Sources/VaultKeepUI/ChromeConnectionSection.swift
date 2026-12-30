@@ -19,14 +19,19 @@ struct ChromeConnectionSection: View {
                     .buttonStyle(.borderedProminent)
             }
             if !written.isEmpty {
-                VStack(alignment: .leading, spacing: VKSpace.xxs) {
-                    Label("Installed for:", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(VKTextColor.success)
-                    ForEach(written, id: \.self) { url in
-                        Text(url.path(percentEncoded: false))
-                            .font(.caption.monospaced())
-                            .textSelection(.enabled)
+                Label {
+                    VStack(alignment: .leading, spacing: VKSpace.xxs) {
+                        Text("Installed for:")
+                            .foregroundStyle(VKTextColor.success)
+                        ForEach(written, id: \.self) { url in
+                            Text(url.path(percentEncoded: false))
+                                .font(.caption.monospaced())
+                                .textSelection(.enabled)
+                        }
                     }
+                } icon: {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
                 }
             }
             DisclosureGroup(isExpanded: $showsAdvanced) {
@@ -52,8 +57,7 @@ struct ChromeConnectionSection: View {
                     }
             }
         } header: {
-            Label("Browser Integration", systemImage: "arrow.down.app")
-                .accessibilityAddTraits(.isHeader)
+            Text("Browser Integration")
         } footer: {
             Text("Then load the VaultKeep extension on chrome://extensions (Developer mode, Load unpacked) and click Connect to VaultKeep in its popup.")
                 .vkFooter()
