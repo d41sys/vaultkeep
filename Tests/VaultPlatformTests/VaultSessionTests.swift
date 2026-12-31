@@ -13,11 +13,15 @@ final class TemporaryVaultFolder {
 
     var store = VaultStore(directory: FileManager.default.temporaryDirectory
         .appending(path: "VaultPlatformTests-\(UUID().uuidString)", directoryHint: .isDirectory))
+    /// For files outside the vault's folder. A test that needs it creates it.
+    let downloads = FileManager.default.temporaryDirectory
+        .appending(path: "VaultPlatformTests-\(UUID().uuidString)", directoryHint: .isDirectory)
     private let settings = TemporaryDefaults()
 
     deinit {
         try? setWritable(true)
         try? FileManager.default.removeItem(at: store.directory)
+        try? FileManager.default.removeItem(at: downloads)
     }
 
     /// While the folder cannot be written, the vault opens but every save fails.

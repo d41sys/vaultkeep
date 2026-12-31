@@ -7,7 +7,7 @@ import VaultPlatform
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(2))) struct OnePuxImporterTests {
     let folder = TemporaryVaultFolder()
-    let downloads = FileManager.default.temporaryDirectory.appending(path: "OnePuxImporterTests-\(UUID().uuidString)")
+    var downloads: URL { folder.downloads }
 
     private func file(_ archive: Data) throws -> URL {
         try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
@@ -161,26 +161,33 @@ import VaultPlatform
     }
 
     /// The window stays responsive: the main actor runs while the file is read and compared.
+    ///
+    /// Other tests hold the main actor too, for seconds on a busy machine. The import holds it for at most the longest
+    /// wait measured, so one import without a long wait is proof. Measured shares of the whole import: about 1% as it
+    /// is, at least 18% with only the reading on the main actor, more with the comparing.
     @Test func theMainActorStaysFreeWhileTwentyThousandItemsAreRead() async throws {
         let session = try await unlocked()
-        let importer = LoginImporter(session: session)
         let items = (0..<LoginImport.rowLimit).map { item.replacingOccurrences(of: "new.example", with: "s\($0).example") }
         let url = try file(archive(items))
 
-        let reading = Task { await importer.open(url) }
-        var turns = 0, longest = Duration.zero, last = ContinuousClock.now
-        while true {
-            await Task.yield()
-            try await Task.sleep(for: .milliseconds(5))
-            longest = max(longest, ContinuousClock.now - last)
-            last = .now
-            turns += 1
-            if case .preview = importer.phase { break }
+        var measured: [(longest: Duration, total: Duration)] = []
+        for _ in 0..<5 {
+            let importer = LoginImporter(session: session)
+            let reading = Task { await importer.open(url) }
+            let start = ContinuousClock.now
+            var longest = Duration.zero, last = start
+            while true {
+                await Task.yield()
+                try await Task.sleep(for: .milliseconds(5))
+                longest = max(longest, ContinuousClock.now - last)
+                last = .now
+                if case .preview = importer.phase { break }
+            }
+            await reading.value
+            measured.append((longest, last - start))
+            if longest * 20 < last - start { return }
         }
-        await reading.value
-
-        #expect(turns > 3)
-        #expect(longest < .seconds(2), "the main actor was held for \(longest)")
+        Issue.record("the main actor was held in every import: \(measured)")
     }
 }
 
