@@ -167,6 +167,15 @@ test('the new-password fields together state the rules, with the stricter length
   assert.deepEqual(forms.pageRules([stated('<b>unicode 😀</b>')]), { passwordRules: '<b>unicode 😀</b>' });
 });
 
+test('after a fill the menu says how many characters a site allows when that is under 8', () => {
+  assert.equal(forms.generatedNote({ length: 5, rulesIgnored: false }), 'This site allows only 5 characters.');
+  // A site of the list is not asked about the page's rules when the page states none.
+  assert.equal(forms.generatedNote({ length: 4 }), 'This site allows only 4 characters.');
+  assert.equal(forms.generatedNote({ length: 8, rulesIgnored: false }), 'Filled a password of 8 characters.');
+  assert.match(forms.generatedNote({ length: 12, rulesIgnored: true }), /^Filled a password of 12 characters\. .*ignored/);
+  assert.equal(forms.generatedNote({ rulesIgnored: false }), undefined);
+});
+
 test('rules over 1,000 characters never leave the page', () => {
   assert.equal(forms.pageRules([stated('x'.repeat(1000))]).passwordRules.length, 1000);
   assert.deepEqual(forms.pageRules([stated('x'.repeat(1001), -1, 12)]), { tooLong: true, maxLength: 12 });

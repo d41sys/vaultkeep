@@ -35,6 +35,9 @@ targets:
     sources:
       - path: Apps/iOS
         excludes: ["Info.plist", "*.entitlements"]
+      # The licence of the list of site rules that is built into the app.
+      - path: Sources/VaultCore/PasswordRulesList-LICENSE.txt
+        buildPhase: resources
     settings:
       base:
         PRODUCT_NAME: VaultKeep
@@ -71,6 +74,8 @@ targets:
     sources:
       - path: Apps/macOS
         excludes: ["Info.plist", "*.entitlements"]
+      - path: Sources/VaultCore/PasswordRulesList-LICENSE.txt
+        buildPhase: resources
     settings:
       base:
         PRODUCT_NAME: VaultKeep

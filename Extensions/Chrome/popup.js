@@ -222,8 +222,9 @@ $('never-off').addEventListener('click', async () => {
 
 $('generate').addEventListener('click', async () => {
   try {
-    await ask({ type: 'generate', tabId, copy: true });
-    toast('New password copied');
+    const { length } = await ask({ type: 'generate', tabId, copy: true });
+    // Only the app's list of site rules goes below 8.
+    toast(length < 8 ? `New password copied. This site allows only ${length} characters.` : 'New password copied');
   } catch (e) {
     say(e.message);
   }

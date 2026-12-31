@@ -227,7 +227,7 @@ public final class BrowserService {
         guard provider.vault != nil else { throw .locked }
         let length = min(max(p.length ?? Self.defaultPasswordLength, Self.passwordLengthRange.lowerBound),
                          Self.passwordLengthRange.upperBound)
-        let (options, ignored) = Self.passwordOptions(length: length, page: p.rules)
+        let (options, ignored) = Self.passwordOptions(length: length, url: p.url, page: p.rules)
         let password: String
         do { password = try PasswordGenerator.password(options) } catch { throw .badRequest }
         do { try provider.keepGeneratedPassword(password, site: site) } catch { throw .saveFailed }
@@ -239,9 +239,17 @@ public final class BrowserService {
         return result
     }
 
-    /// The options for a new password, and whether the page's rules were left out; nil if it stated none.
-    /// Rules known for a site would be chosen here, ahead of the page's.
-    private static func passwordOptions(length: Int, page: BrowserPayload.PageRules?) -> (PasswordOptions, ignored: Bool?) {
+    /// The options for a new password, and whether the page's rules were ignored as untrustworthy; nil if it stated
+    /// none. The listed rules of the site at `url` win over the page's, and may go below what a page may ask for.
+    private static func passwordOptions(length: Int, url: String?,
+                                        page: BrowserPayload.PageRules?) -> (PasswordOptions, ignored: Bool?) {
+        if var listed = url.flatMap({ PasswordRules.listed(for: $0) }) {
+            // Where the list states no maximum, the field's own still keeps the password from being cut short.
+            if listed.maxLength == nil, let n = page?.maxLength, n >= max(8, listed.minLength ?? 8) {
+                listed.maxLength = n
+            }
+            return (listed.options(preferredLength: length), page.map { _ in false })
+        }
         let usual = PasswordOptions(length: length)
         guard let page else { return (usual, nil) }
         var text = page.passwordRules ?? ""

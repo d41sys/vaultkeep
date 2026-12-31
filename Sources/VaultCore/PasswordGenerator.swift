@@ -239,6 +239,39 @@ public struct PasswordRules: Equatable, Sendable {
     }
 }
 
+/// What Apple's list of site rules, a copy of which is built in, says about one domain.
+public struct ListedPasswordRules: Decodable, Sendable {
+    public var rules: String
+    /// Set where the rules hold for the listed domain only, not for its subdomains.
+    public var exactDomainOnly: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case rules = "password-rules"
+        case exactDomainOnly = "exact-domain-match-only"
+    }
+
+    /// The built-in list by domain. Read when first asked for; the tests read every entry of it.
+    public static let bundled = try! JSONDecoder().decode([String: ListedPasswordRules].self,
+                                                          from: Data(PasswordRulesList.json.utf8))
+}
+
+extension PasswordRules {
+    /// The rules listed for the site of the page at `url`, those of the closest listed domain: the page's host itself
+    /// or one it is a subdomain of. Nil if there is none. Unlike a page's own rules these are trusted as they are.
+    public static func listed(for url: String,
+                              in list: [String: ListedPasswordRules] = ListedPasswordRules.bundled) -> PasswordRules? {
+        guard let host = URLMatcher.site(url)?.host else { return nil }
+        var domain = Substring(host)
+        while true {
+            if let entry = list[String(domain)], entry.exactDomainOnly != true || domain.startIndex == host.startIndex {
+                return PasswordRules(parsing: entry.rules)
+            }
+            guard let dot = domain.firstIndex(of: ".") else { return nil }
+            domain = domain[domain.index(after: dot)...]
+        }
+    }
+}
+
 private struct RulesScanner {
     enum Value {
         case identifier(String)

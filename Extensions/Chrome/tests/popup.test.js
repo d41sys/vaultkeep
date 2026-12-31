@@ -91,6 +91,11 @@ test('copying goes through the app, and the popup writes nothing to the clipboar
     { type: 'generate', tabId: 7, copy: true },
   ]);
 
+  replies.generate = { ok: true, result: { length: 5 } };
+  await popup.click('generate');
+  assert.equal(toast.textContent, 'New password copied. This site allows only 5 characters.');
+  popup.sent.pop();
+
   // The app can no longer be reached: every button says so, and none claims a copy.
   replies['popup-copy'] = replies.generate = { ok: false, error: 'app-not-running' };
   t.mock.timers.tick(20_000);

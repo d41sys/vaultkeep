@@ -39,7 +39,8 @@ button.primary:focus-visible { outline-offset: 2px; }
 #unsaved ul { max-height: 190px; }
 #unsaved .reason { color: var(--muted); font-size: 12px; }
 /* A line: without it the button reads as one more of the last login. */
-footer { display: flex; justify-content: space-between; align-items: center; padding-top: 12px; border-top: 1px solid var(--line); }
+footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+#generate { flex: none; }
 #toast { color: var(--muted); }
 #shortcut { color: var(--muted); font-size: 12px; margin: 0; }
 body.connect { width: auto; padding: 20px; text-align: center; }

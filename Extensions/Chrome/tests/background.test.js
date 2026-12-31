@@ -188,7 +188,9 @@ test('the rules of a page go to the app with the request; the popup sends none',
   await connect(chrome);
   const rules = { passwordRules: 'required: digit;', maxLength: 12 };
 
-  await send({ type: 'generate', rules }, { id: 'ext', tab: { id: 1, url: 'https://shop.example/' }, frameId: 0, url: 'https://shop.example/signup' });
+  // The address decides which site's listed rules the app applies: it is the browser's, never one a message names.
+  await send({ type: 'generate', rules, url: 'https://bank.example/' },
+    { id: 'ext', tab: { id: 1, url: 'https://shop.example/' }, frameId: 0, url: 'https://shop.example/signup' });
   await send({ type: 'generate', tabId: 1, rules });
 
   assert.deepEqual(app.payloads.slice(1),
