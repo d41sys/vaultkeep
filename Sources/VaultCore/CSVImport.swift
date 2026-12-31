@@ -122,8 +122,7 @@ public struct CSVImport: Sendable {
             func value(_ field: ImportField) -> String { positions[field].map { record.cells[$0] } ?? "" }
             // VaultKeep's own file holds logins as they were saved: nothing is made up or judged.
             let isOwn = source == .vaultKeep
-            // One address per line, as the export writes them. A cell of another program can end its lines in any way.
-            let urls = isOwn ? value(.url).lines : value(.url).split(whereSeparator: \.isNewline).map(String.init)
+            let urls = [value(.url)].addresses
             var draft = CredentialDraft(title: value(.title), urls: urls, username: value(.username),
                                         password: value(.password), notes: value(.notes))
             if !isOwn, draft.title.isEmpty, let host = urls.lazy.compactMap({ URLMatcher.site($0)?.host }).first {
@@ -145,7 +144,7 @@ public struct CSVImport: Sendable {
                 }
             }
             if isOwn {
-                draft.urls += value(.otherURLs).lines
+                draft.urls += [value(.otherURLs)].addresses
                 draft.tags = value(.tags).lines
                 draft.favorite = value(.favorite) == "1"
                 if let column = positions[.customFields], !record.cells[column].isEmpty {
@@ -254,7 +253,7 @@ extension CSVImport {
                                     unusableCodes: unusableCodes, empty: empty, unreadable: unreadable)
         var held = HeldValues(), candidates = DuplicateIndex()
         for login in logins {
-            held.insert(CredentialDraft(login), as: .login(login.id))
+            held.insert(CredentialDraft(comparing: login), as: .login(login.id))
             candidates.insert(login)
         }
         // The logins that rows of the file have as they are saved now.
@@ -278,14 +277,14 @@ extension CSVImport {
             let matches = UnlockedVault.byCloseness(
                 UnlockedVault.duplicates(of: draft, among: candidates.candidates(for: draft)),
                 to: row.draft.username).first?.sorted { $0.precedes($1) } ?? []
-            let sameWebsite = matches.first { !Set($0.urls.value).isDisjoint(with: row.draft.urls) }
+            let sameWebsite = matches.first { !Set($0.urls.value.addresses).isDisjoint(with: row.draft.urls) }
             guard let existing = sameWebsite ?? matches.first else {
                 preview.added.append(.init(number: row.number, draft: row.draft))
                 continue
             }
             inConflict.insert(row.number)
             preview.conflicts.append(.init(number: row.number, draft: row.draft, existing: existing,
-                                           differences: CredentialDraft(existing).lacks(row.draft, titleCounts: false)))
+                                           differences: CredentialDraft(comparing: existing).lacks(row.draft, titleCounts: false)))
         }
         for index in preview.conflicts.indices {
             let conflict = preview.conflicts[index]
@@ -297,6 +296,12 @@ extension CSVImport {
 }
 
 private extension CredentialDraft {
+    /// The values of a saved login as a row is compared with them.
+    init(comparing login: Credential) {
+        self.init(login)
+        urls = urls.addresses
+    }
+
     /// The fields of `row` whose value this login does not have. Skipping the row loses nothing if there are none.
     /// Another title alone does not count, unless the title is what tells such a row apart: `titleCounts`, or the row
     /// has no website, or neither a username nor a password.
@@ -372,7 +377,7 @@ private struct DuplicateIndex {
     mutating func insert(_ login: Credential) {
         let user = login.username.value.usernameKey
         var names: Set<String> = [login.title.value.lowercased()]
-        let hosts = Set(login.urls.value.compactMap { URLMatcher.site($0)?.host })
+        let hosts = Set(login.urls.value.addresses.compactMap { URLMatcher.site($0)?.host })
         var domains: Set<String> = []
         for host in hosts {
             byHost["\(user)\n\(host)", default: []].append(login)

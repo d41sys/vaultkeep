@@ -72,19 +72,10 @@ public final class CSVExporter {
             return
         }
         session.noteActivity()
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         do {
             let (data, refusal) = try await Self.file(of: vault.credentials)
             guard !Task.isCancelled else { return }
-            let file = try await Self.write(data, for: url)
-            defer { Self.discard(file) }
-            // Looked at right before the file gets its name, with nothing to wait for in between.
-            guard !Task.isCancelled else { return }
-            // Not `replaceItemAt`, which would give the new file the permissions of the one it replaces.
-            guard rename(file.path(percentEncoded: false), url.path(percentEncoded: false)) == 0 else {
-                throw Self.posixError()
-            }
+            try Self.write(data, to: url)
             phase = .saved(url, refusal: refusal)
         } catch {
             if !Task.isCancelled { phase = .failed(error) }
@@ -102,31 +93,25 @@ public final class CSVExporter {
         }
     }
 
-    /// Writes a new file that only the user can read, to be moved to `url`. Off the main actor: a slow disk must not
-    /// freeze the window.
-    private nonisolated static func write(_ data: Data, for url: URL) async throws -> URL {
+    /// Writes a new file that only the user can read, and moves it to `url` once it is whole.
+    /// On the main actor, so a slow disk pauses the window: off it, quitting could leave the passwords behind.
+    private static func write(_ data: Data, to url: URL) throws {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         // On the volume of `url`, and a place the sandbox lets the app write to.
         let folder = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                                  appropriateFor: url, create: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
         let file = folder.appending(path: url.lastPathComponent)
-        do {
-            let descriptor = open(file.path(percentEncoded: false), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
-            guard descriptor >= 0 else { throw posixError() }
-            let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-            try handle.write(contentsOf: data)
-            try handle.synchronize()
-            try handle.close()
-        } catch {
-            discard(file)
-            throw error
-        }
-        return file
+        let descriptor = open(file.path(percentEncoded: false), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { throw posixError() }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        try handle.write(contentsOf: data)
+        try handle.synchronize()
+        try handle.close()
+        // Not `replaceItemAt`, which would give the new file the permissions of the one it replaces.
+        guard rename(file.path(percentEncoded: false), url.path(percentEncoded: false)) == 0 else { throw posixError() }
     }
 
-    /// Removes what `write` made, whether or not the file is still in it.
-    private nonisolated static func discard(_ file: URL) {
-        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
-    }
-
-    private nonisolated static func posixError() -> POSIXError { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    private static func posixError() -> POSIXError { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
 }

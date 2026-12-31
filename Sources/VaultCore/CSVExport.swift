@@ -24,14 +24,14 @@ public enum CSVExport {
     private static func value(_ field: ImportField, of login: Credential, _ json: JSONEncoder) throws -> String {
         switch field {
         case .title: login.title.value
-        case .url: login.urls.value.first ?? ""
+        case .url: login.urls.value.addresses.first ?? ""
         case .username: login.username.value
         case .password: login.password.value
         case .notes: login.notes.value
         case .totp: address(login.totpSecret.value, title: login.title.value)
         case .tags: login.tags.value.joined(separator: "\n")
         case .favorite: login.favorite.value ? "1" : ""
-        case .otherURLs: login.urls.value.dropFirst().joined(separator: "\n")
+        case .otherURLs: login.urls.value.addresses.dropFirst().joined(separator: "\n")
         case .customFields:
             login.customFields.value.isEmpty ? ""
                 : String(decoding: try json.encode(login.customFields.value), as: UTF8.self)

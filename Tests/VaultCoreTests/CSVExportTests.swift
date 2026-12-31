@@ -39,7 +39,7 @@ import Testing
         CredentialDraft(title: "Marks", password: "p", notes: "\"\u{301} \"\u{FE0F}\"\u{200D}\"\u{200C}",
                         customFields: [.init(name: "\u{301}name", value: "\u{FE0F}value", isSecret: true)]),
         // Line breaks of other kinds, which do not end a tag or an address.
-        CredentialDraft(title: "Breaks", urls: ["https://a.example", "https://b.example/\r\u{2028}x"], password: "p",
+        CredentialDraft(title: "Breaks", urls: ["https://a.example", "https://b.example/\u{2028}x"], password: "p",
                         tags: ["a\u{2028}b\r", "c\u{85}d"]),
     ]
 
@@ -127,6 +127,36 @@ import Testing
 
         #expect(again.added.isEmpty && again.conflicts.isEmpty)
         #expect(again.alreadySaved == [2])
+    }
+
+    /// An earlier version saved a website cell of several lines as one address.
+    @Test(arguments: ["\n", "\r\n"])
+    func addressesSavedAsOneAreTheSameAsTheirLines(lineBreak: String) throws {
+        let vault = try vault([CredentialDraft(title: "A", urls: ["https://a.example\(lineBreak)https://b.example"],
+                                               username: "a", password: "p")])
+
+        let same = try preview(CSVExport.data(vault.credentials), vault)
+
+        #expect(same.added.isEmpty && same.conflicts.isEmpty)
+        #expect(same.alreadySaved == [2])
+
+        // With another password it is the same login changed, not a new one.
+        let row = "A,https://b.example,a,new,,,,,https://a.example,\r\n"
+        let changed = try preview(Data((Self.header + row).utf8), vault)
+        #expect(changed.conflicts.map(\.differences) == [[.password]])
+        vault.apply(changed.batch(choices: [2: .update]))
+        let empty = try self.vault()
+        empty.apply(try preview(CSVExport.data(vault.credentials), empty).batch(choices: [:]))
+        #expect(empty.credentials.map(\.urls.value) == [["https://a.example", "https://b.example"]])
+    }
+
+    @Test func aLineOfSpacesIsNoAddress() throws {
+        let table = try CSVTable(Data("title,url,password\nA,\"https://a.example\n   \n\t\",p\nB,  ,p\n".utf8))
+        let assignment = ColumnAssignment(uses: [.field(.title), .field(.url), .field(.password)])
+
+        let preview = try CSVImport(table, assignment: assignment).preview(against: [])
+
+        #expect(preview.added.map(\.draft.urls) == [["https://a.example"], []])
     }
 
     @Test func customFieldsThatAreNoLongerAsWrittenAreKeptAsTheyStand() throws {

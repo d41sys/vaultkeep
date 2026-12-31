@@ -17,7 +17,7 @@ extension CredentialDraft {
         d.title = trim(d.title)
         d.username = trim(d.username)
         // One tag or website per line, as the CSV export writes them. The command line can give several in one.
-        d.urls = d.urls.flatMap(\.lines).map(trim).filter { !$0.isEmpty }
+        d.urls = d.urls.addresses.map(trim)
         d.totpSecret = trim(d.totpSecret)
         var seen = Set<String>()
         d.tags = d.tags.flatMap(\.lines).map(trim).filter { !$0.isEmpty && seen.insert($0).inserted }
@@ -37,7 +37,8 @@ extension CredentialDraft {
         if !username.isEmpty { d.username = username }
         if !password.isEmpty { d.password = password }
         if d.totpSecret.isEmpty { d.totpSecret = totpSecret }
-        d.urls += urls.filter { !d.urls.contains($0) }
+        let saved = Set(d.urls.addresses)
+        d.urls += urls.filter { !saved.contains($0) }
         d.tags += tags.filter { !d.tags.contains($0) }
         if favorite { d.favorite = true }
         for field in customFields { d.add(field) }
@@ -135,6 +136,18 @@ private extension CustomField {
     /// Whether this is named `base`, or `base` with a number.
     func isNamed(_ base: String) -> Bool {
         name == base || name.hasPrefix(base + " ") && Int(name.dropFirst(base.count + 1)) != nil
+    }
+}
+
+extension [String] {
+    /// The addresses these website values hold: one per line, none blank. An earlier import could save a cell of
+    /// several lines as one value. Everything that compares or writes websites of an import or export asks here.
+    var addresses: [String] {
+        func isBreak(_ scalar: Unicode.Scalar) -> Bool { scalar == "\n" || scalar == "\r" }
+        func isBlank(_ text: String) -> Bool { text.allSatisfy(\.isWhitespace) }
+        // Nearly always so, and then nothing is copied.
+        if allSatisfy({ !$0.unicodeScalars.contains(where: isBreak) && !isBlank($0) }) { return self }
+        return flatMap { $0.unicodeScalars.split(whereSeparator: isBreak).map { String($0) } }.filter { !isBlank($0) }
     }
 }
 
