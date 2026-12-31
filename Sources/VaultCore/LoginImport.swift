@@ -46,6 +46,10 @@ public struct Omission: Sendable, Equatable {
         case unknown(String)
         /// What a file holds beside its items, by the place: an unknown key, or with none a vault's description.
         case outsideItems(String, key: String?)
+        /// A folder of the file in which no item is, or one in the trash.
+        case folder(String, trashed: Bool)
+        /// Something in a picked folder beside what is read.
+        case besideData(String)
         /// A column of the file that the user left out.
         case column(String)
 
@@ -60,7 +64,7 @@ public struct Omission: Sendable, Equatable {
             case .unreadable: 5
             case .empty: 6
             case .attachment: 7
-            case .unknown, .outsideItems: 8
+            case .unknown, .outsideItems, .folder, .besideData: 8
             case .trashed: 9
             case .column: 10
             }
@@ -99,6 +103,9 @@ public struct LoginImport: Sendable {
     /// What the items hold that the reader does not know, by name.
     var unknown: [Omission] = []
     var isFromOnePassword = false
+    var onePif: OnePifPick?
+    /// The picked folder holds files besides the one that is read.
+    var leavesFiles = false
 
     public var rowCount: Int { rows.count + unreadable.count + empty.count }
 }
@@ -203,6 +210,10 @@ public struct ImportPreview: Sendable {
     /// The program the file is from; nil if the columns were assigned by hand.
     public let sourceName: String?
     public let isFromOnePassword: Bool
+    /// How the file of 1Password 7 was picked; nil if it is another file.
+    public let onePif: OnePifPick?
+    /// The picked folder of 1Password 7 holds files besides its data file.
+    public let leavesFiles: Bool
     /// The columns whose values go into secret custom fields, and those that are not imported.
     public let keptColumns: [String], leftOut: [String]
     /// The numbers of the rows with a one-time-code value that goes into a secret custom field.
@@ -226,6 +237,8 @@ public struct ImportPreview: Sendable {
     public let usernames: [Int: String]
     public let trashed: Int
     public let attachments: [ImportAttachment]
+    /// How many attached files are not imported, with those that belong to no item.
+    public var attachedFiles: Int { alwaysOmitted.attachedFiles }
     /// What the vault does not get whatever the user chooses.
     fileprivate var alwaysOmitted: [Omission]
     /// The items whose name and username another item of the file has too, and the matches that read like another: a
@@ -313,6 +326,11 @@ public struct ImportPreview: Sendable {
     }
 }
 
+extension [Omission] {
+    /// How many of them are attached files.
+    public var attachedFiles: Int { count { if case .attachment = $0.what { true } else { false } } }
+}
+
 public enum ConflictChoice: CaseIterable, Sendable {
     case add, update, skip
 }
@@ -321,12 +339,14 @@ extension LoginImport {
     /// Compares with `logins`, the vault's. Takes them rather than the vault, so that it can run off the main actor.
     public func preview(against logins: [Credential]) -> ImportPreview {
         var preview = ImportPreview(sourceName: sourceName, isFromOnePassword: isFromOnePassword,
-                                    keptColumns: keptColumns, leftOut: leftOut, unusableCodes: unusableCodes,
+                                    onePif: onePif, leavesFiles: leavesFiles, keptColumns: keptColumns, leftOut: leftOut, unusableCodes: unusableCodes,
                                     empty: empty, unreadable: unreadable, names: names,
                                     usernames: Dictionary(rows.compactMap {
                                         $0.draft.username.isEmpty ? nil : ($0.number, $0.draft.username)
                                     }, uniquingKeysWith: { first, _ in first }),
-                                    trashed: trashed.count,
+                                    trashed: trashed.count + unknown.count {
+                                        if case .folder(_, trashed: true) = $0.what { true } else { false }
+                                    },
                                     attachments: attachments, alwaysOmitted: [])
         var omitted = leftOut.map { Omission(nil, .column($0)) }
         omitted += unreadable.map { .init($0, .unreadable) } + empty.map { .init($0, .empty) }

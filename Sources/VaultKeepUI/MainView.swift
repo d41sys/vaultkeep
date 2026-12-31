@@ -521,8 +521,8 @@ private struct ImportPicker: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .fileImporter(isPresented: $isPresented, allowedContentTypes: [.data], onCompletion: onPick)
-            .fileDialogMessage("Choose a 1Password .1pux file or a CSV file.")
+            .fileImporter(isPresented: $isPresented, allowedContentTypes: [.data, .directory], onCompletion: onPick)
+            .fileDialogMessage("Choose a 1Password .1pux file, a 1Password 7 .1pif file or folder, or a CSV file.")
     }
 }
 #endif

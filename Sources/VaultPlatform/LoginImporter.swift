@@ -30,13 +30,18 @@ public final class LoginImporter {
         public var names: [Int: String] = [:], usernames: [Int: String] = [:]
         public var alikeItems: Set<Int> = []
         public var isFromOnePassword = false
+        /// How a file of 1Password 7 was picked, and whether its folder holds files that deleting it leaves there.
+        public var onePif: OnePifPick?
+        public var leavesFiles = false
 
         public var skipped: [Int] { numbers(of: .skipped).sorted() }
         public var unreadable: [Int] { numbers(of: .unreadable) }
-        public var trashed: Int { numbers(of: .trashed).count }
-        public var attachments: Int {
-            notImported.count { if case .attachment = $0.what { true } else { false } }
+        public var trashed: Int {
+            notImported.count { omission in
+                if case .folder(_, trashed: true) = omission.what { true } else { omission.what == .trashed }
+            }
         }
+        public var attachments: Int { notImported.attachedFiles }
         /// The columns of the file that were left out.
         public var leftOut: [String] {
             notImported.compactMap { if case .column(let name) = $0.what { name } else { nil } }
@@ -75,7 +80,9 @@ public final class LoginImporter {
     public var assignment = ColumnAssignment()
 
     @ObservationIgnored private let session: VaultSession
+    /// The file that was read, and what the user picked, which is what the access is to: the file or its folder.
     @ObservationIgnored private var file: URL?
+    @ObservationIgnored private var picked: URL?
     @ObservationIgnored private var digest = Data()
     @ObservationIgnored private var contents: LoginImport?
     /// The file, if its columns are assigned by hand.
@@ -94,7 +101,7 @@ public final class LoginImporter {
     public func close() {
         generation += 1
         phase = .idle
-        (file, contents, table, saveError, isSaving, vaultChanged) = (nil, nil, nil, nil, false, false)
+        (file, picked, contents, table, saveError, isSaving, vaultChanged) = (nil, nil, nil, nil, nil, false, false)
         (fileName, fileState, choices, assignment, digest) = ("", .kept, [:], ColumnAssignment(), Data())
     }
 
@@ -104,11 +111,12 @@ public final class LoginImporter {
         let generation = generation
         // Deleting a link would leave the file with the passwords.
         let url = url.resolvingSymlinksInPath()
-        (phase, file, fileName) = (.reading, url, url.lastPathComponent)
+        (phase, picked, fileName) = (.reading, url, url.lastPathComponent)
         do {
-            let (file, digest) = try await Self.read(url)
+            let (file, digest, source) = try await Self.read(url)
             guard generation == self.generation else { return }
-            self.digest = digest
+            (self.file, self.digest) = (source, digest)
+            if source != url { fileName += "/\(source.lastPathComponent)" }
             switch file {
             case .columns(let table):
                 (self.table, assignment) = (table, ColumnAssignment(suggestedFor: table.columns))
@@ -212,7 +220,7 @@ public final class LoginImporter {
                     added: done.added.count, completed: done.result.completed, updated: done.result.updated - others,
                     alreadySaved: shown.alreadySaved.count - skippedRepeats, notImported: omitted,
                     names: shown.names, usernames: shown.usernames, alikeItems: shown.alikeItems,
-                    isFromOnePassword: shown.isFromOnePassword))
+                    isFromOnePassword: shown.isFromOnePassword, onePif: shown.onePif, leavesFiles: shown.leavesFiles))
                 (self.contents, table) = (nil, nil)
             } else {
                 try session.reloadFromDisk()
@@ -232,18 +240,18 @@ public final class LoginImporter {
 
     /// Deletes the imported file, not to the Trash, if it still holds what was imported.
     public func deleteFile() async {
-        guard case .imported = phase, let file else { return }
+        guard case .imported = phase, let file, let picked else { return }
         if case .deleting = fileState { return }
         fileState = .deleting
         let generation = generation
-        let state = await Self.delete(file, holding: digest)
+        let state = await Self.delete(file, in: picked, holding: digest)
         if generation == self.generation { fileState = state }
     }
 
     /// Off the main actor: the file is read whole, and can be gigabytes.
-    private nonisolated static func delete(_ file: URL, holding digest: Data?) async -> FileState {
-        let scoped = file.startAccessingSecurityScopedResource()
-        defer { if scoped { file.stopAccessingSecurityScopedResource() } }
+    private nonisolated static func delete(_ file: URL, in picked: URL, holding digest: Data?) async -> FileState {
+        let scoped = picked.startAccessingSecurityScopedResource()
+        defer { if scoped { picked.stopAccessingSecurityScopedResource() } }
         do {
             guard VaultSession.digest(try Data(contentsOf: file, options: .mappedIfSafe)) == digest else { return .changed }
             try FileManager.default.removeItem(at: file)
@@ -263,9 +271,19 @@ public final class LoginImporter {
         case logins(LoginImport)
     }
 
-    private nonisolated static func read(_ url: URL) async throws -> (File, Data) {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+    /// Also tells which file was read: the one picked, or the data file of a picked folder.
+    private nonisolated static func read(_ picked: URL) async throws -> (File, Data, URL) {
+        let scoped = picked.startAccessingSecurityScopedResource()
+        defer { if scoped { picked.stopAccessingSecurityScopedResource() } }
+        // 1Password 7 can export a folder, with the data in it and the attached files beside.
+        let isFolder = try picked.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
+        var url = picked
+        if isFolder {
+            url = picked.appending(path: "data.1pif", directoryHint: .notDirectory).resolvingSymlinksInPath()
+            guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else {
+                throw OnePasswordFileError.noDataFile
+            }
+        }
         // Looked at first, so that a huge file is not read into memory, nor anything without an end.
         let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
         guard values.isRegularFile == true else { throw CocoaError(.fileReadUnknown) }
@@ -273,20 +291,75 @@ public final class LoginImporter {
         // What the file is counts, not its name: an export can have been renamed.
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
-        let isArchive = try handle.read(upToCount: 4) == Data([0x50, 0x4B, 0x03, 0x04])
-        guard isArchive || url.pathExtension.lowercased() != "1pux" else { throw OnePasswordFileError.damagedArchive }
-        guard values.fileSize ?? 0 <= (isArchive ? Int(UInt32.max) : LoginImport.byteLimit) else {
-            throw isArchive ? OnePasswordFileError.fileTooLarge : ImportError.tooLarge
+        let head = isFolder ? nil : try handle.read(upToCount: 4)
+        let isArchive = head == Data([0x50, 0x4B, 0x03, 0x04])
+        var isPif = isFolder || !isArchive && url.pathExtension.lowercased() == "1pif"
+        // Under another name, its first line tells a `.1pif` file.
+        if !isArchive, !isPif, values.fileSize ?? 0 <= LoginImport.onePasswordDataLimit {
+            isPif = LoginImport.isOnePif(try Data(contentsOf: url, options: .mappedIfSafe))
+        }
+        guard isArchive || isPif || url.pathExtension.lowercased() != "1pux" else {
+            throw OnePasswordFileError.damagedArchive
+        }
+        let limit = isArchive ? Int(UInt32.max) : isPif ? LoginImport.onePasswordDataLimit : LoginImport.byteLimit
+        guard values.fileSize ?? 0 <= limit else {
+            if isArchive { throw OnePasswordFileError.fileTooLarge }
+            if isPif { throw OnePasswordFileError.tooLarge }
+            throw ImportError.tooLarge
         }
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
         let file: File
         if isArchive {
             file = .logins(try LoginImport(onePux: data))
+        } else if isPif {
+            let found = isFolder ? try folderFiles(picked) : nil
+            file = .logins(try LoginImport(onePif: data, attached: found?.attached, beside: found?.beside ?? []))
         } else {
             let table = try CSVTable(data)
             file = table.source == nil ? .columns(table) : .logins(try LoginImport(table))
         }
-        return (file, VaultSession.digest(data))
+        return (file, VaultSession.digest(data), url)
+    }
+
+    /// The names of what an export's folder holds besides its data file: the files in `attachments`, by the folder of
+    /// the item each is in, and the rest. No file is opened.
+    private nonisolated static func folderFiles(_ folder: URL) throws
+        -> (attached: [String: [String]], beside: [String]) {
+        /// Without what the system writes on its own: `.DS_Store`, and the `._` file that goes with another one.
+        func entries(_ url: URL) throws -> [(name: String, url: URL, isFolder: Bool)] {
+            let found = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey])
+            let names = Set(found.map(\.lastPathComponent))
+            return try found.filter {
+                let name = $0.lastPathComponent
+                return name != ".DS_Store" && !(name.hasPrefix("._") && names.contains(String(name.dropFirst(2))))
+            }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            .map { ($0.lastPathComponent, $0, try $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true) }
+        }
+        /// The files of a folder, those of the folders in it by their paths. An empty folder is told as itself.
+        func files(_ url: URL) throws -> [String] {
+            try entries(url).flatMap { entry in
+                guard entry.isFolder else { return [entry.name] }
+                let inside = try files(entry.url).map { "\(entry.name)/\($0)" }
+                return inside.isEmpty ? ["\(entry.name)/"] : inside
+            }
+        }
+        var attached: [String: [String]] = [:], beside: [String] = []
+        for entry in try entries(folder) where entry.name != "data.1pif" {
+            guard entry.name == "attachments", entry.isFolder else {
+                beside.append(entry.isFolder ? "\(entry.name)/" : entry.name)
+                continue
+            }
+            for item in try entries(entry.url) {
+                if item.isFolder {
+                    let names = try files(item.url)
+                    if !names.isEmpty { attached[item.name] = names }
+                } else {
+                    attached["", default: []].append(item.name)
+                }
+            }
+        }
+        return (attached, beside)
     }
 
     private nonisolated static func build(_ table: CSVTable,

@@ -74,18 +74,20 @@ enum ErrorText {
             let again = "Export it from 1Password again."
             switch error {
             case .damagedArchive: return "This file is damaged or not a .1pux file. \(again)"
+            case .noItems: return "No item in this .1pif file can be read. \(again)"
+            case .noDataFile: return "This folder has no data.1pif file in it. Pick the .1pif file or folder 1Password 7 exported."
             case .encrypted: return "This file is encrypted. VaultKeep imports the .1pux file as 1Password exports it, without a password."
             case .notAnExport: return "This ZIP file has no 1Password data in it. Pick the .1pux file 1Password exported."
             case .damagedData: return "The data in this file is damaged. \(again)"
             case .tooLarge:
-                return "This file is too large. The limit is \(LoginImport.onePuxDataLimit / 1_048_576) MB of data, not counting attached files."
+                return "This file is too large. The limit is \(LoginImport.onePasswordDataLimit / 1_048_576) MB of data, not counting attached files."
             case .fileTooLarge:
                 return "This file is too large. A .1pux file can be at most 4 GB, attached files included."
             case .tooManyItems:
                 return "This file has too many items. The limit is \(LoginImport.rowLimit.formatted())."
             }
         case let error as ImportError:
-            let supported = "VaultKeep imports 1Password’s .1pux file, the CSV file exported by \(ImportSource.all.map(\.name).formatted(.list(type: .or))), and other CSV files whose first row names the columns."
+            let supported = "VaultKeep imports 1Password’s .1pux and .1pif files, the CSV file exported by \(ImportSource.all.map(\.name).formatted(.list(type: .or))), and other CSV files whose first row names the columns."
             switch error {
             case .tooLarge, .tooManyRows:
                 return "This file is too large. \(supported) The limit is \(LoginImport.byteLimit / 1_048_576) MB and \(LoginImport.rowLimit.formatted()) rows."

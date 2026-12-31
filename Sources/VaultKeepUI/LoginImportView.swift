@@ -148,6 +148,9 @@ struct ImportPreviewList: View {
             if preview.isFromOnePassword {
                 PasskeyNotice()
             }
+            if let picked = preview.onePif {
+                OnePifNotice(picked: picked)
+            }
             Section {
                 LabeledContent("To add", value: preview.added.count, format: .number)
                 if !preview.completions.isEmpty {
@@ -159,8 +162,8 @@ struct ImportPreviewList: View {
                 if preview.trashed > 0 {
                     LabeledContent("In the trash, left out", value: preview.trashed, format: .number)
                 }
-                if !preview.attachments.isEmpty {
-                    LabeledContent("Attached files, not imported", value: preview.attachments.count, format: .number)
+                if preview.attachedFiles > 0 {
+                    LabeledContent("Attached files, not imported", value: preview.attachedFiles, format: .number)
                 }
                 if !preview.unusableCodes.isEmpty {
                     note(preview.names.isEmpty
@@ -185,8 +188,9 @@ struct ImportPreviewList: View {
             }
             if !omitted.isEmpty {
                 Section("Not imported") {
-                    if !preview.attachments.isEmpty {
-                        explanation("Save the attached files from 1Password before you leave it. Each login keeps their names.")
+                    if preview.attachedFiles > 0 {
+                        explanation("Save the attached files from 1Password before you leave it."
+                            + (preview.attachments.isEmpty ? "" : " Each login keeps the names of its files."))
                     }
                     OmissionRows(omitted: omitted, names: preview.names, usernames: preview.usernames,
                                  alike: preview.alikeItems)
@@ -300,19 +304,40 @@ extension ImportPreviewList {
     }
 }
 
-/// Said before and after an import from 1Password, whose file does not show which logins had a passkey.
-private struct PasskeyNotice: View {
-    static let text = "Passkeys are not in this file. On each site where you use one, create a new passkey elsewhere or set a password before you leave 1Password."
+/// Something to know about an import before the numbers of it.
+private struct ImportNotice: View {
+    let text: String
+    let systemImage: String
+    var color = Color.secondary
 
     var body: some View {
         Label {
-            Text(Self.text)
+            Text(text)
                 .fixedSize(horizontal: false, vertical: true)
         } icon: {
-            Image(systemName: "person.badge.key")
-                .foregroundStyle(.orange)
+            Image(systemName: systemImage)
+                .foregroundStyle(color)
         }
         .listRowSeparator(.hidden)
+    }
+}
+
+/// Said before and after an import from 1Password, whose file does not show which logins had a passkey.
+private struct PasskeyNotice: View {
+    var body: some View {
+        ImportNotice(text: "Passkeys are not in this file. On each site where you use one, create a new passkey elsewhere or set a password before you leave 1Password.",
+                     systemImage: "person.badge.key", color: .orange)
+    }
+}
+
+/// Said before an import from 1Password 7.
+private struct OnePifNotice: View {
+    let picked: OnePifPick
+
+    var body: some View {
+        ImportNotice(text: "1Password 7 exports one vault at a time, so import the file of each vault. This import is not yet confirmed with a real export: check your logins before you delete anything."
+                     + (picked == .file ? " To have attached files named, choose the .1pif folder, not the file inside it." : ""),
+                     systemImage: "info.circle")
     }
 }
 
@@ -384,13 +409,22 @@ struct ImportReportForm: View {
         case .kept, .deleting:
             "“\(fileName)” still holds your passwords in plain text. Anyone who can open it can read them."
         case .deleted:
-            "“\(fileName)” was deleted. Other copies, for example in Time Machine or a synced folder, stay."
+            "“\(fileName)” was deleted. \(filesLeft)Other copies, for example in Time Machine or a synced folder, stay."
         case .gone:
             "“\(fileName)” is no longer where it was. If you moved it, it still holds your passwords in plain text."
         case .changed:
             "“\(fileName)” has changed since it was read, so it was not deleted. It holds passwords in plain text."
         case .notDeleted(let error):
             "“\(fileName)” could not be deleted and still holds your passwords in plain text. \(ErrorText.message(for: error))"
+        }
+    }
+
+    /// What 1Password 7 saved beside the data file, which only that was deleted of.
+    private var filesLeft: String {
+        switch report.onePif {
+        case .folder where report.leavesFiles: "The other files in its folder, such as attached files, are still on disk, unencrypted. "
+        case .file: "Attached files that 1Password saved beside it, if any, are still on disk, unencrypted. "
+        default: ""
         }
     }
 
@@ -453,6 +487,12 @@ private struct OmissionRows: View {
             item = "Column “\(name)”"
         } else if case .outsideItems(let place, _) = omission.what {
             item = place
+        } else if case .folder(let name, _) = omission.what {
+            item = name.isEmpty ? "A folder" : "Folder “\(name)”"
+        } else if case .besideData = omission.what {
+            item = "The .1pif folder"
+        } else if case .attachment = omission.what, omission.number == nil {
+            item = "Attachments folder"
         } else if let number = omission.number {
             item = reading(number).filter { !$0.isEmpty }.joined(separator: " · ")
             if !isAlone { item += ", item \(number) of the file" }
@@ -483,6 +523,9 @@ private struct OmissionRows: View {
         case .unknown(let key): "Holds “\(key)”, which VaultKeep does not know"
         case .outsideItems(_, let key?): "Holds “\(key)”, which VaultKeep does not know"
         case .outsideItems(_, nil): "Its description is not imported"
+        case .folder(_, trashed: false): "Has no items, so its name is not imported"
+        case .folder(_, trashed: true): "In the trash"
+        case .besideData(let name): "Holds “\(name)”, which is not imported"
         case .trashed: "In the trash"
         case .column: "Left out, not imported"
         }

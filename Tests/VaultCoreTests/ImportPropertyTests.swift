@@ -53,6 +53,27 @@ private let otherCode = "Unused one-time code secret"
 /// The oldest password of a full history: the one an update pushes out.
 private let oldestOfAll = "full \(Credential.historyLimit - 1)"
 
+extension ImportPropertyTests {
+    /// The same random items as a `.1pif` file says them make the same rows, so every promise above holds for it too.
+    @Test func aPIFFileMakesTheSameRows() throws {
+        for seed in UInt64(0)..<10_000 {
+            var random = SplitMix(seed: seed)
+            let entries = Example(&random).file
+            var lines: [String] = []
+            for entry in entries {
+                lines += [String(decoding: try JSONSerialization.data(withJSONObject: entry.pif), as: UTF8.self),
+                          "***5642bee8-a5ff-11dc-8314-0800200c9a66***"]
+            }
+            let read = try LoginImport(onePif: Data(lines.joined(separator: "\n").utf8)).rows
+            let expected = Example.contents(of: entries, isOwnFile: false).rows
+            #expect(read.map(\.number) == expected.map(\.number), "seed \(seed)")
+            #expect(read.map(\.draft) == expected.map(\.draft), "seed \(seed)")
+            #expect(read.map { $0.history.map(\.password) } == expected.map { $0.history.map(\.password) }, "seed \(seed)")
+            #expect(read.map { $0.history.map(\.stamp) } == expected.map { $0.history.map(\.stamp) }, "seed \(seed)")
+        }
+    }
+}
+
 /// One saved login, or one item of the file.
 private struct Entry {
     var title = "", username = "", password = "", notes = "", code = ""
@@ -107,6 +128,23 @@ private struct Entry {
 
     mutating func takeExtras(of other: Entry) {
         (notes, tags, fields, code, favorite) = (other.notes, other.tags, other.fields, other.code, other.favorite)
+    }
+
+    /// The entry as a line of a `.1pif` file holds it, written by hand.
+    var pif: [String: Any] {
+        var section: [[String: Any]] = fields.sorted { $0.key < $1.key }.map { ["k": "concealed", "t": $0.key, "v": $0.value] }
+        if !code.isEmpty { section.append(["k": "concealed", "n": "TOTP_1", "t": "code", "v": code]) }
+        let web = [("username", username), ("password", password)].map {
+            ["designation": $0, "name": $0, "value": $1]
+        }
+        let history: [[String: Any]] = old.enumerated().map { ["value": $1, "time": 1_700_000_000 - $0] }
+        var item: [String: Any] = [
+            "typeName": "webforms.WebForm", "title": title, "openContents": ["tags": tags],
+            "secureContents": ["fields": web, "URLs": urls.map { ["url": $0] }, "notesPlain": notes,
+                               "sections": [["title": "", "fields": section]], "passwordHistory": history],
+        ]
+        if favorite { item["openContents"] = ["tags": tags, "faveIndex": 1] as [String: Any] }
+        return item
     }
 
     /// The same entry with one thing less.
@@ -243,19 +281,19 @@ private struct Example: CustomStringConvertible {
         return withUnsafeBytes(of: (high, low)) { UUID(uuid: $0.load(as: uuid_t.self)) }
     }
 
-    private var contents: LoginImport { contents(of: file) }
+    private var contents: LoginImport { Self.contents(of: file, isOwnFile: isOwnFile) }
 
     /// The items as 1Password's CSV file has them: with one address, and without custom fields, old passwords and the
     /// vault, which the other file gives as a tag.
     private var asCSV: LoginImport {
-        contents(of: file.map { entry in
+        Self.contents(of: file.map { entry in
             var entry = entry
             (entry.urls, entry.tags, entry.fields, entry.old) = (Array(entry.urls.prefix(1)), [], [:], [])
             return entry
-        })
+        }, isOwnFile: isOwnFile)
     }
 
-    private func contents(of file: [Entry]) -> LoginImport {
+    static func contents(of file: [Entry], isOwnFile: Bool) -> LoginImport {
         let items = file.map { entry in
             var item = OnePasswordItem()
             (item.title, item.username, item.password, item.notes) = (entry.title, entry.username, entry.password, entry.notes)
