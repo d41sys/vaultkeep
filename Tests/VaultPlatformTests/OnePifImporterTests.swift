@@ -7,7 +7,7 @@ import VaultPlatform
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(2))) struct OnePifImporterTests {
     let folder = TemporaryVaultFolder()
-    let downloads = FileManager.default.temporaryDirectory.appending(path: "OnePifImporterTests-\(UUID().uuidString)")
+    var downloads: URL { folder.downloads }
 
     private let item = #"{"uuid":"A1","typeName":"webforms.WebForm","title":"New","location":"https://new.example","#
         + #""secureContents":{"password":"pw"}}"# + "\n***5642bee8-a5ff-11dc-8314-0800200c9a66***\n"
