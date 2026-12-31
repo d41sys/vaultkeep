@@ -252,7 +252,7 @@ final class StandInAuthentication: Sendable {
     }
 }
 
-private struct NoBiometrics: BiometricKeyStoring {
+struct NoBiometrics: BiometricKeyStoring {
     func store(_ key: Data, for vaultID: UUID) throws(BiometricError) { throw .notAvailable }
     func load(for vaultID: UUID, reason: String) async throws(BiometricError) -> Data { throw .notAvailable }
     func delete(for vaultID: UUID) throws(BiometricError) {}

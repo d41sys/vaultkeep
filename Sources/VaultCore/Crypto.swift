@@ -17,6 +17,9 @@ public enum VaultError: Error, Equatable {
     case passwordChanged
     case unsupportedFormat(Int)
     case unknownRecord(UUID)
+
+    /// What is said of a file the user named or picked that cannot be read as a vault.
+    public static let notAVaultFile = "This file is damaged, or is not a vault file."
 }
 
 /// Argon2id parameters, stored next to every password-wrapped key so they can be raised later
