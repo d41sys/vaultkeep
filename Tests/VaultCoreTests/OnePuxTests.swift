@@ -434,6 +434,21 @@ import Testing
         #expect(login.customFields.value == [secret("PIN", "1"), secret("PIN 2", "2"), secret("PIN 3", "3")])
     }
 
+    /// "PIN 2" of an item is a "PIN" that got a number, also once it has another.
+    @Test func aFieldNumberedTwiceIsStillTheSame() throws {
+        var saved = bob
+        saved.customFields = [secret("PIN", "1")]
+        let both = File.section("", [("PIN", #"{"concealed":"4"}"#), ("PIN 2", #"{"concealed":"3"}"#)])
+        let vault = try vault([saved])
+        let items = [File.item(details: File.login(username: "bob", password: "pw") + #","sections":[\#(both)]"#), Self.item(pin: "3")]
+        let preview = try preview(items, vault)
+        vault.apply(preview.batch(choices: [:]))
+
+        #expect(preview.notImported(choices: [:]).isEmpty)
+        #expect(vault.credentials.map(\.customFields.value.count) == [3])
+        #expect(try self.preview(items, vault).alreadySaved == [1, 2])
+    }
+
     @Test func aCodeThatWasSetAsideStaysSo() throws {
         let codes = ["JBSWY3DPEHPK3PXP", "GEZDGNBVGY3TQOJQ"]
         var saved = bob
@@ -467,13 +482,14 @@ import Testing
         saved.urls = ["http://example.com"]
         let vault = try vault([saved])
         let login = File.login(username: "bob", password: "pw")
-        let items = [File.item(details: login),
+        let items = [File.item(url: "http://nas.example", overview: #""urls":[{"url":"http://example.com"}]"#, details: login),
+                     File.item(details: login),
                      File.item(url: "http://example.com", overview: #""urls":[{"url":"http://router.local"}]"#, details: login)]
         let preview = try preview(items, vault)
         vault.apply(preview.batch(choices: [:]))
 
-        #expect(vault.credentials.map(\.urls.value) == [["http://example.com", "https://example.com"]])
-        #expect(preview.notImported(choices: [:]) == [.init(2, .address("http://router.local"))])
+        #expect(vault.credentials.map(\.urls.value) == [["http://example.com", "http://nas.example", "https://example.com"]])
+        #expect(preview.notImported(choices: [:]) == [.init(3, .address("http://router.local"))])
     }
 
     @Test func aLoginTakesAThousandFieldsFromAFile() throws {

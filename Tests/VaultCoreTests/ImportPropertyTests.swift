@@ -99,8 +99,14 @@ private struct Entry {
         case 2: password = other.password
         case 3: urls = other.urls
         case 4: old = other.old
-        default: (notes, tags, fields, code, favorite) = (other.notes, other.tags, other.fields, other.code, other.favorite)
+        default: takeExtras(of: other)
         }
+    }
+
+    var hasNoExtras: Bool { notes.isEmpty && tags.isEmpty && fields.isEmpty && code.isEmpty && !favorite }
+
+    mutating func takeExtras(of other: Entry) {
+        (notes, tags, fields, code, favorite) = (other.notes, other.tags, other.fields, other.code, other.favorite)
     }
 
     /// The same entry with one thing less.
@@ -142,6 +148,17 @@ private struct Example: CustomStringConvertible {
             entry.full = false
             for _ in 0..<Int.random(in: 1...2, using: &random) { entry.take(oneOf: fresh, &random) }
             return entry
+        }
+        // Sometimes several items of one account, which has extras of its own.
+        if Int.random(in: 0..<4, using: &random) == 0, let account = saved.first {
+            file = (0..<Int.random(in: 2...4, using: &random)).map { _ in
+                var entry = account, extras = Entry(&random)
+                while extras.hasNoExtras { extras = Entry(&random) }
+                entry.full = false
+                entry.takeExtras(of: extras)
+                if Bool.random(using: &random) { (entry.urls, entry.old) = (extras.urls, extras.old) }
+                return entry
+            }
         }
         isOwnFile = Int.random(in: 0..<8, using: &random) == 0
         switch Int.random(in: 0..<3, using: &random) {

@@ -151,9 +151,10 @@ extension CustomField {
         return new
     }
 
-    /// Whether this is named `base`, or `base` with a number.
+    /// Whether this is named `base`, or `base` with a number, or with several: "PIN 2" becomes "PIN 2 2" where taken.
     fileprivate func isNamed(_ base: String) -> Bool {
-        name == base || name.hasPrefix(base + " ") && Int(name.dropFirst(base.count + 1)) != nil
+        name == base || name.hasPrefix(base + " ")
+            && name.dropFirst(base.count + 1).split(separator: " ", omittingEmptySubsequences: false).allSatisfy { Int($0) != nil }
     }
 }
 
