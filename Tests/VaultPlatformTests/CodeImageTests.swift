@@ -113,6 +113,11 @@ private func png(width: Int, height: Int) -> Data {
     }
 }
 
+private final class UnaskedImage: NSObject, NSPasteboardTypeOwner {
+    private(set) var wasAsked = false
+    func pasteboard(_ sender: NSPasteboard, provideDataForType type: NSPasteboard.PasteboardType) { wasAsked = true }
+}
+
 @Suite struct QRPasteboardTests {
     /// A pasteboard of its own, never the user's.
     private func pasteboard(_ contents: [(NSPasteboard.PasteboardType, Data)]) -> NSPasteboard {
@@ -135,11 +140,41 @@ private func png(width: Int, height: Int) -> Data {
         #expect(reads([(.fileURL, Data("file:///tmp/Screenshot.png".utf8)), (.string, Data("Screenshot.png".utf8))]))
     }
 
+    @Test(arguments: [
+        "http://example.com/qr.png", "HTTPS://example.com/qr.png", "data:image/png;base64,iVBORw0KGgo=",
+        "blob:https://example.com/6f1c2a9e-1b7d-4c43-9d55-2d3f0a9b8c11",
+    ])
+    func takesAWebImageCopiedWithItsAddress(address: String) {
+        #expect(reads([(.png, png(page([first]))), (.string, Data(address.utf8))]))
+    }
+
+    @Test func takesAnImageWhoseTextIsItsURL() {
+        let address = Data("file-service://images/1".utf8)
+        #expect(reads([(.tiff, png(page([first]))), (.URL, address), (.string, address)]))
+    }
+
+    @Test(arguments: [first, "steam://JBSWY3DPEHPK3PXP"])
+    func pastesASetUpLinkThatComesWithAPicture(link: String) {
+        #expect(!reads([(.png, png(page([first]))), (.URL, Data(link.utf8)), (.string, Data(link.utf8))]))
+    }
+
+    /// A drag asks again and again, so the answer must not need the picture itself.
+    @Test func knowsThatItHoldsAnImageWithoutItsData() {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let owner = UnaskedImage()
+        pasteboard.declareTypes([.png], owner: owner)
+        #expect(QRImage.isOffered(on: pasteboard))
+        #expect(!owner.wasAsked)
+    }
+
     @Test func leavesTextToThePaste() {
         let image = png(page([first]))
         #expect(!reads([(.string, Data("JBSWY3DPEHPK3PXP".utf8))]))
         // Copied text often comes with a picture of itself.
         #expect(!reads([(.string, Data(first.utf8)), (.png, image)]))
+        // A data address alone, with no picture, is pasted like any text.
+        #expect(!reads([(.string, Data("data:text/plain,abc".utf8))]))
         // A file that is no image comes with its icon.
         #expect(!reads([(.fileURL, Data("file:///tmp/notes.txt".utf8)), (.tiff, image)]))
     }
@@ -183,6 +218,35 @@ private func png(width: Int, height: Int) -> Data {
             #expect(await read(data, with: reading).isEmpty)
             #expect(reading.state == .failed(problem))
         }
+    }
+
+    @Test func replacingAsksAlsoForACodeThatArrivedWhileTheEditorWasOpen() async throws {
+        let folder = TemporaryVaultFolder()
+        let session = try await unlocked(folder)
+        let reading = CodeImageImport(session: session)
+        let login = try #require(session.vault?.credentials.first)
+        let code = try CodeSetup(first)
+        #expect(!reading.wouldReplaceACode(with: code, field: "", opened: "", login: login.id))
+        var synced = CredentialDraft(login)
+        synced.totpSecret = second
+        try session.update(login.id, to: synced)
+        #expect(reading.wouldReplaceACode(with: code, field: "", opened: "", login: login.id))
+        #expect(reading.wouldReplaceACode(with: code, field: second, opened: "", login: nil))
+        #expect(reading.wouldReplaceACode(with: code, field: "", opened: second, login: nil))
+        #expect(!reading.wouldReplaceACode(with: try CodeSetup(second), field: "", opened: second, login: login.id))
+    }
+
+    @Test func aCodeIsPendingWhileItIsReadOrStillToBeChosen() async throws {
+        let folder = TemporaryVaultFolder()
+        let reading = CodeImageImport(session: try await unlocked(folder))
+        reading.read({ .data(png(page([first, second]))) }) { _ in }
+        #expect(reading.isPending)
+        await reading.task?.value
+        #expect(reading.isPending)
+        reading.cancel()
+        #expect(!reading.isPending)
+        _ = await read(Data("x".utf8), with: reading)
+        #expect(!reading.isPending)
     }
 
     @Test func aClosedEditorGetsNothing() async throws {

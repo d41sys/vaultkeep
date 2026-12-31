@@ -48,30 +48,45 @@ public enum QRImage: Sendable {
 
 #if os(macOS)
 extension QRImage {
-    /// Whether a pasteboard may hold an image, without reading it.
+    private enum Offer {
+        case file(URL)
+        case data(NSPasteboard.PasteboardType)
+    }
+
+    /// Whether a paste or a drop from this pasteboard should read an image. The image itself is not loaded.
     public static func isOffered(on pasteboard: NSPasteboard) -> Bool {
-        pasteboard.types?.contains { $0 == .fileURL || isImage($0) } == true
+        offer(on: pasteboard) != nil
     }
 
-    private static func isImage(_ type: NSPasteboard.PasteboardType) -> Bool {
-        UTType(type.rawValue)?.conforms(to: .image) == true
-    }
-
-    /// The image a paste or a drop should read, or nil where the pasteboard is meant as text: copied text often comes
-    /// with a picture of itself. A copied web image comes with its address, which is no one-time code.
+    /// The image a paste or a drop should read, or nil where the pasteboard is meant as text.
     public init?(pasteboard: NSPasteboard) {
+        switch Self.offer(on: pasteboard) {
+        case .file(let file): self = .file(file)
+        case .data(let type):
+            guard let data = pasteboard.data(forType: type) else { return nil }
+            self = .data(data)
+        case nil: return nil
+        }
+    }
+
+    /// Copied text often comes with a picture of itself, and a copied web image with its address. Only the first is
+    /// meant as text.
+    private static func offer(on pasteboard: NSPasteboard) -> Offer? {
         let files = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
         if let file = files?.first {
-            guard UTType(filenameExtension: file.pathExtension)?.conforms(to: .image) == true else { return nil }
-            self = .file(file)
-            return
+            return UTType(filenameExtension: file.pathExtension)?.conforms(to: .image) == true ? .file(file) : nil
         }
-        if let text = pasteboard.string(forType: .string)?.lowercased(),
-           !text.hasPrefix("https://"), !text.hasPrefix("http://") { return nil }
-        guard let type = pasteboard.types?.first(where: Self.isImage),
-              let data = pasteboard.data(forType: type)
-        else { return nil }
-        self = .data(data)
+        if let text = pasteboard.string(forType: .string), !isAddress(text, of: pasteboard) { return nil }
+        return pasteboard.types?.first { UTType($0.rawValue)?.conforms(to: .image) == true }.map(Offer.data)
+    }
+
+    /// Whether the text only says where the image on the pasteboard is from. A set-up link never does.
+    private static func isAddress(_ text: String, of pasteboard: NSPasteboard) -> Bool {
+        // A `data:` address holds the whole image, so only its start is looked at.
+        let start = text.prefix(10).lowercased()
+        if start.hasPrefix("otpauth:") || start.hasPrefix("steam:") { return false }
+        return ["http:", "https:", "data:", "blob:"].contains(where: start.hasPrefix)
+            || text == pasteboard.string(forType: .URL)
     }
 }
 #endif

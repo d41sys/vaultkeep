@@ -118,25 +118,27 @@ private final class SecretFieldEditor: NSTextView {
         super.acceptableDragTypes + (onImage == nil ? [] : [.fileURL, .png, .tiff])
     }
 
-    private func image(of drag: any NSDraggingInfo) -> QRImage? {
-        onImage == nil ? nil : QRImage(pasteboard: drag.draggingPasteboard)
-    }
+    /// Decided when a drag comes in: it asks again at every move, and the image is loaded only when it is dropped.
+    private var dragHoldsImage = false
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        image(of: sender) == nil ? super.draggingEntered(sender) : .copy
+        dragHoldsImage = onImage != nil && QRImage.isOffered(on: sender.draggingPasteboard)
+        return dragHoldsImage ? .copy : super.draggingEntered(sender)
     }
 
     override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        image(of: sender) == nil ? super.draggingUpdated(sender) : .copy
+        dragHoldsImage ? .copy : super.draggingUpdated(sender)
     }
 
     override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        image(of: sender) != nil || super.prepareForDragOperation(sender)
+        dragHoldsImage || super.prepareForDragOperation(sender)
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        guard let image = image(of: sender) else { return super.performDragOperation(sender) }
-        onImage?(image)
+        guard dragHoldsImage, let onImage, let image = QRImage(pasteboard: sender.draggingPasteboard) else {
+            return super.performDragOperation(sender)
+        }
+        onImage(image)
         return true
     }
 

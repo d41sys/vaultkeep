@@ -109,7 +109,8 @@ struct CredentialEditorView: View {
             }
 
             VKActionBar(actions: [
-                VKAction(title: "Save Login", systemImage: "checkmark", shortcut: .init("s", modifiers: .command), perform: save),
+                VKAction(title: "Save Login", systemImage: "checkmark", shortcut: .init("s", modifiers: .command),
+                         isEnabled: !codeImage.isPending, perform: save),
                 VKAction(title: "Cancel", systemImage: "xmark", shortcut: .cancelAction, perform: { dismiss() }),
             ]) {
                 VKBarTitle(title: existingID == nil ? "New Login" : "Edit Login",
@@ -215,11 +216,12 @@ struct CredentialEditorView: View {
     }
 
     private func use(_ code: CodeSetup) {
-        // Both the field and the saved login: a code cleared from the field is still the one that would be lost.
-        let replaces = [draft.totpSecret, original.totpSecret].contains {
-            CredentialDraft(totpSecret: code.link).isOtherCode(than: $0)
+        if codeImage.wouldReplaceACode(with: code, field: draft.totpSecret, opened: original.totpSecret,
+                                       login: existingID) {
+            replacement = code
+        } else {
+            draft.totpSecret = code.link
         }
-        if replaces { replacement = code } else { draft.totpSecret = code.link }
     }
 
     /// A label beside its fields, level with the first one.

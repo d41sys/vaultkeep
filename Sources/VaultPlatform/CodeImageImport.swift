@@ -1,3 +1,4 @@
+import Foundation
 import Observation
 import VaultCore
 
@@ -26,6 +27,22 @@ public final class CodeImageImport {
 
     public init(session: VaultSession) {
         self.session = session
+    }
+
+    /// A code is being read or waits to be chosen, so saving the form now would leave it out.
+    public var isPending: Bool {
+        switch state {
+        case .reading, .choosing: true
+        case .idle, .failed: false
+        }
+    }
+
+    /// Whether putting `code` into the form would lose another code: the one in its field, the one it opened with, or
+    /// the one `login` has by now, which may have arrived by sync meanwhile.
+    public func wouldReplaceACode(with code: CodeSetup, field: String, opened: String, login: UUID?) -> Bool {
+        let new = CredentialDraft(totpSecret: code.link)
+        let saved = login.flatMap { session.vault?[$0]?.totpSecret.value }
+        return [field, opened, saved ?? ""].contains { new.isOtherCode(than: $0) }
     }
 
     /// Reads `image` in place of whatever was being read. `found` gets the code if there is just one.
