@@ -99,8 +99,16 @@ extension ID shown in `chrome://extensions` (`chrome-extension://jnpmkdcgfenmdid
   `passwordrules`, `minlength` and `maxlength` of the new-password fields, and the menu says how long it is when
   the form's rules change that. A page cannot weaken it: rules that lead below 8 characters or 10 different characters,
   or are over 1,000 characters long, are ignored, and so are required kinds of character that are too many for the
-  length, while the length limits still hold. The menu says when rules were ignored. **Generate password** in the
-  toolbar popup knows no form and follows none. To stop a page from
+  length, while the length limits still hold. The menu says when rules were ignored.
+- The app has a copy of Apple's list of the password rules of popular sites
+  ([password-manager-resources](https://github.com/apple/password-manager-resources), MIT), updated with releases; it
+  never downloads it. On a listed domain and its subdomains the list wins over the page. Only the list's maximum can
+  take a password below 8 characters; the menu then says how many characters the site allows. Where the list states no
+  maximum, the page's maximum still applies, from 8 characters up and not below the list's minimum. Where it names no
+  characters, the usual kinds are used, or the page's if it names any, with the same limits as above. The menu says when
+  one of these was ignored. **Generate password** in the toolbar popup follows the list too, but knows no form and no
+  page's rules.
+- To stop a page from
   tricking you into clicking a hidden menu, the menu only accepts a mouse click made at least 0.3 s after it
   appeared, while the page has not covered, faded, clipped or moved it. If the page changes the menu, it closes
   without filling; use the toolbar popup instead.
