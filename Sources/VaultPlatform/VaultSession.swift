@@ -129,7 +129,7 @@ public final class VaultSession {
     @ObservationIgnored public private(set) var lockCount = 0
     /// Counts the batches `apply` wrote, so that an unlock can tell that one was written while it ran.
     @ObservationIgnored private var batchesSaved = 0
-    @ObservationIgnored private var lastActivity = ContinuousClock.now
+    @ObservationIgnored private(set) var lastActivity = ContinuousClock.now
     @ObservationIgnored private var autoLockTask: Task<Void, Never>?
     @ObservationIgnored private var autoFillTask: Task<Void, Never>?
     @ObservationIgnored private var observers: NotificationObservers?

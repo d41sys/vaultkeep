@@ -217,10 +217,6 @@ struct CodeLinkPrompt: View {
     @State private var query = ""
     @State private var selection: UUID?
     @State private var isNew = false
-    @FocusState private var searchFocused: Bool
-
-    /// The list keeps the height of all the logins, up to this many rows, so the window does not move while one types.
-    private static let visibleRows = 7
 
     var body: some View {
         VStack(alignment: .leading, spacing: VKSpace.md) {
@@ -254,21 +250,9 @@ struct CodeLinkPrompt: View {
         let sections = sections(suggested)
         let chosen = sections.lazy.flatMap(\.items).first { $0.id == selection }
 
-        TextField("Search logins…", text: $query)
-            .autocorrectionDisabled()
-            .focused($searchFocused)
-            .vkField("Search logins")
-            .focusedOnAppear($searchFocused)
-            // A login that the search hides must not stay chosen.
-            .onChange(of: query) {
-                selection = nil
-                onActivity()
-            }
-            .vkMovesSelection(from: selection, in: sections.flatMap(\.items).map(\.id)) { select($0) }
-
-        list(sections)
-            .frame(height: listHeight(hasSuggestions: !suggested.isEmpty))
-            .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.md + VKSpace.inset))
+        LoginSearchList(query: $query, selection: $selection, sections: sections, loginCount: logins.count,
+                        titlesHeight: suggested.isEmpty ? 0 : 2 * VKLayout.sectionTitleHeight + VKSpace.xs,
+                        onActivity: onActivity)
 
         Text(explanation(chosen: chosen, hasSuggestions: !suggested.isEmpty))
             .font(.callout)
@@ -329,13 +313,6 @@ struct CodeLinkPrompt: View {
                 VKRowSection(title: "Other Logins", items: others)].filter { !$0.items.isEmpty }
     }
 
-    private func listHeight(hasSuggestions: Bool) -> CGFloat {
-        let full = CGFloat(Self.visibleRows) * VKLayout.rowHeight
-        var height = CGFloat(max(logins.count, 1)) * VKLayout.rowHeight
-        if hasSuggestions { height += 2 * VKLayout.sectionTitleHeight + VKSpace.xs }
-        return min(height, full) + 2 * VKSpace.inset
-    }
-
     private func explanation(chosen: Credential?, hasSuggestions: Bool) -> String {
         if let chosen, code.newLogin.isOtherCode(than: chosen.totpSecret.value) {
             return "This login has a one-time code already. You will be asked before it is replaced."
@@ -343,25 +320,6 @@ struct CodeLinkPrompt: View {
         let warning = "Add the code only if you asked a website for it just now."
         if !hasSuggestions && !logins.isEmpty { return "No login matches this link. " + warning }
         return warning
-    }
-
-    private func select(_ id: UUID) {
-        selection = id
-        onActivity()
-    }
-
-    @ViewBuilder private func list(_ sections: [VKRowSection<Credential>]) -> some View {
-        if sections.allSatisfy(\.items.isEmpty) {
-            Text(logins.isEmpty ? "VaultKeep has no logins yet." : "No login matches your search.")
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            VKSelectableList(rows: VKSelectableRows(
-                sections: sections, selection: selection, onSelect: { select($0.id) }
-            ) { credential, _ in
-                LoginRow(credential: credential, accountAlignment: .trailing) {} trailing: {}
-            } menu: { _ in EmptyView() })
-        }
     }
 }
 #endif

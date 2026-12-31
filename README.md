@@ -70,6 +70,8 @@ VaultKeep locks after 5 minutes without use, which you can change in Settings, a
 4. Unlock VaultKeep. Click the VaultKeep button in Chrome's toolbar, then Connect to VaultKeep.
 5. A small window shows six digits and VaultKeep shows a request with six digits. If they are the same, click Approve in VaultKeep and confirm with Touch ID or your Mac password. If they differ, or you did not click Connect, click Deny.
 
+If a site has no login because you saved yours for another address, open the VaultKeep button on that site and click Add this site to a login (under ⋯ if the site has a login already). Choose the login in VaultKeep and click Add site. Chrome fills it there from then on. An `http` page is not added to a login with an `https` address.
+
 Repeat steps 4 and 5 after VaultKeep or Chrome restarts, or after the extension reloads. [Extensions/Chrome/README.md](Extensions/Chrome/README.md) says what the extension does.
 
 ## One-time codes
@@ -135,7 +137,7 @@ vaultkeep copy "Example"
 
 ## Your data
 
-The vault is `~/Library/Application Support/VaultKeep/vault.vaultkeep`. Next to it, `Backups` holds up to 30 earlier copies, made when you save changes, at most one every 15 minutes, and before every import. A backup opens with the master password you had when it was made. A `Kept` folder holds vault files you replaced with a backup and damaged ones; VaultKeep never deletes them. These copies are on the same disk, so they do not replace a backup of your Mac.
+The vault is `~/Library/Application Support/VaultKeep/vault.vaultkeep`. Next to it, `Backups` holds up to 30 earlier copies, made when you save changes, at most one every 15 minutes, and before every import. The first time a different version of VaultKeep, newer or older, changes your vault, it makes a backup first, and if it cannot, the change is not saved. VaultKeep does the same when another program has changed the vault file. It marks these backups with the version and keeps up to three of them on top of the 30, holding on longest to the first one made for each version. A backup opens with the master password you had when it was made. A `Kept` folder holds vault files you replaced with a backup and damaged ones; VaultKeep never deletes them. These copies are on the same disk, so they do not replace a backup of your Mac.
 
 To bring back a deleted login, open Settings, choose Backups, open a backup and copy the login back. If the vault file is damaged or missing, VaultKeep says so and offers to open a backup. You can also read a backup from the terminal; see [CLI.md](CLI.md#read-a-file-without-the-app).
 
