@@ -96,7 +96,7 @@ For any other CSV file, the first row must name the columns. You need a column f
 5. Import. VaultKeep makes a backup first and saves all logins at once, or none.
 6. The file still holds your passwords in plain text. Delete it. VaultKeep offers to do that, and the file does not go to the Trash.
 
-Completing and updating never clear anything. An update takes the file's values: the old password goes to the history, and an old username, note or one-time code is kept as a secret field. An `http` address is never added to a login that has an `https` one. Old passwords from a file fill only the free places of the history, which keeps 50.
+Completing and updating never clear anything. An update takes the file's values: the old password goes to the history, and an old username, note or one-time code is kept as a secret field. An `http` address is never added to a login that has an `https` one, unless an `http` address of the login already covers it. Old passwords from a file fill only the free places of the history, which keeps 50. Before and after saving, VaultKeep lists what the file holds and your vault does not get. Another title alone does not add a login that is already saved, and the list names that title.
 
 A CSV file can be at most 20 MB and 20,000 rows. A `.1pux` file can be at most 4 GB, with at most 200 MB of data besides attached files, and 20,000 items.
 

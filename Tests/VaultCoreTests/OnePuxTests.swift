@@ -218,7 +218,7 @@ import Testing
     @Test func noMessageAboutAFileCarriesAValue() {
         // The errors have no room for one.
         let errors: [OnePasswordFileError] = [.damagedArchive, .encrypted, .notAnExport, .damagedData, .tooLarge,
-                                              .tooManyItems]
+                                              .fileTooLarge, .tooManyItems]
         for error in errors { #expect(Mirror(reflecting: error).children.isEmpty) }
     }
 
@@ -320,9 +320,13 @@ import Testing
         let history = try #require(vault.credentials.first).passwordHistory.map(\.password)
         #expect(history.filter { $0.hasPrefix("saved") }.count == 49)
         #expect(history.filter { $0.hasPrefix("file") } == (choice == .skip ? [] : ["file 5"]))
+        #expect(completion.notImported(choices: [1: choice])
+            == [.init(1, choice == .update ? .oldPasswords(4) : .skipped)])
         if choice == .update {
+            // With the history full there is nothing to complete, and the rest is not saved: the user says.
             let again = try preview([second], vault)
-            #expect(again.alreadySaved == [1] && again.fullHistories == [1])
+            #expect(again.alreadySaved.isEmpty && again.completions.isEmpty)
+            #expect(again.conflicts.map(\.oldPasswordsLeftOut) == [4])
         }
     }
 
@@ -441,22 +445,36 @@ import Testing
         #expect(vault.credentials.map { CredentialDraft($0) } == [expected])
     }
 
-    @Test(arguments: [("http://example.com", true), ("http://login.example.com", true), ("http://example.com:8080", false)])
-    func anHTTPAddressIsNeverAddedToALoginWithAnHTTPSOne(address: String, completes: Bool) throws {
+    @Test(arguments: [("http://example.com", ""), ("http://login.example.com", ""), ("http://example.com:8080", "pw")])
+    func anHTTPAddressIsNeverAddedToALoginWithAnHTTPSOne(address: String, savedPassword: String) throws {
         let vault = try vault([CredentialDraft(title: "Example", urls: ["https://example.com"], username: "bob",
-                                               password: completes ? "" : "pw")])
+                                               password: savedPassword)])
         let item = File.item(url: address, overview: #""urls":[{"url":"http://router.local"}]"#,
                              details: File.login(username: "bob", password: "pw"))
         let preview = try preview([item], vault)
-        #expect(preview.insecureAddresses == [.init(number: 1, address: address),
-                                              .init(number: 1, address: "http://router.local")])
-        #expect(preview.completions.count == (completes ? 1 : 0))
-        #expect(preview.alreadySaved == (completes ? [] : [1]))
+        // With a password to add the row completes the login; with nothing to add, the user says what becomes of it.
+        #expect(preview.alreadySaved.isEmpty && preview.added.isEmpty)
+        #expect(preview.completions.count == (savedPassword.isEmpty ? 1 : 0))
+        #expect(preview.notImported(choices: [1: .update])
+            == [.init(1, .address(address)), .init(1, .address("http://router.local"))])
+        if !savedPassword.isEmpty { #expect(preview.notImported(choices: [:]).isEmpty) }
 
         vault.apply(preview.batch(choices: [1: .update]))
 
         #expect(vault.credentials.map(\.urls.value) == [["https://example.com"]])
-        #expect(try self.preview([item], vault).alreadySaved == [1])
+    }
+
+    /// Kept as a new login, which is the default, the address is there and a third import adds nothing.
+    @Test func anItemWithAnHTTPAddressOfALoginWithHTTPSCanBeKeptAsNew() throws {
+        let vault = try vault([CredentialDraft(title: "Example", urls: ["https://example.com"], username: "bob",
+                                               password: "pw")])
+        let item = File.item(title: "NAS", url: "http://nas.example.com",
+                             details: File.login(username: "bob", password: "pw"))
+        vault.apply(try preview([item], vault).batch(choices: [:]))
+
+        #expect(vault.credentials.map(\.urls.value).sorted { $0[0] < $1[0] }
+            == [["http://nas.example.com"], ["https://example.com"]])
+        #expect(try preview([item], vault).alreadySaved == [1])
     }
 
     /// The same username and password as a login with https, on another site, is another login.
@@ -496,6 +514,84 @@ import Testing
 
         #expect(login.customFields.value.count == 1001)
         #expect(login.customFields.value.last == secret("More fields", "f1001: v1001\nf1002: v1002\nf1003: v1003"))
+    }
+
+    // MARK: Nothing disappears without a word
+
+    /// Whatever the user chooses, each value of the file is then in the vault or in the list of what is not.
+    @Test(arguments: [ConflictChoice.add, .update, .skip])
+    func everyValueOfTheFileIsSavedOrListed(choice: ConflictChoice) throws {
+        let full = (1...50).map { PasswordHistoryEntry(password: "kept \($0)", stamp: .init(millis: UInt64($0), counter: 0, node: UUID())) }
+        let vault = try vault()
+        var batch = LoginBatch()
+        batch.added = [
+            .init(draft: CredentialDraft(title: "Secure", urls: ["https://secure.example"], username: "a", password: "1"),
+                  oldPasswords: full),
+            .init(draft: CredentialDraft(title: "Partial", urls: ["https://partial.example"], username: "b")),
+            .init(draft: CredentialDraft(title: "Same", urls: ["https://same.example"], username: "c", password: "3")),
+        ]
+        vault.apply(batch)
+
+        struct Item { var title, url, username, password: String; var old: [String] = [], file = "", trashed = false }
+        let items = [
+            // Barred address and a history without room, with nothing else to add.
+            Item(title: "Secure", url: "http://secure.example", username: "a", password: "1", old: ["lost 1", "lost 2"]),
+            Item(title: "Other title", url: "http://partial.example", username: "b", password: "2"),
+            Item(title: "Renamed", url: "https://same.example", username: "c", password: "3"),
+            Item(title: "Fresh", url: "https://fresh.example", username: "d", password: "4",
+                 old: (1...52).map { "older \($0)" }, file: "scan.pdf"),
+            Item(title: "Deleted", url: "https://gone.example", username: "e", password: "5", trashed: true),
+        ]
+        let files = items.map { item in
+            let old = item.old.enumerated().map { #"{"value":"\#($1)","time":\#(1_700_000_000 - $0)}"# }
+                .joined(separator: ",")
+            return File.item(title: item.title, url: item.url,
+                             details: File.login(username: item.username, password: item.password)
+                                 + #","passwordHistory":[\#(old)]"#,
+                             extra: (item.trashed ? #""trashed":true"# : #""trashed":false"#)
+                                 + (item.file.isEmpty ? "" : #","file":{"fileName":"\#(item.file)"}"#))
+        }
+        let preview = try preview(files, vault)
+        let choices = Dictionary(uniqueKeysWithValues: (1...items.count).map { ($0, choice) })
+        let omitted = preview.notImported(choices: choices)
+        vault.apply(preview.batch(choices: choices))
+        let saved = vault.credentials
+        let passwords = Set(saved.flatMap { [$0.password.value] + $0.passwordHistory.map(\.password) })
+
+        for (index, item) in items.enumerated() {
+            let listed = omitted.filter { $0.number == index + 1 }.map(\.what)
+            if listed.contains(.trashed) || listed.contains(.skipped) { continue }
+            #expect(saved.contains { $0.title.value == item.title } || listed.contains(.title(item.title)), "\(item.title)")
+            #expect(saved.contains { $0.urls.value.contains(item.url) } || listed.contains(.address(item.url)), "\(item.url)")
+            #expect(passwords.contains(item.password), "\(item.title)")
+            let missing = item.old.count { !passwords.contains($0) }
+            let counted = listed.reduce(0) { if case .oldPasswords(let count) = $1 { $0 + count } else { $0 } }
+            #expect(missing == counted, "old passwords of \(item.title)")
+            if !item.file.isEmpty { #expect(listed.contains(.attachment(item.file))) }
+        }
+    }
+
+    @Test func anOldPasswordWithoutATimeNeitherDatesAnotherNorIsDated() throws {
+        let history = #","passwordHistory":[{"value":"no time"},{"value":"timed","time":1650000000}]"#
+        let login = try login(File.item(details: File.login(username: "bob", password: "pw") + history))
+
+        #expect(login.passwordHistory.map(\.password) == ["timed", "no time"])
+        #expect(login.passwordHistory.map(\.stamp.millis) == [0, 0])
+    }
+
+    /// Two files can date different passwords alike, and each entry of a history is told apart by its date.
+    @Test func oldPasswordsOfTwoImportsNeverShareAStamp() throws {
+        func item(_ old: String) -> String {
+            File.item(details: File.login(username: "bob", password: "pw") + #","passwordHistory":[{"value":"\#(old)"}]"#)
+        }
+        let vault = try vault()
+        for old in ["one", "two", "one"] {
+            vault.apply(try preview([item(old)], vault).batch(choices: [:]))
+        }
+
+        let history = try #require(vault.credentials.first).passwordHistory
+        #expect(Set(history.map(\.password)) == ["one", "two"])
+        #expect(Set(history.map(\.stamp)).count == 2)
     }
 
     // MARK: Speed

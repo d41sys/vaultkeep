@@ -17,29 +17,40 @@ public final class LoginImporter {
         case imported(Report)
     }
 
-    /// What an import did, without any value of the file.
+    /// What an import did.
     public struct Report: Sendable {
         public let added: Int
         /// The saved logins that rows of the file added to, and those the user let a row update.
         public let completed: Int
         public let updated: Int
         public let alreadySaved: Int
-        /// The columns of the file that were left out.
-        public let leftOut: [String]
-        /// The numbers of the rows the user skipped, and of those that could not be read.
-        public let skipped: [Int]
-        public let unreadable: [Int]
-        /// What each item is called, by its number. Empty where rows are told apart by their numbers.
+        /// All that the file holds and the vault did not get, and what each item is called, by its number. Names are
+        /// empty where rows are told apart by their numbers.
+        public let notImported: [Omission]
         public var names: [Int: String] = [:]
-        /// The items left in the trash, and the attached files that were not imported.
-        public var trashed = 0
-        public var attachments = 0
         public var isFromOnePassword = false
+
+        public var skipped: [Int] { numbers(of: .skipped).sorted() }
+        public var unreadable: [Int] { numbers(of: .unreadable) }
+        public var trashed: Int { numbers(of: .trashed).count }
+        public var attachments: Int {
+            notImported.count { if case .attachment = $0.what { true } else { false } }
+        }
+        /// The columns of the file that were left out.
+        public var leftOut: [String] {
+            notImported.compactMap { if case .column(let name) = $0.what { name } else { nil } }
+        }
+
+        private func numbers(of what: Omission.What) -> [Int] {
+            notImported.compactMap { $0.what == what ? $0.number : nil }
+        }
     }
 
     /// What became of the file after the import.
     public enum FileState: Sendable {
         case kept
+        /// The file is being read, to see that it is still the one that was imported.
+        case deleting
         case deleted
         /// It was no longer there.
         case gone
@@ -57,7 +68,6 @@ public final class LoginImporter {
     public private(set) var isSaving = false
     /// The last try to import saved nothing, because the vault had changed: the preview is a new one.
     public private(set) var vaultChanged = false
-    @ObservationIgnored private var isDeleting = false
     /// By row number; a conflict without one is added as new.
     public var choices: [Int: ConflictChoice] = [:]
     /// What the user says the columns of a file of no known source hold.
@@ -193,15 +203,14 @@ public final class LoginImporter {
             isSaving = false
             if let done {
                 let others = done.added.count - done.result.added
-                let skipped = (shown.completions + shown.conflicts).map(\.number).filter { choices[$0] == .skip }
+                let omitted = shown.notImported(choices: choices)
                 // A row that repeats a skipped one is not in the vault either.
-                let repeats = skipped.flatMap { shown.repeats[$0] ?? [] }
+                let repeats = Set(shown.repeats.values.joined())
+                let skippedRepeats = omitted.count { $0.what == .skipped && $0.number.map(repeats.contains) == true }
                 phase = .imported(Report(
                     added: done.added.count, completed: done.result.completed, updated: done.result.updated - others,
-                    alreadySaved: shown.alreadySaved.count - repeats.count, leftOut: shown.leftOut,
-                    skipped: (skipped + repeats).sorted(), unreadable: shown.unreadable, names: shown.names,
-                    trashed: shown.trashed, attachments: shown.attachments.count,
-                    isFromOnePassword: shown.isFromOnePassword))
+                    alreadySaved: shown.alreadySaved.count - skippedRepeats, notImported: omitted,
+                    names: shown.names, isFromOnePassword: shown.isFromOnePassword))
                 (self.contents, table) = (nil, nil)
             } else {
                 try session.reloadFromDisk()
@@ -221,9 +230,9 @@ public final class LoginImporter {
 
     /// Deletes the imported file, not to the Trash, if it still holds what was imported.
     public func deleteFile() async {
-        guard case .imported = phase, let file, !isDeleting else { return }
-        isDeleting = true
-        defer { isDeleting = false }
+        guard case .imported = phase, let file else { return }
+        if case .deleting = fileState { return }
+        fileState = .deleting
         let generation = generation
         let state = await Self.delete(file, holding: digest)
         if generation == self.generation { fileState = state }

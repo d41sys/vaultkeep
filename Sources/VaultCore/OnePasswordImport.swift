@@ -36,7 +36,7 @@ extension LoginImport {
     /// The logins of a 1Password export. A nil item is one that could not be read.
     init(onePassword items: [OnePasswordItem?]) {
         var rows: [ImportPreview.Addition] = [], unreadable: [Int] = [], empty: [Int] = [], otherCodes: [Int] = []
-        var names: [Int: String] = [:], attachments: [ImportAttachment] = [], trashed = 0
+        var names: [Int: String] = [:], attachments: [ImportAttachment] = [], trashed: [Int] = []
         let now = UInt64(Date().timeIntervalSince1970 * 1000)
         for (index, item) in items.enumerated() {
             let number = index + 1
@@ -46,7 +46,8 @@ extension LoginImport {
                 continue
             }
             guard !item.trashed else {
-                trashed += 1
+                trashed.append(number)
+                names[number] = item.title.isEmpty ? "item \(number)" : item.title
                 continue
             }
             var draft = CredentialDraft(title: item.title, urls: Self.unique(item.urls.addresses),
@@ -89,7 +90,7 @@ extension LoginImport {
                 draft.add(CustomField(name: Self.attachmentsName, value: item.attachments.joined(separator: "\n")))
                 attachments += item.attachments.map { .init(number: number, file: $0) }
             }
-            let history = Self.history(of: item, password: draft.password, now: now)
+            let (history, dropped) = Self.history(of: item, password: draft.password, now: now)
             if draft == CredentialDraft() {
                 guard !history.isEmpty else {
                     empty.append(number)
@@ -97,7 +98,7 @@ extension LoginImport {
                 }
                 draft.title = "Old passwords"
             }
-            rows.append(.init(number: number, draft: draft, history: history))
+            rows.append(.init(number: number, draft: draft, history: history, droppedOldPasswords: dropped))
         }
         self.init(sourceName: "1Password", isOwnFile: false, rows: rows, unreadable: unreadable, empty: empty,
                   keptColumns: [], leftOut: [], unusableCodes: otherCodes, names: names, trashed: trashed,
@@ -105,22 +106,27 @@ extension LoginImport {
     }
 
     /// The old passwords of `item`, newest first, each stamped with when it was set: when the one before it stopped
-    /// being used, and for the oldest when the item was made. Where the file does not say, the stamp has no time.
-    private static func history(of item: OnePasswordItem, password: String, now: UInt64) -> [PasswordHistoryEntry] {
-        let old = item.history.sorted { $0.time > $1.time }
+    /// being used, and for the oldest when the item was made. A password without a time of its own neither dates
+    /// another nor is dated: those come last. Also how many there are over what a history keeps.
+    private static func history(of item: OnePasswordItem, password: String,
+                                now: UInt64) -> ([PasswordHistoryEntry], dropped: Int) {
+        let timed = item.history.filter { $0.time > 0 }.sorted { $0.time > $1.time }
+        let old = timed + item.history.filter { $0.time <= 0 }
         var seen: Set<Data> = [Data(password.utf8)]
-        return old.indices
-            .filter { !old[$0].password.isEmpty && seen.insert(Data(old[$0].password.utf8)).inserted }
-            .prefix(Credential.historyLimit)
-            .enumerated().map { position, index in
-                var set = index + 1 < old.count ? old[index + 1].time : item.created
-                // An item made after its oldest password was dropped, as a copy can be, does not date it.
-                if old[index].time > 0, set > old[index].time { set = 0 }
-                let millis = set > 0 ? min(set * 1000, Double(now)) : 0
-                // The counter keeps the order of two of the same time, or of none.
-                return PasswordHistoryEntry(password: old[index].password, stamp: Stamp(
-                    millis: UInt64(millis), counter: UInt32(Credential.historyLimit - position), node: importNode))
+        let distinct = old.indices.filter { !old[$0].password.isEmpty && seen.insert(Data(old[$0].password.utf8)).inserted }
+        let entries = distinct.prefix(Credential.historyLimit).enumerated().map { position, index in
+            var set = 0.0
+            if index + 1 < timed.count {
+                set = timed[index + 1].time
+            } else if index < timed.count, timed.count == old.count, item.created <= timed[index].time {
+                set = item.created
             }
+            let millis = set > 0 ? min(set * 1000, Double(now)) : 0
+            // The counter keeps the order of two of the same time, or of none.
+            return PasswordHistoryEntry(password: old[index].password, stamp: Stamp(
+                millis: UInt64(millis), counter: UInt32(Credential.historyLimit - position), node: importNode))
+        }
+        return (entries, distinct.count - entries.count)
     }
 
     /// The device that imported passwords are said to be from: the same in every import, so that a password two

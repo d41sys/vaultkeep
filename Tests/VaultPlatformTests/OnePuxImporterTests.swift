@@ -85,6 +85,32 @@ import VaultPlatform
         #expect(try loginsOnDisk().count == 2)
     }
 
+    @Test func aDeletionIsShownWhileItRunsAndDoesNotSwallowTheNextOne() async throws {
+        let importer = LoginImporter(session: try await unlocked())
+        let slow = try file(archive([item]))
+        await importer.open(slow)
+        await importer.importLogins()
+        // Grown, so that reading it takes a while.
+        let handle = try FileHandle(forWritingTo: slow)
+        try handle.truncate(atOffset: 1 << 29)
+        try handle.close()
+        let first = Task { await importer.deleteFile() }
+        while case .kept = importer.fileState { await Task.yield() }
+        guard case .deleting = importer.fileState else { return #expect(Bool(false), "not shown as deleting") }
+
+        // Closed, and another file imported, before the first is done.
+        importer.close()
+        let url = downloads.appending(path: "second.1pux")
+        try archive([item]).write(to: url)
+        await importer.open(url)
+        await importer.importLogins()
+        await importer.deleteFile()
+        await first.value
+
+        #expect(!exists(url))
+        guard case .deleted = importer.fileState else { return #expect(Bool(false), "not reported as deleted") }
+    }
+
     /// The size is looked at before anything is read: the file of the test is a hole.
     @Test func aFileOverFourGigabytesIsRefusedAsSuch() async throws {
         let importer = LoginImporter(session: try await unlocked())

@@ -135,6 +135,7 @@ struct ImportPreviewList: View {
     static func failedText(_ error: String) -> String { "Nothing was imported. \(error)" }
 
     var body: some View {
+        let omitted = preview.notImported(choices: choices)
         // A list, not a form: it makes only the rows on screen, and there can be thousands of conflicts.
         List {
             if vaultChanged {
@@ -162,49 +163,26 @@ struct ImportPreviewList: View {
                 if !preview.attachments.isEmpty {
                     LabeledContent("Attached files, not imported", value: preview.attachments.count, format: .number)
                 }
-                if !preview.unreadable.isEmpty {
-                    note(preview.names.isEmpty
-                         ? "Not imported, because they have more or fewer cells than there are columns: \(rows(preview.unreadable))."
-                         : "Not imported, because they cannot be read: \(named(preview.unreadable, preview.names)).")
-                }
-                if !preview.empty.isEmpty {
-                    note(preview.names.isEmpty
-                         ? "Nothing to import, because their values are only in columns you left out: \(rows(preview.empty))."
-                         : "Nothing to import, because they are empty: \(named(preview.empty, preview.names)).")
-                }
                 if !preview.unusableCodes.isEmpty {
                     note(preview.names.isEmpty
                          ? "Not a usable one-time code, so kept as a secret custom field: \(rows(preview.unusableCodes))."
                          : "A second or unusable one-time code, kept as a secret custom field: \(named(preview.unusableCodes, preview.names)).")
                 }
-                if !preview.insecureAddresses.isEmpty {
-                    note("An http address is not added to a login that has an https one: \(addresses(preview.insecureAddresses)).")
-                }
-                if !preview.fullHistories.isEmpty {
-                    note(preview.names.isEmpty
-                         ? "Old passwords not added, because the history of the login is full: \(rows(preview.fullHistories))."
-                         : "Old passwords not added, because the history of the login is full: \(named(preview.fullHistories, preview.names)).")
-                }
                 if !preview.keptColumns.isEmpty {
                     note("Kept as secret custom fields: \(columns(preview.keptColumns)).")
                 }
-                if !preview.leftOut.isEmpty {
-                    note("Left out, not imported: \(columns(preview.leftOut)).")
-                }
             }
-            if !preview.attachments.isEmpty {
-                Section("Attached files, not imported") {
-                    explanation("Save these files from 1Password before you leave it. Each login keeps the names.")
-                    ForEach(Array(preview.attachments.enumerated()), id: \.offset) { _, attachment in
-                        VStack(alignment: .leading, spacing: VKSpace.hair) {
-                            Text(attachment.file)
-                            Text(preview.names[attachment.number] ?? "")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+            if !omitted.isEmpty {
+                Section("Not imported") {
+                    if !preview.attachments.isEmpty {
+                        explanation("Save the attached files from 1Password before you leave it. Each login keeps their names.")
+                    }
+                    ForEach(cut(omitted)) { line in
+                        if let omission = line.omission {
+                            OmissionRow(omission: omission, names: preview.names)
+                        } else {
+                            explanation("and \(line.more) more like these")
                         }
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .accessibilityElement(children: .combine)
                     }
                 }
             }
@@ -242,9 +220,19 @@ struct ImportPreviewList: View {
                 Text($0.title(completes: matches.first?.completes == true)).tag(ConflictChoice?.some($0))
             }
         }
+        // How many rows read each way: rows that read the same are told apart by the number of their item.
+        let read = preview.names.isEmpty
+            ? [:] : Dictionary((preview.completions + preview.conflicts).map { (reading($0), 1) }, uniquingKeysWith: +)
         ForEach(matches) { match in
-            row(match)
+            row(match, isAlone: read[reading(match), default: 0] < 2)
         }
+    }
+
+    /// What a row of this match says about which login and item it is.
+    private func reading(_ match: ImportPreview.Match) -> [String] {
+        let host = match.draft.urls.lazy.compactMap { URLMatcher.site($0)?.host }.first
+        let account = [match.draft.username, host ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        return [match.existing.displayTitle, account, preview.names[match.number] ?? ""]
     }
 
     /// Nil while the rows have different choices.
@@ -260,19 +248,18 @@ struct ImportPreviewList: View {
         })
     }
 
-    private func row(_ match: ImportPreview.Match) -> some View {
-        let title = match.existing.displayTitle
-        let host = match.draft.urls.lazy.compactMap { URLMatcher.site($0)?.host }.first
-        let account = [match.draft.username, host ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
-        // Two items can match one login, and then only their own titles tell them apart.
-        let name = preview.names[match.number]
-        let number = preview.names.isEmpty ? "row \(match.number)" : name.flatMap { $0 == title ? nil : "“\($0)” in the file" }
-        let second = [account, number ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+    private func row(_ match: ImportPreview.Match, isAlone: Bool) -> some View {
+        let reading = reading(match)
+        let (title, account, name) = (reading[0], reading[1], reading[2])
+        let choice = choices[match.number] ?? match.defaultChoice
+        let number = preview.names.isEmpty ? "row \(match.number)"
+            : "“\(name)”" + (isAlone ? "" : ", item \(match.number) of the file")
+        let second = [account, number].filter { !$0.isEmpty }.joined(separator: " · ")
         let differs = (match.differences.map(\.title) + (match.addsOldPasswords ? ["old passwords"] : []))
             .formatted(.list(type: .and))
         return LabeledContent {
-            Picker("For \(title), \(number ?? name ?? "")", selection: Binding(
-                get: { choices[match.number] ?? match.defaultChoice }, set: { choices[match.number] = $0 })) {
+            Picker("For \(title), \(number)", selection: Binding(
+                get: { choice }, set: { choices[match.number] = $0 })) {
                 ForEach(match.choices, id: \.self) {
                     Text($0.title(completes: match.completes)).tag($0)
                 }
@@ -282,17 +269,15 @@ struct ImportPreviewList: View {
         } label: {
             VStack(alignment: .leading, spacing: VKSpace.hair) {
                 Text(title)
-                if !second.isEmpty {
-                    Text(second)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Text(match.completes ? "Adds \(differs)\(keptTitle(match))"
+                Text(second)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(match.completes ? "Adds \(differs)\(choice == .update ? keptTitle(match) : "")"
                      : match.canUpdate ? "Different \(differs)" : "Different \(differs) · can only be added: \(reason(match))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                if match.oldPasswordsLeftOut > 0 {
-                    Text("\(match.oldPasswordsLeftOut) old passwords do not fit: the history keeps \(Credential.historyLimit)")
+                if choice == .update, match.oldPasswordsLeftOut > 0 {
+                    Text("\(unfit(match.oldPasswordsLeftOut)): the history keeps \(Credential.historyLimit)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -314,14 +299,6 @@ extension ImportPreviewList {
         let saved = match.existing.title.value
         guard !saved.isEmpty, !match.draft.title.isEmpty, match.draft.title != saved else { return "" }
         return " · keeps the title “\(saved)”"
-    }
-
-    /// Each left-out address with the item it is from.
-    private func addresses(_ leftOut: [LeftOutAddress]) -> String {
-        listed(leftOut) {
-            let host = URLMatcher.site($0.address)?.host ?? $0.address
-            return "\(host) of \(preview.names[$0.number].map { "“\($0)”" } ?? "row \($0.number)")"
-        }
     }
 
     private func reason(_ conflict: ImportPreview.Match) -> String {
@@ -353,11 +330,10 @@ struct ImportReportForm: View {
     let onDelete: () -> Void
 
     var body: some View {
-        Form {
+        // A list, not a form: everything that was left behind has a row, and there can be thousands.
+        List {
             if report.isFromOnePassword {
-                Section {
-                    PasskeyNotice()
-                }
+                PasskeyNotice()
             }
             Section {
                 LabeledContent("Added", value: report.added, format: .number)
@@ -367,7 +343,7 @@ struct ImportReportForm: View {
                 LabeledContent("Updated", value: report.updated, format: .number)
                 LabeledContent("Already saved, skipped", value: report.alreadySaved, format: .number)
                 if !report.skipped.isEmpty {
-                    LabeledContent("Conflicts you skipped", value: report.skipped.count, format: .number)
+                    LabeledContent("Skipped by your choice", value: report.skipped.count, format: .number)
                 }
                 if !report.unreadable.isEmpty {
                     LabeledContent("Not readable", value: report.unreadable.count, format: .number)
@@ -381,33 +357,34 @@ struct ImportReportForm: View {
             }
             Section {
                 file
-            } footer: {
-                Group {
-                    if case .kept = fileState, !notImported.isEmpty {
-                        Label("Not in your vault: \(notImported.formatted(.list(type: .and))). Delete the file only once you no longer need them.",
-                              systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(VKTextColor.warning)
-                            .fixedSize(horizontal: false, vertical: true)
+                if canStillDelete, !report.notImported.isEmpty {
+                    Label("Not everything in the file is in your vault: see the list below. Delete the file only once you no longer need what is in it.",
+                          systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(VKTextColor.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if !report.notImported.isEmpty {
+                Section("Not in your vault") {
+                    ForEach(report.notImported.indices, id: \.self) { index in
+                        OmissionRow(omission: report.notImported[index], names: report.names)
                     }
                 }
-                .vkFooter()
             }
         }
-        .formStyle(.grouped)
         .onChange(of: fileText) { announce(fileText) }
     }
 
-    private var notImported: [String] {
-        let missing = (report.skipped + report.unreadable).sorted()
-        return (missing.isEmpty ? [] : [named(missing, report.names)])
-            + (report.leftOut.isEmpty ? [] : ["what is in \(columns(report.leftOut))"])
-            + (report.attachments == 0 ? [] : ["the attached files"])
-            + (report.trashed == 0 ? [] : ["what is in the trash"])
+    private var canStillDelete: Bool {
+        switch fileState {
+        case .kept, .deleting, .notDeleted: true
+        case .deleted, .gone, .changed: false
+        }
     }
 
     private var fileText: String {
         switch fileState {
-        case .kept:
+        case .kept, .deleting:
             "“\(fileName)” still holds your passwords in plain text. Anyone who can open it can read them."
         case .deleted:
             "“\(fileName)” was deleted. Other copies, for example in Time Machine or a synced folder, stay."
@@ -423,10 +400,12 @@ struct ImportReportForm: View {
     @ViewBuilder
     private var file: some View {
         switch fileState {
-        case .kept:
+        case .kept, .deleting:
             message(systemImage: "doc.text")
-            Button("Delete File", role: .destructive, action: onDelete)
+            let isDeleting = if case .deleting = fileState { true } else { false }
+            Button(isDeleting ? "Deleting…" : "Delete File", role: .destructive, action: onDelete)
                 .buttonStyle(.vkSecondary)
+                .disabled(isDeleting)
         case .deleted:
             message(systemImage: "checkmark.circle")
         case .gone:
@@ -446,7 +425,71 @@ struct ImportReportForm: View {
     }
 }
 
-/// "row 3", "rows 3, 5–9 and 12". Every number is named: the file may be deleted on the strength of this list.
+/// "1 old password does not fit", "3 old passwords do not fit".
+private func unfit(_ count: Int) -> String {
+    count == 1 ? "1 old password does not fit" : "\(count) old passwords do not fit"
+}
+
+/// One thing of the file that the vault does not get, and the row or item it is from.
+private struct OmissionRow: View {
+    let omission: Omission
+    let names: [Int: String]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: VKSpace.hair) {
+            Text(item)
+            Text(what)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .lineLimit(2)
+        .truncationMode(.middle)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var item: String {
+        if case .column(let name) = omission.what { return "Column “\(name)”" }
+        guard let number = omission.number else { return "" }
+        return names[number] ?? "Row \(number)"
+    }
+
+    private var what: String {
+        switch omission.what {
+        case .address(let address): "\(address) is not added: the login has an https address"
+        case .oldPasswords(let count): unfit(count)
+        case .title(let title): "The title “\(title)” is not kept"
+        case .skipped: "Skipped by your choice"
+        case .unreadable: names.isEmpty ? "Has more or fewer cells than there are columns" : "Cannot be read"
+        case .empty: "Has nothing to import"
+        case .attachment(let file): "Attached file \(file)"
+        case .trashed: "In the trash"
+        case .column: "Left out, not imported"
+        }
+    }
+}
+
+/// A row of the preview's list of omissions: one of them, or how many of its kind are not shown.
+private struct OmissionLine: Identifiable {
+    let id: Int
+    var omission: Omission?
+    var more = 0
+}
+
+/// Each kind cut after 20: the report after the import, beside which the file is deleted, lists all of them.
+private func cut(_ omitted: [Omission]) -> [OmissionLine] {
+    var lines: [OmissionLine] = [], start = 0
+    while start < omitted.count {
+        let rank = omitted[start].what.rank
+        let end = omitted[start...].firstIndex { $0.what.rank != rank } ?? omitted.count
+        lines += (start..<min(end, start + 20)).map { OmissionLine(id: $0, omission: omitted[$0]) }
+        // Its id is that of the first one not shown.
+        if end - start > 20 { lines.append(OmissionLine(id: start + 20, more: end - start - 20)) }
+        start = end
+    }
+    return lines
+}
+
+/// "row 3", "rows 3, 5–9 and 12".
 private func rows(_ numbers: [Int]) -> String {
     let runs = IndexSet(numbers).rangeView.map { run in
         let first = run.lowerBound.formatted(.number.grouping(.never))

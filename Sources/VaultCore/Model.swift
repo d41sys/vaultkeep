@@ -164,7 +164,14 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
         held.insert(Data(password.value.utf8))
         let new = old.filter { !$0.password.isEmpty && held.insert(Data($0.password.utf8)).inserted }
             .prefix(max(0, Self.historyLimit - passwordHistory.count))
-        let history = Self.normalizedHistory(passwordHistory + new)
+        // Two passwords of one history never share a stamp: files imported one after the other can give the same.
+        var stamps = Set(passwordHistory.map(\.stamp))
+        let distinct = new.map { entry in
+            var entry = entry
+            while !stamps.insert(entry.stamp).inserted { entry.stamp.counter += 1 }
+            return entry
+        }
+        let history = Self.normalizedHistory(passwordHistory + distinct)
         guard history != passwordHistory else { return false }
         passwordHistory = history
         return true
@@ -205,7 +212,8 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
 
     /// Deduplicated, newest first, capped. Taking the newest N of a union keeps merging associative.
     private static func normalizedHistory(_ entries: [PasswordHistoryEntry]) -> [PasswordHistoryEntry] {
-        Array(Set(entries).sorted { $0.stamp > $1.stamp }.prefix(historyLimit))
+        // The password settles equal stamps, which two devices can give, so that every device has one order.
+        Array(Set(entries).sorted { ($0.stamp, $0.password) > ($1.stamp, $1.password) }.prefix(historyLimit))
     }
 }
 

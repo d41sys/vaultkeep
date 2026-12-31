@@ -92,10 +92,10 @@ private struct OnePux {
         let state = object["state"] as? String
         item.archived = state == "archived"
         item.trashed = (object["trashed"] as? NSNumber)?.boolValue == true || state == "trashed" || state == "deleted"
-        guard !item.trashed else { return }
-
         let overview = dictionary(object["overview"], "Overview")
         item.title = text(overview["title"], "Title")
+        guard !item.trashed else { return }
+
         item.urls = [text(overview["url"], "Website")]
         for entry in list(overview["urls"]) {
             if let url = (entry as? Object)?["url"] as? String { item.urls.append(url) } else { keep("Website", entry) }
