@@ -37,7 +37,7 @@ struct OnboardingView: View {
             case .backup(let file): StartFromBackupView(model: model, file: file, onBack: { route = nil })
             }
         }
-        // Any file can be picked: one that is no vault file says so once it is opened.
+        // Any file can be picked, as a copy may have any name. The next screen says when one is no vault file.
         .fileImporter(isPresented: $isPickingBackup, allowedContentTypes: [.data]) { result in
             switch result {
             case .success(let file): route = .backup(file)

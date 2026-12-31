@@ -3,6 +3,9 @@ import VaultCore
 
 /// Saving the vault as one encrypted file, and starting from such a file, or from any backup, where there is no vault.
 extension VaultSession {
+    /// Far above what a vault file gets to, and small enough to read into memory.
+    nonisolated static let openedFileByteLimit = 200 * 1_048_576
+
     /// A vault file that was opened, and is not in place yet.
     public struct OpenedFile {
         public let summary: VaultSummary
@@ -73,6 +76,11 @@ extension VaultSession {
                                          password: String) async throws -> sending UnlockedVault {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        // Looked at first, so that a huge file is not read into memory, nor anything without an end.
+        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard values.isRegularFile == true, values.fileSize ?? 0 <= openedFileByteLimit else {
+            throw SessionError.notAVaultFile
+        }
         return try UnlockedVault.open(Data(contentsOf: url), password: password)
     }
 }

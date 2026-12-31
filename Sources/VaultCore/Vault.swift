@@ -498,8 +498,9 @@ public final class UnlockedVault {
     /// changes this device received from a third device.
     public private(set) var sequence: UInt64
 
-    /// When the newest change to a login or the master password was made, on whichever device.
-    public var lastChange: Date { newestStamp.date }
+    /// When the newest change to a login or the master password was made, on whichever device, or the newest password
+    /// was generated.
+    public var lastChange: Date { generatedPasswords.reduce(newestStamp) { max($0, $1.stamp) }.date }
 
     /// Opening a file decodes every login in it, so this is what there is in one that opened.
     public var summary: VaultSummary { VaultSummary(lastChange: lastChange, loginCount: credentials.count) }

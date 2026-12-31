@@ -668,4 +668,16 @@ func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations: 1, para
         #expect(summary.lastChange > kept.lastModified.date || summary.lastChange == kept.lastModified.date)
         #expect(summary.lastChange == vault.changes(since: 0).map(\.lastModified).max()?.date)
     }
+
+    @Test func aPasswordGeneratedSinceTheLastLoginChangeIsTheLastChange() throws {
+        let kdf = KDFParams(memoryKiB: 8, iterations: 1, parallelism: 1, salt: Data(repeating: 1, count: 16))
+        let vault = try UnlockedVault.create(password: "correct horse", kdf: kdf)
+        let login = vault.add(CredentialDraft(title: "Kept"))
+        let later = Stamp(millis: login.lastModified.millis + 60_000, counter: 0, node: UUID())
+        let entry = GeneratedPassword(id: UUID(), password: "generated-1", site: "", stamp: later)
+
+        let summary = try UnlockedVault.open(vault.serialized(adding: entry), password: "correct horse").summary
+
+        #expect(summary.lastChange == later.date)
+    }
 }

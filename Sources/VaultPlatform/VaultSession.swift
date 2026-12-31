@@ -55,6 +55,8 @@ public final class VaultSession {
         case fileChanged
         /// The place picked for a copy is in the folder of the vault.
         case inVaultFolder
+        /// What was picked to start from is not a regular file, or too large for a vault file.
+        case notAVaultFile
     }
 
     /// Changes that are only in memory because they could not be written.

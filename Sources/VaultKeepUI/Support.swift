@@ -93,6 +93,7 @@ enum ErrorText {
             case .needsRecovery: return "Your vault file is missing. Open a backup in the VaultKeep window."
             case .fileChanged: return "The vault file changed meanwhile. Open the backup again."
             case .inVaultFolder: return "Choose a place outside VaultKeep’s own folder."
+            case .notAVaultFile: return VaultError.notAVaultFile
             }
         case let error as BiometricError:
             return message(for: error)

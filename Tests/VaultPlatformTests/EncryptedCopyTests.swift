@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 @testable import VaultCore
-import VaultPlatform
+@testable import VaultPlatform
 
 /// All data is made up. The save panel is stood in for.
 @MainActor
@@ -208,6 +208,41 @@ import VaultPlatform
 
         #expect(session.hasNoVault)
         #expect(!newMac.store.exists)
+    }
+
+    @Test func aFileTooLargeForAVaultAndWhatIsNoFileAreNotRead() async throws {
+        let session = newMac.session()
+        // Sparse: it takes no room on the disk.
+        try Data().write(to: copy)
+        let handle = try FileHandle(forWritingTo: copy)
+        try handle.truncate(atOffset: UInt64(VaultSession.openedFileByteLimit + 1))
+        try handle.close()
+
+        for file in [copy, outside.store.directory] {
+            await #expect(throws: VaultSession.SessionError.notAVaultFile) {
+                try await session.openFile(file, password: TemporaryVaultFolder.password)
+            }
+        }
+
+        #expect(session.openedFile == nil)
+        #expect(!newMac.store.exists)
+    }
+
+    /// Or the warning about changes that are only in memory would count from too early.
+    @Test func aPasswordGeneratedAfterTheLastLoginChangeDatesWhatABackupHolds() async throws {
+        let session = try await unlockedExample()
+        try await Task.sleep(for: .milliseconds(5))
+        try session.save(adding: (password: "generated-1", site: "https://shop.example"))
+        let vault = try #require(session.vault)
+        let generated = try #require(vault.generatedPasswords.first).stamp.date
+        #expect(generated > vault.credentials[0].lastModified.date)
+        _ = try folder.store.makeBackup(of: vault)
+        try folder.removeVaultFile()
+        try folder.setWritable(false)
+
+        #expect(throws: (any Error).self) { try session.ensureSaved() }
+
+        #expect(try #require(session.failedSave).savedUntil == generated)
     }
 
     @Test func aVaultThatAppearedMeanwhileIsNotReplaced() async throws {

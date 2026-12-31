@@ -114,12 +114,18 @@ struct StartFromBackupView: View {
                 password = ""
             } catch VaultSession.SessionError.locked {
                 password = ""
+            } catch VaultError.damaged, VaultError.unsupportedKDF {
+                // Elsewhere the file is the vault; here it may be anything the user picked.
+                report(VaultError.notAVaultFile)
             } catch {
-                let message = ErrorText.message(for: error)
-                errorMessage = message
-                announce(message)
+                report(ErrorText.message(for: error))
             }
         }
+    }
+
+    private func report(_ message: String) {
+        errorMessage = message
+        announce(message)
     }
 
     private func start() {
