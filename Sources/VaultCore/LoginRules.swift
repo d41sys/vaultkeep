@@ -92,6 +92,12 @@ extension CredentialDraft {
         !saved.isEmpty && !totpSecret.isEmpty && !totpSecret.isSameCode(as: saved)
     }
 
+    /// Whether saving this draft over a login whose code is now `saved` would lose one that came into the login
+    /// after a form opened with `opened`.
+    public func losesACode(_ saved: String, arrivedAfter opened: String) -> Bool {
+        !saved.isEmpty && !saved.isSameCode(as: opened) && !totpSecret.isSameCode(as: saved)
+    }
+
     private var secretAsField: CustomField {
         CustomField(name: Self.setAsideName, value: totpSecret, isSecret: true)
     }

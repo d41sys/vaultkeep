@@ -53,7 +53,17 @@ extension QRImage {
         case data(NSPasteboard.PasteboardType)
     }
 
-    /// Whether a paste or a drop from this pasteboard should read an image. The image itself is not loaded.
+    /// Whether the pasteboard has a file or an image, told by its types alone: reading anything else of the clipboard
+    /// before the user pastes can raise the system's question whether the app may.
+    public static func mayHoldImage(_ pasteboard: NSPasteboard) -> Bool {
+        pasteboard.types?.contains { $0 == .fileURL || isImage($0) } == true
+    }
+
+    private static func isImage(_ type: NSPasteboard.PasteboardType) -> Bool {
+        UTType(type.rawValue)?.conforms(to: .image) == true
+    }
+
+    /// Whether a drop from this pasteboard should read an image. The image itself is not loaded.
     public static func isOffered(on pasteboard: NSPasteboard) -> Bool {
         offer(on: pasteboard) != nil
     }
@@ -77,7 +87,7 @@ extension QRImage {
             return UTType(filenameExtension: file.pathExtension)?.conforms(to: .image) == true ? .file(file) : nil
         }
         if let text = pasteboard.string(forType: .string), !isAddress(text, of: pasteboard) { return nil }
-        return pasteboard.types?.first { UTType($0.rawValue)?.conforms(to: .image) == true }.map(Offer.data)
+        return pasteboard.types?.first(where: isImage).map(Offer.data)
     }
 
     /// Whether the text only says where the image on the pasteboard is from. A set-up link never does.

@@ -20,8 +20,18 @@ struct CredentialEditorView: View {
     @State private var codeImage: CodeImageImport
     @State private var isChoosingImage = false
     @State private var isDropTarget = false
-    /// A code read from an image that would take the place of another one.
-    @State private var replacement: CodeSetup?
+    /// A code that would take the place of another one, waiting for the user's word.
+    @State private var replacement: Replacement?
+    /// What the user agreed to: this secret in place of the code the login had then.
+    @State private var agreed: (secret: String, over: String)?
+
+    private struct Replacement {
+        let secret: String
+        /// Asked by Save, which goes on after a yes.
+        var isSaving = false
+    }
+
+    private var savedSecret: String { existingID.flatMap(model.credential)?.totpSecret.value ?? "" }
     #endif
 
     init(model: AppModel, existing: Credential?, prefill: CredentialDraft = CredentialDraft(),
@@ -137,11 +147,17 @@ struct CredentialEditorView: View {
         }
         .alert("Replace the one-time code?", isPresented: Binding(
             get: { replacement != nil }, set: { if !$0 { replacement = nil } }),
-            presenting: replacement) { code in
-            Button("Replace", role: .destructive) { draft.totpSecret = code.link }
+            presenting: replacement) { replacement in
+            Button("Replace", role: .destructive) {
+                draft.totpSecret = replacement.secret
+                agreed = (replacement.secret, savedSecret)
+                if replacement.isSaving { save() }
+            }
             Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("The old one is lost once you save this login.")
+        } message: { replacement in
+            Text(replacement.isSaving
+                 ? "This login got another one-time code while you were editing it. That one is lost."
+                 : "The old one is lost once you save this login.")
         }
         .errorAlert($errorMessage)
     }
@@ -179,6 +195,9 @@ struct CredentialEditorView: View {
                         .controlSize(.small)
                     Text("Reading the image…")
                         .foregroundStyle(.secondary)
+                    // A file in the cloud or on a network can take long, and Save waits meanwhile.
+                    Button("Cancel") { codeImage.cancel() }
+                        .buttonStyle(.vkSecondary)
                 }
                 // As high as the button it stands in for, so that nothing below moves.
                 .frame(minHeight: VKLayout.fieldHeight)
@@ -218,7 +237,7 @@ struct CredentialEditorView: View {
     private func use(_ code: CodeSetup) {
         if codeImage.wouldReplaceACode(with: code, field: draft.totpSecret, opened: original.totpSecret,
                                        login: existingID) {
-            replacement = code
+            replacement = Replacement(secret: code.link)
         } else {
             draft.totpSecret = code.link
         }
@@ -334,8 +353,19 @@ struct CredentialEditorView: View {
                 // The record may have changed by sync, AutoFill or the browser while the form was open:
                 // apply only this form's edits on top of the live values.
                 guard let live = model.credential(existingID) else { throw VaultError.unknownRecord(existingID) }
-                try model.session.update(existingID, to: cleaned.rebased(edited: draft, original: original,
-                                                                         onto: CredentialDraft(live)))
+                var merged = cleaned.rebased(edited: draft, original: original, onto: CredentialDraft(live))
+                #if os(macOS)
+                let isAgreed = agreed?.secret == draft.totpSecret
+                // Also where it reads as the code the form opened with, which is otherwise no change.
+                if isAgreed { merged.totpSecret = cleaned.totpSecret }
+                let saved = live.totpSecret.value
+                if !(isAgreed && agreed?.over == saved),
+                   merged.losesACode(saved, arrivedAfter: original.totpSecret) {
+                    replacement = Replacement(secret: draft.totpSecret, isSaving: true)
+                    return
+                }
+                #endif
+                try model.session.update(existingID, to: merged)
                 id = existingID
             } else {
                 id = try model.session.add(cleaned).id

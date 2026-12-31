@@ -168,6 +168,19 @@ private final class UnaskedImage: NSObject, NSPasteboardTypeOwner {
         #expect(!owner.wasAsked)
     }
 
+    /// The Edit menu asks this each time it opens, and the clipboard's contents are not to be read for that.
+    @Test func enablesPasteFromTheTypesAlone() {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let owner = UnaskedImage()
+        pasteboard.declareTypes([.png, .string, .URL], owner: owner)
+        #expect(QRImage.mayHoldImage(pasteboard))
+        #expect(!owner.wasAsked)
+        pasteboard.declareTypes([.string], owner: owner)
+        #expect(!QRImage.mayHoldImage(pasteboard))
+        #expect(!owner.wasAsked)
+    }
+
     @Test func leavesTextToThePaste() {
         let image = png(page([first]))
         #expect(!reads([(.string, Data("JBSWY3DPEHPK3PXP".utf8))]))

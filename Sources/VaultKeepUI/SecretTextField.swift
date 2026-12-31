@@ -104,7 +104,7 @@ private final class SecretFieldEditor: NSTextView {
         case #selector(undo(_:)): undoHistory.canUndo
         case #selector(redo(_:)): undoHistory.canRedo
         // An image alone would leave Paste disabled.
-        case #selector(paste(_:)) where onImage != nil && QRImage.isOffered(on: .general): true
+        case #selector(paste(_:)) where onImage != nil && QRImage.mayHoldImage(.general): true
         default: super.validateUserInterfaceItem(item)
         }
     }

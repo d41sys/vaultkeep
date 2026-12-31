@@ -48,4 +48,15 @@ import VaultCore
         #expect(reason(["hello", "otpauth://hotp/c?secret=\(Self.secret)"]) == .counterBased)
         #expect(reason(["otpauth://totp/a?issuer=b", "otpauth-migration://offline?data=x"]) == .transfer)
     }
+
+    @Test func savingLosesOnlyACodeThatArrivedWhileTheFormWasOpen() {
+        let draft = CredentialDraft(totpSecret: Self.secret)
+        let other = "GEZDGNBVGY3TQOJQ"
+        #expect(draft.losesACode(other, arrivedAfter: ""))
+        #expect(CredentialDraft().losesACode(other, arrivedAfter: Self.secret))
+        // The one the form opened with is the user's to change.
+        #expect(!draft.losesACode(other, arrivedAfter: other))
+        #expect(!draft.losesACode(Self.secret.lowercased(), arrivedAfter: ""))
+        #expect(!draft.losesACode("", arrivedAfter: other))
+    }
 }
