@@ -24,8 +24,23 @@ async function look(name) {
 const secret = 'GEZDGNBVGY3TQOJQ';
 const codeLink = (service, account) => `otpauth://totp/${service}:${account}?secret=${secret}&issuer=${service}`;
 
+let app;
+const open = async () => { app = trial.app = await App.open(directory, trial.driver); };
+
+// Starting again closes every sheet and window, and undoes what was set for the panels and dialogs.
+trial.tidy = async () => {
+  await app.quit();
+  await open();
+  if (existsSync(`${directory}/VaultKeep/vault.vaultkeep`)) await app.unlock();
+};
+
 await trial.run(async () => {
-  let app = trial.app = await App.open(directory, trial.driver);
+  mkdirSync(copies, { recursive: true });
+  if (!await step('The app starts', async () => {
+    await open();
+    await app.unlock();
+    await look('main');
+  })) return 'the others need the app';
 
   const gone = (text) => until(async () => !await app.shows(text), `the app still shows "${text}"`);
   const windows = async () => [...new Set((await app.read()).map((e) => e.window))];
@@ -42,10 +57,17 @@ await trial.run(async () => {
   }
 
   await step('The list is sorted as the menu says', async () => {
-    await app.unlock();
-    await look('main');
-    for (const order of ['Date Changed', 'Date Added to VaultKeep', 'Title']) {
+    // In the order that Sources/TrialVault adds them. The favorites have a section of their own.
+    const added = ['Home Wi-Fi', 'Paper Lantern Books, mai.tran@example.com', 'Old Forum, mai', 'Cloud Kitchen, mai.tran@example.com'];
+    const listed = async () => (await app.read()).map((e) => e.label).filter((label) => added.includes(label));
+    for (const [order, wanted] of [
+      ['Date Changed', added.toReversed()],
+      ['Date Added to VaultKeep', added.toReversed()],
+      ['Title', added.toSorted()],
+    ]) {
       await app.menu(order);
+      await until(async () => JSON.stringify(await listed()) === JSON.stringify(wanted),
+        async () => `${order}: expected ${wanted.join(' | ')}, got ${(await listed()).join(' | ')}`);
       await until(async () => (await app.tickedMenus()).includes(`Sort By > ${order}`), `"${order}" has no tick`);
       const ticks = (await app.tickedMenus()).filter((item) => item.startsWith('Sort By > '));
       expect(ticks, [`Sort By > ${order}`], 'the ticks');
@@ -53,7 +75,6 @@ await trial.run(async () => {
   });
 
   await step('An export that is not confirmed writes nothing', async () => {
-    mkdirSync(copies, { recursive: true });
     await app.picks(files);
     await app.menu('Export…');
     await app.find('Export as CSV');
@@ -65,9 +86,13 @@ await trial.run(async () => {
     await app.confirms(true);
     await pause(1);
     expect(readdirSync(files), ['copies'], 'the files');
+    await app.click('Cancel');
+    await gone('Export as CSV');
   });
 
   await step('An export holds the logins', async () => {
+    await app.picks(files);
+    await app.menu('Export…');
     await app.click('Export…');
     await app.find('Export Finished');
     await look('export-saved');
@@ -104,6 +129,7 @@ await trial.run(async () => {
   });
 
   await step('An encrypted copy is saved', async () => {
+    await app.picks(files);
     await app.menu('Save an Encrypted Copy…');
     await app.find('Saved an encrypted copy');
     expect(readdirSync(files).filter((file) => file.endsWith('.vaultkeep')), ['VaultKeep Copy.vaultkeep'], 'the copies');
@@ -124,7 +150,7 @@ await trial.run(async () => {
     await closed(setup);
   });
 
-  await step('Closing the window drops the link', async () => {
+  await step('Closing the window drops the link, and the next one makes a new login', async () => {
     await app.link(codeLink('Harbor', 'maitran'));
     await app.find('Service: Harbor', { window: setup });
     await app.closeWindow(setup);
@@ -135,6 +161,9 @@ await trial.run(async () => {
     await look('link-new');
     await app.click('Add Login');
     await closed(setup);
+    // Not on disk, it would be lost when the app is closed.
+    await trial.tidy();
+    await app.find('Zebra, Has one-time code, mai');
   });
 
   await step('A link waits for a locked vault', async () => {
@@ -183,10 +212,10 @@ await trial.run(async () => {
     await app.click('Close');
   });
 
-  await app.quit();
   await step('A Mac without a vault starts from a file', async () => {
+    await app.quit();
     rmSync(`${directory}/VaultKeep`, { recursive: true });
-    app = trial.app = await App.open(directory, trial.driver);
+    await open();
     await app.find('Welcome to VaultKeep');
     await look('welcome');
     await app.picks(`${files}/VaultKeep Copy.vaultkeep`);
