@@ -4,6 +4,7 @@
 import {
   HOST_NAME, VaultKeepError, base64ToBytes, bytesToBase64, connectCode, randomToken, signRequest, verifyResponse,
 } from './lib/protocol.js';
+import { neverSave } from './lib/never-save.js';
 import { unsavedLogins } from './lib/unsaved-logins.js';
 
 // The HMAC key and the "connected" flag live in chrome.storage.session: held in memory, never written to disk,
@@ -142,17 +143,27 @@ const unsaved = unsavedLogins({
 });
 unsaved.resume();
 
+const never = neverSave(chrome.storage.local);
+
 /** Logins the app has not answered for yet, so that sending one again does not open or report a second prompt. */
 const saving = new Map();
 
 async function saveLogin(url, username, password) {
+  if (await never.has(url)) return { result: 'never' };
   const host = new URL(url).host;
   // A page can put the password where the username is expected, and the list must never hold it.
   const id = await unsaved.started(host, username === password ? '' : username);
   try {
-    const result = (await isAssociated())
-      ? await call('save-login', { url, username, password })
+    let result = (await isAssociated())
+      ? await call('save-login', { url, username, password, offersNever: true })
       : { result: 'not-associated' };
+    if (result.result === 'never') {
+      try {
+        await never.add(url);
+      } catch {
+        result = { result: 'never-failed' };
+      }
+    }
     await unsaved.finished(id, result.result);
     return result;
   } catch (error) {
@@ -235,6 +246,18 @@ const handlers = {
   'popup-fill': (m) => fillTab(m.tabId, m.id),
   'unsaved-list': () => unsaved.list(),
   'unsaved-dismiss': (m) => unsaved.dismiss(m.id),
+  'never-state': async (m) => {
+    const url = await tabURL(m.tabId);
+    return { site: new URL(url).origin, off: await never.has(url) };
+  },
+  'never-remove': async (m) => {
+    const url = await tabURL(m.tabId);
+    try {
+      await never.remove(url);
+    } catch {
+      throw new VaultKeepError('storage-failed');
+    }
+  },
   // From the popup and content scripts. The app stores the password with the page it is for, if that is a web page.
   'generate': async (m, sender) => {
     const url = sender.tab ? sender.url : await tabURL(m.tabId).catch(() => undefined);
@@ -254,7 +277,7 @@ const handlers = {
     const url = frameURL(sender);
     if (typeof m.password !== 'string' || !m.password) throw new VaultKeepError('bad-request');
     const username = typeof m.username === 'string' ? m.username : '';
-    const key = JSON.stringify([new URL(url).host, username, m.password]);
+    const key = JSON.stringify([new URL(url).origin, username, m.password]);
     let answer = saving.get(key);
     if (!answer) {
       answer = saveLogin(url, username, m.password).finally(() => saving.delete(key));
@@ -264,7 +287,8 @@ const handlers = {
   },
 };
 
-const popupOnly = new Set(['status', 'popup-list', 'popup-copy', 'popup-fill', 'unsaved-list', 'unsaved-dismiss']);
+const popupOnly = new Set(['status', 'popup-list', 'popup-copy', 'popup-fill', 'unsaved-list', 'unsaved-dismiss',
+  'never-state', 'never-remove']);
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const handler = handlers[message?.type];

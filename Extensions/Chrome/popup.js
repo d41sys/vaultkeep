@@ -12,6 +12,7 @@ const MESSAGES = {
   'save-failed': 'VaultKeep could not save the password, so none was generated.',
   'copy-failed': 'VaultKeep could not put it on the clipboard. Copy it in the app.',
   'not-found': 'That login is no longer saved for this site.',
+  'storage-failed': 'Chrome could not change this setting. Saving is still off for this site.',
 };
 
 const UNSAVED_REASONS = {
@@ -24,6 +25,7 @@ const UNSAVED_REASONS = {
   'host-not-installed': 'The browser helper was not installed.',
   'save-failed': 'VaultKeep could not write it to disk.',
   'interrupted': 'No answer came back from VaultKeep.',
+  'never-failed': 'Chrome could not remember “Never for this site”, so VaultKeep will ask again.',
 };
 
 const $ = (id) => document.getElementById(id);
@@ -140,10 +142,24 @@ async function showUnsaved() {
   }));
 }
 
+/** Whether saving is off on the tab's site. It is the browser's own setting, so it is shown whatever the app does. */
+async function showNever() {
+  let state;
+  try {
+    state = await ask({ type: 'never-state', tabId });
+  } catch {
+    return; // Not a web page.
+  }
+  if (!state.off) return;
+  $('never-text').textContent = `VaultKeep does not offer to save logins on ${state.site}.`;
+  $('never').hidden = false;
+}
+
 async function load() {
   $('message').hidden = true;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   tabId = tab?.id;
+  await showNever();
   try {
     const status = await ask({ type: 'status' });
     if (!status.associated) return say('unknown-client');
@@ -190,6 +206,18 @@ $('connect').addEventListener('click', async () => {
 });
 
 $('search').addEventListener('input', render);
+
+$('never-off').addEventListener('click', async () => {
+  try {
+    await ask({ type: 'never-remove', tabId });
+  } catch (e) {
+    return say(e.message);
+  }
+  $('never').hidden = true;
+  $('toast').textContent = '';
+  $('message').textContent = 'VaultKeep will offer to save here again.';
+  $('message').hidden = false;
+});
 
 $('generate').addEventListener('click', async () => {
   try {

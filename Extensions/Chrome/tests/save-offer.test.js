@@ -98,6 +98,9 @@ test('the same login is offered again only if the first offer failed', () => {
     [{ ok: true, result: { result: 'updated' } }, false],
     [{ ok: true, result: { result: 'unchanged' } }, false],
     [{ ok: true, result: { result: 'declined' } }, false],
+    // Stopped by the worker while saving is off; offered again once the popup has turned it on.
+    [{ ok: true, result: { result: 'never' } }, true],
+    [{ ok: true, result: { result: 'never-failed' } }, true],
     [{ ok: true, result: { result: 'not-associated' } }, true],
     [{ ok: false, error: 'busy' }, true],
     [{ ok: false, error: 'locked' }, true],
