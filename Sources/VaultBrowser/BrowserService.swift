@@ -297,11 +297,7 @@ public final class BrowserService {
             var updated = CredentialDraft(existing)
             updated.username = username
             updated.password = password
-            let matches = updated.urls.contains { URLMatcher.match(saved: $0, requested: p.url) != nil }
-            // A login with an https address never gains an http one: it would start filling on pages the
-            // network can read and rewrite.
-            let downgrades = !site.isSecure && updated.urls.contains { URLMatcher.site($0)?.isSecure == true }
-            if !matches && !downgrades { updated.urls.append(origin) }
+            updated.remember(origin)
             do { try vault.update(id, to: updated) } catch { throw .notFound }
             result = .init(result: .updated, id: id)
         }
@@ -319,8 +315,7 @@ public final class BrowserService {
     private func fillable(_ id: UUID, on url: String) throws(BrowserErrorCode) -> Credential {
         guard Self.webOrigin(url) != nil else { throw .badRequest }
         guard let vault = provider.vault else { throw .locked }
-        guard let c = vault[id], c.urls.value.contains(where: { URLMatcher.match(saved: $0, requested: url) != nil })
-        else { throw .notFound }
+        guard let c = vault[id], c.fills(on: url) else { throw .notFound }
         return c
     }
 
