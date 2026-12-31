@@ -162,8 +162,8 @@ struct ImportPreviewList: View {
                 if preview.trashed > 0 {
                     LabeledContent("In the trash, left out", value: preview.trashed, format: .number)
                 }
-                if !preview.attachments.isEmpty {
-                    LabeledContent("Attached files, not imported", value: preview.attachments.count, format: .number)
+                if preview.attachedFiles > 0 {
+                    LabeledContent("Attached files, not imported", value: preview.attachedFiles, format: .number)
                 }
                 if !preview.unusableCodes.isEmpty {
                     note(preview.names.isEmpty
@@ -188,8 +188,9 @@ struct ImportPreviewList: View {
             }
             if !omitted.isEmpty {
                 Section("Not imported") {
-                    if !preview.attachments.isEmpty {
-                        explanation("Save the attached files from 1Password before you leave it. Each login keeps their names.")
+                    if preview.attachedFiles > 0 {
+                        explanation("Save the attached files from 1Password before you leave it."
+                            + (preview.attachments.isEmpty ? "" : " Each login keeps the names of its files."))
                     }
                     OmissionRows(omitted: omitted, names: preview.names, usernames: preview.usernames,
                                  alike: preview.alikeItems)

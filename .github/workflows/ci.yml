@@ -152,7 +152,7 @@ jobs:
           It also reads the `.1pif` file or folder of 1Password 7, one vault at a time. This import is unconfirmed: the
           format is not described by 1Password, and it has not been tried with a real export.
           Not imported: passkeys (they are not in the file; replace them before you leave 1Password), attached files and
-          documents (the app names each one), the labels of websites, the descriptions of vaults, details of the
+          documents (the app names each one; for 1Password 7 only if you pick the folder), the labels of websites, the descriptions of vaults, details of the
           1Password account and items in the trash.
 
           VaultKeep has not had an independent security audit. It does not protect against malware running as your

@@ -81,21 +81,23 @@ extension OnePasswordItem {
 
     /// A field of the web form the login was saved from.
     private mutating func webField(_ raw: Any) {
-        guard let field = raw as? [String: Any], let value = field["value"] as? String else {
-            if let value = (raw as? [String: Any])?["value"] ?? (raw as? [String: Any] == nil ? raw : nil) {
-                keep("Web form field", value)
-            }
+        guard let field = raw as? [String: Any] else {
+            keep("Web form field", raw)
             return
         }
         let designation = field["designation"] as? String
+        let name = [field["name"], field["id"], designation].lazy.compactMap { $0 as? String }.first { !$0.isEmpty } ?? ""
+        guard let value = field["value"] as? String else {
+            if let value = field["value"] { keep(name.isEmpty ? "Web form field" : name, value) }
+            return
+        }
         // Only a login or password has a username and password of its own.
         if type == nil, designation == "username", username.isEmpty {
             username = value
         } else if type == nil, designation == "password", password.isEmpty {
             password = value
         } else {
-            let name = field["name"] as? String ?? ""
-            add(name.isEmpty ? field["id"] as? String ?? designation ?? "" : name, value, secret: true)
+            add(name, value, secret: true)
         }
     }
 
@@ -218,7 +220,9 @@ extension LoginImport {
                 names[number] = item.title.isEmpty ? "item \(number)" : item.title
                 continue
             }
-            unknown += item.unknown.map { .init(number, .unknown($0)) }
+            // Once, however many fields of the item have the key.
+            var told: Set<String> = []
+            unknown += item.unknown.filter { told.insert($0).inserted }.map { .init(number, .unknown($0)) }
             var draft = CredentialDraft(title: item.title, urls: Self.unique(item.urls.addresses),
                                         username: item.username, password: item.password, notes: item.notes,
                                         favorite: item.favorite)

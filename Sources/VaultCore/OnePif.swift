@@ -23,11 +23,12 @@ public enum OnePifPick: Sendable { case file, folder }
 /// item, `scope`, the settings of a field, and `htmlMethod`, `htmlName` and `htmlID` of the web form); the labels of
 /// websites; the label of a field that has no value; and the title of a section whose fields' labels tell them apart.
 extension LoginImport {
+    /// Whether `data` is of this format, by its first line.
+    public static func isOnePif(_ data: Data) -> Bool { OnePif.startsWithAnItem(data) }
+
     /// `data` is the `data.1pif` of an export. `attached` names the files in the export's folder, by the ID of the item
     /// each belongs to, with those of no item under an empty ID; nil if the data file itself was picked. `beside` names
     /// what else the folder holds.
-    public static func isOnePif(_ data: Data) -> Bool { OnePif.startsWithAnItem(data) }
-
     public init(onePif data: Data, attached: [String: [String]]? = nil,
                 beside: [String] = []) throws(OnePasswordFileError) {
         var file = try OnePif.read(data, attached: attached ?? [:])
@@ -47,7 +48,7 @@ private enum OnePif {
         let trashed: Bool
     }
 
-    /// Whether the first line that is one of an item or a folder of this format.
+    /// Whether the first line is one of an item or a folder of this format.
     static func startsWithAnItem(_ data: Data) -> Bool {
         var start = data.starts(with: [0xEF, 0xBB, 0xBF]) ? data.startIndex + 3 : data.startIndex
         while start < data.endIndex, isSpace(data[start]) || data[start] == 0x0A { start += 1 }
@@ -203,7 +204,7 @@ private enum OnePif {
             // Only a login or password has a username of its own, which no section takes from it.
             if item.type == nil, key == "username", let username = value as? String {
                 if item.username.isEmpty { item.username = username }
-                if item.username == username { continue }
+                if item.username.hasSameBytes(as: username) { continue }
             }
             if holds(imported, key, value) { continue }
             item.keep(key == "password" ? "Password" : key, value)
@@ -219,7 +220,7 @@ private enum OnePif {
             // As the field's type would import it: a date is a number in the file.
             var other = OnePasswordItem()
             if !other.addTyped("", type: field.type, value, in: "") { other.keep("", value) }
-            return other.fields.first?.value == field.value
+            return other.fields.first?.value.hasSameBytes(as: field.value) == true
         }) == true {
             return true
         }

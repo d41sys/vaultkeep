@@ -41,9 +41,7 @@ public final class LoginImporter {
                 if case .folder(_, trashed: true) = omission.what { true } else { omission.what == .trashed }
             }
         }
-        public var attachments: Int {
-            notImported.count { if case .attachment = $0.what { true } else { false } }
-        }
+        public var attachments: Int { notImported.attachedFiles }
         /// The columns of the file that were left out.
         public var leftOut: [String] {
             notImported.compactMap { if case .column(let name) = $0.what { name } else { nil } }

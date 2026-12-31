@@ -237,6 +237,8 @@ public struct ImportPreview: Sendable {
     public let usernames: [Int: String]
     public let trashed: Int
     public let attachments: [ImportAttachment]
+    /// How many attached files are not imported, with those that belong to no item.
+    public var attachedFiles: Int { alwaysOmitted.attachedFiles }
     /// What the vault does not get whatever the user chooses.
     fileprivate var alwaysOmitted: [Omission]
     /// The items whose name and username another item of the file has too, and the matches that read like another: a
@@ -322,6 +324,11 @@ public struct ImportPreview: Sendable {
             && lostTitles == other.lostTitles && repeats == other.repeats
             && completions.elementsEqual(other.completions, by: same) && conflicts.elementsEqual(other.conflicts, by: same)
     }
+}
+
+extension [Omission] {
+    /// How many of them are attached files.
+    public var attachedFiles: Int { count { if case .attachment = $0.what { true } else { false } } }
 }
 
 public enum ConflictChoice: CaseIterable, Sendable {

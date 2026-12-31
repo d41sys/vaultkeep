@@ -253,6 +253,41 @@ import Testing
         #expect(try read(lines).preview(against: []).onePif == .file)
     }
 
+    @Test func attachedFilesOfNoItemAreCountedToo() throws {
+        let lines = [item(secure: bob)]
+
+        #expect(try read(lines, attached: ["A1": ["scan.pdf"], "": ["loose.txt"]]).preview(against: []).attachedFiles == 2)
+        #expect(try read(lines, attached: ["zz": ["lost.doc"]]).preview(against: []).attachedFiles == 1)
+    }
+
+    @Test func aWebFormFieldKeepsItsNameWhateverItsValue() throws {
+        let login = try login(item(secure: #""fields":[{"name":"pin","value":1234},{"id":"f2","value":true},{"value":7}]"#))
+
+        #expect(login.customFields.value.map(\.name) == ["pin", "f2", "Web form field"])
+        #expect(login.customFields.value.first == secret("pin", "1234"))
+    }
+
+    /// Swift's `==` takes both spellings of an accented letter for the same text, and a server does not.
+    @Test func aValueInAnotherSpellingIsNotTheSame() throws {
+        let one = "\u{E9}", two = "e\u{301}"
+        let server = try login(item("wallet.computer.UnixServer", secure: #""password":"\#(two)","sections":["#
+            + #"{"fields":[{"k":"concealed","n":"password","t":"password","v":"\#(one)"}]}]"#))
+        #expect(server.customFields.value.map { Array($0.value.utf8) } == [Array(one.utf8), Array(two.utf8)])
+
+        let mail = try login(item(secure: #""username":"\#(two)","fields":["#
+            + #"{"designation":"username","name":"u","value":"\#(one)"}]"#))
+        #expect(mail.username.value.hasSameBytes(as: one))
+        #expect(mail.customFields.value.map { Array($0.value.utf8) } == [Array(two.utf8)])
+    }
+
+    @Test func anUnknownKeyIsListedOncePerItem() throws {
+        let fields = (1...3).map { #"{"k":"string","n":"n\#($0)","t":"t\#($0)","v":"v\#($0)","odd":1}"# }.joined(separator: ",")
+        let line = item(secure: #""sections":[{"fields":[\#(fields)]}]"#)
+
+        #expect(try omitted([line, line.replacingOccurrences(of: "A1", with: "A2").replacingOccurrences(of: "v1", with: "w1")])
+            == [.init(1, .unknown("odd")), .init(2, .unknown("odd"))])
+    }
+
     @Test func theCSVFileAndThenThisOneDoubleNothingAndAThirdImportAddsNothing() throws {
         let vault = try vault([CredentialDraft(title: "Example", urls: ["https://a.example"], username: "bob",
                                                password: "pw")])
