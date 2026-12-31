@@ -34,6 +34,10 @@ _Avoid_: Password history (that is the earlier passwords of one **Login**)
 An earlier encrypted copy of the **Vault** that the app keeps automatically, among others before a new version of it first changes the Vault. It opens with the **Master Password** in force when it was made.
 _Avoid_: Snapshot, export
 
+**Backup Folder**:
+A folder the user picks, to which the app copies the **Vault** on its own, one file per day and device. Its copies are **Backups** outside the app's own folder.
+_Avoid_: Sync folder, export folder
+
 **Encrypted Copy**:
 The **Vault** file, saved by the user to a place of their choice to keep or to move to another Mac. It holds everything, the **Generated Passwords** too, and opens with the **Master Password** in force when it was saved. Unlike a **Backup**, the app does not make it by itself and does not look after it.
 _Avoid_: Export, encrypted export, backup file

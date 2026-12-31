@@ -21,6 +21,9 @@ public struct RootView: View {
         VStack(spacing: 0) {
             content
             SaveNotices(model: model, inset: VKSpace.sm, isCompact: isNarrow)
+            #if os(macOS)
+            BackupFolderOverdueNotice(model: model, inset: VKSpace.sm, isCompact: isNarrow)
+            #endif
         }
         #if os(macOS)
         .vkWindowChrome()
