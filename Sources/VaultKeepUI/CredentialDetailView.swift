@@ -61,21 +61,20 @@ struct CredentialDetailView: View {
     }
 
     private func header(_ c: Credential) -> some View {
-        HStack(spacing: VKSpace.sm) {
+        VKTitleRow(pictureSize: MonogramAvatar.Size.large.dimension) {
             MonogramAvatar(title: c.displayTitle, seed: c.avatarSeed, size: .large)
-            VStack(alignment: .leading, spacing: VKSpace.hair) {
-                Text(c.displayTitle)
-                    .font(.title2.weight(.semibold))
-                    .lineLimit(2)
-                    .accessibilityAddTraits(.isHeader)
-                if let host = c.primaryHost {
-                    Text(host)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
+        } words: {
+            Text(c.displayTitle)
+                .font(.title2.weight(.semibold))
+                .lineLimit(2)
+                .accessibilityAddTraits(.isHeader)
+            if let host = c.primaryHost {
+                Text(host)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        } buttons: {
             #if os(macOS)
             HStack(spacing: VKSpace.xxs) {
                 VKIconButton(title: favoriteTitle(c), systemImage: c.favorite.value ? "star.fill" : "star",
