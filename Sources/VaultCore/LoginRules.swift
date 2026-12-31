@@ -47,6 +47,35 @@ extension CredentialDraft {
         return d
     }
 
+    /// This saved login's values after an import completed or updated it with `row`. Nothing is cleared, and a value
+    /// that the row replaces is kept in a secret custom field; a password goes to the history when it is saved.
+    func taking(_ row: CredentialDraft) -> CredentialDraft {
+        var d = self
+        func setAside(_ name: String, _ value: String) {
+            if !value.isEmpty { d.add(CustomField(name: name, value: value, isSecret: true)) }
+        }
+        if d.title.isEmpty { d.title = row.title }
+        if !row.username.isEmpty, !row.username.hasSameBytes(as: d.username) {
+            setAside("Previous username", d.username)
+            d.username = row.username
+        }
+        if !row.password.isEmpty { d.password = row.password }
+        if !row.totpSecret.isEmpty, !row.totpSecret.isSameCode(as: d.totpSecret) {
+            setAside("Previous one-time code secret", d.totpSecret)
+            d.totpSecret = row.totpSecret
+        }
+        if !d.notes.holdsNotes(row.notes) {
+            setAside("Previous notes", d.notes)
+            d.notes = row.notes
+        }
+        let saved = d.urls.addresses
+        d.urls += row.urls.filter { !saved.contains($0) && !saved.hasSecurely($0) }
+        d.tags += row.tags.filter { !d.tags.contains($0) }
+        if row.favorite { d.favorite = true }
+        for field in row.customFields { d.add(field) }
+        return d
+    }
+
     /// The new login for a draft read from pasted text, where a word like "enabled" after "2fa:" also reads as a
     /// one-time-code secret: unless the user confirmed it, such a word is no code, and is kept as a secret field
     /// instead.
@@ -149,6 +178,17 @@ extension [String] {
         if allSatisfy({ !$0.unicodeScalars.contains(where: isBreak) && !isBlank($0) }) { return self }
         return flatMap { $0.unicodeScalars.split(whereSeparator: isBreak).map { String($0) } }.filter { !isBlank($0) }
     }
+
+    /// Whether `url` is an http address of a site that one of these has with https.
+    func hasSecurely(_ url: String) -> Bool {
+        guard let site = URLMatcher.site(url), !site.isSecure else { return false }
+        return contains {
+            URLMatcher.site($0).map { $0.isSecure && $0.host == site.host && $0.port == site.port } ?? false
+        }
+    }
+
+    /// Whether an import adds none of an address of `urls` to these, for that reason.
+    func leavesOut(_ urls: [String]) -> Bool { urls.contains { !contains($0) && hasSecurely($0) } }
 }
 
 extension String {

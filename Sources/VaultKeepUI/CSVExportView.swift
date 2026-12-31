@@ -82,8 +82,8 @@ struct CSVExportForm: View {
     /// Completes "because it …".
     private static func reason(_ refusal: ImportError) -> String {
         switch refusal {
-        case .tooLarge: "is larger than \(CSVImport.byteLimit / 1_048_576) MB"
-        case .tooManyRows: "has more than \(CSVImport.rowLimit.formatted()) logins"
+        case .tooLarge: "is larger than \(LoginImport.byteLimit / 1_048_576) MB"
+        case .tooManyRows: "has more than \(LoginImport.rowLimit.formatted()) logins"
         case .notText: "has a value with a NUL character, which is not text"
         case .noLogins: "has no logins"
         case .badQuotes, .empty, .unknownColumns, .noHeader: "cannot be read back"

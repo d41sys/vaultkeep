@@ -3,11 +3,11 @@ import SwiftUI
 import VaultCore
 import VaultPlatform
 
-/// The sheet of one CSV import: for a file of no known source the columns to assign, then the preview, then the report
+/// The sheet of one import: for a CSV file of no known source the columns to assign, then the preview, then the report
 /// with the offer to delete the file. Preview and report show titles, usernames and websites of the file, and never
 /// another value.
-struct CSVImportView: View {
-    let importer: CSVImporter
+struct LoginImportView: View {
+    let importer: LoginImporter
     let session: VaultSession
 
     var body: some View {
@@ -35,7 +35,7 @@ struct CSVImportView: View {
         case .idle, .reading: "Import"
         case .refused: "Cannot Import This File"
         case .assigning: "Assign Columns"
-        case .preview(let preview): "Import from \(preview.source?.name ?? importer.fileName)"
+        case .preview(let preview): "Import from \(preview.sourceName ?? importer.fileName)"
         case .imported: "Import Finished"
         }
     }
@@ -89,7 +89,7 @@ struct CSVImportView: View {
                 }
             }
         case .preview(let preview):
-            if preview.source == nil {
+            if preview.sourceName == nil {
                 // At the leading end of the sheet's buttons.
                 ToolbarItem(placement: .destructiveAction) {
                     Button("Back to Columns") { importer.back() }
@@ -102,7 +102,7 @@ struct CSVImportView: View {
             }
             ToolbarItem(placement: .confirmationAction) {
                 let count = preview.added.count
-                    + preview.conflicts.count(where: { importer.choices[$0.number] != .skip })
+                    + (preview.completions + preview.conflicts).count(where: { importer.choices[$0.number] != .skip })
                 Button(importer.isSaving ? "Importing…" : count == 0 ? "Finish Without Importing"
                        : count == 1 ? "Import 1 Login" : "Import \(count) Logins") {
                     Task {
@@ -145,19 +145,40 @@ struct ImportPreviewList: View {
                     .foregroundStyle(VKTextColor.danger)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if preview.isFromOnePassword {
+                PasskeyNotice()
+            }
             Section {
                 LabeledContent("To add", value: preview.added.count, format: .number)
+                if !preview.completions.isEmpty {
+                    LabeledContent("To complete", value: preview.completions.count, format: .number)
+                }
                 LabeledContent("Already saved, skipped", value: preview.alreadySaved.count, format: .number)
                 LabeledContent("In conflict", value: preview.conflicts.count, format: .number)
                 LabeledContent("Not readable", value: preview.unreadable.count, format: .number)
+                if preview.trashed > 0 {
+                    LabeledContent("In the trash, left out", value: preview.trashed, format: .number)
+                }
+                if !preview.attachments.isEmpty {
+                    LabeledContent("Attached files, not imported", value: preview.attachments.count, format: .number)
+                }
                 if !preview.unreadable.isEmpty {
-                    note("Not imported, because they have more or fewer cells than there are columns: \(rows(preview.unreadable)).")
+                    note(preview.names.isEmpty
+                         ? "Not imported, because they have more or fewer cells than there are columns: \(rows(preview.unreadable))."
+                         : "Not imported, because they cannot be read: \(named(preview.unreadable, preview.names)).")
                 }
                 if !preview.empty.isEmpty {
-                    note("Nothing to import, because their values are only in columns you left out: \(rows(preview.empty)).")
+                    note(preview.names.isEmpty
+                         ? "Nothing to import, because their values are only in columns you left out: \(rows(preview.empty))."
+                         : "Nothing to import, because they are empty: \(named(preview.empty, preview.names)).")
                 }
                 if !preview.unusableCodes.isEmpty {
-                    note("Not a usable one-time code, so kept as a secret custom field: \(rows(preview.unusableCodes)).")
+                    note(preview.names.isEmpty
+                         ? "Not a usable one-time code, so kept as a secret custom field: \(rows(preview.unusableCodes))."
+                         : "A second or unusable one-time code, kept as a secret custom field: \(named(preview.unusableCodes, preview.names)).")
+                }
+                if !preview.insecureAddresses.isEmpty {
+                    note("An http address is not added to a login that has the site with https: \(named(preview.insecureAddresses, preview.names)).")
                 }
                 if !preview.keptColumns.isEmpty {
                     note("Kept as secret custom fields: \(columns(preview.keptColumns)).")
@@ -166,20 +187,32 @@ struct ImportPreviewList: View {
                     note("Left out, not imported: \(columns(preview.leftOut)).")
                 }
             }
+            if !preview.attachments.isEmpty {
+                Section("Attached files, not imported") {
+                    explanation("Save these files from 1Password before you leave it. Each login keeps the names.")
+                    ForEach(Array(preview.attachments.enumerated()), id: \.offset) { _, attachment in
+                        VStack(alignment: .leading, spacing: VKSpace.hair) {
+                            Text(attachment.file)
+                            Text(preview.names[attachment.number] ?? "")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
+            if !preview.completions.isEmpty {
+                Section("Adds to a saved login") {
+                    explanation("Complete adds what the saved login lacks, and changes nothing it has.")
+                    matches(preview.completions, all: "All completions")
+                }
+            }
             if !preview.conflicts.isEmpty {
                 Section("In conflict with a saved login") {
-                    // A row, not a footer: a list cuts a footer off after one line.
-                    Text("Add as new keeps both. Update changes the saved login and keeps its old password in its history.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Picker("All conflicts", selection: forAll) {
-                        if forAll.wrappedValue == nil { Text("Mixed").tag(ConflictChoice?.none) }
-                        ForEach(ConflictChoice.allCases, id: \.self) { Text($0.title).tag(ConflictChoice?.some($0)) }
-                    }
-                    ForEach(preview.conflicts) { conflict in
-                        row(conflict)
-                    }
+                    explanation("Add as new keeps both. Update takes the file’s values. The old password goes to the history, and other old values become secret fields.")
+                    matches(preview.conflicts, all: "All conflicts")
                 }
             }
         }
@@ -192,29 +225,49 @@ struct ImportPreviewList: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// Nil while the conflicts have different choices.
-    private var forAll: Binding<ConflictChoice?> {
+    /// A row, not a footer: a list cuts a footer off after one line.
+    private func explanation(_ text: String) -> some View { note(text) }
+
+    @ViewBuilder
+    private func matches(_ matches: [ImportPreview.Match], all: String) -> some View {
+        let forAll = forAll(matches)
+        Picker(all, selection: forAll) {
+            if forAll.wrappedValue == nil { Text("Mixed").tag(ConflictChoice?.none) }
+            ForEach(ConflictChoice.allCases, id: \.self) {
+                Text($0.title(completes: matches.first?.completes == true)).tag(ConflictChoice?.some($0))
+            }
+        }
+        ForEach(matches) { match in
+            row(match)
+        }
+    }
+
+    /// Nil while the rows have different choices.
+    private func forAll(_ matches: [ImportPreview.Match]) -> Binding<ConflictChoice?> {
         Binding(get: {
-            let all = Set(preview.conflicts.map { choices[$0.number] ?? .add })
+            let all = Set(matches.map { choices[$0.number] ?? $0.defaultChoice })
             return all.count == 1 ? all.first : nil
         }, set: { choice in
             guard let choice else { return }
-            choices = Dictionary(uniqueKeysWithValues: preview.conflicts.map {
-                ($0.number, $0.allowed(choice))
-            })
+            var new = choices
+            for match in matches { new[match.number] = match.allowed(choice) }
+            choices = new
         })
     }
 
-    private func row(_ conflict: ImportPreview.Conflict) -> some View {
-        let title = conflict.existing.displayTitle
-        let host = conflict.draft.urls.lazy.compactMap { URLMatcher.site($0)?.host }.first
-        let account = [conflict.draft.username, host ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
-        let differs = conflict.differences.map(\.title).formatted(.list(type: .and))
+    private func row(_ match: ImportPreview.Match) -> some View {
+        let title = match.existing.displayTitle
+        let host = match.draft.urls.lazy.compactMap { URLMatcher.site($0)?.host }.first
+        let account = [match.draft.username, host ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        let number = preview.names.isEmpty ? "row \(match.number)" : nil
+        let second = [account, number ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        let differs = (match.differences.map(\.title) + (match.addsOldPasswords ? ["old passwords"] : []))
+            .formatted(.list(type: .and))
         return LabeledContent {
-            Picker("For \(title), row \(conflict.number)", selection: Binding(
-                get: { choices[conflict.number] ?? .add }, set: { choices[conflict.number] = $0 })) {
-                ForEach(conflict.choices, id: \.self) {
-                    Text($0.title).tag($0)
+            Picker("For \(title), \(number ?? preview.names[match.number] ?? "")", selection: Binding(
+                get: { choices[match.number] ?? match.defaultChoice }, set: { choices[match.number] = $0 })) {
+                ForEach(match.choices, id: \.self) {
+                    Text($0.title(completes: match.completes)).tag($0)
                 }
             }
             .labelsHidden()
@@ -222,14 +275,17 @@ struct ImportPreviewList: View {
         } label: {
             VStack(alignment: .leading, spacing: VKSpace.hair) {
                 Text(title)
-                Text(account.isEmpty ? "Row \(conflict.number)" : "\(account) · row \(conflict.number)")
+                if !second.isEmpty {
+                    Text(second)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Text(match.completes ? "Adds \(differs)"
+                     : match.canUpdate ? "Different \(differs)" : "Different \(differs) · can only be added: \(reason(match))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Text(conflict.canUpdate ? "Different \(differs)" : "Different \(differs) · can only be added: \(reason(conflict))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                if conflict.canUpdate, conflict.setsCodeAside {
-                    Text("Update keeps the saved code and adds the file’s as a secret field")
+                if !match.completes, match.canUpdate, !match.replaced.isEmpty {
+                    Text("Update keeps the old \(match.replaced.map(\.title).formatted(.list(type: .and))) in secret fields")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -241,23 +297,46 @@ struct ImportPreviewList: View {
 }
 
 extension ImportPreviewList {
-    private func reason(_ conflict: ImportPreview.Conflict) -> String {
+    private func reason(_ conflict: ImportPreview.Match) -> String {
         if conflict.differences.contains(.title) { return "an update keeps the saved title" }
         return "the file has more for this login"
     }
 }
 
+/// Said before and after an import from 1Password, whose file does not show which logins had a passkey.
+private struct PasskeyNotice: View {
+    static let text = "Passkeys are not in this file. On each site where you use one, create a new passkey elsewhere or set a password before you leave 1Password."
+
+    var body: some View {
+        Label {
+            Text(Self.text)
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "person.badge.key")
+                .foregroundStyle(.orange)
+        }
+    }
+}
+
 /// What was imported, and what to do with the file.
 struct ImportReportForm: View {
-    let report: CSVImporter.Report
+    let report: LoginImporter.Report
     let fileName: String
-    let fileState: CSVImporter.FileState
+    let fileState: LoginImporter.FileState
     let onDelete: () -> Void
 
     var body: some View {
         Form {
+            if report.isFromOnePassword {
+                Section {
+                    PasskeyNotice()
+                }
+            }
             Section {
                 LabeledContent("Added", value: report.added, format: .number)
+                if report.completed > 0 {
+                    LabeledContent("Completed", value: report.completed, format: .number)
+                }
                 LabeledContent("Updated", value: report.updated, format: .number)
                 LabeledContent("Already saved, skipped", value: report.alreadySaved, format: .number)
                 if !report.skipped.isEmpty {
@@ -265,6 +344,12 @@ struct ImportReportForm: View {
                 }
                 if !report.unreadable.isEmpty {
                     LabeledContent("Not readable", value: report.unreadable.count, format: .number)
+                }
+                if report.trashed > 0 {
+                    LabeledContent("In the trash, left out", value: report.trashed, format: .number)
+                }
+                if report.attachments > 0 {
+                    LabeledContent("Attached files, not imported", value: report.attachments, format: .number)
                 }
             }
             Section {
@@ -287,8 +372,10 @@ struct ImportReportForm: View {
 
     private var notImported: [String] {
         let missing = (report.skipped + report.unreadable).sorted()
-        return (missing.isEmpty ? [] : [rows(missing)])
+        return (missing.isEmpty ? [] : [named(missing, report.names)])
             + (report.leftOut.isEmpty ? [] : ["what is in \(columns(report.leftOut))"])
+            + (report.attachments == 0 ? [] : ["the attached files"])
+            + (report.trashed == 0 ? [] : ["what is in the trash"])
     }
 
     private var fileText: String {
@@ -341,16 +428,21 @@ private func rows(_ numbers: [Int]) -> String {
     return (numbers.count == 1 ? "row " : "rows ") + runs.formatted(.list(type: .and))
 }
 
+/// The items by name, or the rows by number where they have no names.
+private func named(_ numbers: [Int], _ names: [Int: String]) -> String {
+    names.isEmpty ? rows(numbers) : numbers.map { "“\(names[$0] ?? String($0))”" }.formatted(.list(type: .and))
+}
+
 /// "the column “pin”", "the columns “pin” and “junk”".
 private func columns(_ names: [String]) -> String {
     (names.count == 1 ? "the column " : "the columns ") + names.map { "“\($0)”" }.formatted(.list(type: .and))
 }
 
 private extension ConflictChoice {
-    var title: String {
+    func title(completes: Bool) -> String {
         switch self {
         case .add: "Add as new"
-        case .update: "Update"
+        case .update: completes ? "Complete" : "Update"
         case .skip: "Skip"
         }
     }

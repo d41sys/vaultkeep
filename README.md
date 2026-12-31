@@ -10,7 +10,7 @@ VaultKeep 0.1 is a preview. It has not had an independent security audit. Read [
 |---|---|
 | Mac app, macOS 15 or later | Supported |
 | Chrome extension, loaded unpacked, Chrome 127 or later | Supported. Other Chromium browsers are not tested |
-| CSV import in the Mac app | Supported. See [Import your logins](#import-your-logins) |
+| CSV and 1Password (`.1pux`) import in the Mac app | Supported. See [Import your logins](#import-your-logins) |
 | CSV export in the Mac app | Supported. See [Export your logins](#export-your-logins) |
 | `vaultkeep` command line tool | Supported. See [CLI.md](CLI.md) |
 | Sync between your devices | Experimental |
@@ -74,28 +74,37 @@ Repeat steps 4 and 5 after VaultKeep or Chrome restarts, or after the extension 
 
 ## Import your logins
 
-VaultKeep imports CSV files, UTF-8 text with commas between the values. It recognises its own export and a Chrome export by their column names, not by their file names.
+VaultKeep imports the `.1pux` file of 1Password 8 and CSV files, UTF-8 text with commas between the values. It recognises its own export and a Chrome export by their column names, not by their file names.
 
 | File from | State |
 |---|---|
+| 1Password 8, `.1pux` ([how to export](https://support.1password.com/export/)) | Read as [1Password describes it](https://support.1password.com/1pux-format/). Not yet confirmed with a real export |
 | VaultKeep ([Export your logins](#export-your-logins)) | Recognised. Every field is read back |
 | Chrome ([how to export](https://support.google.com/chrome/answer/95606)) | Recognised. Confirmed with an export from Chrome 159 on a Mac |
-| Anything else | You say what each column holds |
+| Any other CSV file | You say what each column holds |
 
 To export from Chrome, open Google Password Manager, choose Settings and, next to Export Passwords, Download file.
 
 For any other CSV file, the first row must name the columns. You need a column for the password and one for the title or the website. Columns you do not assign are kept as secret custom fields, unless you choose to leave them out. If VaultKeep does not know the names, it asks whether the first row really names the columns.
 
-1. Unlock VaultKeep and choose File, Import, or Import from a CSV File in an empty vault.
-2. Choose the file. For a file VaultKeep does not recognise, check what each column holds and click Continue.
-3. VaultKeep shows how many logins it will add, how many are already saved, which ones conflict with a saved login and which rows it cannot read.
-4. For each conflict, keep the default, which adds the file's login as a new one, or skip it. Where it is offered, you can update the saved login instead.
+1. Unlock VaultKeep and choose File, Import, or Import a 1Password or CSV File in an empty vault.
+2. Choose the file. For a CSV file VaultKeep does not recognise, check what each column holds and click Continue.
+3. VaultKeep shows how many logins it will add, complete and skip, which ones conflict with a saved login and what it cannot read.
+4. A login in the file that only adds to a saved one completes it, unless you choose otherwise. For each conflict, keep the default, which adds the file's login as a new one, or skip it. Where it is offered, you can update the saved login instead.
 5. Import. VaultKeep makes a backup first and saves all logins at once, or none.
-6. The CSV file still holds your passwords in plain text. Delete it. VaultKeep offers to do that, and the file does not go to the Trash.
+6. The file still holds your passwords in plain text. Delete it. VaultKeep offers to do that, and the file does not go to the Trash.
 
-A file can be at most 20 MB and 20,000 rows.
+Completing and updating never clear anything. An update takes the file's values: the old password goes to the history, and an old username, note or one-time code is kept as a secret field. An `http` address is not added to a login that has the site with `https`.
 
-You can also add logins one at a time, or paste text on the Paste & Parse screen and check what VaultKeep read before you save it. Updating a saved login from pasted text or a CSV file never replaces its one-time code. A different code is kept as a secret field.
+A CSV file can be at most 20 MB and 20,000 rows. A `.1pux` file can hold at most 200 MB of data, not counting attached files, and 20,000 items.
+
+### From 1Password
+
+- **Imported:** logins and passwords with title, websites, username, password, notes, favorite, tags, one-time code, custom fields and old passwords (the newest 50). Other items, such as cards, notes and identities, become logins without username and password, tagged with their type. Archived items are tagged `archived`. With more than one vault, the vault's name is a tag.
+- **Not imported:** passkeys, attached files and documents, and items in the trash. VaultKeep names each attached file; save those from 1Password before you leave it.
+- **Passkeys** are not in the file. On each site where you use one, create a new passkey elsewhere or set a password before you leave 1Password.
+
+You can also add logins one at a time, or paste text on the Paste & Parse screen and check what VaultKeep read before you save it. Updating a saved login from pasted text never replaces its one-time code. A different code is kept as a secret field.
 
 ## Export your logins
 

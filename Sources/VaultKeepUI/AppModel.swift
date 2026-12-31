@@ -63,7 +63,7 @@ public final class AppModel {
     #if os(macOS)
     public let browser: BrowserCoordinator
     public let commands: CommandCoordinator
-    let csvImport: CSVImporter
+    let loginImport: LoginImporter
     let csvExport: CSVExporter
     /// What the menu bar asked of the main window.
     let windowRequests: MainWindowRequests
@@ -119,7 +119,7 @@ public final class AppModel {
         #if os(macOS)
         browser = BrowserCoordinator(session: session, keychainAccessGroup: configuration.keychainAccessGroup,
                                      onChange: { [weak sync] in sync?.vaultDidChange() })
-        csvImport = CSVImporter(session: session)
+        loginImport = LoginImporter(session: session)
         csvExport = CSVExporter(session: session, chooseDestination: CSVExportView.chooseDestination)
         windowRequests = MainWindowRequests(session: session)
         commands = CommandCoordinator(session: session, socketPath: SocketLocation.serverPath(

@@ -86,7 +86,7 @@ public final class CSVExporter {
     private nonisolated static func file(of logins: [Credential]) async throws -> (Data, ImportError?) {
         let data = try CSVExport.data(logins)
         do {
-            _ = try CSVImport(data)
+            _ = try LoginImport(data)
             return (data, nil)
         } catch {
             return (data, error)

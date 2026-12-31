@@ -701,7 +701,7 @@ import Testing
 
     @Test func anImportedRowConflictsWithALoginStoredWithSpaces() throws {
         let (vault, login) = try vault()
-        let preview = try CSVImport(Data("name,url,username,password,note\nMail,https://mail.com,bob,new,\n".utf8))
+        let preview = try LoginImport(Data("name,url,username,password,note\nMail,https://mail.com,bob,new,\n".utf8))
             .preview(against: vault.credentials)
 
         #expect(preview.conflicts.map(\.existing.id) == [login.id])

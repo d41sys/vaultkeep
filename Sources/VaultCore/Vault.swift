@@ -25,15 +25,21 @@ public struct PasswordChange: Sendable {
 
 /// Changes that are saved together or not at all: an import, or "Save all" on the paste screen.
 public struct LoginBatch: Sendable {
+    public struct New: Sendable {
+        public var draft: CredentialDraft
+        public var oldPasswords: [PasswordHistoryEntry] = []
+    }
+
     public struct Update: Sendable {
         public var id: UUID
         public var draft: CredentialDraft
+        public var oldPasswords: [PasswordHistoryEntry] = []
     }
 
-    public var added: [CredentialDraft]
+    public var added: [New]
     public var updated: [Update] = []
 
-    public init(added: [CredentialDraft] = []) { self.added = added }
+    public init(added: [CredentialDraft] = []) { self.added = added.map { New(draft: $0) } }
 }
 
 /// A login as `VaultStore` wrote it from a copy of the vault.
@@ -449,12 +455,20 @@ public final class UnlockedVault {
         let stamp = clock.now()
         for update in batch.updated {
             if var login = self[update.id], updated.insert(update.id).inserted {
-                if login.apply(update.draft.applied(to: login), stamp: stamp) { store(login) }
+                var changed = login.apply(CredentialDraft(login).taking(update.draft), stamp: stamp)
+                if login.remember(update.oldPasswords) { changed = true }
+                if changed { store(login) }
             } else {
-                others.append(add(update.draft, stamp: stamp))
+                others.append(add(.init(draft: update.draft, oldPasswords: update.oldPasswords), stamp: stamp))
             }
         }
         return batch.added.map { add($0, stamp: stamp) } + others
+    }
+
+    private func add(_ new: LoginBatch.New, stamp: Stamp) -> Credential {
+        var login = add(new.draft, stamp: stamp)
+        if login.remember(new.oldPasswords) { records[login.id] = login }
+        return login
     }
 
     /// The logins changed after `sequence`, with their change numbers, for `adopt`.

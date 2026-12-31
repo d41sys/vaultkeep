@@ -1,0 +1,281 @@
+import Foundation
+
+/// Why a 1Password file is refused as a whole.
+public enum OnePasswordFileError: Error, Equatable, Sendable {
+    /// Not a ZIP file, or one that is damaged or cut short.
+    case damagedArchive
+    case encrypted
+    /// A ZIP file without the data file of a 1Password export.
+    case notAnExport
+    case damagedData
+    case tooLarge
+    case tooManyItems
+}
+
+/// The reader of `.1pux` files, as https://support.1password.com/1pux-format/ describes them: a ZIP file whose
+/// `export.data` is JSON, with accounts, their vaults and their items.
+extension LoginImport {
+    public static let onePuxDataLimit = 200 * 1024 * 1024
+    static let onePuxDataName = "export.data"
+
+    public init(onePux archive: Data) throws(OnePasswordFileError) {
+        let data: Data
+        do {
+            data = try ZipArchive.file(Self.onePuxDataName, in: archive, limit: Self.onePuxDataLimit)
+        } catch {
+            throw switch error {
+            case .damaged: .damagedArchive
+            case .encrypted: .encrypted
+            case .tooLarge: .tooLarge
+            case .missing: .notAnExport
+            }
+        }
+        self.init(onePassword: try OnePux.items(in: data))
+    }
+}
+
+/// Reads the JSON. What is not as described is kept as it is, in a secret field, rather than dropped.
+private struct OnePux {
+    private typealias Object = [String: Any]
+
+    private var item = OnePasswordItem()
+
+    static func items(in data: Data) throws(OnePasswordFileError) -> [OnePasswordItem?] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? Object,
+              let accounts = root["accounts"] as? [Any]
+        else { throw .damagedData }
+        var vaults: [(name: String, items: [Any])] = [], count = 0
+        for account in accounts {
+            guard let account = account as? Object, let list = account["vaults"] as? [Any] else { throw .damagedData }
+            for vault in list {
+                guard let vault = vault as? Object, let items = vault["items"] as? [Any] else { throw .damagedData }
+                count += items.count
+                guard count <= LoginImport.rowLimit else { throw .tooManyItems }
+                vaults.append(((vault["attrs"] as? Object)?["name"] as? String ?? "", items))
+            }
+        }
+        return vaults.flatMap { vault in
+            vault.items.map { raw in
+                var read = OnePux.item(raw)
+                if vaults.count > 1, !vault.name.isEmpty { read?.vault = vault.name }
+                return read
+            }
+        }
+    }
+
+    private static func item(_ raw: Any) -> OnePasswordItem? {
+        guard var object = raw as? Object else { return nil }
+        if let wrapped = object["item"] as? Object { object = wrapped }
+        // A file that stands by itself among the items.
+        if object["overview"] == nil, object["details"] == nil, let file = object["file"] as? Object,
+           let name = attachmentName(file) {
+            return OnePasswordItem(type: "document", title: name, attachments: [name])
+        }
+        guard object["overview"] != nil || object["details"] != nil else { return nil }
+        var reader = OnePux()
+        reader.read(object)
+        return reader.item
+    }
+
+    private mutating func read(_ object: Object) {
+        let category = object["categoryUuid"] as? String ?? ""
+        item.type = category == "001" || category == "005" ? nil : Self.types[category] ?? "1Password item"
+        item.favorite = (object["favIndex"] as? NSNumber)?.intValue ?? 0 > 0
+        let state = object["state"] as? String
+        item.archived = state == "archived"
+        item.trashed = (object["trashed"] as? NSNumber)?.boolValue == true || state == "trashed" || state == "deleted"
+        guard !item.trashed else { return }
+
+        let overview = dictionary(object["overview"], "Overview")
+        item.title = text(overview["title"], "Title")
+        item.urls = [text(overview["url"], "Website")]
+        for entry in list(overview["urls"]) {
+            if let url = (entry as? Object)?["url"] as? String { item.urls.append(url) } else { keep("Website", entry) }
+        }
+        item.urls.removeAll(where: \.isEmpty)
+        for tag in list(overview["tags"]) {
+            if let tag = tag as? String { item.tags.append(tag) } else { keep("Tag", tag) }
+        }
+
+        let details = dictionary(object["details"], "Details")
+        item.notes = text(details["notesPlain"], "Notes")
+        for field in list(details["loginFields"]) { loginField(field) }
+        let password = text(details["password"], "Password")
+        if item.password.isEmpty, item.type == nil {
+            item.password = password
+        } else if password != item.password {
+            add("Password", password, secret: true)
+        }
+        for section in list(details["sections"]) {
+            guard let section = section as? Object else {
+                keep("Section", section)
+                continue
+            }
+            let title = section["title"] as? String ?? ""
+            for field in list(section["fields"]) { sectionField(field, in: title) }
+        }
+        for old in list(details["passwordHistory"]) {
+            if let old = old as? Object, let value = old["value"] as? String {
+                item.history.append(.init(password: value, time: (old["time"] as? NSNumber)?.doubleValue ?? 0))
+            } else {
+                keep("Old password", old)
+            }
+        }
+        if let document = details["documentAttributes"] {
+            if let name = (document as? Object).flatMap(Self.attachmentName) {
+                item.attachments.append(name)
+            } else {
+                keep("Document", document)
+            }
+        }
+        if let file = object["file"] {
+            if let name = (file as? Object).flatMap(Self.attachmentName) {
+                item.attachments.append(name)
+            } else {
+                keep("Attached file", file)
+            }
+        }
+    }
+
+    /// A field of the web form the login was saved from.
+    private mutating func loginField(_ raw: Any) {
+        guard let field = raw as? Object, let value = field["value"] as? String else {
+            if let value = (raw as? Object)?["value"] ?? (raw as? Object == nil ? raw : nil) { keep("Web form field", value) }
+            return
+        }
+        let designation = field["designation"] as? String
+        // Only a login or password has a username and password of its own.
+        if item.type == nil, designation == "username", item.username.isEmpty {
+            item.username = value
+        } else if item.type == nil, designation == "password", item.password.isEmpty {
+            item.password = value
+        } else {
+            let name = field["name"] as? String ?? ""
+            add(name.isEmpty ? field["id"] as? String ?? designation ?? "" : name, value, secret: true)
+        }
+    }
+
+    private mutating func sectionField(_ raw: Any, in section: String) {
+        guard let field = raw as? Object else {
+            keep("Field", raw, in: section)
+            return
+        }
+        var title = field["title"] as? String ?? ""
+        if title.isEmpty { title = field["id"] as? String ?? "" }
+        guard let value = field["value"] else { return }
+        // The value says its own type: an object with that name as its only key.
+        guard let typed = value as? Object, typed.count == 1, let (type, content) = typed.first else {
+            keep(title, value, in: section)
+            return
+        }
+        if content is NSNull || content as? String == "" { return }
+        func put(_ text: String, secret: Bool = false) {
+            add(title, text, in: section, secret: secret)
+        }
+        let number = content as? NSNumber
+        switch type {
+        case "string", "url", "menu", "gender", "phone", "creditCardType", "reference":
+            if let text = content as? String { put(text) } else { keep(title, content, in: section) }
+        case "concealed", "creditCardNumber":
+            if let text = content as? String { put(text, secret: true) } else { keep(title, content, in: section) }
+        case "totp":
+            if let text = content as? String {
+                item.fields.append(.init(section: section, title: title, value: text, isOneTimeCode: true))
+            } else {
+                keep(title, content, in: section)
+            }
+        case "email":
+            if let text = content as? String ?? (content as? Object)?["email_address"] as? String {
+                put(text)
+            } else {
+                keep(title, content, in: section)
+            }
+        case "date":
+            // Further off than some thousand years is no date.
+            if let number, abs(number.doubleValue) < 1e11 {
+                put(Date(timeIntervalSince1970: number.doubleValue).formatted(.iso8601.year().month().day()))
+            } else {
+                keep(title, content, in: section)
+            }
+        case "monthYear":
+            // 202512 is December 2025.
+            if let value = number?.intValue, (1...12).contains(value % 100), value >= 100_000, value < 1_000_000 {
+                put(String(format: "%04d-%02d", value / 100, value % 100))
+            } else if number?.intValue != 0 {
+                keep(title, content, in: section)
+            }
+        case "address":
+            address(content, title: title, in: section)
+        case "file":
+            if let name = (content as? Object).flatMap(Self.attachmentName) {
+                item.attachments.append(name)
+            } else {
+                keep(title, content, in: section)
+            }
+        default:
+            keep(title, value, in: section)
+        }
+    }
+
+    private mutating func address(_ content: Any, title: String, in section: String) {
+        let parts = ["street", "city", "state", "zip", "country"]
+        guard let address = content as? Object,
+              address.allSatisfy({ parts.contains($0.key) && ($0.value is String || $0.value is NSNull) })
+        else {
+            keep(title, content, in: section)
+            return
+        }
+        let text = parts.compactMap { address[$0] as? String }.filter { !$0.isEmpty }.joined(separator: ", ")
+        add(title, text, in: section, secret: false)
+    }
+
+    private mutating func add(_ title: String, _ value: String, in section: String = "", secret: Bool) {
+        guard !value.isEmpty else { return }
+        item.fields.append(.init(section: section, title: title, value: value, isSecret: secret))
+    }
+
+    /// A value that is not as the format describes it, as it stands in the file, in a secret field.
+    private mutating func keep(_ title: String, _ value: Any, in section: String = "") {
+        if value is NSNull { return }
+        let options: JSONSerialization.WritingOptions = [.sortedKeys, .fragmentsAllowed, .withoutEscapingSlashes]
+        let text = value as? String
+            ?? (try? JSONSerialization.data(withJSONObject: value, options: options)).map { String(decoding: $0, as: UTF8.self) }
+        add(title, text ?? "", in: section, secret: true)
+    }
+
+    private mutating func text(_ value: Any?, _ name: String) -> String {
+        guard let value else { return "" }
+        if let text = value as? String { return text }
+        keep(name, value)
+        return ""
+    }
+
+    private mutating func dictionary(_ value: Any?, _ name: String) -> Object {
+        guard let value else { return [:] }
+        if let object = value as? Object { return object }
+        keep(name, value)
+        return [:]
+    }
+
+    /// The elements of a list; a value that is none is looked at as one element.
+    private func list(_ value: Any?) -> [Any] {
+        guard let value, !(value is NSNull) else { return [] }
+        return value as? [Any] ?? [value]
+    }
+
+    /// The name of an attached file, which is only ever shown and stored as text.
+    private static func attachmentName(_ file: Object) -> String? {
+        if let name = file["fileName"] as? String, !name.isEmpty { return name }
+        guard let path = file["path"] as? String, let last = path.split(separator: "/").last else { return nil }
+        // The files folder of the archive puts the document's identifier in front.
+        return last.range(of: "___").map { String(last[$0.upperBound...]) } ?? String(last)
+    }
+
+    private static let types = [
+        "002": "credit card", "003": "secure note", "004": "identity", "006": "document", "100": "software license",
+        "101": "bank account", "102": "database", "103": "driver license", "104": "outdoor license",
+        "105": "membership", "106": "passport", "107": "reward program", "108": "social security number",
+        "109": "wireless router", "110": "server", "111": "email account", "112": "API credential",
+        "113": "medical record", "114": "SSH key", "115": "crypto wallet",
+    ]
+}

@@ -2,10 +2,10 @@ import Foundation
 import Observation
 import VaultCore
 
-/// One import of a CSV file, from the picked file to the question whether to delete it. A lock ends it.
+/// One import of a CSV or 1Password file, from the picked file to the question whether to delete it. A lock ends it.
 @MainActor
 @Observable
-public final class CSVImporter {
+public final class LoginImporter {
     public enum Phase {
         case idle
         case reading
@@ -20,6 +20,8 @@ public final class CSVImporter {
     /// What an import did, without any value of the file.
     public struct Report: Sendable {
         public let added: Int
+        /// The saved logins that rows of the file added to, and those the user let a row update.
+        public let completed: Int
         public let updated: Int
         public let alreadySaved: Int
         /// The columns of the file that were left out.
@@ -27,6 +29,12 @@ public final class CSVImporter {
         /// The numbers of the rows the user skipped, and of those that could not be read.
         public let skipped: [Int]
         public let unreadable: [Int]
+        /// What each item is called, by its number. Empty where rows are told apart by their numbers.
+        public var names: [Int: String] = [:]
+        /// The items left in the trash, and the attached files that were not imported.
+        public var trashed = 0
+        public var attachments = 0
+        public var isFromOnePassword = false
     }
 
     /// What became of the file after the import.
@@ -57,7 +65,7 @@ public final class CSVImporter {
     @ObservationIgnored private let session: VaultSession
     @ObservationIgnored private var file: URL?
     @ObservationIgnored private var digest = Data()
-    @ObservationIgnored private var contents: CSVImport?
+    @ObservationIgnored private var contents: LoginImport?
     /// The file, if its columns are assigned by hand.
     @ObservationIgnored private var table: CSVTable?
     /// The `session.revision` the preview was made from.
@@ -86,15 +94,17 @@ public final class CSVImporter {
         let url = url.resolvingSymlinksInPath()
         (phase, file, fileName) = (.reading, url, url.lastPathComponent)
         do {
-            let (table, contents, digest) = try await Self.read(url)
+            let (file, digest) = try await Self.read(url)
             guard generation == self.generation else { return }
             self.digest = digest
-            guard let contents else {
+            switch file {
+            case .columns(let table):
                 (self.table, assignment) = (table, ColumnAssignment(suggestedFor: table.columns))
                 phase = .assigning(table)
                 return
+            case .logins(let contents, let table):
+                (self.table, self.contents) = (table, contents)
             }
-            self.contents = contents
             await compare()
         } catch {
             if generation == self.generation { phase = .refused(error) }
@@ -125,7 +135,7 @@ public final class CSVImporter {
 
     /// From the preview back to the columns. Choices made for rows are forgotten with the rows.
     public func back() {
-        guard case .preview = phase, !isSaving, let table else { return }
+        guard case .preview(let preview) = phase, preview.sourceName == nil, !isSaving, let table else { return }
         // A comparison that is still running must not bring the preview back.
         generation += 1
         (contents, saveError, vaultChanged, choices) = (nil, nil, false, [:])
@@ -142,10 +152,16 @@ public final class CSVImporter {
             guard generation == self.generation, revision == session.revision else { continue }
             // A choice was made for one login. It does not carry over to another, or to a row that can no longer do it.
             if case .preview(let shown) = phase {
-                let before = Dictionary(uniqueKeysWithValues: shown.conflicts.map { ($0.number, $0.existing.id) })
-                let now = Dictionary(uniqueKeysWithValues: preview.conflicts.map { ($0.number, $0.existing.id) })
+                func logins(_ preview: ImportPreview) -> [Int: String] {
+                    Dictionary(uniqueKeysWithValues: (preview.completions + preview.conflicts).map {
+                        ($0.number, "\($0.existing.id) \($0.completes)")
+                    })
+                }
+                let before = logins(shown), now = logins(preview)
                 choices = choices.filter { before[$0.key] == now[$0.key] }
-                for conflict in preview.conflicts { choices[conflict.number] = choices[conflict.number].map(conflict.allowed) }
+                for match in preview.completions + preview.conflicts {
+                    choices[match.number] = choices[match.number].map(match.allowed)
+                }
             }
             self.revision = revision
             phase = .preview(preview)
@@ -161,24 +177,30 @@ public final class CSVImporter {
         (saveError, vaultChanged) = (nil, false)
         do {
             // Compared again with what the file holds: another process may have saved some of these logins.
-            let done = try await session.apply { vault -> (LoginBatch, (added: Int, updated: Int))? in
+            let done = try await session.apply { vault -> (LoginBatch, Counts)? in
                 let preview = contents.preview(against: vault.credentials)
                 guard preview.saysTheSame(as: shown) else { return nil }
                 let batch = preview.batch(choices: choices)
-                return (batch, (added: batch.added.count, updated: batch.updated.count))
+                let completed = preview.completions.count {
+                    $0.allowed(choices[$0.number] ?? $0.defaultChoice) == .update
+                }
+                return (batch, Counts(added: batch.added.count, completed: completed,
+                                      updated: batch.updated.count - completed))
             }
             // A lock, or another file, meanwhile.
             guard generation == self.generation else { return }
             isSaving = false
             if let done {
                 let others = done.added.count - done.result.added
-                let skipped = shown.conflicts.map(\.number).filter { choices[$0] == .skip }
+                let skipped = (shown.completions + shown.conflicts).map(\.number).filter { choices[$0] == .skip }
                 // A row that repeats a skipped one is not in the vault either.
                 let repeats = skipped.flatMap { shown.repeats[$0] ?? [] }
                 phase = .imported(Report(
-                    added: done.added.count, updated: done.result.updated - others,
+                    added: done.added.count, completed: done.result.completed, updated: done.result.updated - others,
                     alreadySaved: shown.alreadySaved.count - repeats.count, leftOut: shown.leftOut,
-                    skipped: (skipped + repeats).sorted(), unreadable: shown.unreadable))
+                    skipped: (skipped + repeats).sorted(), unreadable: shown.unreadable, names: shown.names,
+                    trashed: shown.trashed, attachments: shown.attachments.count,
+                    isFromOnePassword: shown.isFromOnePassword))
                 (self.contents, table) = (nil, nil)
             } else {
                 try session.reloadFromDisk()
@@ -202,7 +224,7 @@ public final class CSVImporter {
         let scoped = file.startAccessingSecurityScopedResource()
         defer { if scoped { file.stopAccessingSecurityScopedResource() } }
         do {
-            guard VaultSession.digest(try Data(contentsOf: file)) == digest else {
+            guard VaultSession.digest(try Data(contentsOf: file, options: .mappedIfSafe)) == digest else {
                 fileState = .changed
                 return
             }
@@ -215,26 +237,43 @@ public final class CSVImporter {
         }
     }
 
-    /// The logins are nil if the columns have to be assigned first.
-    private nonisolated static func read(_ url: URL) async throws -> (CSVTable, CSVImport?, Data) {
+    private struct Counts: Sendable { let added, completed, updated: Int }
+
+    private enum File: Sendable {
+        /// A CSV file of no known source, whose columns have to be assigned first.
+        case columns(CSVTable)
+        /// The table is kept for a CSV file, to go back to its columns.
+        case logins(LoginImport, CSVTable?)
+    }
+
+    private nonisolated static func read(_ url: URL) async throws -> (File, Data) {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         // Looked at first, so that a huge file is not read into memory, nor anything without an end.
         let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
         guard values.isRegularFile == true else { throw CocoaError(.fileReadUnknown) }
-        guard values.fileSize ?? 0 <= CSVImport.byteLimit else { throw ImportError.tooLarge }
-        let data = try Data(contentsOf: url)
-        let table = try CSVTable(data)
-        let contents = table.source == nil ? nil : try CSVImport(table)
-        return (table, contents, VaultSession.digest(data))
+        // A 1Password export holds the attached files too, which are not read: it is mapped, not copied into memory.
+        let isNamedOnePux = url.pathExtension.lowercased() == "1pux"
+        guard values.fileSize ?? 0 <= (isNamedOnePux ? Int(UInt32.max) : LoginImport.byteLimit) else {
+            throw isNamedOnePux ? OnePasswordFileError.tooLarge : ImportError.tooLarge
+        }
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        let file: File
+        if isNamedOnePux || data.starts(with: [0x50, 0x4B, 0x03, 0x04]) {
+            file = .logins(try LoginImport(onePux: data), nil)
+        } else {
+            let table = try CSVTable(data)
+            file = table.source == nil ? .columns(table) : .logins(try LoginImport(table), table)
+        }
+        return (file, VaultSession.digest(data))
     }
 
     private nonisolated static func build(_ table: CSVTable,
-                                          _ assignment: ColumnAssignment) async throws -> CSVImport {
-        try CSVImport(table, assignment: assignment)
+                                          _ assignment: ColumnAssignment) async throws -> LoginImport {
+        try LoginImport(table, assignment: assignment)
     }
 
-    private nonisolated static func preview(_ contents: CSVImport,
+    private nonisolated static func preview(_ contents: LoginImport,
                                             against logins: [Credential]) async -> ImportPreview {
         contents.preview(against: logins)
     }

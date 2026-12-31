@@ -23,7 +23,7 @@ import Testing
     }
 
     private func preview(_ csv: String, _ uses: [ColumnUse], _ vault: UnlockedVault) throws -> ImportPreview {
-        try CSVImport(table(csv), assignment: confirmed(uses)).preview(against: vault.credentials)
+        try LoginImport(table(csv), assignment: confirmed(uses)).preview(against: vault.credentials)
     }
 
     private func github(totp: String = "") -> CredentialDraft {
@@ -54,10 +54,10 @@ import Testing
 
         var assignment = ColumnAssignment(uses: [.field(.title), .field(.password), .secretField])
         if table.columns.count == 4 { assignment.uses.append(.secretField) }
-        #expect(throws: ColumnAssignment.Problem.unconfirmedNames) { try CSVImport(table, assignment: assignment) }
+        #expect(throws: ColumnAssignment.Problem.unconfirmedNames) { try LoginImport(table, assignment: assignment) }
 
         assignment.firstRowIsNames = true
-        #expect(try CSVImport(table, assignment: assignment).rowCount == 1)
+        #expect(try LoginImport(table, assignment: assignment).rowCount == 1)
     }
 
     @Test(arguments: [
@@ -100,7 +100,7 @@ import Testing
     func anAssignmentThatCannotBeImportedSaysWhy(uses: [ColumnUse], problem: ColumnAssignment.Problem) throws {
         #expect(ColumnAssignment(uses: uses).problem == problem)
         #expect(throws: problem) {
-            try CSVImport(table("title,user,password\nA,b,c\n"), assignment: ColumnAssignment(uses: uses))
+            try LoginImport(table("title,user,password\nA,b,c\n"), assignment: ColumnAssignment(uses: uses))
         }
     }
 
@@ -118,7 +118,7 @@ import Testing
         ]])
         #expect(preview.keptColumns == ["pin", "pin 2", "Column 5"])
         #expect(preview.leftOut == ["junk"])
-        #expect(preview.source == nil)
+        #expect(preview.sourceName == nil)
     }
 
     @Test func aCodeThatCannotBeUsedBecomesASecretFieldWithAWarning() throws {
@@ -153,7 +153,7 @@ import Testing
         let names = (1...98).map { "extra\($0)" }
         let csv = (["title", "password"] + names).joined(separator: ",") + "\nA,pw," + names.joined(separator: ",") + "\n"
         let table = try table(csv)
-        let preview = try CSVImport(table, assignment: confirmed(ColumnAssignment(suggestedFor: table.columns).uses))
+        let preview = try LoginImport(table, assignment: confirmed(ColumnAssignment(suggestedFor: table.columns).uses))
             .preview(against: [])
         #expect(preview.added.first?.draft.customFields.map(\.value) == names)
     }
@@ -189,15 +189,15 @@ import Testing
         let vault = try vault([github()])
         let first = try preview(csv, uses, vault)
         #expect(first.alreadySaved.isEmpty)
-        #expect(first.conflicts.map(\.differences) == [[.customFields]])
+        #expect(first.completions.map(\.differences) == [[.customFields]])
 
-        try vault.apply(first.batch(choices: [2: .update]))
+        vault.apply(first.batch(choices: [:]))
         #expect(vault.credentials.first?.customFields.value == [CustomField(name: "pin", value: "1234", isSecret: true)])
         #expect(try preview(csv, uses, vault).alreadySaved == [2])
     }
 
-    /// The saved code stays, and the file's is added as a secret field, for one conflict or for all of them.
-    @Test func anUpdateKeepsTheSavedOneTimeCodeAndAddsTheFilesAsASecretField() throws {
+    /// The file's code is taken and the saved one kept as a secret field, for one conflict or for all of them.
+    @Test func anUpdateTakesTheFilesOneTimeCodeAndKeepsTheSavedOneAsASecretField() throws {
         let other = "GEZDGNBVGY3TQOJQ"
         let csv = "title,website,user,password,code\nGitHub,https://github.com,alice,new,\(other)\n"
             + "Mail,https://mail.example,bob,new,\(other)\n"
@@ -207,12 +207,12 @@ import Testing
         let vault = try vault([github(totp: Self.secret), mail])
         let first = try preview(csv, uses, vault)
         #expect(first.conflicts.map(\.canUpdate) == [true, true])
-        #expect(first.conflicts.map(\.setsCodeAside) == [true, true])
+        #expect(first.conflicts.map(\.replaced) == [[.totp], [.totp]])
 
-        try vault.apply(first.batch(choices: [2: .update, 3: .update]))
+        vault.apply(first.batch(choices: [2: .update, 3: .update]))
 
-        let field = CustomField(name: "Unused one-time code secret", value: other, isSecret: true)
-        #expect(vault.credentials.map(\.totpSecret.value) == [Self.secret, Self.secret])
+        let field = CustomField(name: "Previous one-time code secret", value: Self.secret, isSecret: true)
+        #expect(vault.credentials.map(\.totpSecret.value) == [other, other])
         #expect(vault.credentials.map(\.customFields.value) == [[field], [field]])
         #expect(vault.credentials.map { $0.passwordHistory.map(\.password) } == [["pw"], ["pw"]])
         let second = try preview(csv, uses, vault)
@@ -221,22 +221,21 @@ import Testing
     }
 
     /// Written another way it is still the code the login holds.
-    @Test func aCodeHeldAsASecretFieldIsNotAddedAgain() throws {
+    @Test func theSameCodeWrittenAnotherWayIsNotSetAside() throws {
         let uses: [ColumnUse] = [.field(.title), .field(.url), .field(.username), .field(.password), .field(.totp)]
-        let vault = try vault([github(totp: Self.secret)])
+        let vault = try vault([github(totp: "GEZDGNBVGY3TQOJQ")])
         let header = "title,website,user,password,code\nGitHub,https://github.com,alice,"
-        try vault.apply(preview(header + "pw,GEZDGNBVGY3TQOJQ\n", uses, vault).batch(choices: [2: .update]))
 
-        #expect(try preview(header + "pw,gezd gnbv gy3t qojq\n", uses, vault).alreadySaved == [2])
         let changed = try preview(header + "new,gezd gnbv gy3t qojq\n", uses, vault)
         #expect(changed.conflicts.map(\.differences) == [[.password]])
-        #expect(changed.conflicts.map(\.setsCodeAside) == [false])
-        try vault.apply(changed.batch(choices: [2: .update]))
-        #expect(vault.credentials.first?.customFields.value.map(\.value) == ["GEZDGNBVGY3TQOJQ"])
+        #expect(changed.conflicts.map(\.replaced) == [[]])
+        vault.apply(changed.batch(choices: [2: .update]))
+        #expect(vault.credentials.first?.customFields.value == [])
+        #expect(vault.credentials.first?.totpSecret.value == "GEZDGNBVGY3TQOJQ")
     }
 
-    /// The user agreed to what the preview said, so a code that would now be set aside needs a new one.
-    @Test func aPreviewSaysSomethingElseOnceACodeWouldBeSetAside() throws {
+    /// The user agreed to what the preview said, so a code that would now replace one needs a new one.
+    @Test func aPreviewSaysSomethingElseOnceACodeWouldBeReplaced() throws {
         let csv = "title,website,user,password,code\nGitHub,https://github.com,alice,pw,GEZDGNBVGY3TQOJQ\n"
         let uses: [ColumnUse] = [.field(.title), .field(.url), .field(.username), .field(.password), .field(.totp)]
         let vault = try vault([github()])
@@ -257,17 +256,10 @@ import Testing
         let vault = try vault([saved])
 
         let first = try preview(csv, uses, vault)
-        #expect(first.conflicts.map(\.differences) == [[.totp]])
-        try vault.apply(first.batch(choices: [2: .update]))
+        #expect(first.completions.map(\.differences) == [[.totp]])
+        vault.apply(first.batch(choices: [:]))
 
         #expect(vault.credentials.first?.totpSecret.value == "GEZDGNBVGY3TQOJQ")
         #expect(try preview(csv, uses, vault).alreadySaved == [2])
-    }
-
-    @Test func aLoginWithoutACodeSetsNoneAside() throws {
-        let csv = "title,website,user,password,code\nGitHub,https://github.com,alice,pw,GEZDGNBVGY3TQOJQ\n"
-        let uses: [ColumnUse] = [.field(.title), .field(.url), .field(.username), .field(.password), .field(.totp)]
-        let conflict = try #require(preview(csv, uses, vault([github()])).conflicts.first)
-        #expect(conflict.canUpdate && !conflict.setsCodeAside)
     }
 }

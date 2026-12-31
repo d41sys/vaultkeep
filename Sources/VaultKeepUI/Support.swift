@@ -28,11 +28,23 @@ enum ErrorText {
         }
         #endif
         switch error {
+        case let error as OnePasswordFileError:
+            let again = "Export it from 1Password again."
+            switch error {
+            case .damagedArchive: return "This file is damaged or not a .1pux file. \(again)"
+            case .encrypted: return "This file is encrypted. VaultKeep imports the .1pux file as 1Password exports it, without a password."
+            case .notAnExport: return "This ZIP file has no 1Password data in it. Pick the .1pux file 1Password exported."
+            case .damagedData: return "The data in this file is damaged. \(again)"
+            case .tooLarge:
+                return "This file is too large. The limit is \(LoginImport.onePuxDataLimit / 1_048_576) MB of data, not counting attached files."
+            case .tooManyItems:
+                return "This file has too many items. The limit is \(LoginImport.rowLimit.formatted())."
+            }
         case let error as ImportError:
-            let supported = "VaultKeep imports the CSV file exported by \(ImportSource.all.map(\.name).formatted(.list(type: .or))), and other CSV files whose first row names the columns."
+            let supported = "VaultKeep imports 1Password’s .1pux file, the CSV file exported by \(ImportSource.all.map(\.name).formatted(.list(type: .or))), and other CSV files whose first row names the columns."
             switch error {
             case .tooLarge, .tooManyRows:
-                return "This file is too large. \(supported) The limit is \(CSVImport.byteLimit / 1_048_576) MB and \(CSVImport.rowLimit.formatted()) rows."
+                return "This file is too large. \(supported) The limit is \(LoginImport.byteLimit / 1_048_576) MB and \(LoginImport.rowLimit.formatted()) rows."
             case .notText: return "This is not a UTF-8 text file. \(supported)"
             case .badQuotes(let row):
                 return "Row \(row) has a quotation mark that is not closed or not doubled, so the file cannot be read reliably."
