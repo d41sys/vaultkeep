@@ -92,6 +92,22 @@ private final class Dialog: AuthenticationContext, Sendable {
             return response
         }
 
+        /// The connected browser submits a new login; waits for the save prompt.
+        func save() async throws -> (response: Task<BrowserResponse, Never>, nonce: String) {
+            let request = try BrowserRequest.signed(
+                .saveLogin, clientID: "client-001", key: key,
+                payload: BrowserPayload.SaveLogin(url: "https://shop.example/signup", username: "alice",
+                                                  password: "new-password", offersNever: true))
+            let service = browser.service!
+            let response = Task { await service.handle(request) }
+            while browser.pendingSave == nil { await Task.yield() }
+            return (response, request.nonce)
+        }
+
+        func outcome(of save: (response: Task<BrowserResponse, Never>, nonce: String)) async throws -> BrowserResult.SaveLogin.Outcome {
+            try await save.response.value.result(BrowserResult.SaveLogin.self, key: key, nonce: save.nonce).result
+        }
+
         /// Clicks Approve and waits for the system's dialog.
         func approve() async {
             browser.answerAssociation(browser.pendingAssociation!.id, allow: true)
@@ -161,6 +177,24 @@ private final class Dialog: AuthenticationContext, Sendable {
         app.browser.answerAssociation(app.browser.pendingAssociation!.id, allow: false)
         _ = await second.value
         #expect(app.browser.clients.isEmpty)
+    }
+
+    @Test func closingTheSavePromptIsNotNeverForTheSite() async throws {
+        let app = try await App()
+        let response = try await app.connect()
+        await app.approve()
+        _ = await response.value
+        let saved = app.session.vault!.credentials.count
+
+        let closed = try await app.save()
+        app.browser.closeSavePrompt()
+        #expect(try await app.outcome(of: closed) == .declined)
+
+        let never = try await app.save()
+        app.browser.answerSave(.never)
+        #expect(try await app.outcome(of: never) == .never)
+        #expect(app.session.vault!.credentials.count == saved)
+        #expect(app.browser.pendingSave == nil)
     }
 }
 #endif

@@ -24,6 +24,7 @@ test('Connect opens one window that stays open, and shows it again if it is ther
   globalThis.document = { getElementById: (id) => (elements[id] ??= element()), createElement: element };
   globalThis.window = { close: () => { popupClosed += 1; } };
   globalThis.chrome = {
+    commands: { getAll: async () => [] },
     tabs: { query: async () => [{ id: 7 }] },
     runtime: {
       getURL: (path) => `chrome-extension://ext/${path}`,

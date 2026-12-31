@@ -358,7 +358,7 @@ public struct BrowserRequestView: View {
             if idle { dismissWindow(id: MacWindowID.browserRequest) }
         }
         .onDisappear {
-            if model.browser.pendingSave != nil { model.browser.answerSave(.decline) }
+            model.browser.closeSavePrompt()
         }
     }
 }
@@ -478,23 +478,46 @@ struct SavePrompt: View {
                 }
             }
 
-            HStack(spacing: VKSpace.xs) {
-                Button("Not now", role: .cancel) { answer(.decline) }
-                    .keyboardShortcut(.cancelAction)
-                Spacer()
-                if let updateTarget, !request.duplicates.isEmpty {
-                    Button("Update") { answer(.update(updateTarget, username: draft.username, password: draft.password)) }
+            // One row, or where it does not hold them all, the ways to save above the ways not to.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: VKSpace.xs) {
+                    refusals(fillsWidth: false)
+                    Spacer()
+                    saves(fillsWidth: false)
                 }
-                // No default button: a page decides when this window appears, and a Return already on its way must
-                // not save anything.
-                Button("Save as new") {
-                    reportingErrors(to: $errorMessage) { answer(.save(try draft.cleaned())) }
+                VStack(spacing: VKSpace.xs) {
+                    HStack(spacing: VKSpace.xs) { saves(fillsWidth: true) }
+                    HStack(spacing: VKSpace.xs) { refusals(fillsWidth: true) }
                 }
             }
-            .buttonStyle(.vkSecondary)
         }
         .padding(VKSpace.lg)
         .errorAlert($errorMessage)
+    }
+
+    @ViewBuilder private func refusals(fillsWidth: Bool) -> some View {
+        Group {
+            Button("Not now", role: .cancel) { answer(.decline) }
+                .keyboardShortcut(.cancelAction)
+            if request.offersNever {
+                Button("Never for this site") { answer(.never) }
+            }
+        }
+        .buttonStyle(.vk(isPrimary: false, fillsWidth: fillsWidth))
+    }
+
+    @ViewBuilder private func saves(fillsWidth: Bool) -> some View {
+        Group {
+            if let updateTarget, !request.duplicates.isEmpty {
+                Button("Update") { answer(.update(updateTarget, username: draft.username, password: draft.password)) }
+            }
+            // No default button: a page decides when this window appears, and a Return already on its way must
+            // not save anything.
+            Button("Save as new") {
+                reportingErrors(to: $errorMessage) { answer(.save(try draft.cleaned())) }
+            }
+        }
+        .buttonStyle(.vk(isPrimary: false, fillsWidth: fillsWidth))
     }
 }
 #endif

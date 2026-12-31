@@ -176,7 +176,7 @@ public enum PasteParser {
         if d.title.isEmpty, let first = free.first, first.count <= 40 { d.title = free.removeFirst() }
         d.notes = free.joined(separator: "\n")
         if d.title.isEmpty, let host = d.urls.first.flatMap({ URL(string: $0)?.host() }) {
-            d.title = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+            d.title = URLMatcher.withoutWWW(host)
         }
         return Block(draft: d, refusedLink: refusedLink)
     }
@@ -325,7 +325,7 @@ public enum PasteParser {
               let url = normalizedURL(String(match.2)), let host = URL(string: url)?.host()?.lowercased() else { return nil }
         // "github" of "help.github.com", "shop" of "www.shop.co.uk".
         var labels = host.split(separator: ".").dropLast()
-        if labels.count > 1, ["co", "com", "net", "org", "gov", "edu", "ac"].contains(labels.last) { labels.removeLast() }
+        if labels.count > 1, let last = labels.last, URLMatcher.secondLevelNames.contains(last) { labels.removeLast() }
         let name = String(match.1)
         let words = name.lowercased().split { !$0.isLetter && !$0.isNumber }
         guard let domain = labels.last, words.contains(where: { $0.count >= 3 && domain.contains($0) }) else { return nil }
