@@ -49,6 +49,12 @@ public struct VaultIdentity: Codable, Sendable {
     public var passwordKey: Versioned<PasswordWrappedKey>
 }
 
+/// What a user can check a vault file by: the last change, by its own time stamps, and the number of logins.
+public struct VaultSummary: Equatable, Sendable {
+    public let lastChange: Date
+    public let loginCount: Int
+}
+
 /// A decrypted vault held in memory. Mutations stamp each changed field with this device's clock.
 public final class UnlockedVault {
     public let vaultID: UUID
@@ -494,6 +500,9 @@ public final class UnlockedVault {
 
     /// When the newest change to a login or the master password was made, on whichever device.
     public var lastChange: Date { newestStamp.date }
+
+    /// Opening a file decodes every login in it, so this is what there is in one that opened.
+    public var summary: VaultSummary { VaultSummary(lastChange: lastChange, loginCount: credentials.count) }
 
     private var newestStamp: Stamp { records.values.reduce(passwordKey.stamp) { max($0, $1.lastModified) } }
 

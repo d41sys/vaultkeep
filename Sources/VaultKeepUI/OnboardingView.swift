@@ -8,10 +8,17 @@ import VaultPlatform
 struct OnboardingView: View {
     let model: AppModel
 
-    private enum Route: Hashable { case create, join }
+    private enum Route: Hashable {
+        case create, join
+        #if os(macOS)
+        case backup(URL)
+        #endif
+    }
 
     #if os(macOS)
     @State private var route: Route?
+    @State private var isPickingBackup = false
+    @State private var errorMessage: String?
 
     var body: some View {
         Group {
@@ -20,13 +27,24 @@ struct OnboardingView: View {
                 welcome {
                     Button("Create a New Vault") { route = .create }
                         .buttonStyle(.vk(isPrimary: true, fillsWidth: true))
+                    Button("Start from a Backup File…") { isPickingBackup = true }
+                        .buttonStyle(.vk(isPrimary: false, fillsWidth: true))
                     Button { route = .join } label: { experimental("Join from Another Device") }
                         .buttonStyle(.vk(isPrimary: false, fillsWidth: true))
                 }
             case .create: CreateVaultView(model: model, onBack: { route = nil })
             case .join: JoinVaultView(model: model, onBack: { route = nil })
+            case .backup(let file): StartFromBackupView(model: model, file: file, onBack: { route = nil })
             }
         }
+        // Any file can be picked: one that is no vault file says so once it is opened.
+        .fileImporter(isPresented: $isPickingBackup, allowedContentTypes: [.data]) { result in
+            switch result {
+            case .success(let file): route = .backup(file)
+            case .failure(let error): errorMessage = ErrorText.message(for: error)
+            }
+        }
+        .errorAlert($errorMessage)
         .ignoresSafeArea(.container, edges: .top)
     }
     #else

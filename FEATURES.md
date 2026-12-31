@@ -78,6 +78,7 @@ Priority: **P0** first release · **P1** next · **P2** later · **Skip** does n
 | Credential Exchange import (`ASCredentialImportManager`, iOS/macOS 26) | Apple, Bitwarden, Dashlane | P0 |
 | Credential Exchange export | Apple, Bitwarden, Dashlane | P1 |
 | CSV import | all | P0 |
+| Encrypted copy of the vault, and starting a new Mac from it | KeePassXC, Strongbox | P0 |
 | KDBX import and export | all | P1 |
 | Mac relays to NAS / SFTP / encrypted iCloud backup | Strongbox | P2 |
 | Optional CloudKit sync | Strongbox Sync, Secrets | P2 |
@@ -125,6 +126,9 @@ or other people: **Skip**. One exception: AirDrop / QR handoff of a single item 
 
 v0.1.0 supports the Mac app, the Chrome extension, CSV import and the `vaultkeep` CLI on macOS 15 and later. The iPhone app,
 system AutoFill, device sync and Credential Exchange import are in the repository as experimental.
+
+To move to a new Mac, save an encrypted copy on the old one and start from it on the new one: see
+[Move to a new Mac](README.md#move-to-a-new-mac).
 
 Vault + Face ID + backups · logins with history and TOTP · iOS and Mac AutoFill with one-time codes and save
 prompt · Chrome extension · Multipeer sync · paste chat box with duplicate check · Credential Exchange import ·

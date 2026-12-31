@@ -1,11 +1,37 @@
+#if os(macOS)
+import AppKit
+#endif
 import Foundation
 import Security
 import SwiftUI
+import UniformTypeIdentifiers
 import VaultCore
 import VaultPlatform
 import VaultSync
 #if os(macOS)
 import VaultBrowser
+#endif
+
+#if os(macOS)
+// MARK: Files
+
+/// The system's save panel, on the front window; nil if the user cancels. Cancelling the task takes it down.
+@MainActor
+func chooseFileToSave(named name: String, of type: UTType) async -> URL? {
+    let panel = NSSavePanel()
+    panel.nameFieldStringValue = name
+    panel.allowedContentTypes = [type]
+    return await withTaskCancellationHandler {
+        let response = if let window = NSApp.keyWindow {
+            await panel.beginSheetModal(for: window)
+        } else {
+            await panel.begin()
+        }
+        return response == .OK ? panel.url : nil
+    } onCancel: {
+        Task { @MainActor in panel.cancel(nil) }
+    }
+}
 #endif
 
 // MARK: Errors
@@ -66,6 +92,7 @@ enum ErrorText {
             case .vaultExists: return "This device already has a vault."
             case .needsRecovery: return "Your vault file is missing. Open a backup in the VaultKeep window."
             case .fileChanged: return "The vault file changed meanwhile. Open the backup again."
+            case .inVaultFolder: return "Choose a place outside VaultKeep’s own folder."
             }
         case let error as BiometricError:
             return message(for: error)

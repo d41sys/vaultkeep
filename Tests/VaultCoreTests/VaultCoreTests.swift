@@ -652,3 +652,20 @@ func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations: 1, para
         #expect(PasteParser.parse("").isEmpty)
     }
 }
+
+@Suite struct VaultSummaryTests {
+    @Test func theSummaryCountsTheLoginsThereAreAndDatesTheLastChange() throws {
+        let kdf = KDFParams(memoryKiB: 8, iterations: 1, parallelism: 1, salt: Data(repeating: 1, count: 16))
+        let vault = try UnlockedVault.create(password: "correct horse", kdf: kdf)
+        let kept = vault.add(CredentialDraft(title: "Kept"))
+        let gone = vault.add(CredentialDraft(title: "Gone"))
+        try vault.delete(gone.id)
+
+        let summary = try UnlockedVault.open(vault.serialized(), password: "correct horse").summary
+
+        // A deletion is a change, and what is deleted is no login.
+        #expect(summary.loginCount == 1)
+        #expect(summary.lastChange > kept.lastModified.date || summary.lastChange == kept.lastModified.date)
+        #expect(summary.lastChange == vault.changes(since: 0).map(\.lastModified).max()?.date)
+    }
+}

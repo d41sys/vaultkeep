@@ -439,7 +439,9 @@ private struct BreakingChannel: SyncChannel {
         #expect(session.vault?.credentials.map(\.title.value) == ["Example", "From peer"])
     }
 
-    @Test func afterABackupReplacedTheVaultAPeerStillReceivesAndKeepsLaterChanges() async throws {
+    /// Also when the file is one the user starts from after nothing is left of the vault here.
+    @Test(arguments: [false, true])
+    func afterABackupReplacedTheVaultAPeerStillReceivesAndKeepsLaterChanges(fromACopy: Bool) async throws {
         try folder.saveExampleVault()
         let session = folder.session()
         try await session.unlock(password: TemporaryVaultFolder.password)
@@ -466,6 +468,9 @@ private struct BreakingChannel: SyncChannel {
 
         try await syncPeer(over: first)
         _ = try folder.store.makeBackup(of: try #require(session.vault))
+        let copy = FileManager.default.temporaryDirectory.appending(path: "copy-\(UUID().uuidString).vaultkeep")
+        defer { try? FileManager.default.removeItem(at: copy) }
+        try session.saveEncryptedCopy(to: copy)
         // Both devices move on, and each learns how far the other got.
         for i in 0..<5 { try session.add(CredentialDraft(title: "Later \(i)")) }
         peerVault.add(CredentialDraft(title: "From peer"))
@@ -473,9 +478,16 @@ private struct BreakingChannel: SyncChannel {
         #expect(session.vault?.credentials.count == 7)
 
         session.lock()
-        try await session.openBackupToRecover(folder.store.datedBackups().first,
-                                              password: TemporaryVaultFolder.password)
-        try session.replaceVaultWithOpenedBackup()
+        if fromACopy {
+            try FileManager.default.removeItem(at: folder.store.directory)
+            try session.reloadFromDisk()
+            try await session.openFile(copy, password: TemporaryVaultFolder.password)
+            try session.startFromOpenedFile()
+        } else {
+            try await session.openBackupToRecover(folder.store.datedBackups().first,
+                                                  password: TemporaryVaultFolder.password)
+            try session.replaceVaultWithOpenedBackup()
+        }
         let example = try #require(session.vault?.credentials.first { $0.title.value == "Example" })
         var draft = CredentialDraft(example)
         draft.username = "after the restore"

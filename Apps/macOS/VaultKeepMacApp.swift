@@ -60,6 +60,9 @@ struct VaultKeepMacApp: App {
                 Button("Export…") {
                     model.requestExport()
                 }
+                Button("Save an Encrypted Copy…") {
+                    model.requestEncryptedCopy()
+                }
             }
 
             LoginOrderCommands(model: model)
