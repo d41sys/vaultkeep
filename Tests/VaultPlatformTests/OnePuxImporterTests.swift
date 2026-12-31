@@ -161,8 +161,8 @@ import VaultPlatform
     /// The window stays responsive: the main actor runs while the file is read and compared.
     ///
     /// Other tests hold the main actor too, for seconds on a busy machine. The import holds it for at most the longest
-    /// wait measured, so one import without a long wait is proof. Measured shares of the whole import: about 1% as it
-    /// is, at least 18% with only the reading on the main actor, more with the comparing.
+    /// wait measured, so one import without a long wait is proof. Measured shares of the whole import: about 0.5% as it
+    /// is, at least 20% with only the reading on the main actor, at least 59% with only the comparing.
     @Test func theMainActorStaysFreeWhileTwentyThousandItemsAreRead() async throws {
         let session = try await unlocked()
         let items = (0..<LoginImport.rowLimit).map { item.replacingOccurrences(of: "new.example", with: "s\($0).example") }
@@ -192,20 +192,23 @@ private final class MainThreadProbe: @unchecked Sendable {
         Thread.detachNewThread { [self] in
             let answered = DispatchSemaphore(value: 0)
             while !lock.withLock({ isStopped }) {
-                DispatchQueue.main.async { answered.signal() }
+                DispatchQueue.main.async { [self] in
+                    note()
+                    answered.signal()
+                }
                 answered.wait()
-                note()
                 Thread.sleep(forTimeInterval: 0.005)
             }
         }
     }
 
-    /// The time between two answers counts whole, so that a hold is never missed.
+    /// Called on the main thread. The time between two answers counts whole, so that no hold is missed or split.
     private func note() {
+        let now = ContinuousClock.now
         lock.withLock {
             guard !isStopped else { return }
-            longest = max(longest, .now - last)
-            last = .now
+            longest = max(longest, now - last)
+            last = now
         }
     }
 
