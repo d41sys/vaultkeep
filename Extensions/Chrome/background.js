@@ -174,24 +174,56 @@ async function login(url, id) {
 /** Asks the tab's top frame to fill `id`; the content script fetches the secret for its own origin. */
 async function fillTab(tabId, id) {
   const message = { type: 'fill-request', id };
+  let response;
   try {
-    await chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
+    response = await chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
   } catch {
     // Page loaded before the extension was installed or reloaded: inject and retry once.
     await chrome.scripting.executeScript({
       target: { tabId, frameIds: [0] }, files: ['lib/forms.js', 'lib/ui-guard.js', 'lib/save-offer.js', 'content.js'],
     });
-    await chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
+    response = await chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
   }
+  if (!response?.ok) throw new VaultKeepError(response?.error ?? 'internal-error');
   return {};
 }
+
+/** The page the shortcut found no login form on, until the popup has said so. */
+let formless;
+
+/** Fills the page's only login. Anything else is for the popup to show, or to settle with a choice. */
+async function fillByShortcut(tab) {
+  let url;
+  try {
+    url = await tabURL(tab.id);
+    const found = await logins(url);
+    if (found.length === 1) {
+      // The answer is for the page the key was pressed on: a tab that has moved on, or gone behind, is left alone.
+      const [active] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
+      if (active?.id !== tab.id || active.url !== url) return;
+      await fillTab(tab.id, found[0].id);
+      return;
+    }
+  } catch (error) {
+    if (error.code === 'no-fields') formless = { tabId: tab.id, url };
+  }
+  await chrome.action.openPopup({ windowId: tab.windowId });
+}
+
+// Only Chrome raises a command, from a key the user pressed: no message reaches this.
+chrome.commands.onCommand.addListener((command, tab) => {
+  if (command === 'fill-login' && tab) return fillByShortcut(tab);
+});
 
 const handlers = {
   // From the popup.
   'status': () => status(),
   'popup-list': async (m) => {
     const url = await tabURL(m.tabId);
-    return { url, logins: (await logins(url)).map(summary) };
+    const found = (await logins(url)).map(summary);
+    const notice = formless?.tabId === m.tabId && formless.url === url ? 'no-fields' : undefined;
+    formless = undefined;
+    return { url, logins: found, notice };
   },
   // The app writes the clipboard, so the copy is cleared later and stays on this Mac.
   'popup-copy': async (m) => call('copy', { id: m.id, field: m.field, url: await tabURL(m.tabId) }),

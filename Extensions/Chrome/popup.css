@@ -39,6 +39,7 @@ button.primary:focus-visible { outline-offset: 2px; }
 /* A line: without it the button reads as one more of the last login. */
 footer { display: flex; justify-content: space-between; align-items: center; padding-top: 12px; border-top: 1px solid var(--line); }
 #toast { color: var(--muted); }
+#shortcut { color: var(--muted); font-size: 12px; margin: 0; }
 body.connect { width: auto; padding: 20px; text-align: center; }
 .connect h1 { font-size: 15px; margin: 0; }
 #code { font: 600 34px ui-monospace, Menlo, monospace; letter-spacing: 2px; margin: 0; }
