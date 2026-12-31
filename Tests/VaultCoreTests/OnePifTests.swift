@@ -278,6 +278,11 @@ import Testing
             + #"{"designation":"username","name":"u","value":"\#(one)"}]"#))
         #expect(mail.username.value.hasSameBytes(as: one))
         #expect(mail.customFields.value.map { Array($0.value.utf8) } == [Array(two.utf8)])
+
+        let site = try login(item(secure: #""password":"\#(two)","fields":["#
+            + #"{"designation":"password","name":"p","value":"\#(one)"}]"#))
+        #expect(site.password.value.hasSameBytes(as: one))
+        #expect(site.customFields.value.map { Array($0.value.utf8) } == [Array(two.utf8)])
     }
 
     @Test func anUnknownKeyIsListedOncePerItem() throws {

@@ -59,7 +59,7 @@ extension OnePasswordItem {
         let other = text(contents["password"], "Password")
         if password.isEmpty, type == nil {
             password = other
-        } else if other != password {
+        } else if !other.hasSameBytes(as: password) {
             add("Password", other, secret: true)
         }
         for section in Self.list(contents["sections"]) {
