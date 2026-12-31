@@ -107,6 +107,31 @@ export class App {
     }
   }
 
+  /** Clicks what has this text, whatever it is. */
+  async pick(text, wanted) { await this.#ask('click', (await this.find(text, wanted)).index); }
+
+  /** The menu commands with a tick, each as "Menu > Command". */
+  async tickedMenus() { return this.#ask('tickedMenus'); }
+
+  /** What is chosen in every open or save panel from now on: a file or folder to open, or the folder to save in. */
+  async picks(path) { await this.#ask('picks', path); }
+
+  /** Opens `url` the way a click in a browser does. */
+  async link(url) {
+    const problem = await this.#ask('link', url);
+    if (problem) throw new Error(`the link was not sent: ${problem}`);
+  }
+
+  /** The title of the window that gets what is typed. */
+  async keyWindow() { return this.#ask('keyWindow'); }
+
+  async minimize(title) { await this.#ask('minimize', title); }
+
+  async closeWindow(title) { await this.#ask('closeWindow', title); }
+
+  /** Puts an image of a QR code with this text on the app's stand-in for the clipboard. */
+  async copyQR(text) { await this.#ask('copyQR', text); }
+
   /** The app's stand-in for the clipboard. */
   async clipboard() { return this.#ask('clipboard'); }
 

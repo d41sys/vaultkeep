@@ -18,15 +18,23 @@ extension View {
 extension View {
     /// For whatever stands in the footer of a form section: small gray text that starts where the text of the rows does.
     /// A Mac app built with the macOS 26 SDK gets that by itself. With the next one a footer looks like the text of a
-    /// row, ends at the trailing edge and starts outside the rows.
+    /// row, ends at the trailing edge and starts outside the rows. In a sheet that form also puts the parts of a footer
+    /// side by side, and overrules an alignment that is set outside a stack.
     func vkFooter() -> some View {
-        multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            #if os(macOS)
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .padding(.leading, VKLayout.footerInset)
-            #endif
+        Group(subviews: self) { parts in
+            // An empty stack would still take the room of a footer.
+            if !parts.isEmpty {
+                VStack(alignment: .leading, spacing: VKSpace.xxs) {
+                    parts.multilineTextAlignment(.leading)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                #if os(macOS)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .padding(.leading, VKLayout.footerInset)
+                #endif
+            }
+        }
     }
 }
 
