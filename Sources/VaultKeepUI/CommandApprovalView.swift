@@ -69,8 +69,9 @@ struct CommandApprovalPrompt: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: VKSpace.md) {
-            HStack(spacing: VKSpace.sm) {
+            VKTitleRow(pictureSize: 48) {
                 VaultShieldEmblem(symbol: "terminal.fill", size: 48)
+            } words: {
                 Text(request.coversSession ? "Allow this terminal?" : "Allow this command?")
                     .font(.title3.bold())
             }

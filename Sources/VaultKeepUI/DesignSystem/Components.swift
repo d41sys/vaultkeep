@@ -170,6 +170,33 @@ struct MonogramAvatar: View {
     }
 }
 
+// MARK: - Title Row
+
+/// What something is: its picture, its name and maybe a line under it, and maybe buttons at the end. The picture and the
+/// buttons stay in place however many lines the name takes; only words that are lower than the picture are centered on it.
+struct VKTitleRow<Picture: View, Words: View, Buttons: View>: View {
+    let pictureSize: CGFloat
+    @ViewBuilder let picture: Picture
+    @ViewBuilder let words: Words
+    @ViewBuilder let buttons: Buttons
+
+    var body: some View {
+        HStack(alignment: .top, spacing: VKSpace.sm) {
+            picture
+            VStack(alignment: .leading, spacing: VKSpace.hair) { words }
+                .frame(maxWidth: .infinity, minHeight: pictureSize, alignment: .leading)
+            buttons
+                .frame(minHeight: pictureSize)
+        }
+    }
+}
+
+extension VKTitleRow where Buttons == EmptyView {
+    init(pictureSize: CGFloat, @ViewBuilder picture: () -> Picture, @ViewBuilder words: () -> Words) {
+        self.init(pictureSize: pictureSize, picture: picture, words: words) { EmptyView() }
+    }
+}
+
 // MARK: - Shield Emblem
 
 struct VaultShieldEmblem: View {
