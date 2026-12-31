@@ -58,7 +58,7 @@ struct VaultListView: View {
 
     private var filtered: [Credential] {
         let query = SearchQuery(search)
-        return model.credentials.filter { credential in
+        return model.credentials.ordered(by: model.loginOrder).filter { credential in
             (tagFilter.map { credential.tags.value.contains($0) } ?? true) && credential.matches(query)
         }
     }
@@ -83,6 +83,7 @@ struct VaultListView: View {
             }
         }
         .onChange(of: search) { model.session.noteActivity() }
+        .onChange(of: model.loginOrder) { model.session.noteActivity() }
         .onChange(of: selection) { model.session.noteActivity() }
         .onChange(of: allTags) { _, tags in
             if let tagFilter, !tags.contains(tagFilter) { self.tagFilter = nil }
@@ -214,12 +215,13 @@ struct VaultListView: View {
                     }
                 }
                 .pickerStyle(.inline)
+                LoginOrderPicker(order: Bindable(model).loginOrder)
+                    .pickerStyle(.inline)
             } label: {
-                Label(tagFilter ?? "Filter by tag",
+                Label(tagFilter ?? "Filter and sort",
                       systemImage: tagFilter == nil ? "line.3.horizontal.decrease.circle"
                                                     : "line.3.horizontal.decrease.circle.fill")
             }
-            .disabled(allTags.isEmpty)
         }
         ToolbarItem {
             Button("Lock", systemImage: "lock", action: model.lockVault)

@@ -180,9 +180,30 @@
     return values;
   }
 
+  const MAX_RULES_LENGTH = 1000;
+
+  /**
+   * What the new-password fields of a form say about the password, from [{ passwordRules, minLength, maxLength }] in
+   * order, with the DOM's -1 for a length that is not set. Undefined if they say nothing. The page wrote all of it:
+   * longer rules than the app takes never leave the page, and only the app reads them.
+   */
+  function pageRules(fields) {
+    const rules = {};
+    const text = fields.map((f) => f.passwordRules?.trim()).find(Boolean);
+    if (text) {
+      if (text.length > MAX_RULES_LENGTH) rules.tooLong = true;
+      else rules.passwordRules = text;
+    }
+    const minimums = fields.map((f) => f.minLength).filter((n) => n > 0);
+    const maximums = fields.map((f) => f.maxLength).filter((n) => n >= 0);
+    if (minimums.length) rules.minLength = Math.max(...minimums);
+    if (maximums.length) rules.maxLength = Math.min(...maximums);
+    return Object.keys(rules).length ? rules : undefined;
+  }
+
   const api = {
     passwordMemory, otpScore, isOTPField, isPasswordField, isNewPasswordField, usernameScore, classify, submittedPassword,
-    loginPasswords, loginGroup, loginValues,
+    loginPasswords, loginGroup, loginValues, pageRules,
   };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.VaultKeepForms = api;

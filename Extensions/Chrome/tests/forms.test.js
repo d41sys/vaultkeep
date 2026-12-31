@@ -151,3 +151,24 @@ test('a page with only a username field takes the username, and nothing from a l
   assert.deepEqual(forms.loginValues(first, saved), [['user', 'alice']]);
   assert.deepEqual(forms.loginValues(first, { username: '', password: 'secret' }), []);
 });
+
+const stated = (passwordRules = null, minLength = -1, maxLength = -1) => ({ passwordRules, minLength, maxLength });
+
+test('a page that states no password rules adds nothing to the request', () => {
+  assert.equal(forms.pageRules([stated(), stated('   ')]), undefined);
+  assert.equal(forms.pageRules([]), undefined);
+});
+
+test('the new-password fields together state the rules, with the stricter length of each', () => {
+  assert.deepEqual(forms.pageRules([stated(null, 8, 64), stated('required: digit;', 12, 16)]),
+    { passwordRules: 'required: digit;', minLength: 12, maxLength: 16 });
+  // A field that takes nothing is for the app to judge; a minimum of nothing says nothing.
+  assert.deepEqual(forms.pageRules([stated(null, 0, 0)]), { maxLength: 0 });
+  assert.deepEqual(forms.pageRules([stated('<b>unicode 😀</b>')]), { passwordRules: '<b>unicode 😀</b>' });
+});
+
+test('rules over 1,000 characters never leave the page', () => {
+  assert.equal(forms.pageRules([stated('x'.repeat(1000))]).passwordRules.length, 1000);
+  assert.deepEqual(forms.pageRules([stated('x'.repeat(1001), -1, 12)]), { tooLong: true, maxLength: 12 });
+  assert.deepEqual(forms.pageRules([stated('x'.repeat(1_000_000))]), { tooLong: true });
+});

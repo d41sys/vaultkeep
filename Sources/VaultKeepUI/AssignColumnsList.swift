@@ -137,6 +137,9 @@ extension ImportField {
         case .password: "password"
         case .totp: "one-time code"
         case .notes: "notes"
+        case .tags: "tags"
+        case .favorite: "favorite mark"
+        case .otherURLs: "other websites"
         case .customFields: "custom fields"
         }
     }
