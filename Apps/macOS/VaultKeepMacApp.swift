@@ -62,6 +62,8 @@ struct VaultKeepMacApp: App {
                 }
             }
 
+            LoginOrderCommands(model: model)
+
             CommandMenu("Vault") {
                 Button("Find Logins") {
                     model.requestFocusSearch()

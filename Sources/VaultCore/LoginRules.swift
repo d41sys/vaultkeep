@@ -171,6 +171,32 @@ extension String {
     }
 }
 
+/// The order of a list of logins: by title, or by a date with the newest first.
+public enum LoginOrder: String, CaseIterable, Sendable {
+    case title, dateChanged, dateAdded
+}
+
+extension [Credential] {
+    /// The logins, which come by title, in `order`. The title also settles equal dates.
+    public func ordered(by order: LoginOrder) -> [Credential] {
+        let date: (Credential) -> Stamp
+        switch order {
+        case .title: return self
+        case .dateChanged: date = \.lastModified
+        // A record gets its deletion flag when it is created, and keeps that stamp until it is deleted.
+        case .dateAdded: date = \.deleted.stamp
+        }
+        // The node of a stamp says nothing about time.
+        return map { (login: $0, date: date($0)) }
+            .sorted { a, b in
+                if a.date.millis != b.date.millis { return a.date.millis > b.date.millis }
+                if a.date.counter != b.date.counter { return a.date.counter > b.date.counter }
+                return a.login.precedes(b.login)
+            }
+            .map(\.login)
+    }
+}
+
 extension Credential {
     /// By title, then username. The identifier settles the rest, or two processes could list the same logins in
     /// different orders.

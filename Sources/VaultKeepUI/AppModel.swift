@@ -80,6 +80,10 @@ public final class AppModel {
             defaults.set(autoLockInterval.map { Int($0.components.seconds) } ?? 0, forKey: Self.autoLockKey)
         }
     }
+    /// The order of the list of logins. Kept in the app's defaults.
+    var loginOrder = LoginOrder.title {
+        didSet { defaults.loginOrder = loginOrder }
+    }
     /// A Credential Exchange import the system handed over; reviewed once the vault is unlocked.
     public var pendingImport: NSUserActivity?
     /// A failure to show at the root, for errors whose screen went away (e.g. vault created but biometrics failed).
@@ -126,6 +130,7 @@ public final class AppModel {
             autoLockInterval = seconds > 0 ? .seconds(seconds) : nil
         }
         session.autoLockInterval = autoLockInterval
+        loginOrder = defaults.loginOrder
         observeSession()
     }
 

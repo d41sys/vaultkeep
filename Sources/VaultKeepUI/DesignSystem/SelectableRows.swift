@@ -106,6 +106,8 @@ private struct HighlightBounds: PreferenceKey {
 /// `VKSelectableRows` that scroll to keep the selected row in view.
 struct VKSelectableList<Item: Identifiable, Row: View, Menu: View>: View {
     let rows: VKSelectableRows<Item, Row, Menu>
+    /// How the rows are sorted. Another order brings the selected row into view even if it stays in its place.
+    var order: AnyHashable?
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -115,6 +117,9 @@ struct VKSelectableList<Item: Identifiable, Row: View, Menu: View>: View {
             // Margins, not padding: a row scrolled into view keeps its distance from the edges too.
             .contentMargins(VKSpace.inset, for: .scrollContent)
             .onChange(of: rows.selection) { showSelection(proxy) }
+            // Once the rows are laid out in the new order. A row that a save or a sync moves does not scroll the list:
+            // the user may be reading elsewhere in it.
+            .onChange(of: order) { Task { showSelection(proxy) } }
             // A list opens at its top. Scrolling there before it is laid out hides the first rows on macOS 26.
             .onAppear { if !isFirstSelected { showSelection(proxy) } }
         }
