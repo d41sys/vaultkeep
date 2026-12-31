@@ -140,7 +140,32 @@
     };
   }
 
-  const api = { passwordMemory, otpScore, isOTPField, isPasswordField, isNewPasswordField, usernameScore, classify, submittedPassword };
+  /** The password fields a saved login goes into: the current ones, else a lone password field. */
+  function loginPasswords({ passwords, newPasswords }) {
+    return passwords.length === 1 ? passwords : passwords.filter((_, k) => !newPasswords[k]);
+  }
+
+  /**
+   * The group a saved login is filled into, of those the content script found; the focused one first. Undefined if
+   * none has a field for it: a group of only one-time-code or new-password fields takes none.
+   */
+  function loginGroup(groups, focused, isVisible) {
+    if (focused && (focused.username || loginPasswords(focused).length)) return focused;
+    return groups.find((g) => loginPasswords(g).some(isVisible))
+      ?? groups.find((g) => g.username && isVisible(g.username));
+  }
+
+  /** What filling `group` with a login writes, as [field, value] pairs. */
+  function loginValues(group, { username, password }) {
+    const values = loginPasswords(group).map((field) => [field, password]);
+    if (group.username && username) values.unshift([group.username, username]);
+    return values;
+  }
+
+  const api = {
+    passwordMemory, otpScore, isOTPField, isPasswordField, isNewPasswordField, usernameScore, classify, submittedPassword,
+    loginPasswords, loginGroup, loginValues,
+  };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.VaultKeepForms = api;
 })(globalThis);

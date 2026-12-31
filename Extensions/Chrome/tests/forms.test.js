@@ -89,3 +89,32 @@ test('a field that was a password field stays one when the page shows its text',
   assert.equal(typeOf(current), 'password');
   assert.equal(typeOf({ type: 'text' }), 'text');
 });
+
+/** A field group as the content script builds it, with names standing in for the inputs. */
+const group = (props) => ({ username: null, passwords: [], newPasswords: [], otp: [], ...props });
+const shown = () => true;
+const saved = { username: 'alice', password: 'secret' };
+const codeOnly = group({ otp: ['code'] });
+const newAndConfirm = group({ passwords: ['new', 'confirm'], newPasswords: [true, true] });
+const signIn = group({ username: 'user', passwords: ['password'], newPasswords: [false] });
+
+test('a fill never chooses fields a saved login cannot go into, focused or not', () => {
+  assert.equal(forms.loginGroup([codeOnly], codeOnly, shown), undefined);
+  assert.equal(forms.loginGroup([newAndConfirm], undefined, shown), undefined);
+  assert.equal(forms.loginGroup([newAndConfirm], newAndConfirm, shown), undefined);
+  assert.equal(forms.loginGroup([codeOnly, signIn], codeOnly, shown), signIn);
+  assert.equal(forms.loginGroup([newAndConfirm, signIn], newAndConfirm, shown), signIn);
+});
+
+test('a lone password field takes the password, even one marked new', () => {
+  const lone = group({ passwords: ['password'], newPasswords: [true] });
+  assert.equal(forms.loginGroup([codeOnly, lone], undefined, shown), lone);
+  assert.deepEqual(forms.loginValues(lone, saved), [['password', 'secret']]);
+});
+
+test('a page with only a username field takes the username, and nothing from a login without one', () => {
+  const first = group({ username: 'user' });
+  assert.equal(forms.loginGroup([first], undefined, shown), first);
+  assert.deepEqual(forms.loginValues(first, saved), [['user', 'alice']]);
+  assert.deepEqual(forms.loginValues(first, { username: '', password: 'secret' }), []);
+});

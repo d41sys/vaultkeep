@@ -143,13 +143,13 @@
     el.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
-  function fillLogin(group, { username, password }) {
-    if (group.username && username) setValue(group.username, username);
-    let targets = group.passwords.filter((_, k) => !group.newPasswords[k]);
-    if (!targets.length && group.passwords.length === 1) targets = group.passwords;
-    for (const el of targets) setValue(el, password);
-    if (username && !group.username) lastUsername = username;
-    (targets[0] ?? group.username)?.focus({ preventScroll: true });
+  /** Whether anything was written. */
+  function fillLogin(group, login) {
+    const values = F.loginValues(group, login);
+    for (const [el, value] of values) setValue(el, value);
+    if (login.username && !group.username) lastUsername = login.username;
+    (F.loginPasswords(group)[0] ?? group.username)?.focus({ preventScroll: true });
+    return values.length > 0;
   }
 
   function fillNewPassword(group, password) {
@@ -492,16 +492,14 @@
     if (sender.id !== chrome.runtime.id || sender.tab || message?.type !== 'fill-request') return false;
     scan();
     const focused = current && roles.get(current.el)?.group;
-    const group = focused
-      ?? groups.find((g) => g.passwords.some(isVisible))
-      ?? groups.find((g) => g.username && isVisible(g.username));
+    const group = F.loginGroup(groups, focused, isVisible);
     if (!group) {
       sendResponse({ ok: false, error: 'no-fields' });
       return false;
     }
     ask({ type: 'credentials', id: message.id }).then((r) => {
-      if (r.ok) fillLogin(group, r.result);
-      sendResponse(r.ok ? { ok: true } : { ok: false, error: r.error });
+      if (!r.ok) return sendResponse({ ok: false, error: r.error });
+      sendResponse(fillLogin(group, r.result) ? { ok: true } : { ok: false, error: 'no-fields' });
     });
     return true;
   });
