@@ -171,6 +171,7 @@ test('after a fill the menu says how many characters a site allows when that is 
   assert.equal(forms.generatedNote({ length: 5, rulesIgnored: false }), 'This site allows only 5 characters.');
   // A site of the list is not asked about the page's rules when the page states none.
   assert.equal(forms.generatedNote({ length: 4 }), 'This site allows only 4 characters.');
+  assert.match(forms.generatedNote({ length: 4, rulesIgnored: true }), /^This site allows only 4 characters\. .*ignored/);
   assert.equal(forms.generatedNote({ length: 8, rulesIgnored: false }), 'Filled a password of 8 characters.');
   assert.match(forms.generatedNote({ length: 12, rulesIgnored: true }), /^Filled a password of 12 characters\. .*ignored/);
   assert.equal(forms.generatedNote({ rulesIgnored: false }), undefined);

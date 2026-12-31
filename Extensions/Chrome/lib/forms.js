@@ -204,8 +204,8 @@
   /** What the menu says after a generated password was filled; undefined if no rules changed it. */
   function generatedNote({ length, rulesIgnored }) {
     // Only the app's list of site rules goes below 8.
-    if (length < 8) return `This site allows only ${length} characters.`;
-    const filled = length ? `Filled a password of ${length} characters.` : '';
+    const filled = length < 8 ? `This site allows only ${length} characters.`
+      : length ? `Filled a password of ${length} characters.` : '';
     if (rulesIgnored) return `${filled} VaultKeep ignored this form’s password rules. Check that the site accepts the password.`.trim();
     return filled || undefined;
   }

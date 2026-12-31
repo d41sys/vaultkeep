@@ -104,8 +104,10 @@ extension ID shown in `chrome://extensions` (`chrome-extension://jnpmkdcgfenmdid
   ([password-manager-resources](https://github.com/apple/password-manager-resources), MIT), updated with releases; it
   never downloads it. On a listed domain and its subdomains the list wins over the page. Only the list's maximum can
   take a password below 8 characters; the menu then says how many characters the site allows. Where the list states no
-  maximum, the field's `maxlength` of 8 or more still applies. **Generate password** in the toolbar popup follows the
-  list too, but knows no form and no page's rules.
+  maximum, the page's maximum still applies, from 8 characters up and not below the list's minimum. Where it names no
+  characters, the usual kinds are used, or the page's if it names any, with the same limits as above. The menu says when
+  one of these was ignored. **Generate password** in the toolbar popup follows the list too, but knows no form and no
+  page's rules.
 - To stop a page from
   tricking you into clicking a hidden menu, the menu only accepts a mouse click made at least 0.3 s after it
   appeared, while the page has not covered, faded, clipped or moved it. If the page changes the menu, it closes

@@ -239,25 +239,25 @@ public final class BrowserService {
         return result
     }
 
-    /// The options for a new password, and whether the page's rules were ignored as untrustworthy; nil if it stated
-    /// none. The listed rules of the site at `url` win over the page's, and may go below what a page may ask for.
+    /// The options for a new password, and whether rules of the page were ignored as untrustworthy; nil if it stated
+    /// none. The listed rules of the site at `url` win over the page's.
     private static func passwordOptions(length: Int, url: String?,
                                         page: BrowserPayload.PageRules?) -> (PasswordOptions, ignored: Bool?) {
-        if var listed = url.flatMap({ PasswordRules.listed(for: $0) }) {
-            // Where the list states no maximum, the field's own still keeps the password from being cut short.
-            if listed.maxLength == nil, let n = page?.maxLength, n >= max(8, listed.minLength ?? 8) {
-                listed.maxLength = n
-            }
-            return (listed.options(preferredLength: length), page.map { _ in false })
-        }
+        let listed = url.flatMap { PasswordRules.listed(for: $0) }
         let usual = PasswordOptions(length: length)
-        guard let page else { return (usual, nil) }
-        var text = page.passwordRules ?? ""
-        let tooLong = page.tooLong == true || text.utf16.count > BrowserPayload.PageRules.maxTextLength
+        if listed == nil && page == nil { return (usual, nil) }
+        var text = page?.passwordRules ?? ""
+        let tooLong = page?.tooLong == true || text.utf16.count > BrowserPayload.PageRules.maxTextLength
         if tooLong { text = "" }
         var rules = PasswordRules(parsing: text)
-        if let n = page.minLength { rules.minLength = max(rules.minLength ?? n, n) }
-        if let n = page.maxLength { rules.maxLength = min(rules.maxLength ?? n, n) }
+        if let n = page?.minLength { rules.minLength = max(rules.minLength ?? n, n) }
+        if let n = page?.maxLength { rules.maxLength = min(rules.maxLength ?? n, n) }
+        if let listed {
+            let result = listed.listedOptions(preferredLength: length, page: rules)
+            // Rules too long to read matter only where the list leaves the characters to the page.
+            let unread = tooLong && listed.required.isEmpty && listed.allowed.isEmpty
+            return (result.options, page.map { _ in unread || result.pageIgnored })
+        }
         guard let page = rules.pageOptions(preferredLength: length) else { return (usual, true) }
         return (page.options, tooLong || page.setsIgnored)
     }

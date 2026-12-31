@@ -39,7 +39,7 @@ private struct Checker {
                 switch name {
                 case "required": required.append(set)
                 case "allowed": allowed.formUnion(set)
-                case "minlength", "maxlength", "max-consecutive": numbers[name] = try #require(Int(values.first ?? ""))
+                case "minlength", "maxlength", "max-consecutive": numbers[name] = try #require(Int(values.first ?? "") as Int?)
                 default: Issue.record("unknown property \(name) in \(text)")
                 }
                 (name, values, expectsName) = ("", [], true)
@@ -53,9 +53,16 @@ private struct Checker {
     func objection(to password: String) -> String? {
         let longest = min(numbers["maxlength"] ?? 128, 128), shortest = numbers["minlength"] ?? 1
         if password.count != max(min(20, longest), shortest) { return "has \(password.count) characters" }
-        if required.contains(where: { $0.isDisjoint(with: password) }) { return "misses a required kind" }
-        var pool = required.reduce(allowed) { $0.union($1) }
-        if pool.isEmpty { pool = Self.printable }
+        // A site that names no characters gets one of each usual kind. A kind named twice is wanted twice.
+        var kinds = required, pool = required.reduce(allowed) { $0.union($1) }
+        if pool.isEmpty {
+            pool = Self.printable
+            kinds = [Self.lower, Self.upper, Self.digit, Self.special]
+        }
+        for (kind, times) in Dictionary(kinds.map { ($0, 1) }, uniquingKeysWith: +)
+        where password.filter(kind.contains).count < times {
+            return "has fewer than \(times) of a required kind"
+        }
         if !password.allSatisfy(pool.contains) || password.contains(" ") { return "has a character the site refuses" }
         if let most = numbers["max-consecutive"] {
             var run = 0, last: Character?
@@ -87,7 +94,8 @@ private struct Checker {
             let checker = try Checker(try #require(entry["password-rules"] as? String))
             let sent = try #require(try await generate("https://\(domain)/signup", in: h).password, "\(domain)")
             // One password can meet the rules by luck.
-            let options = try #require(PasswordRules.listed(for: "https://\(domain)/"), "\(domain)").options()
+            let listed = try #require(PasswordRules.listed(for: "https://\(domain)/"), "\(domain)")
+            let options = listed.listedOptions(preferredLength: 20, page: PasswordRules()).options
             let more = try (0..<20).map { _ in try PasswordGenerator.password(options, using: &rng) }
             for password in [sent] + more {
                 if let wrong = checker.objection(to: password) {
@@ -152,11 +160,43 @@ private struct Checker {
         let h = try Harness()
         // 1800flowers.com: minlength 6, no maximum.
         let short = try await generate("https://1800flowers.com/", .init(maxLength: 12), in: h)
-        #expect(short.password?.count == 12 && short.length == 12)
-        // A page cannot go below 8 this way either.
-        #expect(try await generate("https://1800flowers.com/", .init(maxLength: 7), in: h).password?.count == 20)
+        #expect(short.password?.count == 12 && short.length == 12 && short.rulesIgnored == false)
+        // A page cannot go below 8 this way either, and the menu says that its maximum was not taken.
+        let refused = try await generate("https://1800flowers.com/", .init(maxLength: 7), in: h)
+        #expect(refused.password?.count == 20 && refused.rulesIgnored == true)
+        // access.service.gov.uk: minlength 10, no maximum.
+        let below = try await generate("https://access.service.gov.uk/", .init(maxLength: 9), in: h)
+        #expect(below.password?.count == 20 && below.rulesIgnored == true)
         // ea.com states 64, which wins over the field.
         #expect(try await generate("https://ea.com/", .init(maxLength: 12), in: h).password?.count == 20)
+    }
+
+    @Test func aListedSiteThatNamesNoCharactersGetsEveryUsualKind() async throws {
+        let h = try Harness()
+        // twitter.com states lengths only.
+        for _ in 0..<50 {
+            let password = try #require(try await generate("https://twitter.com/", in: h).password)
+            #expect(password.contains(where: \.isLowercase) && password.contains(where: \.isUppercase))
+            #expect(password.contains { $0.isNumber })
+            #expect(password.contains { PasswordCharacters.special.contains($0) })
+            #expect(password.allSatisfy { PasswordCharacters.asciiPrintable.contains($0) })
+        }
+    }
+
+    @Test func aListedSiteThatNamesNoCharactersTakesThePagesAsFarAsAPageIsTrusted() async throws {
+        let h = try Harness()
+        let digits = try await generate("https://twitter.com/", .init(passwordRules: "required: digit;"), in: h)
+        #expect(digits.password?.allSatisfy(\.isNumber) == true && digits.rulesIgnored == false)
+        // allianz.com.br takes exactly 4 characters and names none: the length is the list's, the digits the page's.
+        let pin = try await generate("https://allianz.com.br/", .init(passwordRules: "required: digit;"), in: h)
+        #expect(pin.password?.count == 4 && pin.password?.allSatisfy(\.isNumber) == true && pin.rulesIgnored == false)
+        for rules in [BrowserPayload.PageRules(passwordRules: "allowed: [ab];"), .init(tooLong: true)] {
+            let result = try await generate("https://twitter.com/", rules, in: h)
+            #expect(result.password?.contains(where: \.isUppercase) == true && result.rulesIgnored == true)
+        }
+        // A site that names its characters keeps them.
+        let bank = try await generate("https://deutsche-bank.de/", .init(passwordRules: "required: special;"), in: h)
+        #expect(bank.password?.allSatisfy { $0.isLetter || $0.isNumber } == true && bank.rulesIgnored == false)
     }
 
     @Test func aLongerPasswordAskedForStopsAtTheSitesMaximum() async throws {
