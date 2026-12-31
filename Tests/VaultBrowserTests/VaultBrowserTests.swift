@@ -1020,6 +1020,21 @@ final class ConnectAttempt {
         #expect(h.provider.saves == 0 && h.provider.vault!.credentials.isEmpty)
     }
 
+    @Test func notNowIsAnAnswerAlsoOnceTheVaultIsLockedAndTheBrowserDisconnected() async throws {
+        var meanwhile: @MainActor () -> Void = {}
+        let h = try Harness { _ in
+            meanwhile()
+            return .decline
+        }
+        meanwhile = {
+            h.service.revoke(clientID: h.clientID)
+            h.provider.vault = nil
+        }
+        let answer = try await h.send(.saveLogin, BrowserPayload.SaveLogin(url: "https://a.com", username: "u", password: "1"),
+                                      as: BrowserResult.SaveLogin.self)
+        #expect(answer.result == .declined)
+    }
+
     /// One window at a time, shared with the save prompt and the connect window.
     @Test func whileTheWindowIsOpenOtherPromptsAreBusyAndTheOtherWayRound() async throws {
         var chosen: CheckedContinuation<UUID?, Never>?

@@ -309,6 +309,8 @@ public final class BrowserService {
         defer { loginPromptPending = false }
         let decision = await confirmSave(BrowserSaveRequest(url: p.url, draft: draft, duplicates: duplicates,
                                                            offersNever: p.offersNever == true))
+        // An answer whatever happened meanwhile: the browser would list the login as not saved after any error.
+        if decision == .decline { return .init(result: .declined, id: nil) }
         try requireClient(clientID)
         // About the site, not the vault, which may have locked meanwhile.
         if decision == .never { return .init(result: .never, id: nil) }
