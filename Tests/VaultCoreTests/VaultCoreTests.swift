@@ -260,6 +260,86 @@ func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations: 1, para
         #expect(URLMatcher.site("https://nas.lan:5001/x")?.origin == "https://nas.lan:5001")
     }
 
+    @Test func wwwIsKeptWhereNoSiteWouldRemain() {
+        #expect(URLMatcher.match(saved: "https://www.com", requested: "https://evil.com") == nil)
+        #expect(URLMatcher.match(saved: "www.co.uk", requested: "https://evil.co.uk") == nil)
+        #expect(URLMatcher.match(saved: "www.com", requested: "https://www.www.com") == .exact)
+        #expect(URLMatcher.match(saved: "www.shop.co.uk", requested: "https://shop.co.uk") == .exact)
+        for address in ["www.com", "www.co.uk", "www.www.com", "www.www.co.uk", "www.www.example.com"] {
+            let site = URLMatcher.site(address)
+            #expect(site.flatMap { URLMatcher.site($0.origin) } == site, "\(address)")
+        }
+    }
+
+    @Test func rememberingASiteNeverAddsAPlainHTTPAddressToAnHTTPSLogin() throws {
+        let v = try UnlockedVault.create(password: "p", kdf: fastKDF())
+        let bank = v.add(CredentialDraft(title: "Bank", urls: ["https://bank.example"], username: "me", password: "a"))
+        let bare = v.add(CredentialDraft(title: "Bare", urls: ["bare.example"], username: "me", password: "a"))
+        for page in ["http://bank.example/login", "http://other.example"] {
+            try v.learn(url: page, for: bank.id)
+            try v.learn(url: page, for: bare.id)
+        }
+        #expect(v[bank.id]?.urls.value == ["https://bank.example"])
+        #expect(v[bare.id]?.urls.value == ["bare.example"])
+        #expect(v.credentials(matching: "http://bank.example").isEmpty)
+
+        // A login without an https address has no protection to lose.
+        let router = v.add(CredentialDraft(title: "Router", urls: ["http://router.lan"], username: "me", password: "a"))
+        try v.learn(url: "http://192.168.0.1:8080/admin", for: router.id)
+        #expect(v[router.id]?.urls.value == ["http://router.lan", "http://192.168.0.1:8080"])
+    }
+
+    @Test func listsAreForTheSiteAskedAboutAndNeverOfferAnHTTPSLoginOnHTTP() throws {
+        let v = try UnlockedVault.create(password: "p", kdf: fastKDF())
+        let shop = v.add(CredentialDraft(title: "Shop", urls: ["https://shop.example"], username: "me"))
+        let nas = v.add(CredentialDraft(title: "NAS", urls: ["https://nas.lan:5001"], username: "me"))
+        let router = v.add(CredentialDraft(title: "Router", urls: ["http://router.lan"], username: "me"))
+        let both = v.add(CredentialDraft(title: "Printer", urls: ["https://printer.lan", "http://printer.lan"], username: "me"))
+        let app = v.add(CredentialDraft(title: "App", username: "me"))
+        let all = Set([shop, nas, router, both, app].map(\.id))
+
+        func lists(_ pages: [String]) -> (matching: [UUID], others: Set<UUID>) {
+            let lists = v.logins(offeredOn: pages)
+            return (lists.matching.map(\.id), Set(lists.others.map(\.id)))
+        }
+        // A host name alone is https on the default port.
+        #expect(lists(["shop.example"]).matching == [shop.id])
+        #expect(lists(["nas.lan"]).matching == [])
+        #expect(lists(["router.lan"]).matching == [router.id])
+        // Subdomains match, look-alike hosts and other ports do not; all can still be picked by hand.
+        #expect(lists(["https://pay.shop.example"]).matching == [shop.id])
+        for page in ["https://shop.example.evil.io", "https://evilshop.example", "https://shop.example:8443", "https://nas.lan:5000"] {
+            #expect(lists([page]).matching == [], "\(page)")
+            #expect(lists([page]).others == all, "\(page)")
+        }
+        // Plain http offers no https login, unless an http address of it covers the page.
+        #expect(lists(["http://shop.example"]) == ([], [router.id, app.id]))
+        #expect(lists(["http://printer.lan"]) == ([both.id], [router.id, app.id]))
+        #expect(lists([]) == ([], all))
+
+        // Only a plain http page leaves logins out.
+        #expect(Set(v.logins(offeredOn: ["http://shop.example"]).leftOut.map(\.id)) == [shop.id, nas.id, both.id])
+        #expect(v.logins(offeredOn: ["https://shop.example:8443"]).leftOut.isEmpty)
+    }
+
+    @Test func aSuggestionIsAnsweredOnlyWhileItsLoginHasThatAddress() throws {
+        let v = try UnlockedVault.create(password: "p", kdf: fastKDF())
+        let id = v.add(CredentialDraft(title: "Shop", urls: ["https://www.shop.example/login"], username: "me")).id
+        #expect(v.login(id, suggestedFor: "https://shop.example")?.id == id)
+        // What an earlier version published: the host alone.
+        #expect(v.login(id, suggestedFor: "shop.example")?.id == id)
+        for other in ["http://shop.example", "https://shop.example:8443", "https://pay.shop.example", "https://example"] {
+            #expect(v.login(id, suggestedFor: other) == nil, "\(other)")
+        }
+        for changed in ["http://shop.example", "https://shop.example:8443", "https://new.example"] {
+            try v.update(id, to: CredentialDraft(title: "Shop", urls: [changed], username: "me"))
+            #expect(v.login(id, suggestedFor: "https://shop.example") == nil, "\(changed)")
+        }
+        try v.update(id, to: CredentialDraft(title: "Shop", urls: ["https://shop.example"], username: "me"))
+        try v.delete(id)
+        #expect(v.login(id, suggestedFor: "https://shop.example") == nil)
+    }
+
     @Test func credentialsForURLRankExactFirst() throws {
         let v = try UnlockedVault.create(password: "p", kdf: fastKDF())
         let parent = v.add(CredentialDraft(title: "Google", urls: ["google.com"], username: "me"))
