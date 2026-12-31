@@ -27,16 +27,6 @@ struct VKSelectableRows<Item: Identifiable, Row: View, Menu: View>: View {
 
     private var highlighted: Item.ID? { hovered ?? selection }
 
-    /// The place of the selected row, counted through all sections; nil when it is not in the list.
-    var selectedPosition: Int? {
-        var before = 0
-        for section in sections {
-            if let index = section.items.firstIndex(where: { $0.id == selection }) { return before + index }
-            before += section.items.count
-        }
-        return nil
-    }
-
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(Array(sections.enumerated()), id: \.offset) { index, section in
@@ -119,13 +109,6 @@ struct VKSelectableList<Item: Identifiable, Row: View, Menu: View>: View {
     /// How the rows are sorted. Another order brings the selected row into view even if it stays in its place.
     var order: AnyHashable?
 
-    /// What of the selected row can put it out of view.
-    private struct Place: Equatable {
-        let selection: Item.ID?
-        let position: Int?
-        let order: AnyHashable?
-    }
-
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -133,10 +116,10 @@ struct VKSelectableList<Item: Identifiable, Row: View, Menu: View>: View {
             }
             // Margins, not padding: a row scrolled into view keeps its distance from the edges too.
             .contentMargins(VKSpace.inset, for: .scrollContent)
-            .onChange(of: Place(selection: rows.selection, position: rows.selectedPosition, order: order)) {
-                // Once the rows are laid out: at once, a row inserted above the selected one leaves it out of view.
-                Task { showSelection(proxy) }
-            }
+            .onChange(of: rows.selection) { showSelection(proxy) }
+            // Once the rows are laid out in the new order. A row that a save or a sync moves does not scroll the list:
+            // the user may be reading elsewhere in it.
+            .onChange(of: order) { Task { showSelection(proxy) } }
             // A list opens at its top. Scrolling there before it is laid out hides the first rows on macOS 26.
             .onAppear { if !isFirstSelected { showSelection(proxy) } }
         }
