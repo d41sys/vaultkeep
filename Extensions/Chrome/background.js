@@ -207,7 +207,12 @@ async function fillByShortcut(tab) {
   } catch (error) {
     if (error.code === 'no-fields') formless = { tabId: tab.id, url };
   }
-  await chrome.action.openPopup({ windowId: tab.windowId });
+  try {
+    await chrome.action.openPopup({ windowId: tab.windowId });
+  } catch {
+    // A window without a toolbar has no place for it.
+    formless = undefined;
+  }
 }
 
 // Only Chrome raises a command, from a key the user pressed: no message reaches this.

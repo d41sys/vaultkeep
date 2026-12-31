@@ -146,15 +146,23 @@
   }
 
   /**
-   * The group a saved login is filled into, of those the content script found; the focused one first. Undefined if
-   * none is a login form: one-time codes take no login, and several new passwords make a sign-up or change form.
+   * The group a saved login is filled into, of those the content script found: one that asks for a current password,
+   * else one with a lone password field marked new, as some login forms have it, else a username alone. The focus
+   * decides between equals. Undefined if there is none: codes, or several new passwords, take no login.
    */
   function loginGroup(groups, focused, isVisible) {
-    const isLoginForm = (g) => g.passwords.length ? loginPasswords(g).length > 0 : Boolean(g.username);
-    if (focused && isLoginForm(focused)) return focused;
-    const forms = groups.filter(isLoginForm);
-    return forms.find((g) => loginPasswords(g).some(isVisible))
-      ?? forms.find((g) => g.username && isVisible(g.username));
+    const kinds = [
+      (g) => g.passwords.some((_, k) => !g.newPasswords[k]),
+      (g) => g.passwords.length === 1,
+      (g) => g.passwords.length === 0 && g.username,
+    ];
+    const isShown = (g) => g === focused || [...loginPasswords(g), g.username].some((field) => field && isVisible(field));
+    const candidates = [...(focused ? [focused] : []), ...groups].filter(isShown);
+    for (const isKind of kinds) {
+      const group = candidates.find(isKind);
+      if (group) return group;
+    }
+    return undefined;
   }
 
   /** What filling `group` with a login writes, as [field, value] pairs. What the login does not have is left as it is. */

@@ -109,6 +109,19 @@ test('a fill never chooses fields a saved login cannot go into, focused or not',
   assert.equal(forms.loginGroup([signUp, signIn], signUp, shown), signIn);
 });
 
+test('a form that asks for the current password wins over any other, focused or first on the page', () => {
+  const shortSignUp = group({ username: 'email', passwords: ['new'], newPasswords: [true] });
+  const newsletter = group({ username: 'news' });
+  const other = group({ username: 'other', passwords: ['other password'], newPasswords: [false] });
+  assert.equal(forms.loginGroup([shortSignUp, signIn], undefined, shown), signIn);
+  assert.equal(forms.loginGroup([shortSignUp, signIn], shortSignUp, shown), signIn);
+  assert.equal(forms.loginGroup([newsletter, signIn], newsletter, shown), signIn);
+  assert.equal(forms.loginGroup([signIn, other], other, shown), other);
+  // Some login forms mark their only password field as new.
+  assert.equal(forms.loginGroup([newsletter, shortSignUp], undefined, shown), shortSignUp);
+  assert.equal(forms.loginGroup([signIn, newsletter], undefined, (field) => field === 'news'), newsletter);
+});
+
 test('a login without a password leaves the password field as it is', () => {
   assert.deepEqual(forms.loginValues(signIn, { username: 'alice', password: '' }), [['user', 'alice']]);
   assert.deepEqual(forms.loginValues(signIn, { username: '', password: '' }), []);
