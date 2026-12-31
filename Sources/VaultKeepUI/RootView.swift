@@ -40,6 +40,7 @@ public struct RootView: View {
     private var content: some View {
         switch model.session.state {
         case .noVault: OnboardingView(model: model)
+        case .unreachable: UnreachableView(model: model)
         case .locked: UnlockView(model: model)
         case .unlocked: MainView(model: model)
         case .recovery(let problem): RecoveryView(model: model, problem: problem)

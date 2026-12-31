@@ -5,6 +5,7 @@ const MESSAGES = {
   'locked': 'VaultKeep is locked. Unlock it, then try again.',
   'denied': 'Not connected: the request was refused in VaultKeep, or not answered in time.',
   'busy': 'Answer the request open in VaultKeep first, then try again. Deny a connect request unless a window shows you its code.',
+  'folder-unreachable': 'macOS refused Chrome’s helper access to VaultKeep’s folder.',
   'app-not-running': 'Open VaultKeep on this Mac, then try again.',
   'host-not-installed': 'Chrome is not set up for VaultKeep. In VaultKeep, open Settings, Browser, and click Connect Chrome.',
 };

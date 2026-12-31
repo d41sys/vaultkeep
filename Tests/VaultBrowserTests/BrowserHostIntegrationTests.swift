@@ -60,6 +60,24 @@ private let packageRoot = URL(filePath: #filePath).deletingLastPathComponent().d
         }
     }
 
+    @Test func aRefusedFolderIsNotAnAppThatIsNotRunning() throws {
+        let dir = "/tmp/vkb-\(UUID().uuidString.prefix(8))"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o000])
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        #expect(throws: LocalSocketError.folderRefused) {
+            try LocalSocketClient.browser(path: "\(dir)/browser.sock").exchange(Data("ping".utf8))
+        }
+        let toHost = Pipe(), fromHost = Pipe()
+        try FrameChannel(fd: toHost.fileHandleForWriting.fileDescriptor, maxLength: 100).writeFrame(Data("ping".utf8))
+        try toHost.fileHandleForWriting.close()
+        #expect(NativeMessagingRelay.run(input: toHost.fileHandleForReading.fileDescriptor,
+                                         output: fromHost.fileHandleForWriting.fileDescriptor,
+                                         socketPath: "\(dir)/browser.sock") == 0)
+        let reply = try FrameChannel(fd: fromHost.fileHandleForReading.fileDescriptor, maxLength: 100).readFrame()
+        #expect(reply == BrowserResponse.failure(.folderUnreachable).encoded())
+    }
+
     @Test func developmentExtensionIDMatchesTheManifestKey() throws {
         let manifest = try JSONSerialization.jsonObject(
             with: Data(contentsOf: packageRoot.appending(path: "Extensions/Chrome/manifest.json"))) as! [String: Any]

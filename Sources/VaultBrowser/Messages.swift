@@ -34,6 +34,8 @@ public enum BrowserAction: String, Codable, Sendable, CaseIterable {
 /// Errors are sent unsigned, so the extension treats them only as a reason to not act.
 public enum BrowserErrorCode: String, Codable, Error, Sendable {
     case appNotRunning = "app-not-running"
+    /// The native host is refused the folder of the app's socket.
+    case folderUnreachable = "folder-unreachable"
     case messageTooLarge = "message-too-large"
     case badRequest = "bad-request"
     case unknownClient = "unknown-client"

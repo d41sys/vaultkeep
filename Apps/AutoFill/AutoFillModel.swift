@@ -135,6 +135,7 @@ final class AutoFillModel {
         case VaultError.wrongPasswordOrCorrupted: "Wrong master password, or the file is damaged."
         case VaultError.damaged, VaultError.unsupportedKDF:
             "The vault file is damaged. Open the VaultKeep app to recover it."
+        case VaultSession.SessionError.unreachable: "VaultKeep cannot reach its folder. Open the VaultKeep app."
         case VaultSession.SessionError.noVault: "There is no vault yet. Create one in the VaultKeep app."
         case VaultSession.SessionError.locked: "The vault was locked. Unlock it again."
         default: "Couldn't unlock the vault: \(error.localizedDescription)"

@@ -42,6 +42,8 @@ public enum NativeMessagingRelay {
                 response = try client.exchange(message, givingUpWith: input)
             } catch FramingError.tooLarge {
                 response = BrowserResponse.failure(.messageTooLarge).encoded()
+            } catch LocalSocketError.folderRefused {
+                response = BrowserResponse.failure(.folderUnreachable).encoded()
             } catch {
                 response = BrowserResponse.failure(.appNotRunning).encoded()
             }

@@ -12,6 +12,12 @@ import VaultCore
 @MainActor
 @Observable
 public final class BrowserCoordinator: BrowserVaultProvider {
+    public struct ReconnectOffer {
+        /// The browsers that start another copy's host.
+        public let browsers: [NativeHostManifest.Browser]
+        fileprivate let reconnect: () throws -> Void
+    }
+
     public struct PendingAssociation: Identifiable {
         public let id: UUID
         public let request: BrowserAssociationRequest
@@ -40,7 +46,7 @@ public final class BrowserCoordinator: BrowserVaultProvider {
     public private(set) var askedAgainCount = 0
     public private(set) var serverError: String?
     /// Set while the user is offered to reconnect a browser that starts another copy's host (`checkRegistration`).
-    public private(set) var reconnectOffer: (() throws -> Void)?
+    public private(set) var reconnectOffer: ReconnectOffer?
     /// Counts logins from the browser that could not be saved, so the UI can show the app and its warning.
     public private(set) var failedSaveCount = 0
 
@@ -214,9 +220,10 @@ public final class BrowserCoordinator: BrowserVaultProvider {
     public func checkRegistration(appBundle: URL = Bundle.main.bundleURL,
                                   applicationSupport: URL = NativeHostManifest.applicationSupportDirectory,
                                   temporaryFolders: [String] = NativeHostManifest.temporaryFolders) {
-        guard NativeHostManifest.startsAnotherCopy(appBundle: appBundle, applicationSupport: applicationSupport,
-                                                   temporaryFolders: temporaryFolders) else { return }
-        reconnectOffer = {
+        let browsers = NativeHostManifest.browsersStartingAnotherCopy(
+            appBundle: appBundle, applicationSupport: applicationSupport, temporaryFolders: temporaryFolders)
+        guard !browsers.isEmpty else { return }
+        reconnectOffer = ReconnectOffer(browsers: browsers) {
             try NativeHostManifest.reconnect(appBundle: appBundle, applicationSupport: applicationSupport,
                                              temporaryFolders: temporaryFolders)
         }
@@ -224,7 +231,7 @@ public final class BrowserCoordinator: BrowserVaultProvider {
 
     /// The user's yes. The offer stays if a registration could not be written.
     public func reconnect() throws {
-        try reconnectOffer?()
+        try reconnectOffer?.reconnect()
         reconnectOffer = nil
     }
 

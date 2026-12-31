@@ -316,7 +316,7 @@ final class Dialog: AuthenticationContext, Sendable {
 
     @Test func anotherCopysRegistrationIsOfferedAndOnlyAYesChangesIt() throws {
         let (browser, before) = try launch(registered: other)
-        #expect(browser.reconnectOffer != nil)
+        #expect(browser.reconnectOffer?.browsers == [.chrome])
         #expect(try Data(contentsOf: manifest) == before)
         try browser.reconnect()
         #expect(browser.reconnectOffer == nil)

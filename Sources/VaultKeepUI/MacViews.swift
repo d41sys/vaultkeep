@@ -131,6 +131,8 @@ public struct QuickSearchView: View {
             case .locked: locked
             case .noVault:
                 openApp("Set up VaultKeep to start saving passwords.", symbol: "lock.shield.fill")
+            case .unreachable:
+                openApp("VaultKeep cannot reach its folder.", symbol: "exclamationmark.shield.fill")
             case .recovery:
                 openApp("Your vault file needs recovery.", symbol: "exclamationmark.shield.fill")
             }

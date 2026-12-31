@@ -391,6 +391,7 @@ public final class SyncCoordinator {
         case .unlocked(let vault): vault.vaultID
         case .locked: throw VaultSession.SessionError.locked
         case .recovery: throw VaultSession.SessionError.vaultExists
+        case .unreachable: throw VaultSession.SessionError.unreachable
         }
     }
 

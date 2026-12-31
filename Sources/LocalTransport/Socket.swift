@@ -4,6 +4,8 @@ import Synchronization
 public enum LocalSocketError: Error, Equatable, Sendable {
     /// Nothing is listening at the socket path.
     case appNotRunning
+    /// The system refuses this program the folder of the socket, so whether the app is there is not known.
+    case folderRefused
     /// Another live server already owns the path.
     case alreadyRunning
     /// The path exists and is not a socket; it is left untouched.
@@ -258,7 +260,8 @@ public struct LocalSocketClient: Sendable {
 
     /// Sends one framed message and returns the app's reply. Waits as long as the app takes (approval prompts).
     /// Messages for which `isInterim` is true came ahead of the reply and are not returned.
-    /// Throws `LocalSocketError.appNotRunning` if nothing is listening or the app goes away mid-exchange.
+    /// Throws `LocalSocketError.appNotRunning` if nothing is listening or the app goes away mid-exchange,
+    /// `.folderRefused` or `.pathTooLong` if the socket cannot be tried at all.
     ///
     /// - Parameter input: where the message came from. If its writer closes it while the app has not replied, the
     ///   connection is given up, which cancels the app's handler. One already closed when the message is sent does not
@@ -294,14 +297,15 @@ public struct LocalSocketClient: Sendable {
     }
 
     private func connectToApp() throws -> Int32 {
-        guard let address = try? SocketAddress(path) else { throw LocalSocketError.appNotRunning }
+        let address = try SocketAddress(path)
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw LocalSocketError.system(call: "socket", errno: errno) }
         var on: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
         if address.withSockaddr({ connect(fd, $0, $1) }) == 0 { return fd }
+        let failure = errno
         close(fd)
-        throw LocalSocketError.appNotRunning
+        throw failure == EACCES || failure == EPERM ? LocalSocketError.folderRefused : .appNotRunning
     }
 }
 

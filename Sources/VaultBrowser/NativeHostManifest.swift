@@ -58,6 +58,21 @@ public struct NativeHostManifest: Codable, Equatable, Sendable {
     public enum Browser: String, CaseIterable, Sendable {
         case chrome, chromeBeta, chromeDev, chromeCanary, chromium, brave, edge, vivaldi, arc
 
+        /// What the user calls it.
+        public var name: String {
+            switch self {
+            case .chrome: "Chrome"
+            case .chromeBeta: "Chrome Beta"
+            case .chromeDev: "Chrome Dev"
+            case .chromeCanary: "Chrome Canary"
+            case .chromium: "Chromium"
+            case .brave: "Brave"
+            case .edge: "Edge"
+            case .vivaldi: "Vivaldi"
+            case .arc: "Arc"
+            }
+        }
+
         public var profileDirectory: String {
             switch self {
             case .chrome: "Google/Chrome"
@@ -137,12 +152,12 @@ public struct NativeHostManifest: Codable, Equatable, Sendable {
         return host
     }
 
-    /// Whether a browser's registration starts the host of another copy of VaultKeep, and this app has a host that
-    /// could take its place. A file that is not a registration, or that names some other program, does not count.
-    public static func startsAnotherCopy(appBundle: URL, applicationSupport: URL = applicationSupportDirectory,
-                                         temporaryFolders: [String] = temporaryFolders) -> Bool {
+    /// The browsers whose registration starts the host of another copy of VaultKeep, if this app has a host that could
+    /// take its place. A file that is not a registration, or that names some other program, does not count.
+    public static func browsersStartingAnotherCopy(appBundle: URL, applicationSupport: URL = applicationSupportDirectory,
+                                                   temporaryFolders: [String] = temporaryFolders) -> [Browser] {
         (try? repointed(appBundle: appBundle, applicationSupport: applicationSupport,
-                        temporaryFolders: temporaryFolders))?.isEmpty == false
+                        temporaryFolders: temporaryFolders))?.map(\.browser) ?? []
     }
 
     /// Points those registrations at this app's host, keeping the extensions each one allows. Other browsers are
@@ -151,7 +166,7 @@ public struct NativeHostManifest: Codable, Equatable, Sendable {
     public static func reconnect(appBundle: URL, applicationSupport: URL = applicationSupportDirectory,
                                  temporaryFolders: [String] = temporaryFolders) throws -> [URL] {
         try repointed(appBundle: appBundle, applicationSupport: applicationSupport, temporaryFolders: temporaryFolders)
-            .map { url, manifest in
+            .map { _, url, manifest in
                 try JSONEncoder.browser.encode(manifest).write(to: url, options: .atomic)
                 return url
             }
@@ -159,7 +174,8 @@ public struct NativeHostManifest: Codable, Equatable, Sendable {
 
     /// The registrations of another copy's host, as they would read for this one.
     private static func repointed(appBundle: URL, applicationSupport: URL,
-                                  temporaryFolders: [String]) throws -> [(URL, NativeHostManifest)] {
+                                  temporaryFolders: [String]) throws
+        -> [(browser: Browser, url: URL, manifest: NativeHostManifest)] {
         let host = try lastingHost(in: appBundle, temporaryFolders: temporaryFolders)
         return Browser.allCases.compactMap { browser in
             let url = manifestURL(for: browser, applicationSupport: applicationSupport)
@@ -170,7 +186,7 @@ public struct NativeHostManifest: Codable, Equatable, Sendable {
             guard registered.lastPathComponent == hostFileName,
                   registered.resolvingSymlinksInPath().path(percentEncoded: false) != host else { return nil }
             manifest.path = host
-            return (url, manifest)
+            return (browser, url, manifest)
         }
     }
 

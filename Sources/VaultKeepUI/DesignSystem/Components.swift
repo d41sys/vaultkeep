@@ -73,13 +73,15 @@ struct VKNotice: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
-                HStack(spacing: VKSpace.xs) {
-                    if let declineTitle {
-                        Button(declineTitle, action: decline)
+                VKButtonRow { fillsWidth in
+                    Group {
+                        if let declineTitle {
+                            Button(declineTitle, action: decline)
+                        }
+                        Button(actionTitle, action: action)
                     }
-                    Button(actionTitle, action: action)
+                    .buttonStyle(.vk(isPrimary: false, fillsWidth: fillsWidth))
                 }
-                .buttonStyle(.vkSecondary)
                 .fixedSize(horizontal: !isCompact, vertical: true)
             }
         }

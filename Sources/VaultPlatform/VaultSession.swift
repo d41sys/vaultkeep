@@ -32,6 +32,8 @@ import AppKit
 public final class VaultSession {
     public enum State {
         case noVault
+        /// The folder of the vault cannot be looked into (`VaultStore.isReachable`): there may or may not be a vault.
+        case unreachable
         case locked
         case unlocked(UnlockedVault)
         /// There is a vault, but only a backup can bring it back.
@@ -48,6 +50,7 @@ public final class VaultSession {
     public enum SessionError: Error, Equatable {
         case locked
         case noVault
+        case unreachable
         case vaultExists
         /// The vault file is gone, but there are backups.
         case needsRecovery
@@ -574,7 +577,7 @@ public final class VaultSession {
     public func reloadFromDisk() throws {
         guard case .unlocked(let vault) = state else {
             switch (state, Self.closedState(store: store, defaults: defaults)) {
-            case (.noVault, .noVault), (.locked, .locked): break
+            case (.noVault, .noVault), (.locked, .locked), (.unreachable, .unreachable): break
             case (.recovery(let shown), .recovery(let problem)) where shown == problem: break
             case (_, let now):
                 state = now
@@ -607,11 +610,13 @@ public final class VaultSession {
         case .unlocked(let vault): vault
         case .locked, .recovery: throw .locked
         case .noVault: throw .noVault
+        case .unreachable: throw .unreachable
         }
     }
 
     /// What the session shows while no vault is in memory.
     private static func closedState(store: VaultStore, defaults: UserDefaults) -> State {
+        guard store.isReachable else { return .unreachable }
         guard store.exists else {
             // Backups that cannot be listed may well be there.
             return (try? store.datedBackups())?.isEmpty == true ? .noVault : .recovery(.missing)
@@ -629,7 +634,11 @@ public final class VaultSession {
 
     /// Creating and joining write a new vault file, which must never happen where a vault is or was.
     func expectNoVaultToReplace() throws(SessionError) {
-        guard case .noVault = Self.closedState(store: store, defaults: defaults) else { throw .vaultExists }
+        switch Self.closedState(store: store, defaults: defaults) {
+        case .noVault: return
+        case .unreachable: throw .unreachable
+        case .locked, .unlocked, .recovery: throw .vaultExists
+        }
     }
 
     private func noteDamaged(_ data: Data) {
@@ -653,6 +662,7 @@ public final class VaultSession {
             // Removed since this session last looked: with backups, the lock screen gives way to recovery.
             try? reloadFromDisk()
             if case .recovery = state { throw SessionError.needsRecovery }
+            if case .unreachable = state { throw SessionError.unreachable }
             throw SessionError.noVault
         }
         do {

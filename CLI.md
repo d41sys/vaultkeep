@@ -49,7 +49,7 @@ Vault: unlocked
 Terminal approved: no
 ```
 
-The vault is `unlocked`, `locked` or `none` (no vault yet). A damaged or missing vault file that has to be restored from a backup also shows as `locked`. Commands that need the vault then exit with 11 and say that the vault needs recovery: finish it in VaultKeep, or read a backup with `--vault`.
+The vault is `unlocked`, `locked`, `none` (no vault yet) or `unreachable` (VaultKeep cannot look into its folder, so it does not know). A damaged or missing vault file that has to be restored from a backup also shows as `locked`. Commands that need the vault then exit with 11 and say that the vault needs recovery: finish it in VaultKeep, or read a backup with `--vault`.
 
 ## lock
 
@@ -211,7 +211,7 @@ vaultkeep list --json | jq -r '.logins[].title'
 | 0 | Done |
 | 1 | Failed: not saved, output or clipboard could not be written, the request or answer is too large, the file is missing or unreadable, or the app and the command are different versions |
 | 10 | VaultKeep is not running, or command-line access is off |
-| 11 | The vault is locked or needs recovery, or there is no vault yet |
+| 11 | The vault is locked or needs recovery, there is no vault yet, or its folder cannot be reached |
 | 12 | Refused, the approval timed out, another approval is open, or prompts are paused |
 | 13 | No such login or field, or a one-time-code secret that cannot be used |
 | 14 | The name matches more than one login or field |

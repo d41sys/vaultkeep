@@ -64,6 +64,21 @@ public struct VaultStore: Sendable {
 
     public func load() throws -> Data { try Data(contentsOf: vaultURL) }
 
+    /// Whether the folder of the vault, or before it is made the one it goes into, can be looked into. If not, what it
+    /// holds is not known, so it must not be taken for empty.
+    public var isReachable: Bool {
+        func failure(_ folder: URL) -> Int32? {
+            guard let open = opendir(folder.path(percentEncoded: false)) else { return errno }
+            closedir(open)
+            return nil
+        }
+        return switch failure(directory) {
+        case nil: true
+        case ENOENT: failure(directory.deletingLastPathComponent()) == nil
+        default: false
+        }
+    }
+
     /// Merges the file on disk into `vault`, then writes it. Returns ids that changed in memory because another
     /// process had saved them, so the caller can refresh its UI. `generated` is added to the list of generated
     /// passwords only if the write succeeds. It is dated after the merge, so it is the newest there, whatever the

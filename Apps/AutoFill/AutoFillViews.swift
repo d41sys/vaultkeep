@@ -71,6 +71,9 @@ struct AutoFillRootView: View {
             switch model.session.state {
             case .noVault:
                 NoVaultView()
+            case .unreachable:
+                ContentUnavailableView("Vault Out of Reach", systemImage: "exclamationmark.shield",
+                                       description: Text("VaultKeep cannot reach its folder. Open the VaultKeep app."))
             case .recovery:
                 ContentUnavailableView("Vault Needs Recovery", systemImage: "exclamationmark.shield",
                                        description: Text("Open the VaultKeep app to get your logins back from a backup."))
@@ -376,6 +379,9 @@ struct ConfigurationView: View {
                     UnlockView(model: model, autoBiometrics: false, showsHeader: false)
                 case .unlocked:
                     ProgressView("Adding suggestions…")
+                case .unreachable:
+                    Text("VaultKeep cannot reach its folder. Open the VaultKeep app.")
+                        .multilineTextAlignment(.center)
                 case .recovery:
                     Text("Your vault file needs recovery. Open the VaultKeep app.")
                         .multilineTextAlignment(.center)
