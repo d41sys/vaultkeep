@@ -5,7 +5,7 @@ For VaultKeep 0.1 on macOS 15 or later. See the [README](README.md#command-line)
 `vaultkeep` works in two ways:
 
 - **Through the app.** It asks the running VaultKeep app, which must be unlocked with Command-line access turned on (Settings, Command Line). You approve each terminal session.
-- **From a file.** With `--vault <file>`, it reads a vault or backup file you name, with the master password. It needs no app and never writes. It does not switch to this by itself.
+- **From a file.** With `--vault <file>`, it reads a vault, backup or encrypted copy file you name, with the master password. It needs no app and never writes. It does not switch to this by itself.
 
 ## Commands
 
@@ -185,7 +185,7 @@ vaultkeep list --vault ~/Library/Application\ Support/VaultKeep/vault.vaultkeep
 printf '%s\n' "$MASTER_PASSWORD" | vaultkeep get "Example" --field username --vault backup.vaultkeep --password-stdin
 ```
 
-`list`, `get` and `totp` take `--vault <file>`. The master password is asked for on the terminal, or read from standard input with `--password-stdin`. It is never taken from an argument or the environment, and never sent to the app. The file and its folder are not changed. Use this over SSH, or to read a backup when the app cannot open the vault. Backups are in `~/Library/Application Support/VaultKeep/Backups`.
+`list`, `get` and `totp` take `--vault <file>`. The master password is asked for on the terminal, or read from standard input with `--password-stdin`. It is never taken from an argument or the environment, and never sent to the app. The file and its folder are not changed. The file can be the vault, a backup or an encrypted copy saved with File, Save an Encrypted Copy. Use this over SSH, or to read a backup when the app cannot open the vault. Backups are in `~/Library/Application Support/VaultKeep/Backups`.
 
 ## JSON
 

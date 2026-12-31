@@ -1,7 +1,6 @@
 #if os(macOS)
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 import VaultCore
 import VaultPlatform
 
@@ -48,22 +47,6 @@ struct CSVExportView: View {
         if case .exporting = exporter.phase { true } else { false }
     }
 
-    /// The system's save panel, on the sheet.
-    static func chooseDestination() async -> URL? {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = "VaultKeep Export.csv"
-        panel.allowedContentTypes = [.commaSeparatedText]
-        return await withTaskCancellationHandler {
-            let response = if let window = NSApp.keyWindow {
-                await panel.beginSheetModal(for: window)
-            } else {
-                await panel.begin()
-            }
-            return response == .OK ? panel.url : nil
-        } onCancel: {
-            Task { @MainActor in panel.cancel(nil) }
-        }
-    }
 }
 
 /// What the sheet says, apart from the model, so that it only shows what it is given.

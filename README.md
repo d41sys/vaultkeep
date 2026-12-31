@@ -12,6 +12,7 @@ VaultKeep 0.1 is a preview. It has not had an independent security audit. Read [
 | Chrome extension, loaded unpacked, Chrome 127 or later | Supported. Other Chromium browsers are not tested |
 | CSV and 1Password (`.1pux`) import in the Mac app | Supported. See [Import your logins](#import-your-logins) |
 | CSV export in the Mac app | Supported. See [Export your logins](#export-your-logins) |
+| Encrypted copy, and starting from it on a new Mac | Supported. See [Move to a new Mac](#move-to-a-new-mac) |
 | `vaultkeep` command line tool | Supported. See [CLI.md](CLI.md) |
 | Sync between your devices | Experimental |
 | AutoFill in Safari and apps, Touch ID unlock | Experimental. Not in the preview build |
@@ -74,6 +75,16 @@ If a site has no login because you saved yours for another address, open the Vau
 
 Repeat steps 4 and 5 after VaultKeep or Chrome restarts, or after the extension reloads. [Extensions/Chrome/README.md](Extensions/Chrome/README.md) says what the extension does.
 
+## One-time codes
+
+A login can make the codes a website asks for in two-factor authentication. When the website sets this up, give VaultKeep what it shows, in one of these ways:
+
+- **A setup key or link.** Edit the login and type or paste it as the one-time code.
+- **A QR code.** Edit the login, then drop or paste an image of the QR code, or choose the file.
+- **A setup link you can click** (it starts with `otpauth:`). The Mac app opens, asks you to unlock if it is locked, and shows the service and account from the link. Choose a login or make a new one. Nothing is saved until you do. A login that has another code is replaced only after you agree. VaultKeep forgets a link that you have not used after 10 minutes.
+
+Any web page can send such a link, so add the code only if you asked the website for it. Another app on your Mac may also open `otpauth:` links, and then macOS decides which app gets them.
+
 ## Import your logins
 
 VaultKeep imports the `.1pux` file of 1Password 8 and CSV files, UTF-8 text with commas between the values. It recognises its own export and a Chrome export by their column names, not by their file names.
@@ -115,6 +126,16 @@ Unlock VaultKeep and choose File, Export. After you confirm with Touch ID or you
 The file is plain text: anyone who can open it can read every password. Delete it after you have used it, and do not open it in a spreadsheet, which can change values or run them as formulas. Password history and the list of generated passwords are not in it.
 
 The first six columns have the names Apple Passwords uses. VaultKeep can import the whole file again, unless it is over 20 MB or 20,000 logins or a value holds a NUL character. It still saves such a file, and says that it cannot import it.
+
+## Move to a new Mac
+
+1. On the old Mac, unlock VaultKeep and choose File, Save an Encrypted Copy. The copy is your whole vault in one file, with password history and generated passwords, and it opens with your master password.
+2. Bring the file to the new Mac, for example on a USB stick.
+3. On the new Mac, open VaultKeep and choose Start from a Backup File. Choose the file and enter the master password. VaultKeep shows the last change and the number of logins; click Use This Vault if that is the file you meant.
+
+Any backup from `Backups` works the same way. VaultKeep offers this only while there is no vault and no backup on the Mac. Settings, Touch ID, the connection to Chrome and command-line approvals are not in the file: set them up again. Changes made on the old Mac after you saved the copy are not in it.
+
+The file is encrypted, so it is safe to carry, and only as safe as your master password. Delete it once you no longer need it. It does not follow a later change of the master password.
 
 ## Command line
 

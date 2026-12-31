@@ -60,6 +60,9 @@ struct VaultKeepMacApp: App {
                 Button("Export…") {
                     model.requestExport()
                 }
+                Button("Save an Encrypted Copy…") {
+                    model.requestEncryptedCopy()
+                }
             }
 
             LoginOrderCommands(model: model)
@@ -97,6 +100,17 @@ struct VaultKeepMacApp: App {
         // Opens only when a browser asks: without a request it closes itself, so its menu item would do nothing.
         .commandsRemoved()
 
+        Window("One-Time Code Setup", id: MacWindowID.codeLink) {
+            CodeLinkView(model: model)
+                .vkThemed(model.theme)
+        }
+        .windowResizability(.contentSize)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+        .commandsRemoved()
+        // Opened by `presentsCodeLinks` alone, which knows whether the link is still wanted.
+        .handlesExternalEvents(matching: [])
+
         Window("Terminal Access", id: MacWindowID.commandApproval) {
             CommandApprovalView(model: model)
                 .vkThemed(model.theme)
@@ -123,6 +137,7 @@ struct VaultKeepMacApp: App {
                               : model.session.vault == nil ? "lock.shield" : "lock.open")
                 .presentsBrowserRequests(model)
                 .presentsCommandApprovals(model)
+                .presentsCodeLinks(model)
                 .presentsFailedBrowserSaves(model)
                 .presentsMainWindowRequests(model)
                 .accessibilityLabel(!model.hasSaveNotice
@@ -136,6 +151,10 @@ struct VaultKeepMacApp: App {
 
 private final class AppDelegate: NSObject, NSApplicationDelegate {
     var model: AppModel?
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls { model?.codeLinks.receive(url) }
+    }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         model?.confirmQuit() == false ? .terminateCancel : .terminateNow

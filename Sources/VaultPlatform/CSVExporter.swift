@@ -75,7 +75,8 @@ public final class CSVExporter {
         do {
             let (data, refusal) = try await Self.file(of: vault.credentials)
             guard !Task.isCancelled else { return }
-            try Self.write(data, to: url)
+            // On the main actor, so a slow disk pauses the window: off it, quitting could leave the passwords behind.
+            try UserFile.write(data, to: url)
             phase = .saved(url, refusal: refusal)
         } catch {
             if !Task.isCancelled { phase = .failed(error) }
@@ -92,26 +93,4 @@ public final class CSVExporter {
             return (data, error)
         }
     }
-
-    /// Writes a new file that only the user can read, and moves it to `url` once it is whole.
-    /// On the main actor, so a slow disk pauses the window: off it, quitting could leave the passwords behind.
-    private static func write(_ data: Data, to url: URL) throws {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        // On the volume of `url`, and a place the sandbox lets the app write to.
-        let folder = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
-                                                 appropriateFor: url, create: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let file = folder.appending(path: url.lastPathComponent)
-        let descriptor = open(file.path(percentEncoded: false), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
-        guard descriptor >= 0 else { throw posixError() }
-        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-        try handle.write(contentsOf: data)
-        try handle.synchronize()
-        try handle.close()
-        // Not `replaceItemAt`, which would give the new file the permissions of the one it replaces.
-        guard rename(file.path(percentEncoded: false), url.path(percentEncoded: false)) == 0 else { throw posixError() }
-    }
-
-    private static func posixError() -> POSIXError { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
 }

@@ -105,7 +105,7 @@ struct MainView: View {
     }
 
     private var hasOpenSheet: Bool { editor != nil || isPairing || isPickingImport || isImporting.wrappedValue
-        || isExporting.wrappedValue }
+        || isExporting.wrappedValue || model.copySaver.isChoosing }
 
     private var isImporting: Binding<Bool> {
         Binding(get: {
@@ -149,8 +149,24 @@ struct MainView: View {
         case .exportFile:
             showsActions = false
             model.csvExport.start()
+        case .saveCopy:
+            showsActions = false
+            // Where the bar says that it is saved.
+            goBack()
+            saveEncryptedCopy()
         case .paste:
             open(.paste)
+        }
+    }
+
+    private func saveEncryptedCopy() {
+        Task {
+            do {
+                if try await model.copySaver.save() != nil { status.show("Saved an encrypted copy") }
+            } catch {
+                errorMessage = "No copy was saved. \(ErrorText.message(for: error))"
+            }
+            focusSearch()
         }
     }
 
@@ -308,6 +324,7 @@ struct MainView: View {
             Divider()
             Button("Import…", systemImage: "square.and.arrow.down", action: model.requestImport)
             Button("Export…", systemImage: "square.and.arrow.up", action: model.requestExport)
+            Button("Save an Encrypted Copy…", systemImage: "lock.doc", action: model.requestEncryptedCopy)
             Button("Settings…", systemImage: "gearshape") { openSettings() }
             Button("Lock Vault", systemImage: "lock", action: model.lockVault)
         } label: {
