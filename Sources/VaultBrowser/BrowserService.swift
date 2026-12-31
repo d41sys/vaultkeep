@@ -400,9 +400,7 @@ public final class BrowserService {
 
     /// Text that stays on its own line in a prompt: no line breaks, controls or direction overrides.
     private static func isName(_ name: String) -> Bool {
-        !name.isEmpty && name.count <= 100 && name.unicodeScalars.allSatisfy {
-            ![.control, .format, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory)
-        }
+        !name.isEmpty && name.count <= 100 && !name.unicodeScalars.contains(where: \.breaksAName)
     }
 
     /// `scheme://host[:port]` for an absolute http(s) URL, else nil.

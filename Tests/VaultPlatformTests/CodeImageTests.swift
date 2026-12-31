@@ -118,6 +118,8 @@ private final class UnaskedImage: NSObject, NSPasteboardTypeOwner {
     func pasteboard(_ sender: NSPasteboard, provideDataForType type: NSPasteboard.PasteboardType) { wasAsked = true }
 }
 
+// NSPasteboard is not safe to use from two threads, and tests otherwise run side by side.
+@MainActor
 @Suite struct QRPasteboardTests {
     /// A pasteboard of its own, never the user's.
     private func pasteboard(_ contents: [(NSPasteboard.PasteboardType, Data)]) -> NSPasteboard {

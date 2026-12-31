@@ -36,6 +36,7 @@ Priority: **P0** first release · **P1** next · **P2** later · **Skip** does n
 | Login with several URLs, custom fields, tags, favorites | all | P0 |
 | Password history, including values that lost a sync conflict | Apple 26, NordPass, KeePass | P0 |
 | TOTP codes (otpauth URIs, Steam) | Strongbox, Apple, Proton | P0 |
+| Set up a code from an image of its QR code, or from an `otpauth` link clicked in a browser | Apple, 1Password | P1 |
 | Passkeys: create, store, sign in | all modern | P1 |
 | Secure notes (Markdown), cards, identities, bank accounts | Dashlane, Secrets, Strongbox | P1 |
 | Wi-Fi item shown as a QR code | Dashlane, Apple | P1 |
