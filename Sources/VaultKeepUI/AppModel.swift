@@ -64,6 +64,7 @@ public final class AppModel {
     public let browser: BrowserCoordinator
     public let commands: CommandCoordinator
     let csvImport: CSVImporter
+    let csvExport: CSVExporter
     /// What the menu bar asked of the main window.
     let windowRequests: MainWindowRequests
     private(set) var loginCommandRequest: LoginCommandRequest?
@@ -115,6 +116,7 @@ public final class AppModel {
         browser = BrowserCoordinator(session: session, keychainAccessGroup: configuration.keychainAccessGroup,
                                      onChange: { [weak sync] in sync?.vaultDidChange() })
         csvImport = CSVImporter(session: session)
+        csvExport = CSVExporter(session: session, chooseDestination: CSVExportView.chooseDestination)
         windowRequests = MainWindowRequests(session: session)
         commands = CommandCoordinator(session: session, socketPath: SocketLocation.serverPath(
             CommandProtocol.socketFileName, override: CommandProtocol.socketPathEnvironmentKey,
@@ -155,6 +157,8 @@ public final class AppModel {
     public func requestOpenPaste() { windowRequests.make(.paste) }
 
     public func requestImport() { windowRequests.make(.importFile) }
+
+    public func requestExport() { windowRequests.make(.exportFile) }
 
     func request(_ command: LoginCommand) {
         guard session.vault != nil else { return }

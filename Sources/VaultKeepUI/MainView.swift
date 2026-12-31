@@ -80,6 +80,10 @@ struct MainView: View {
             .sheet(isPresented: isImporting, onDismiss: focusSearch) {
                 CSVImportView(importer: model.csvImport, session: model.session)
             }
+            .sheet(isPresented: isExporting, onDismiss: focusSearch) {
+                CSVExportView(exporter: model.csvExport)
+                    .privacyCover()
+            }
             .confirmationDialog("Delete “\(pendingDelete?.displayTitle ?? "")”?",
                                 isPresented: isConfirmingDelete,
                                 titleVisibility: .visible, presenting: pendingDelete) { credential in
@@ -90,12 +94,19 @@ struct MainView: View {
             .errorAlert($errorMessage)
     }
 
-    private var hasOpenSheet: Bool { editor != nil || isPairing || isPickingImport || isImporting.wrappedValue }
+    private var hasOpenSheet: Bool { editor != nil || isPairing || isPickingImport || isImporting.wrappedValue
+        || isExporting.wrappedValue }
 
     private var isImporting: Binding<Bool> {
         Binding(get: {
             if case .idle = model.csvImport.phase { false } else { true }
         }, set: { if !$0 { model.csvImport.close() } })
+    }
+
+    private var isExporting: Binding<Bool> {
+        Binding(get: {
+            if case .idle = model.csvExport.phase { false } else { true }
+        }, set: { if !$0 { model.csvExport.close() } })
     }
 
     /// The menu bar stays usable while a sheet is open: nothing chosen there may close it or take its place.
@@ -125,6 +136,9 @@ struct MainView: View {
         case .importFile:
             showsActions = false
             isPickingImport = true
+        case .exportFile:
+            showsActions = false
+            model.csvExport.start()
         case .paste:
             open(.paste)
         }
@@ -279,6 +293,7 @@ struct MainView: View {
             }
             Divider()
             Button("Import…", systemImage: "square.and.arrow.down", action: model.requestImport)
+            Button("Export…", systemImage: "square.and.arrow.up", action: model.requestExport)
             Button("Settings…", systemImage: "gearshape") { openSettings() }
             Button("Lock Vault", systemImage: "lock", action: model.lockVault)
         } label: {

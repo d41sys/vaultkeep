@@ -57,6 +57,9 @@ struct VaultKeepMacApp: App {
                 Button("Import…") {
                     model.requestImport()
                 }
+                Button("Export…") {
+                    model.requestExport()
+                }
             }
 
             CommandMenu("Vault") {

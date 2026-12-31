@@ -1,0 +1,119 @@
+import Foundation
+import Testing
+@testable import VaultCore
+
+/// All data is made up.
+@Suite struct CSVExportTests {
+    private static let kdf = KDFParams(memoryKiB: 8, iterations: 1, parallelism: 1, salt: Data(repeating: 1, count: 16))
+    private static let header = "Title,URL,Username,Password,Notes,OTPAuth,Tags,Favorite,Other URLs,Custom Fields\r\n"
+
+    private func vault(_ drafts: [CredentialDraft] = []) throws -> UnlockedVault {
+        let vault = try UnlockedVault.create(password: "pw", kdf: Self.kdf)
+        for draft in drafts { vault.add(draft) }
+        return vault
+    }
+
+    private func preview(_ data: Data, _ vault: UnlockedVault) throws -> ImportPreview {
+        try CSVImport(data).preview(against: vault.credentials)
+    }
+
+    private func drafts(_ vault: UnlockedVault) -> [CredentialDraft] { vault.credentials.map(CredentialDraft.init) }
+
+    /// Every field, and values a careless reader or writer changes.
+    private static let odd: [CredentialDraft] = [
+        CredentialDraft(title: "Quotes \"and\", commas", urls: ["https://a.example/?q=1,2", "https://b.example"],
+                        username: " spaced ", password: "=1+1,\"x\"", notes: "first\r\nsecond\n\"third\"\n",
+                        totpSecret: "otpauth://totp/A:b?secret=GEZDGNBVGY3TQOJQ&algorithm=SHA256&digits=8&period=60",
+                        customFields: [.init(name: "PIN, \"new\"", value: "=2\n3", isSecret: true),
+                                       .init(name: "Note", value: "", isSecret: false),
+                                       .init(name: "Note", value: "https://x.example/a", isSecret: false)],
+                        tags: ["work, home", "🔑"], favorite: true),
+        CredentialDraft(title: "Emoji 🔐 Tiếng Việt", password: "  "),
+        CredentialDraft(title: "", username: "only a name"),
+        // The same twice: both are logins of the vault.
+        CredentialDraft(title: "Twin", urls: ["https://twin.example"], username: "t", password: "p"),
+        CredentialDraft(title: "Twin", urls: ["https://twin.example"], username: "t", password: "p"),
+        CredentialDraft(title: "Unusable code", password: "p", totpSecret: "not a code!"),
+        CredentialDraft(title: "Steam", password: "p", totpSecret: "steam://GEZDGNBVGY3TQOJQ"),
+    ]
+
+    @Test func intoAnEmptyVaultTheFileGivesTheSameLogins() throws {
+        let source = try vault(Self.odd)
+        let empty = try vault()
+
+        let preview = try preview(CSVExport.data(source.credentials), empty)
+        #expect(preview.source?.name == "VaultKeep")
+        #expect(preview.conflicts.isEmpty && preview.alreadySaved.isEmpty)
+        #expect(preview.unreadable.isEmpty && preview.unusableCodes.isEmpty)
+        empty.apply(preview.batch(choices: [:]))
+
+        #expect(drafts(empty) == drafts(source))
+        for (mine, theirs) in zip(drafts(empty), drafts(source)) { #expect(!mine.differs(from: theirs)) }
+    }
+
+    @Test func intoItsOwnVaultTheFileAddsNothing() throws {
+        let vault = try vault(Self.odd + [CredentialDraft(title: "Bare", password: "p", totpSecret: "gezd gnbv-gy3t qojq")])
+
+        let preview = try preview(CSVExport.data(vault.credentials), vault)
+
+        #expect(preview.added.isEmpty && preview.conflicts.isEmpty)
+        #expect(preview.alreadySaved.count == Self.odd.count + 1)
+    }
+
+    @Test(arguments: ["GEZDGNBVGY3TQOJQ", "gezd gnbv gy3t qojq", "otpauth://totp/x?secret=GEZDGNBVGY3TQOJQ",
+                      "otpauth://totp/y?secret=gezdgnbvgy3tqojq&algorithm=SHA-1&digits=6&period=30&issuer=Z"])
+    func oneCodeWrittenAnotherWayIsTheSameCode(secret: String) throws {
+        let vault = try vault([CredentialDraft(title: "A", username: "a", password: "p", totpSecret: secret)])
+        let row = "A,,a,p,,otpauth://totp/A?secret=GEZDGNBVGY3TQOJQ,,,,\r\n"
+
+        let preview = try preview(Data((Self.header + row).utf8), vault)
+
+        #expect(preview.alreadySaved == [2])
+    }
+
+    @Test(arguments: ["digits=8", "period=60", "algorithm=SHA512"])
+    func aCodeThatGivesOtherNumbersIsAnotherCode(parameter: String) throws {
+        let vault = try vault([CredentialDraft(title: "A", username: "a", password: "p", totpSecret: "GEZDGNBVGY3TQOJQ")])
+        let row = "A,,a,p,,otpauth://totp/A?secret=GEZDGNBVGY3TQOJQ&\(parameter),,,,\r\n"
+
+        let preview = try preview(Data((Self.header + row).utf8), vault)
+
+        #expect(preview.conflicts.map(\.differences) == [[.totp]])
+    }
+
+    /// Other programs read the first six columns, so their names, order and quoting are fixed.
+    @Test func theColumnsAreWrittenAsOtherProgramsReadThem() throws {
+        let vault = try vault([CredentialDraft(
+            title: "Steam: a/b", urls: ["https://a.example", "https://b.example", "https://c.example"], username: "u",
+            password: "=x,y", notes: "say \"hi\"", totpSecret: "gezd gnbv gy3t qojq",
+            customFields: [.init(name: "pin", value: "1/2", isSecret: true)], tags: ["x", "y"], favorite: true)])
+
+        #expect(String(decoding: try CSVExport.data(vault.credentials), as: UTF8.self) == Self.header
+            // Without the colon: a label that starts "Steam:" makes another kind of code.
+            + #"Steam: a/b,https://a.example,u,"=x,y","say ""hi""",otpauth://totp/Steam%20a/b?secret=GEZDGNBVGY3TQOJQ,"#
+            + "\"x\ny\",1,\"https://b.example\nhttps://c.example\","
+            + #""[{""isSecret"":true,""name"":""pin"",""value"":""1/2""}]""# + "\r\n")
+    }
+
+    @Test func intoAnotherVaultTagsAndTheFavoriteMarkAreNotLost() throws {
+        let vault = try vault([CredentialDraft(title: "A", urls: ["https://a.example"], username: "a", password: "p",
+                                               tags: ["old"])])
+        let row = "A,https://a.example,a,p,,,new,1,,\r\n"
+        let preview = try preview(Data((Self.header + row).utf8), vault)
+        #expect(preview.conflicts.map(\.differences) == [[.tags, .favorite]])
+
+        vault.apply(preview.batch(choices: [2: .update]))
+
+        #expect(vault.credentials.map(\.tags.value) == [["old", "new"]])
+        #expect(vault.credentials.map(\.favorite.value) == [true])
+    }
+
+    @Test func customFieldsThatAreNoLongerAsWrittenAreKeptAsTheyStand() throws {
+        let row = "A,,a,p,,,,,,pin=1234\r\n"
+
+        let preview = try preview(Data((Self.header + row).utf8), try vault())
+
+        #expect(preview.added.map(\.draft.customFields) == [[.init(name: "Custom Fields", value: "pin=1234", isSecret: true)]])
+        #expect(preview.keptColumns == ["Custom Fields"])
+    }
+}

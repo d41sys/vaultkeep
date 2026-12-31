@@ -38,6 +38,7 @@ extension CredentialDraft {
         if d.totpSecret.isEmpty { d.totpSecret = totpSecret }
         d.urls += urls.filter { !d.urls.contains($0) }
         d.tags += tags.filter { !d.tags.contains($0) }
+        if favorite { d.favorite = true }
         for field in customFields { d.add(field) }
         if isOtherCode(than: existing.totpSecret.value), !CredentialDraft(existing).holdsSetAside(totpSecret) { d.add(secretAsField) }
         if !d.notes.holdsNotes(notes) { d.notes = d.notes.isEmpty ? notes : d.notes + "\n\n" + notes }
