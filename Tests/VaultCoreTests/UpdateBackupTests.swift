@@ -146,7 +146,11 @@ import Testing
         // The vault file cannot be replaced, and backups can still be made.
         try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
 
-        for minute in 1...4 { #expect(throws: (any Error).self) { try save("2.0", minute: Double(minute)) } }
+        for minute in 1...4 {
+            #expect(throws: (any Error).self) {
+                try store("2.0", interval: 30).save(vault, now: start.addingTimeInterval(Double(minute) * 60))
+            }
+        }
 
         #expect(try marks() == ["2.0"])
     }

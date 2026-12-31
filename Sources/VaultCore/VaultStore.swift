@@ -95,7 +95,10 @@ public struct VaultStore: Sendable {
                 do {
                     absorbed = try vault.absorb(previous)
                     try backUpBeforeUpdate(previous, now: now)
-                    if try newestBackupDate(of: vault.vaultID, until: now).map({ now.timeIntervalSince($0) >= backupInterval }) ?? true {
+                    let newest = try newestBackup(of: vault.vaultID, until: now)
+                    let isDue = newest.map { now.timeIntervalSince($0.date) >= backupInterval } ?? true
+                    // A save that keeps failing finds the file it backed up before, and must not fill Backups with it.
+                    if isDue, newest.flatMap({ try? Data(contentsOf: $0.url) }) != previous {
                         try addBackup(previous, of: vault.vaultID, now: now)
                     }
                 } catch VaultError.damaged {
@@ -350,13 +353,12 @@ public struct VaultStore: Sendable {
         return Set(firsts.values)
     }
 
-    /// The date of the newest backup of the vault that is not dated after `now`. A later copy before a version does not
-    /// count.
-    private func newestBackupDate(of vaultID: UUID, until now: Date) throws -> Date? {
-        let all = try backups(), firsts = Self.firstOfEachVersion(all)
-        for url in all where Self.beforeVersion(of: url) == nil || firsts.contains(url) {
+    /// The newest backup of the vault that is not dated after `now`. A later copy before a version does not count.
+    private func newestBackup(of vaultID: UUID, until now: Date) throws -> (url: URL, date: Date)? {
+        let own = try backups().filter { Self.isBackup($0, of: vaultID) }, firsts = Self.firstOfEachVersion(own)
+        for url in own where Self.beforeVersion(of: url) == nil || firsts.contains(url) {
             // A name keeps milliseconds only, so the date of a copy made just now can read as a moment later.
-            if let date = Self.date(ofBackup: url), date <= now + 0.001, Self.isBackup(url, of: vaultID) { return date }
+            if let date = Self.date(ofBackup: url), date <= now + 0.001 { return (url, date) }
         }
         return nil
     }
