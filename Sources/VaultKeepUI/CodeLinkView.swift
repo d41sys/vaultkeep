@@ -4,8 +4,9 @@ import VaultCore
 import VaultPlatform
 
 extension View {
-    /// Opens the window for a set-up link: when one arrives, and again when the vault it waits for unlocks. Apply to
-    /// views that are alive whenever the app runs, such as the menu bar label.
+    /// Opens the window for a set-up link: when one arrives, when another is clicked, and again when the vault it waits
+    /// for unlocks. Apply only to a view that is alive whenever the app runs, such as the menu bar label: on one that
+    /// appears later, a window opened to unlock the vault would lose the keyboard to the link's.
     public func presentsCodeLinks(_ model: AppModel) -> some View {
         modifier(CodeLinkPresenter(model: model))
     }
@@ -23,11 +24,16 @@ private struct CodeLinkPresenter: ViewModifier {
     func body(content: Content) -> some View {
         let wanted = Wanted(link: model.codeLinks.showsWindow ? model.codeLinks.pending?.id : nil,
                             isUnlocked: model.session.vault != nil)
-        content.onChange(of: wanted, initial: true) { _, wanted in
-            guard wanted.link != nil else { return }
-            openWindow(id: MacWindowID.codeLink)
-            NSApp.activate()
-        }
+        content
+            .onChange(of: wanted, initial: true) { _, wanted in
+                if wanted.link != nil { present() }
+            }
+            .onChange(of: model.codeLinks.askedAgainCount) { present() }
+    }
+
+    private func present() {
+        openWindow(id: MacWindowID.codeLink)
+        NSApp.activate()
     }
 }
 
@@ -279,7 +285,7 @@ struct CodeLinkPrompt: View {
             VKMetadataRow(label: "Title") { Text(verbatim: login.title) }
             VKRowDivider()
             VKMetadataRow(label: "Username") {
-                Text(verbatim: login.username.isEmpty ? "None" : login.username)
+                Text(verbatim: login.username.isEmpty ? "None" : code.shownAccount ?? "")
                     .foregroundStyle(login.username.isEmpty ? .secondary : .primary)
             }
         }

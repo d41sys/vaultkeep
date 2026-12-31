@@ -167,7 +167,6 @@ private struct MainWindow: View {
             .handlesCredentialExchange(model)
             .presentsBrowserRequests(model)
             .presentsCommandApprovals(model)
-            .presentsCodeLinks(model)
             // What the system hands over goes to this window; it does not open another.
             .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
             .frame(minWidth: MacWindowSize.minimum.width, minHeight: MacWindowSize.minimum.height)

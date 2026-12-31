@@ -102,6 +102,13 @@ import VaultCore
         #expect(requests.pending == first)
     }
 
+    @Test func anotherClickAsksForTheWindowAgain() {
+        requests.receive(link)
+        #expect(requests.askedAgainCount == 0)
+        requests.receive(URL(string: "otpauth://totp/Mallory?secret=\(Self.other)")!)
+        #expect(requests.askedAgainCount == 1)
+    }
+
     @Test func cancellingDropsTheLink() {
         requests.receive(link)
         requests.cancel(UUID())

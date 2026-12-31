@@ -39,12 +39,45 @@ import Testing
         #expect(logins.suggested(for: try code(issuer: "Dropbox%20Business", account: "z")).map(\.id) == [logins[0].id])
     }
 
+    @Test func aShortIssuerIsOnlyAWholeTitleOrHostLabel() throws {
+        let logins = [login("Gmail", "a"), login("AI Lab", "b"), login("x", "c", urls: ["https://mail.example.ai"]),
+                      login("ai", "d"), login("y", "e", urls: ["https://ai.example.com"]), login("Work", "alice")]
+        #expect(logins.suggested(for: try code(issuer: "ai", account: "z")).map(\.id) == [logins[3].id, logins[4].id])
+        #expect(logins.suggested(for: try code(issuer: "Zq", account: "alice")).map(\.id) == [logins[5].id])
+    }
+
+    @Test func limitsNamesByScalarsToo() throws {
+        let marks = String(repeating: "%CC%81", count: 5000)
+        let code = try CodeSetup("otpauth://totp/a\(marks)?secret=\(Self.secret)&issuer=b\(marks)")
+        #expect(code.shownIssuer?.unicodeScalars.count == 241)
+        #expect(code.shownAccount?.unicodeScalars.count == 241)
+        #expect(code.newLogin.title.unicodeScalars.count == 241)
+        #expect(code.newLogin.username.isEmpty)
+    }
+
+    @Test func aNewLoginKeepsTheWholeAccount() throws {
+        let account = String(repeating: "a", count: 200) + "@example.com"
+        let code = try CodeSetup("otpauth://totp/\(account)?secret=\(Self.secret)")
+        #expect(code.shownAccount == String(repeating: "a", count: 80) + "…")
+        #expect(code.newLogin.username == account)
+        let saved = [login("Mail", account)]
+        #expect(saved.suggested(for: code).map(\.id) == [saved[0].id])
+        let endless = try CodeSetup("otpauth://totp/\(String(repeating: "a", count: 321))?secret=\(Self.secret)")
+        #expect(endless.newLogin.username.isEmpty)
+    }
+
+    @Test func invisibleCharactersAreNoName() throws {
+        let code = try CodeSetup("otpauth://totp/a%E2%81%A0b?secret=\(Self.secret)&issuer=%E2%81%A0%E2%80%8B")
+        #expect(code.shownAccount == "ab")
+        #expect(code.shownIssuer == nil)
+    }
+
     @Test func showsNamesFromALinkAsShortPlainText() throws {
         let code = try CodeSetup("otpauth://totp/a%0Ab%E2%80%AEc?secret=\(Self.secret)&issuer=\(String(repeating: "i", count: 500))")
-        #expect(code.shownAccount == "a b c")
+        #expect(code.shownAccount == "a bc")
         #expect(code.shownIssuer == String(repeating: "i", count: 80) + "…")
         #expect(code.newLogin.title == code.shownIssuer)
-        #expect(code.newLogin.username == "a b c")
+        #expect(code.newLogin.username == "a bc")
         #expect(code.newLogin.totpSecret == code.link)
         #expect(try CodeSetup("otpauth://totp/?secret=\(Self.secret)").newLogin.title == "One-time code")
     }

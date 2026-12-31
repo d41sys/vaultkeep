@@ -23,6 +23,8 @@ public final class CodeLinkRequests {
     }
 
     public private(set) var pending: Pending?
+    /// Counts the links clicked while one was open, so the UI can bring its window forward.
+    public private(set) var askedAgainCount = 0
     /// The vault locked while the link was open: its window stays closed until the next unlock.
     private var isSetAside = false
     private(set) var expiry: Task<Void, Never>?
@@ -41,11 +43,14 @@ public final class CodeLinkRequests {
     public var showsWindow: Bool { pending != nil && (!isSetAside || session.vault != nil) }
 
     /// Takes a link the system handed over. Another one is ignored while one is open: a page cannot swap what the user
-    /// is about to confirm. A click does bring back the window that a lock closed.
+    /// is about to confirm. The click does bring the window back.
     public func receive(_ url: URL) {
         guard url.scheme?.lowercased() == "otpauth" else { return }
         isSetAside = false
-        guard pending == nil else { return }
+        guard pending == nil else {
+            askedAgainCount += 1
+            return
+        }
         pending = Pending(content: Result { () throws(CodeSetup.Refusal) in try CodeSetup(url.absoluteString) })
         expiry = Task { [weak self, lifetime] in
             try? await Task.sleep(for: lifetime)
