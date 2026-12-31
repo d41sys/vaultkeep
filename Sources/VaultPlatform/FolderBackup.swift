@@ -30,6 +30,8 @@ public final class FolderBackup {
         case noAnswer
         /// The vault file does not open with the open vault, so it was not copied.
         case vaultFile
+        /// A newer version wrote the vault file.
+        case newerVaultFile(format: Int)
         case passwordChanged
         case other(String)
     }
@@ -186,14 +188,19 @@ public final class FolderBackup {
         var request = Request(vaultID: vault.vaultID)
         do {
             let file = try session.store.load()
-            // A running copy may change what is new.
-            if job != nil || isNew(file) {
+            // A running copy may change what is new, and so may the check of one that was only compared.
+            if job != nil || state?.unchecked != nil || isNew(file) {
                 // A damaged file must not take the place of a good copy.
                 guard try vault.openCopy(file) != nil else { throw Problem.vaultFile }
                 request.data = file
             }
         } catch {
-            request.failure = Self.problem(error)
+            // Not `problem(_:)`, which speaks of the folder.
+            if case VaultError.unsupportedFormat(let format) = error {
+                request.failure = .newerVaultFile(format: format)
+            } else {
+                request.failure = .vaultFile
+            }
             if state?.changedSince == nil { state?.changedSince = now() }
         }
         return request
@@ -295,13 +302,18 @@ public final class FolderBackup {
         let vaultID = job.request.vaultID
         guard let unchecked = state?.unchecked, session.vault?.vaultID == vaultID else { return }
         let data = try await inFolder(vaultID) { try $0.contents(of: unchecked.name) }
-        guard self.job === job, let vault = session.vault else { return }
+        guard self.job === job, session.vault != nil else { return }
         state?.unchecked = nil
-        guard let data, VaultSession.digest(data) == unchecked.checksum, (try? vault.openCopy(data)) != nil else {
+        guard let data, VaultSession.digest(data) == unchecked.checksum, opens(data) else {
             state?.problem = .unreadable
             return
         }
         try await succeeded(unchecked, job)
+    }
+
+    /// In a function of its own, so that no reference to the vault, which holds its key, lasts over a wait.
+    private func opens(_ data: Data) -> Bool {
+        (try? session.vault?.openCopy(data)) != nil
     }
 
     private func write(_ job: Job) async throws {
@@ -317,10 +329,7 @@ public final class FolderBackup {
         let vaultID = job.request.vaultID, date = now()
         let wanted = job.wanted, beforeRename = beforeRename, onDisk = onDisk
         let name = try await inFolder(vaultID) {
-            try $0.write(data, on: date, isWanted: {
-                beforeRename()
-                return wanted.isSet
-            }, written: onDisk)
+            try $0.write(data, on: date, isWanted: { wanted.isSet }, willReplace: beforeRename, written: onDisk)
         }
         guard self.job === job else { return }
         let copy = Unchecked(name: name, checksum: VaultSession.digest(data), date: date)

@@ -180,4 +180,24 @@ import Testing
         #expect(throws: BackupFolderError.folderMissing) { try trashed.write(vault.serialized(), on: day(0)) }
         #expect(try FileManager.default.contentsOfDirectory(atPath: url.path) == [])
     }
+
+    /// As after the same folder was chosen again while a copy to it had stalled.
+    @Test func anotherCopyDoesNotRemoveTheFileOfOneStillBeingWritten() throws {
+        let data = try vault.serialized()
+
+        let name = try folder.write(data, on: day(0), willReplace: { _ = try? folder.write(data, on: day(1)) })
+
+        #expect(try names() == [name, folder.names.name(on: day(1))])
+    }
+
+    @Test func aCopyNoLongerWantedRemovesNothing() throws {
+        let unfinished = leftover(of: device)
+        try put(Data("part".utf8), as: unfinished)
+
+        #expect(throws: BackupFolderError.abandoned) {
+            try folder.write(vault.serialized(), on: day(0), isWanted: { false })
+        }
+
+        #expect(try names() == [unfinished])
+    }
 }

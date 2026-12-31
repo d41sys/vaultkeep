@@ -61,7 +61,8 @@ public enum BackupFolderError: Error, Equatable {
 }
 
 /// The copies in a folder the user picked. The folder is not trusted: it can hold anything, and a file is this
-/// device's copy of this vault only if its name and its contents both say so. Nothing else is changed or removed.
+/// device's copy of this vault only if its name and its contents both say so. Nothing else is changed or removed,
+/// but for what an interrupted write of such a copy left under its temporary name.
 ///
 /// Every call reads or writes the folder, which can take any time: never on the main thread, nor with the vault's lock.
 public struct BackupFolder: Sendable {
@@ -77,24 +78,32 @@ public struct BackupFolder: Sendable {
 
     /// Writes `data`, the vault file, as the copy of the day of `date`, replacing an earlier one of that day in one
     /// step, and reads it back. Returns its name. The caller has opened `data` with the vault. `isWanted` is asked
-    /// last before the replacement, and `written` runs between it and the reading.
+    /// before anything is changed and again last before the replacement, after `willReplace`; `written` runs between
+    /// the replacement and the reading.
     public func write(_ data: Data, on date: Date, isWanted: () -> Bool = { true },
-                      written: () -> Void = {}) throws -> String {
+                      willReplace: () -> Void = {}, written: () -> Void = {}) throws -> String {
         guard try UnlockedVault.vaultID(in: data) == vaultID else { throw VaultError.otherVault }
         let name = names.name(on: date)
         // The disk may not tell upper from lower case.
         for other in try entries() where other.caseInsensitiveCompare(name) == .orderedSame {
             guard other == name, isCopy(name) else { throw BackupFolderError.nameTaken }
         }
+        guard isWanted() else { throw BackupFolderError.abandoned }
         try removeUnfinished()
-        let file = url.appending(path: name), temporary = url.appending(path: names.temporaryName(for: name))
-        defer { try? FileManager.default.removeItem(at: temporary) }
+        let temporaryName = names.temporaryName(for: name)
+        let file = url.appending(path: name), temporary = url.appending(path: temporaryName)
+        Self.inUse.insert(temporaryName)
+        defer {
+            try? FileManager.default.removeItem(at: temporary)
+            Self.inUse.remove(temporaryName)
+        }
         let descriptor = open(temporary.path(percentEncoded: false), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
         guard descriptor >= 0 else { throw Self.posixError() }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         try handle.write(contentsOf: data)
         try handle.synchronize()
         try handle.close()
+        willReplace()
         // Given up between this and the rename, the copy still takes its place: no lock is held over a disk call.
         guard isWanted() else { throw BackupFolderError.abandoned }
         guard rename(temporary.path(percentEncoded: false), file.path(percentEncoded: false)) == 0 else {
@@ -107,9 +116,21 @@ public struct BackupFolder: Sendable {
 
     private static func posixError() -> POSIXError { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
 
-    /// Removes what an interrupted `write` of this device left: a copy of the vault that nothing else lists.
+    /// The temporary names that writes in this process have yet to rename or remove.
+    private final class InUse: @unchecked Sendable {
+        private let lock = NSLock()
+        private var names: Set<String> = []
+        func insert(_ name: String) { lock.withLock { _ = names.insert(name) } }
+        func remove(_ name: String) { lock.withLock { _ = names.remove(name) } }
+        func contains(_ name: String) -> Bool { lock.withLock { names.contains(name) } }
+    }
+
+    private static let inUse = InUse()
+
+    /// Removes what an interrupted `write` of this device left: a copy of the vault that nothing else lists. It can
+    /// be incomplete, so only its name tells whose it is.
     private func removeUnfinished() throws {
-        for name in try entries() where names.isOwnTemporary(name) && isRegular(name) {
+        for name in try entries() where names.isOwnTemporary(name) && !Self.inUse.contains(name) && isRegular(name) {
             try? FileManager.default.removeItem(at: url.appending(path: name))
         }
     }

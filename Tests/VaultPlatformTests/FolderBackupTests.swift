@@ -112,12 +112,53 @@ import Testing
         session.lock()
         await backup.idle()
         try Data("changed".utf8).write(to: target.url.appending(path: try target.name(1)))
+        // The new copy stalls before it takes its place, so that what the check found can be seen.
+        let disk = StuckDisk()
+        defer { disk.release() }
+        backup.beforeRename = disk.wait
+        // Another day: the changed file keeps its name.
+        time.pass(days: 1)
 
         try await unlock(session)
+        try await stall(disk)
+        #expect(backup.state?.lastSuccess == earlier)
+        #expect(backup.state?.problem == .unreadable)
+
+        disk.release()
+        await backup.idle()
+        #expect(try holdsTheVault(try target.name(2)))
+        #expect(backup.state?.lastSuccess == time.now)
+        #expect(backup.state?.problem == nil)
+    }
+
+    @Test func theVaultIsNotKeptWhileTheFolderIsWaitedFor() async throws {
+        let (session, backup) = try await started()
+        time.pass(days: 1)
+        try add("One", to: session)
+        session.lock()
+        await backup.idle()
+        // The first call at the unlock reads the copy to open it; the one that prunes never ends.
+        let disk = StuckDisk(passing: 1)
+        defer { disk.release() }
+        backup.onDisk = disk.wait
+        try await unlock(session)
+        weak var vault = session.vault
+        try await stall(disk)
+
+        session.lock()
+
+        #expect(vault == nil)
+    }
+
+    @Test func aVaultFileThatCannotBeReadIsNotTakenForTheFolder() async throws {
+        let (session, backup) = try await started()
+        try add("One", to: session)
+        try FileManager.default.removeItem(at: vaultFolder.store.vaultURL)
+
+        backup.copyNow()
         await backup.idle()
 
-        #expect(backup.state?.lastSuccess == earlier)
-        #expect(backup.state?.problem != nil)
+        #expect(backup.state?.problem == .vaultFile)
     }
 
     @Test func quittingCopiesWhatIsNotCopiedYet() async throws {
@@ -445,19 +486,29 @@ private final class StuckDisk: @unchecked Sendable {
     private let gate = DispatchSemaphore(value: 0), lock = NSLock()
     private let isStuck: Bool
     private var reached = false, reachedOnMain = false
+    /// How many calls go through before the disk is stuck.
+    private var passing: Int
 
-    init(isStuck: Bool = true) { self.isStuck = isStuck }
+    init(isStuck: Bool = true, passing: Int = 0) {
+        self.isStuck = isStuck
+        self.passing = passing
+    }
 
     var wasReached: Bool { lock.withLock { reached } }
     var wasReachedOnMain: Bool { lock.withLock { reachedOnMain } }
 
     var wait: @Sendable () -> Void {
         { [self] in
-            lock.withLock {
-                reached = true
+            let passes = lock.withLock {
                 if Thread.isMainThread { reachedOnMain = true }
+                guard passing == 0 else {
+                    passing -= 1
+                    return true
+                }
+                reached = true
+                return false
             }
-            if isStuck {
+            if isStuck, !passes {
                 gate.wait()
                 gate.signal()
             }

@@ -243,16 +243,19 @@ public struct VaultStore: Sendable {
 
     /// Deletes the backups of `vault` that `copiesUnderOtherPasswords` lists. `proof` is a backup the caller opened
     /// with the current master password; throws `passwordChanged`, and deletes nothing, unless it still has the
-    /// wrapping that `vault` and the vault file have.
-    public func deleteBackups(of vault: UnlockedVault, provenBy proof: Backup) throws {
+    /// wrapping that `vault` and the vault file have. Returns how many were deleted.
+    @discardableResult
+    public func deleteBackups(of vault: UnlockedVault, provenBy proof: Backup) throws -> Int {
         try withExclusiveLock {
             let current = vault.passwordKey.value
             guard Self.wrapping(in: proof.url) == current, Self.wrapping(in: vaultURL) == current else {
                 throw VaultError.passwordChanged
             }
-            for url in try copiesUnderOtherPasswords(than: vault).backups {
+            let old = try copiesUnderOtherPasswords(than: vault).backups
+            for url in old {
                 try FileManager.default.removeItem(at: url)
             }
+            return old.count
         }
     }
 

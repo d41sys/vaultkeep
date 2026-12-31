@@ -251,27 +251,30 @@ struct ChangeMasterPasswordView: View {
 
     private func deleteOldBackups() {
         let before = oldCopies?.backups
+        #if os(macOS)
         let inFolder = folderCopies ?? 0
+        #endif
         isWorking = true
         errorMessage = nil
         Task {
             defer { isWorking = false }
             do {
-                try await model.session.deleteOldBackups(password: password)
-                var removedFromFolder = 0
+                let local = try await model.session.deleteOldBackups(password: password)
                 #if os(macOS)
+                var count = local
                 if inFolder > 0 {
                     do {
-                        removedFromFolder = try await model.folderBackup.replaceOldCopies()
+                        count += try await model.folderBackup.replaceOldCopies()
                     } catch {
                         listOldCopies()
                         fail("The copies in the backup folder were not deleted. \(ErrorText.message(for: error))")
                         return
                     }
                 }
+                #else
+                let count = local
                 #endif
                 listOldCopies()
-                let count = max(0, (before?.count ?? 0) - (oldCopies?.backups.count ?? 0)) + removedFromFolder
                 deletedCount = count
                 announce(Self.deletedText(count))
             } catch {
@@ -279,8 +282,9 @@ struct ChangeMasterPasswordView: View {
                 listOldCopies()
                 // The password set here no longer opens the vault file: it was replaced elsewhere.
                 let cause = error as? VaultError == .wrongPasswordOrCorrupted ? VaultError.passwordChanged : error
-                let outcome = oldCopies?.backups == before ? "No old backup was deleted."
-                                                           : "Not all old backups could be deleted."
+                let after = oldCopies?.backups
+                let outcome = after != nil && after == before ? "No old backup was deleted."
+                                                              : "Not all old backups could be deleted."
                 fail("\(outcome) \(ErrorText.message(for: cause))")
             }
         }
@@ -303,6 +307,8 @@ struct ChangeMasterPasswordView: View {
         do {
             oldCopies = try model.session.store.copiesUnderOtherPasswords(than: vault)
         } catch {
+            // Not what was listed before, some of which may be gone.
+            oldCopies = nil
             fail("The backups could not be listed. \(ErrorText.message(for: error))")
         }
     }
