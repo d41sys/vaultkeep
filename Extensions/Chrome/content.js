@@ -400,8 +400,11 @@
         if (!r.ok) return note(failure(r));
         if (!visible()) return;
         // An older app makes its usual password, which the form may cut short or refuse.
-        if (rules && r.result.rulesIgnored === undefined) {
-          return note('Nothing filled: this VaultKeep app cannot read the form’s password rules. Update VaultKeep.');
+        // Only a minimum length can be seen to hold without the app.
+        const met = () => Object.keys(rules).join() === 'minLength' && r.result.password.length >= rules.minLength;
+        if (rules && r.result.rulesIgnored === undefined && !met()) {
+          return note('Nothing filled: this VaultKeep app cannot read the form’s password rules. Update VaultKeep. '
+            + 'The unused password is in Generated Passwords.');
         }
         fillNewPassword(target.group, r.result.password);
         const said = generatedNote(r.result);

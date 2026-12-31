@@ -559,6 +559,12 @@ final class ConnectAttempt {
         #expect(result.password?.count == 20 && result.rulesIgnored == true && result.length == nil)
     }
 
+    @Test func tooManyRequiredSetsKeepThePagesLength() async throws {
+        let five = ["lower", "upper", "digit", "special", "[abc]"].map { "required: \($0);" }.joined()
+        let result = try await generate(.init(passwordRules: five, maxLength: 8), in: try Harness())
+        #expect(result.password?.count == 8 && result.length == 8 && result.rulesIgnored == true)
+    }
+
     @Test func rulesThatAreTooLongAreIgnoredAndTheLengthAttributesStillHold() async throws {
         let h = try Harness()
         let atTheLimit = "required: digit;".padding(toLength: 1000, withPad: " ", startingAt: 0)

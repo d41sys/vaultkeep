@@ -246,8 +246,8 @@ public final class BrowserService {
         var rules = PasswordRules(parsing: text)
         if let n = page.minLength { rules.minLength = max(rules.minLength ?? n, n) }
         if let n = page.maxLength { rules.maxLength = min(rules.maxLength ?? n, n) }
-        guard let options = rules.pageOptions(preferredLength: length) else { return (usual, true) }
-        return (options, tooLong)
+        guard let page = rules.pageOptions(preferredLength: length) else { return (usual, true) }
+        return (page.options, tooLong || page.setsIgnored)
     }
 
     private func copy(_ p: BrowserPayload.Copy) throws(BrowserErrorCode) -> BrowserResult.Copied {
