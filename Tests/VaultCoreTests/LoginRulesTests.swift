@@ -595,7 +595,9 @@ import Testing
         let login = vault.add(CredentialDraft(title: "GitHub", username: "alice", password: "old"))
 
         var batch = LoginBatch()
-        batch.updated = [.init(id: login.id, draft: CredentialDraft(totpSecret: code))]
+        var filled = FilledLogin(login)
+        filled.take(.init(number: 1, draft: CredentialDraft(totpSecret: code)))
+        batch.updated = [.init(id: login.id, draft: filled.draft)]
         vault.apply(batch)
 
         #expect(vault[login.id]?.totpSecret.value == code)
@@ -701,7 +703,7 @@ import Testing
 
     @Test func anImportedRowConflictsWithALoginStoredWithSpaces() throws {
         let (vault, login) = try vault()
-        let preview = try CSVImport(Data("name,url,username,password,note\nMail,https://mail.com,bob,new,\n".utf8))
+        let preview = try LoginImport(Data("name,url,username,password,note\nMail,https://mail.com,bob,new,\n".utf8))
             .preview(against: vault.credentials)
 
         #expect(preview.conflicts.map(\.existing.id) == [login.id])

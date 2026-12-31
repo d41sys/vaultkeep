@@ -12,10 +12,10 @@ public struct CSVTable: Sendable {
     let records: [CSV.Record]
 
     public init(_ data: Data) throws(ImportError) {
-        guard data.count <= CSVImport.byteLimit else { throw .tooLarge }
+        guard data.count <= LoginImport.byteLimit else { throw .tooLarge }
         // The first row is looked at before the rest, so that a file of another kind is called that, and not one with
         // a broken row.
-        var records = try CSV.records(of: data, limit: CSVImport.rowLimit + 1) { header throws(ImportError) in
+        var records = try CSV.records(of: data, limit: LoginImport.rowLimit + 1) { header throws(ImportError) in
             guard Self.canBeColumnNames(header) else { throw .noHeader }
         }[...]
         guard let header = records.popFirst()?.cells else { throw .empty }

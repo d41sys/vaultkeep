@@ -16,7 +16,7 @@ struct CredentialDetailView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var revealPassword = false
     @State private var revealedFields: Set<Int> = []
-    @State private var revealedHistory: Set<Stamp> = []
+    @State private var revealedHistory: Set<PasswordHistoryEntry> = []
     @State private var historyExpanded = false
 
     var body: some View {
@@ -236,12 +236,15 @@ struct CredentialDetailView: View {
 
             VStack(spacing: 0) {
                 if historyExpanded {
-                    ForEach(c.passwordHistory, id: \.stamp) { entry in
-                        VKMetadataRow(label: "Set \(entry.stamp.date.formatted(date: .abbreviated, time: .shortened))") {
-                            SecretText(value: entry.password, revealed: revealedHistory.contains(entry.stamp))
+                    // By the whole entry: two devices can give different old passwords the same stamp.
+                    ForEach(c.passwordHistory, id: \.self) { entry in
+                        // An imported password can have no date.
+                        VKMetadataRow(label: entry.stamp.millis == 0 ? "Old password"
+                                      : "Set \(entry.stamp.date.formatted(date: .abbreviated, time: .shortened))") {
+                            SecretText(value: entry.password, revealed: revealedHistory.contains(entry))
                         } accessory: {
                             RevealButton(label: "old password",
-                                         isRevealed: revealing(membership(of: entry.stamp, in: $revealedHistory)))
+                                         isRevealed: revealing(membership(of: entry, in: $revealedHistory)))
                             copyButton("old password", entry.password)
                         }
                     }

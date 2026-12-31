@@ -14,7 +14,7 @@ import Testing
     }
 
     private func preview(_ data: Data, _ vault: UnlockedVault) throws -> ImportPreview {
-        try CSVImport(data).preview(against: vault.credentials)
+        try LoginImport(data).preview(against: vault.credentials)
     }
 
     private func drafts(_ vault: UnlockedVault) -> [CredentialDraft] { vault.credentials.map(CredentialDraft.init) }
@@ -48,7 +48,7 @@ import Testing
         let empty = try vault()
 
         let preview = try preview(CSVExport.data(source.credentials), empty)
-        #expect(preview.source?.name == "VaultKeep")
+        #expect(preview.sourceName == "VaultKeep")
         #expect(preview.conflicts.isEmpty && preview.alreadySaved.isEmpty)
         #expect(preview.unreadable.isEmpty && preview.unusableCodes.isEmpty)
         empty.apply(preview.batch(choices: [:]))
@@ -106,9 +106,9 @@ import Testing
                                                tags: ["old"])])
         let row = "A,https://a.example,a,p,,,new,1,,\r\n"
         let preview = try preview(Data((Self.header + row).utf8), vault)
-        #expect(preview.conflicts.map(\.differences) == [[.tags, .favorite]])
+        #expect(preview.completions.map(\.differences) == [[.tags, .favorite]])
 
-        vault.apply(preview.batch(choices: [2: .update]))
+        vault.apply(preview.batch(choices: [:]))
 
         #expect(vault.credentials.map(\.tags.value) == [["old", "new"]])
         #expect(vault.credentials.map(\.favorite.value) == [true])
@@ -119,7 +119,7 @@ import Testing
         let vault = try vault([CredentialDraft(title: "A", urls: ["https://a.example"], username: "a", password: "old")])
         let table = try CSVTable(Data("title,url,username,password\nA,\"https://a.example\r\nhttps://b.example\n\",a,new\n".utf8))
         let assignment = ColumnAssignment(uses: [.field(.title), .field(.url), .field(.username), .field(.password)])
-        vault.apply(try CSVImport(table, assignment: assignment).preview(against: vault.credentials)
+        vault.apply(try LoginImport(table, assignment: assignment).preview(against: vault.credentials)
             .batch(choices: [2: .update]))
         #expect(vault.credentials.map(\.urls.value) == [["https://a.example", "https://b.example"]])
 
@@ -154,7 +154,7 @@ import Testing
         let table = try CSVTable(Data("title,url,password\nA,\"https://a.example\n   \n\t\",p\nB,  ,p\n".utf8))
         let assignment = ColumnAssignment(uses: [.field(.title), .field(.url), .field(.password)])
 
-        let preview = try CSVImport(table, assignment: assignment).preview(against: [])
+        let preview = try LoginImport(table, assignment: assignment).preview(against: [])
 
         #expect(preview.added.map(\.draft.urls) == [["https://a.example"], []])
     }

@@ -101,7 +101,7 @@ extension CredentialDraft {
         !saved.isEmpty && !saved.isSameCode(as: opened) && !totpSecret.isSameCode(as: saved)
     }
 
-    private var secretAsField: CustomField {
+    var secretAsField: CustomField {
         CustomField(name: Self.setAsideName, value: totpSecret, isSecret: true)
     }
 
@@ -110,7 +110,11 @@ extension CredentialDraft {
 
     /// Whether a secret field made for a code that was set aside holds `secret`, however it is written.
     func holdsSetAside(_ secret: String) -> Bool {
-        customFields.contains { $0.isSecret && $0.isNamed(Self.setAsideName) && $0.value.isSameCode(as: secret) }
+        codesSetAside.contains { $0.isSameCode(as: secret) }
+    }
+
+    var codesSetAside: [String] {
+        customFields.filter { $0.isSecret && $0.isNamed(Self.setAsideName) }.map(\.value)
     }
 
     /// Whether this draft holds anything else than `other`. Unlike `!=` it sees a username or password in another
@@ -124,24 +128,33 @@ extension CredentialDraft {
     public mutating func add(_ field: CustomField) {
         guard !holds(field) else { return }
         let names = Set(customFields.map(\.name))
-        var new = field
-        var number = 2
-        while names.contains(new.name) { new.name = "\(field.name) \(number)"; number += 1 }
-        customFields.append(new)
+        customFields.append(field.numbered { names.contains($0) })
     }
 
     /// Whether the login has this field, also under a numbered name. The value is compared by bytes.
     func holds(_ field: CustomField) -> Bool {
-        customFields.contains {
-            $0.value.hasSameBytes(as: field.value) && $0.isSecret == field.isSecret && $0.isNamed(field.name)
-        }
+        customFields.contains { $0.isSame(as: field) }
     }
 }
 
-private extension CustomField {
-    /// Whether this is named `base`, or `base` with a number.
-    func isNamed(_ base: String) -> Bool {
-        name == base || name.hasPrefix(base + " ") && Int(name.dropFirst(base.count + 1)) != nil
+extension CustomField {
+    /// Whether this is `field`, also under a numbered name.
+    func isSame(as field: CustomField) -> Bool {
+        value.hasSameBytes(as: field.value) && isSecret == field.isSecret && isNamed(field.name)
+    }
+
+    /// This field, with a number if its name is taken.
+    func numbered(isTaken: (String) -> Bool) -> CustomField {
+        var new = self
+        var number = 2
+        while isTaken(new.name) { new.name = "\(name) \(number)"; number += 1 }
+        return new
+    }
+
+    /// Whether this is named `base`, or `base` with a number, or with several: "PIN 2" becomes "PIN 2 2" where taken.
+    fileprivate func isNamed(_ base: String) -> Bool {
+        name == base || name.hasPrefix(base + " ")
+            && name.dropFirst(base.count + 1).split(separator: " ", omittingEmptySubsequences: false).allSatisfy { Int($0) != nil }
     }
 }
 
@@ -158,6 +171,14 @@ extension [String] {
 }
 
 extension String {
+    /// This address as a list shows it: whatever stands before an "@" in it, such as a password, is left out.
+    public var hidingUserInfo: String {
+        let start = range(of: "://")?.upperBound ?? startIndex
+        let end = self[start...].firstIndex { "/?#".contains($0) } ?? endIndex
+        guard let at = self[start..<end].lastIndex(of: "@") else { return self }
+        return String(self[..<start]) + "…" + String(self[at...])
+    }
+
     /// The non-empty parts between line feeds, and no other kind of line break. By scalars: CR and LF together are one
     /// character to Swift.
     var lines: [String] { unicodeScalars.split(separator: "\n").map { String($0) } }
@@ -204,6 +225,13 @@ extension [Credential] {
 }
 
 extension Credential {
+    /// The title, or what stands for one where there is none.
+    public var displayTitle: String {
+        if !title.value.isEmpty { return title.value }
+        if let host = urls.value.lazy.compactMap({ URLMatcher.site($0)?.host }).first { return host }
+        return username.value.isEmpty ? "Untitled" : username.value
+    }
+
     /// By title, then username. The identifier settles the rest, or two processes could list the same logins in
     /// different orders.
     func precedes(_ other: Credential) -> Bool {

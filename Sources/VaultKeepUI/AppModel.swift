@@ -69,7 +69,7 @@ public final class AppModel {
     public let backupChecker: BackupChecker
     /// The one-time-code set-up link the user clicked.
     public let codeLinks: CodeLinkRequests
-    let csvImport: CSVImporter
+    let loginImport: LoginImporter
     let csvExport: CSVExporter
     let copySaver: EncryptedCopySaver
     /// What the menu bar asked of the main window.
@@ -127,7 +127,7 @@ public final class AppModel {
         #if os(macOS)
         browser = BrowserCoordinator(session: session, keychainAccessGroup: configuration.keychainAccessGroup,
                                      onChange: { [weak sync] in sync?.vaultDidChange() })
-        csvImport = CSVImporter(session: session)
+        loginImport = LoginImporter(session: session)
         csvExport = CSVExporter(session: session) {
             await chooseFileToSave(named: "VaultKeep Export.csv", of: .commaSeparatedText)
         }

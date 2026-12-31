@@ -14,7 +14,7 @@ import Testing
     }
 
     private func preview(_ csv: String, _ vault: UnlockedVault) throws -> ImportPreview {
-        try CSVImport(Data(csv.utf8)).preview(against: vault.credentials)
+        try LoginImport(Data(csv.utf8)).preview(against: vault.credentials)
     }
 
     /// Imports with the given choices, and returns the preview that was shown.
@@ -75,7 +75,7 @@ import Testing
         let vault = try vault()
         let preview = try importing(Self.chromeExport, into: vault)
 
-        #expect(preview.source?.name == "Chrome")
+        #expect(preview.sourceName == "Chrome")
         #expect(preview.unreadable.isEmpty)
         #expect(preview.added.map(\.draft) == [
             CredentialDraft(title: "cloudkitchen.example", urls: ["https://cloudkitchen.example/"], username: "linh.vo",
@@ -137,7 +137,7 @@ import Testing
         #expect(preview.added.map(\.draft) == [
             CredentialDraft(title: "Example", urls: ["https://example.com"], username: "bob", password: "pw"),
         ])
-        #expect(preview.source?.name == "Chrome")
+        #expect(preview.sourceName == "Chrome")
     }
 
     @Test func aLoginWithoutANameIsNamedAfterItsWebsite() throws {
@@ -160,21 +160,21 @@ import Testing
         ("name,url,username,password\nA,b,c,d\u{0}\n", ImportError.notText),
     ])
     func aFileThatCannotBeImportedIsRefused(csv: String, error: ImportError) {
-        #expect(throws: error) { try CSVImport(Data(csv.utf8)) }
+        #expect(throws: error) { try LoginImport(Data(csv.utf8)) }
     }
 
     @Test func textThatIsNotUTF8IsRefused() {
         var latin1 = Data((Self.header + "A,https://a.example,bob,p").utf8)
         latin1.append(0xE9)
-        #expect(throws: ImportError.notText) { try CSVImport(latin1) }
-        #expect(throws: ImportError.notText) { try CSVImport(Data((Self.header).data(using: .utf16)!)) }
+        #expect(throws: ImportError.notText) { try LoginImport(latin1) }
+        #expect(throws: ImportError.notText) { try LoginImport(Data((Self.header).data(using: .utf16)!)) }
     }
 
     @Test func filesOverTheLimitsAreRefused() throws {
-        #expect(throws: ImportError.tooLarge) { try CSVImport(Data(count: CSVImport.byteLimit + 1)) }
-        let rows = String(repeating: "A,https://a.example,bob,pw,\n", count: CSVImport.rowLimit)
-        #expect(try CSVImport(Data((Self.header + rows).utf8)).rowCount == CSVImport.rowLimit)
-        #expect(throws: ImportError.tooManyRows) { try CSVImport(Data((Self.header + rows + "a,b,c,d,\n").utf8)) }
+        #expect(throws: ImportError.tooLarge) { try LoginImport(Data(count: LoginImport.byteLimit + 1)) }
+        let rows = String(repeating: "A,https://a.example,bob,pw,\n", count: LoginImport.rowLimit)
+        #expect(try LoginImport(Data((Self.header + rows).utf8)).rowCount == LoginImport.rowLimit)
+        #expect(throws: ImportError.tooManyRows) { try LoginImport(Data((Self.header + rows + "a,b,c,d,\n").utf8)) }
     }
 
     // MARK: Already saved
@@ -227,8 +227,6 @@ import Testing
 
     @Test(arguments: [
         ("GitHub,https://github.com/login,alice,new,", [ImportField.password]),
-        ("GitHub,https://github.com/login,alice,old,a note", [ImportField.notes]),
-        ("GitHub,https://github.com/other,alice,old,", [ImportField.url]),
         ("GitHub,https://github.com/login,Alice,old,", [ImportField.username]),
     ])
     func aRowThatDiffersFromASavedLoginIsAConflict(row: String, differences: [ImportField]) throws {
@@ -239,6 +237,46 @@ import Testing
         #expect(preview.alreadySaved.isEmpty)
         #expect(preview.conflicts.map(\.differences) == [differences])
         #expect(preview.conflicts.first?.existing.title.value == "GitHub")
+    }
+
+    @Test(arguments: [
+        ("GitHub,https://github.com/login,alice,old,a note", [ImportField.notes]),
+        ("GitHub,https://github.com/other,alice,old,", [ImportField.url]),
+    ])
+    func aRowThatOnlyAddsToASavedLoginCompletesItByDefault(row: String, differences: [ImportField]) throws {
+        let vault = try vault([github()])
+        let preview = try importing(Self.header + row + "\n", into: vault)
+
+        #expect(preview.added.isEmpty && preview.conflicts.isEmpty && preview.alreadySaved.isEmpty)
+        #expect(preview.completions.map(\.differences) == [differences])
+        #expect(vault.credentials.count == 1)
+        #expect(vault.credentials.first?.password.value == "old")
+        #expect(vault.credentials.first?.passwordHistory.isEmpty == true)
+        #expect(try self.preview(Self.header + row + "\n", vault).alreadySaved == [2])
+    }
+
+    /// Also when another row of the file is that login as it is.
+    @Test(arguments: [["login", "signup"], ["signup", "login"], ["signup", "settings"]])
+    func everyRowOfOneAccountCompletesItsLogin(pages: [String]) throws {
+        let vault = try vault([github()])
+        let csv = Self.header + pages.map { "GitHub,https://github.com/\($0),alice,old,\n" }.joined()
+        let preview = try importing(csv, into: vault)
+
+        #expect(preview.added.isEmpty && preview.conflicts.isEmpty)
+        #expect(preview.completions.count == 1 && preview.importCount(choices: [:]) == 1)
+        #expect(vault.credentials.count == 1)
+        #expect(Set(vault.credentials[0].urls.value) == Set((pages + ["login"]).map { "https://github.com/\($0)" }))
+        #expect(try self.preview(csv, vault).alreadySaved == [2, 3])
+    }
+
+    /// What the first row adds counts when the second is compared.
+    @Test func aRowThatDiffersFromWhatAnotherAddsIsAConflict() throws {
+        let vault = try vault([github()])
+        let preview = try importing(Self.header + "GitHub,https://github.com/login,alice,old,one\n"
+            + "GitHub,https://github.com/login,alice,old,two\n", into: vault)
+
+        #expect(preview.completions.map(\.number) == [2] && preview.conflicts.map(\.number) == [3])
+        #expect(vault.credentials.map(\.notes.value).sorted() == ["one", "two"])
     }
 
     @Test func aConflictIsAddedAsANewLoginByDefault() throws {
@@ -269,7 +307,9 @@ import Testing
         let csv = Self.header + "GitHub,https://github.com/login,alice,new,theirs\n"
         try importing(csv, into: vault, choices: [2: .update])
 
-        #expect(vault.credentials[0].notes.value == "mine\n\ntheirs")
+        #expect(vault.credentials[0].notes.value == "theirs")
+        #expect(vault.credentials[0].customFields.value
+                == [CustomField(name: "Previous notes", value: "mine", isSecret: true)])
         #expect(try preview(csv, vault).alreadySaved == [2])
     }
 
@@ -328,7 +368,7 @@ import Testing
     @Test(arguments: ["\"name\";\"url\";\"username\"\n\"a\";\"b\";\"c\"\n", "{\"a\":\"b\",\"c\":\"d\"}",
                       "{\n  \"a\": \"b\"\n}\n", "name\turl\n\"a\"\t\"b\"\n"])
     func aFileOfAnotherFormatIsNotCalledBroken(text: String) {
-        #expect(throws: ImportError.noHeader) { try CSVImport(Data(text.utf8)) }
+        #expect(throws: ImportError.noHeader) { try LoginImport(Data(text.utf8)) }
     }
 
     @Test func aWebsiteMatchesAcrossSubdomains() throws {
@@ -374,10 +414,10 @@ import Testing
             for addition in preview.added {
                 #expect(vault.duplicates(of: addition.draft).isEmpty, "\(addition.draft)")
             }
-            for conflict in preview.conflicts {
+            for conflict in preview.completions + preview.conflicts {
                 #expect(vault.duplicates(of: conflict.draft).contains { $0.id == conflict.existing.id })
             }
-            matched += preview.conflicts.count
+            matched += preview.completions.count + preview.conflicts.count
         }
         #expect(matched > 300)
     }
@@ -397,10 +437,10 @@ import Testing
         let logins = vault.credentials
 
         let start = ContinuousClock.now
-        let preview = try CSVImport(data).preview(against: logins)
+        let preview = try LoginImport(data).preview(against: logins)
         let elapsed = ContinuousClock.now - start
 
-        #expect(preview.conflicts.count == 2500)
+        #expect(preview.completions.count == 2500)
         #expect(preview.added.count == 2500)
         print("5,000 rows against 5,000 logins: \(elapsed)")
         #expect(elapsed < .seconds(10))

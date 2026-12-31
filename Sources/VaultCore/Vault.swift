@@ -25,15 +25,23 @@ public struct PasswordChange: Sendable {
 
 /// Changes that are saved together or not at all: an import, or "Save all" on the paste screen.
 public struct LoginBatch: Sendable {
-    public struct Update: Sendable {
-        public var id: UUID
+    public struct New: Sendable {
         public var draft: CredentialDraft
+        public var oldPasswords: [PasswordHistoryEntry] = []
     }
 
-    public var added: [CredentialDraft]
+    public struct Update: Sendable {
+        public var id: UUID
+        /// All the values of the login from now on.
+        public var draft: CredentialDraft
+        /// The old passwords to add.
+        public var oldPasswords: [PasswordHistoryEntry] = []
+    }
+
+    public var added: [New]
     public var updated: [Update] = []
 
-    public init(added: [CredentialDraft] = []) { self.added = added }
+    public init(added: [CredentialDraft] = []) { self.added = added.map { New(draft: $0) } }
 }
 
 /// A login as `VaultStore` wrote it from a copy of the vault.
@@ -445,22 +453,30 @@ public final class UnlockedVault {
 
     // MARK: Batches
 
-    /// Makes all the changes in `batch`, and returns the logins that were added. A login is updated once: a second
-    /// update of it, or one of a login that is gone, is added as a new one, so that no value is lost. `VaultSession`
+    /// Makes all the changes in `batch`, and returns the logins that were added. An update of a login that is gone
+    /// adds it as a new one, so that no value is lost. `VaultSession`
     /// runs it on a copy of the vault, which it throws away if the copy cannot be saved. All its changes have the same
     /// date, so that the logins of one import are listed by title.
     @discardableResult
     public func apply(_ batch: LoginBatch) -> [Credential] {
-        var updated: Set<UUID> = [], others: [Credential] = []
+        var others: [Credential] = []
         let stamp = clock.now()
         for update in batch.updated {
-            if var login = self[update.id], updated.insert(update.id).inserted {
-                if login.apply(update.draft.applied(to: login), stamp: stamp) { store(login) }
+            if var login = self[update.id] {
+                var changed = login.apply(update.draft, stamp: stamp)
+                if login.remember(update.oldPasswords) { changed = true }
+                if changed { store(login) }
             } else {
-                others.append(add(update.draft, stamp: stamp))
+                others.append(add(.init(draft: update.draft, oldPasswords: update.oldPasswords), stamp: stamp))
             }
         }
         return batch.added.map { add($0, stamp: stamp) } + others
+    }
+
+    private func add(_ new: LoginBatch.New, stamp: Stamp) -> Credential {
+        var login = add(new.draft, stamp: stamp)
+        if login.remember(new.oldPasswords) { records[login.id] = login }
+        return login
     }
 
     /// The logins changed after `sequence`, with their change numbers, for `adopt`.

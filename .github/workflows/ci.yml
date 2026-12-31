@@ -135,7 +135,7 @@ jobs:
           cat > notes.md <<'EOF'
           **Preview, not notarized.** Apple has not checked this build. For Apple silicon Macs with macOS 15 or later.
 
-          Supported: the Mac app, filling and saving in Chrome 127 or later, CSV import and export, and the
+          Supported: the Mac app, filling and saving in Chrome 127 or later, CSV import and export, 1Password import, and the
           `vaultkeep` command line tool. Experimental: device sync, the iPhone app (source only) and Credential Exchange import.
           AutoFill and Touch ID unlock are not in this build, and you approve Chrome again after VaultKeep or Chrome
           restarts. Intel Macs can build from source, which is not tested.
@@ -145,6 +145,13 @@ jobs:
           - Chrome: confirmed with an export from Chrome 159 on a Mac.
 
           For any other CSV file whose first row names the columns, you say what each column holds.
+
+          1Password import reads the `.1pux` file of 1Password 8, as 1Password describes it; it is not yet confirmed with a
+          real export. Logins, passwords, one-time codes, tags, favorites, custom fields and old passwords arrive. Other
+          items become logins without username and password, tagged with their type.
+          Not imported: passkeys (they are not in the file; replace them before you leave 1Password), attached files and
+          documents (the app names each one), the labels of websites, the descriptions of vaults, details of the
+          1Password account and items in the trash.
 
           VaultKeep has not had an independent security audit. It does not protect against malware running as your
           user. Read [SECURITY.md] before you trust it with passwords, and keep another copy of them. [README.md] and

@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 /// RFC 6238 time-based one-time passwords, plus Steam Guard's 5-character variant.
-public struct TOTP: Equatable, Sendable {
+public struct TOTP: Hashable, Sendable {
     public enum Algorithm: String, Sendable { case sha1 = "SHA1", sha256 = "SHA256", sha512 = "SHA512" }
 
     public var secret: Data

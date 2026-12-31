@@ -76,18 +76,9 @@ struct MainView: View {
                 }
                 .privacyCover()
             }
-            // Any file can be picked: one that is not a CSV export is refused with what is supported.
-            .fileImporter(isPresented: $isPickingImport, allowedContentTypes: [.data]) { result in
-                switch result {
-                case .success(let url):
-                    model.session.noteActivity()
-                    Task { await model.csvImport.open(url) }
-                case .failure(let error):
-                    errorMessage = ErrorText.message(for: error)
-                }
-            }
+            .modifier(ImportPicker(isPresented: $isPickingImport, onPick: openImport))
             .sheet(isPresented: isImporting, onDismiss: focusSearch) {
-                CSVImportView(importer: model.csvImport, session: model.session)
+                LoginImportView(importer: model.loginImport, session: model.session)
             }
             .sheet(isPresented: isExporting, onDismiss: focusSearch) {
                 CSVExportView(exporter: model.csvExport)
@@ -103,13 +94,23 @@ struct MainView: View {
             .errorAlert($errorMessage)
     }
 
+    private func openImport(_ result: Result<URL, any Error>) {
+        switch result {
+        case .success(let url):
+            model.session.noteActivity()
+            Task { await model.loginImport.open(url) }
+        case .failure(let error):
+            errorMessage = ErrorText.message(for: error)
+        }
+    }
+
     private var hasOpenSheet: Bool { editor != nil || isPairing || isPickingImport || isImporting.wrappedValue
         || isExporting.wrappedValue || model.copySaver.isChoosing }
 
     private var isImporting: Binding<Bool> {
         Binding(get: {
-            if case .idle = model.csvImport.phase { false } else { true }
-        }, set: { if !$0 { model.csvImport.close() } })
+            if case .idle = model.loginImport.phase { false } else { true }
+        }, set: { if !$0 { model.loginImport.close() } })
     }
 
     private var isExporting: Binding<Bool> {
@@ -349,7 +350,7 @@ struct MainView: View {
                           message: isVaultEmpty ? "Add your first login with ⌘N, or open this tool. \(tool.summary)"
                               : tool.summary, systemImage: tool.systemImage)
                 if isVaultEmpty {
-                    Button("Import from a CSV File…", action: model.requestImport)
+                    Button("Import a 1Password or CSV File…", action: model.requestImport)
                         .buttonStyle(.vkSecondary)
                 }
             }
@@ -509,6 +510,19 @@ struct MainView: View {
 
     private func delete(_ credential: Credential) {
         reportingErrors(to: $errorMessage) { try model.session.delete(credential.id) }
+    }
+}
+
+/// The system's file picker for an import. Any file can be picked: one that cannot be imported is refused with what is
+/// supported.
+private struct ImportPicker: ViewModifier {
+    @Binding var isPresented: Bool
+    let onPick: (Result<URL, any Error>) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .fileImporter(isPresented: $isPresented, allowedContentTypes: [.data], onCompletion: onPick)
+            .fileDialogMessage("Choose a 1Password .1pux file or a CSV file.")
     }
 }
 #endif

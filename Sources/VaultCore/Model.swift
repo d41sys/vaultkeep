@@ -156,6 +156,35 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
         passwordHistory = []
     }
 
+    /// Adds passwords the login had elsewhere, newest first, to the free places of the history, so that none saved here
+    /// is pushed out; none it has already. Returns whether any was added.
+    mutating func remember(_ old: [PasswordHistoryEntry]) -> Bool {
+        guard !old.isEmpty else { return false }
+        var held = Set(passwordHistory.map { Data($0.password.utf8) })
+        held.insert(Data(password.value.utf8))
+        let new = old.filter { !$0.password.isEmpty && held.insert(Data($0.password.utf8)).inserted }
+            .prefix(max(0, Self.historyLimit - passwordHistory.count))
+        // Two passwords of one history never share a stamp: files imported one after the other can give the same.
+        var stamps = Set(passwordHistory.map(\.stamp))
+        // From the oldest up, so that a newer one of the same time counts past it and the order stays.
+        let distinct = new.reversed().map { entry in
+            var entry = entry
+            while !stamps.insert(entry.stamp).inserted { entry.stamp.counter += 1 }
+            return entry
+        }
+        let history = Self.normalizedHistory(passwordHistory + distinct)
+        guard history != passwordHistory else { return false }
+        passwordHistory = history
+        return true
+    }
+
+    /// The history once the password is replaced, which pushes the oldest out of a full one.
+    func historyAfterReplacingPassword() -> [PasswordHistoryEntry] {
+        var login = self
+        login.archive(password)
+        return login.passwordHistory
+    }
+
     private mutating func archive(_ old: Versioned<String>) {
         guard !old.value.isEmpty else { return }
         passwordHistory = Self.normalizedHistory(passwordHistory + [PasswordHistoryEntry(password: old.value, stamp: old.stamp)])
@@ -191,7 +220,8 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
 
     /// Deduplicated, newest first, capped. Taking the newest N of a union keeps merging associative.
     private static func normalizedHistory(_ entries: [PasswordHistoryEntry]) -> [PasswordHistoryEntry] {
-        Array(Set(entries).sorted { $0.stamp > $1.stamp }.prefix(historyLimit))
+        // The password settles equal stamps, which two devices can give, so that every device has one order.
+        Array(Set(entries).sorted { ($0.stamp, $0.password) > ($1.stamp, $1.password) }.prefix(historyLimit))
     }
 }
 

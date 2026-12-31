@@ -64,7 +64,7 @@ import VaultPlatform
         #expect(app.dialog.reasons.count == 1)
         if case .saved(let url, refusal: nil) = app.exporter.phase { #expect(url == app.file) } else { Issue.record("not saved") }
         #expect(try app.mode() == 0o600)
-        #expect(try CSVImport(Data(contentsOf: app.file)).preview(against: []).added.map(\.draft.title) == ["Example"])
+        #expect(try LoginImport(Data(contentsOf: app.file)).preview(against: []).added.map(\.draft.title) == ["Example"])
         #expect(try app.filesInDownloads() == ["export.csv"])
     }
 
@@ -85,7 +85,7 @@ import VaultPlatform
 
     @Test func aFileWithTooManyLoginsIsSavedAndSaidToBeOneThatCannotBeImported() async throws {
         let app = try await App()
-        let drafts = (0..<CSVImport.rowLimit).map { CredentialDraft(title: "\($0)", password: "p") }
+        let drafts = (0..<LoginImport.rowLimit).map { CredentialDraft(title: "\($0)", password: "p") }
         app.session.vault?.apply(LoginBatch(added: drafts))
 
         app.exporter.start()

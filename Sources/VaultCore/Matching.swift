@@ -47,6 +47,16 @@ public enum URLMatcher {
         return String(rest)
     }
 
+    /// The domains `host` is a subdomain of: "a.b.c" has "b.c" and "c".
+    static func parents(of host: String) -> [String] {
+        var labels = host.split(separator: ".")[...], parents: [String] = []
+        while labels.count > 1 {
+            labels.removeFirst()
+            parents.append(labels.joined(separator: "."))
+        }
+        return parents
+    }
+
     public enum Match: Int, Comparable, Sendable {
         case subdomain = 1, exact = 2
         public static func < (a: Match, b: Match) -> Bool { a.rawValue < b.rawValue }
