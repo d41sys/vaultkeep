@@ -250,12 +250,13 @@ final class Dialog: AuthenticationContext, Sendable {
     }
 
 
-    /// A window that opens is the user at work, so the vault does not lock under it at once.
-    @Test func eachRequestThatOpensAWindowCountsAsActivity() async throws {
+    /// A window that opens is the user at work, so the vault does not lock under it at once. Any program of the user
+    /// can ask to be connected, so that must not keep the vault open.
+    @Test func onlyAnApprovedBrowsersWindowCountsAsActivity() async throws {
         let app = try await App()
         var before = ContinuousClock.now
         let response = try await app.connect()
-        #expect(app.session.lastActivity >= before)
+        #expect(app.session.lastActivity < before)
         await app.approve()
         _ = await response.value
 
@@ -270,6 +271,23 @@ final class Dialog: AuthenticationContext, Sendable {
         #expect(app.session.lastActivity >= before)
         app.browser.answerAddSite(try #require(app.browser.pendingAddSite?.id), login: nil)
         _ = await add.response.value
+    }
+
+
+    @Test func askingToConnectWhileAWindowIsOpenDoesNotBringItForward() async throws {
+        let app = try await App()
+        let response = try await app.connect()
+        await app.approve()
+        _ = await response.value
+        let save = try await app.save()
+
+        let key = Data(repeating: 1, count: 32)
+        let other = try BrowserRequest.signed(.associate, clientID: "client-002", key: key,
+                                              payload: BrowserPayload.Associate(key: key.base64EncodedString(), name: "Other"))
+        #expect(await app.browser.service!.handle(other).error == .busy)
+        #expect(app.browser.askedAgainCount == 0)
+        app.browser.answerSave(.decline)
+        _ = await save.response.value
     }
 
 }

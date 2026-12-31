@@ -207,8 +207,9 @@ public final class BrowserService {
                            key: Data) async throws(BrowserErrorCode) -> BrowserResult.Associate {
         guard provider.vault != nil else { throw .locked }
         if clients.contains(where: { $0.id == clientID && $0.key == key }) { return .init(clientID: clientID) }
-        // Its window would cover a login prompt, and closing it would answer both.
-        try requireNoPrompt()
+        // Its window would cover a login prompt, and closing it would answer both. Any program of the user can send
+        // this request, so it brings nothing forward.
+        guard !hasPrompt else { throw .busy }
         associationPending = true
         defer { associationPending = false }
         let approved = await approveAssociation(BrowserAssociationRequest(clientID: clientID, name: p.name, key: key))
@@ -363,7 +364,7 @@ public final class BrowserService {
 
     private var hasPrompt: Bool { associationPending || loginPromptPending }
 
-    /// One window at a time. Whoever asks while one is open gets to see it.
+    /// One window at a time. An approved browser that asks while one is open gets to see it.
     private func requireNoPrompt() throws(BrowserErrorCode) {
         guard hasPrompt else { return }
         showPrompt()

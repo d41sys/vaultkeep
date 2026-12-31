@@ -156,7 +156,6 @@ public final class BrowserCoordinator: BrowserVaultProvider {
 
     /// Shows the prompt until the user answers, the time runs out, the vault locks or the browser stops waiting.
     private func ask(_ request: BrowserAssociationRequest) async -> Bool {
-        session.noteActivity()
         let id = UUID()
         let timeout = Task { [sleep] in
             await sleep(Self.connectTime)

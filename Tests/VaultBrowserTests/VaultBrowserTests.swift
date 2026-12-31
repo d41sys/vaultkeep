@@ -1045,16 +1045,16 @@ final class ConnectAttempt {
         await #expect(throws: BrowserErrorCode.busy) { try await h.send(.saveLogin, save, as: BrowserResult.SaveLogin.self) }
         await #expect(throws: BrowserErrorCode.busy) { try await add(h, "https://other.example") }
         #expect(await h.service.handle(connect).error == .busy)
-        #expect(shown == 3)
+        #expect(shown == 2)
         _ = try await h.send(.showPrompt, BrowserPayload.Empty(), as: BrowserResult.Shown.self)
-        #expect(shown == 4)
+        #expect(shown == 3)
         chosen?.resume(returning: nil)
         _ = try await adding.value
 
         let saving = Task { [h] in try await h.send(.saveLogin, save, as: BrowserResult.SaveLogin.self) }
         while saved == nil { await Task.yield() }
         await #expect(throws: BrowserErrorCode.busy) { try await add(h, "https://other.example") }
-        #expect(shown == 5)
+        #expect(shown == 4)
         saved?.resume(returning: .decline)
         _ = try await saving.value
     }

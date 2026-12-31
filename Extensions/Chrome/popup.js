@@ -7,6 +7,7 @@ const MESSAGES = {
   'host-not-installed': 'Chrome is not set up for VaultKeep. In VaultKeep, open Settings, Browser, and click Connect Chrome.',
   'locked': 'VaultKeep is locked. Unlock it in the app.',
   'unknown-client': 'Connect this browser to VaultKeep. The app asks you to approve it each time the browser or VaultKeep restarts.',
+  'bad-mac': 'VaultKeep did not recognise this browser. Connect it again.',
   'unsupported-page': 'VaultKeep works on http and https pages only.',
   'no-fields': 'No login fields found on this page.',
   'save-failed': 'VaultKeep could not save the password, so none was generated.',
@@ -20,6 +21,7 @@ const UNSAVED_REASONS = {
   'locked': 'Not checked: VaultKeep was locked.',
   'not-associated': 'Not checked: this browser was not connected.',
   'unknown-client': 'Not checked: this browser was not connected.',
+  'bad-mac': 'Not checked: this browser was not connected.',
   'busy': 'Another VaultKeep prompt was open.',
   'app-not-running': 'Not checked: VaultKeep was not running.',
   'host-not-installed': 'The browser helper was not installed.',
@@ -45,7 +47,7 @@ function say(code) {
   $('message').textContent = describe(code);
   $('message').hidden = false;
   $('toast').textContent = '';
-  if (code === 'unknown-client') $('connect').hidden = false;
+  if (code === 'unknown-client' || code === 'bad-mac') $('connect').hidden = false;
 }
 
 function toast(text) {
@@ -257,10 +259,8 @@ $('connect').addEventListener('click', async () => {
   try {
     const url = chrome.runtime.getURL('connect.html');
     const [open] = await chrome.runtime.getContexts({ documentUrls: [url] });
-    if (open) {
-      await chrome.windows.update(open.windowId, { focused: true });
-      await ask({ type: 'connect-again' }); // VaultKeep's window too, after Chrome's.
-    } else await chrome.windows.create({ url, type: 'popup', width: 380, height: 300 });
+    if (open) await chrome.windows.update(open.windowId, { focused: true });
+    else await chrome.windows.create({ url, type: 'popup', width: 380, height: 300 });
     window.close();
   } catch (e) {
     $('connect').disabled = false;

@@ -59,13 +59,10 @@ async function call(action, payload) {
   try {
     return await verifyResponse(key, request.nonce, response);
   } catch (error) {
-    if (error.code === 'unknown-client') await chrome.storage.session.set({ associated: false });
+    if (error.code === 'unknown-client' || error.code === 'bad-mac') await chrome.storage.session.set({ associated: false });
     throw error;
   }
 }
-
-/** Sends the connect request the app has not answered once more, which brings its window forward. */
-let askConnectAgain;
 
 /**
  * Asks the app to approve this browser session's key, for the connect window at the other end of `page`. The request
@@ -76,7 +73,6 @@ async function connect(page) {
   let native;
   page.onDisconnect.addListener(() => {
     closed = true;
-    askConnectAgain = undefined;
     native?.disconnect();
   });
   const tell = (message) => { if (!closed) page.postMessage(message); };
@@ -84,18 +80,13 @@ async function connect(page) {
     const { clientID, key } = await identity();
     tell({ code: await connectCode(key, clientID) });
     const brand = navigator.userAgentData?.brands?.find((b) => !/not.?a.?brand|chromium/i.test(b.brand))?.brand ?? 'Chromium';
-    const payload = { key: bytesToBase64(key), name: `${brand} extension` };
-    const request = await signRequest(key, 'associate', clientID, payload);
+    const request = await signRequest(key, 'associate', clientID, { key: bytesToBase64(key), name: `${brand} extension` });
     if (closed) return;
     const response = await new Promise((resolve, reject) => {
       native = chrome.runtime.connectNative(HOST_NAME);
       native.onMessage.addListener(resolve);
       native.onDisconnect.addListener(() => reject(new VaultKeepError('host-not-installed')));
       native.postMessage(request);
-      askConnectAgain = async () => {
-        const again = await signRequest(key, 'associate', clientID, payload);
-        await chrome.runtime.sendNativeMessage(HOST_NAME, again);
-      };
     });
     native.disconnect();
     await verifyResponse(key, request.nonce, response);
@@ -104,8 +95,6 @@ async function connect(page) {
     tell({ connected: true });
   } catch (error) {
     tell({ error: error instanceof VaultKeepError ? error.code : 'internal-error' });
-  } finally {
-    askConnectAgain = undefined;
   }
 }
 
@@ -301,7 +290,6 @@ const handlers = {
   // The app writes the clipboard, so the copy is cleared later and stays on this Mac.
   'popup-copy': async (m) => call('copy', { id: m.id, field: m.field, url: await tabURL(m.tabId) }),
   'popup-fill': (m) => fillTab(m.tabId, m.id),
-  'connect-again': () => { askConnectAgain?.().catch(() => {}); },
   'add-site': async (m) => addSite(await tabURL(m.tabId)),
   'add-site-answer': async (m) => addSiteAnswer(await tabURL(m.tabId)),
   'unsaved-list': () => unsaved.list(),
@@ -352,7 +340,7 @@ const handlers = {
 };
 
 const popupOnly = new Set(['status', 'popup-list', 'popup-copy', 'popup-fill', 'unsaved-list', 'unsaved-dismiss',
-  'never-state', 'never-remove', 'add-site', 'add-site-answer', 'connect-again']);
+  'never-state', 'never-remove', 'add-site', 'add-site-answer']);
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const handler = handlers[message?.type];

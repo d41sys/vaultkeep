@@ -33,7 +33,7 @@ async function openPopup(app) {
           case 'unsaved-list': return ok([]);
           case 'status': return ok({ associated: true, state: 'unlocked' });
           case 'popup-list': return ok({ url: 'https://shop.example/', logins: app.logins });
-          case 'add-site': app.answer = app.reply(); return ok(undefined);
+          case 'add-site': if (app.fails) return { ok: false, error: app.fails }; app.answer = app.reply(); return ok(undefined);
           case 'add-site-answer': {
             const { answer = null } = app;
             app.answer = null;
@@ -92,4 +92,11 @@ test('a failure of the helper or an unknown one is said in words', async () => {
     assert.match(elements['added-text'].textContent, words);
     assert.doesNotMatch(elements['added-text'].textContent, new RegExp(result));
   }
+});
+
+test('a signature the app does not accept offers to connect again', async () => {
+  const { elements, click } = await openPopup({ logins: [], reply: () => ({ result: 'declined' }), fails: 'bad-mac' });
+  await click('add');
+  assert.equal(elements.connect.hidden, false);
+  assert.match(elements.message.textContent, /Connect it again/);
 });

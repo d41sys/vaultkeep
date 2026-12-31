@@ -759,20 +759,9 @@ test('sending a login again while its prompt is open brings the prompt forward',
   assert.deepEqual(await first, await again);
 });
 
-test('asking to connect again while the app has not answered sends the request again', async () => {
-  const app = fakeApp();
-  const chrome = browser(app);
-  const send = await startWorker(chrome);
-  const respond = app.respond;
-  chrome.runtime.connectNative = () => ({ ...events('onMessage', 'onDisconnect'), disconnect() {}, postMessage() {} });
-
-  await send({ type: 'connect-again' });
-  assert.deepEqual(app.seen, []);
-  const window = openConnectWindow(chrome);
-  await settle();
-  app.respond = respond;
-  await send({ type: 'connect-again' });
-  await settle();
-  assert.deepEqual(app.seen, ['associate']);
-  window.close();
+test('a signature the app does not accept ends the connection', async () => {
+  const { app, chrome, send } = await connected();
+  app.respond = async () => ({ error: 'bad-mac' });
+  assert.deepEqual(await send({ type: 'status' }), { ok: false, error: 'bad-mac' });
+  assert.equal(chrome.storage.session.data.associated, false);
 });
