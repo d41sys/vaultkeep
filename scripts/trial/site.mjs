@@ -14,6 +14,8 @@ const pages = {
   '/login': form([field('username', 'text', 'username'), field('password', 'password', 'current-password')], 'Sign in'),
   '/signup': form([field('email', 'email', 'email'), field('password', 'password', 'new-password'),
     field('confirm', 'password', 'new-password')], 'Create account'),
+  '/limited': form([`<p><label>password <input name="password" type="password" autocomplete="new-password" maxlength="12"
+    passwordrules="required: lower; required: digit; allowed: lower, digit;"></label></p>`], 'Create account'),
   '/code': form([field('code', 'text', 'one-time-code')], 'Continue'),
   // Submits by itself, as no user asked it to.
   '/self-submitting': `${form([field('username', 'text', 'username'), field('password', 'password', 'current-password')], 'Sign in')}

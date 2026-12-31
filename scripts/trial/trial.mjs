@@ -125,7 +125,7 @@ export class Trial {
     for (const [program, ...args] of [
       ['/bin/sh', 'scripts/trial.sh', '10'],
       ['clang', '-fobjc-arc', '-Wall', '-dynamiclib', '-framework', 'AppKit', '-framework', 'LocalAuthentication',
-        '-o', this.driver, 'scripts/trial/driver.m'],
+        '-framework', 'CoreImage', '-o', this.driver, 'scripts/trial/driver.m'],
       ...alsoBuild(),
     ]) {
       code = await start(program, args, {
