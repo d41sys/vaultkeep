@@ -87,7 +87,7 @@ struct BackupsForm: View {
             VStack(alignment: .leading, spacing: VKSpace.xxs) {
                 Text(hint)
                 if backups.contains(where: { $0.beforeVersion != nil }) {
-                    Text("A backup marked with a version was made before that version first changed your vault. The newest three of these are kept.")
+                    Text("A backup marked with a version was made before that version changed a vault file it had not saved itself. VaultKeep keeps up to three of these.")
                 }
                 if let copiedMessage {
                     Label(copiedMessage, systemImage: "checkmark.circle.fill")

@@ -25,7 +25,8 @@ import Testing
         let kept = [store.directory.appending(path: "vault.vaultkeep.copy"),
                     store.backupsURL.appending(path: "vault-copy.vaultkeep.sb"), try #require(store.backups().first)]
         let left = [store.directory.appending(path: "vault.vaultkeep.sb-c0804acf-RXITOW"),
-                    store.backupsURL.appending(path: "vault-20250101T000000.000Z.vaultkeep.sb-c0804acf-XBtHx1")]
+                    store.backupsURL.appending(path: "vault-20250101T000000.000Z.vaultkeep.sb-c0804acf-XBtHx1"),
+                    store.directory.appending(path: "last-write.json.sb-c0804acf-Qm3kTz")]
         for url in kept + left { try store.load().write(to: url) }
 
         try store.save(vault)

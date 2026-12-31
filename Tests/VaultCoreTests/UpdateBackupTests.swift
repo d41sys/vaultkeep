@@ -63,6 +63,16 @@ import Testing
         #expect(try marks() == [nil])
     }
 
+    /// A backup's name keeps milliseconds only.
+    @Test func theCopyMadeJustNowPutsOffTheOrdinaryOne() throws {
+        try save("1.0", minute: 0)
+
+        vault.add(CredentialDraft(title: "New"))
+        try store("2.0", interval: 15 * 60).save(vault, now: start.addingTimeInterval(60.0007))
+
+        #expect(try marks() == ["2.0"])
+    }
+
     @Test(arguments: ["2.0", "0.9"])
     func aNewerOrOlderVersionBacksUpBeforeItsFirstWriteOnly(other: String) throws {
         try save("1.0", minute: 0)
@@ -162,6 +172,49 @@ import Testing
             for _ in 0..<3 { try save(version) }
         }
         #expect(try marks() == [nil, nil, "5", "4", "3"])
+    }
+
+    /// A folder of that name, or a file locked in Finder: every save finds no record.
+    @Test func aRecordThatCanNeverBeWrittenPushesOutNoFirstCopyAndStopsNoOrdinaryBackup() throws {
+        var minute = 0.0
+        func save(_ version: String, times: Int) throws {
+            for _ in 0..<times {
+                vault.add(CredentialDraft(title: "Login at \(minute)"))
+                try store(version, interval: 15 * 60).save(vault, now: start.addingTimeInterval(minute * 60))
+                minute += 10
+            }
+        }
+        try save("1", times: 2)
+        let beforeTwo = try vaultFile
+        try save("2", times: 1)
+        try FileManager.default.removeItem(at: recordURL)
+        try FileManager.default.createDirectory(at: recordURL, withIntermediateDirectories: false)
+        try save("2", times: 1)
+        let beforeThree = try vaultFile
+        try save("3", times: 8)
+
+        let marked = try store("3").datedBackups().filter { $0.beforeVersion != nil }
+        #expect(marked.map(\.beforeVersion) == ["3", "3", "2"])
+        #expect(try marked.dropFirst().map { try Data(contentsOf: $0.url) } == [beforeThree, beforeTwo])
+        // One every other save, ten minutes apart, up to the last.
+        let ordinary = try store("3").datedBackups().filter { $0.beforeVersion == nil }.map(\.date)
+        #expect(ordinary.count >= 4)
+        #expect(ordinary.first.map { start.addingTimeInterval((minute - 30) * 60) <= $0 } == true)
+    }
+
+    @Test func aFailedBackupStopsAReplacementBeforeAnythingElseChanges() throws {
+        try save("1.0", minute: 0)
+        let before = try vaultFile
+        let restored = try #require(try vault.openCopy(before))
+        try Data().write(to: store("2.0").backupsURL)
+        var began = false
+
+        #expect(throws: (any Error).self) {
+            try store("2.0").replaceVault(with: restored, now: start, beforeWriting: { began = true })
+        }
+
+        #expect(!began)
+        #expect(try vaultFile == before)
     }
 
     /// The app and its extension saving at the same time.
