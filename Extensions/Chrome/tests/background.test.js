@@ -180,6 +180,21 @@ test('a generated password is asked for with the page it is for, when there is a
     [{ url: 'https://pay.example/register' }, { url: 'https://popup.example/signup' }, {}]);
 });
 
+test('the rules of a page go to the app with the request; the popup sends none', async () => {
+  const app = fakeApp();
+  const chrome = browser(app);
+  chrome.tabs = { get: async () => ({ url: 'https://shop.example/signup' }) };
+  const send = await startWorker(chrome);
+  await connect(chrome);
+  const rules = { passwordRules: 'required: digit;', maxLength: 12 };
+
+  await send({ type: 'generate', rules }, { id: 'ext', tab: { id: 1, url: 'https://shop.example/' }, frameId: 0, url: 'https://shop.example/signup' });
+  await send({ type: 'generate', tabId: 1, rules });
+
+  assert.deepEqual(app.payloads.slice(1),
+    [{ url: 'https://shop.example/signup', rules }, { url: 'https://shop.example/signup' }]);
+});
+
 test('before the app approved this session, pages get unknown-client and nothing is sent to the app', async () => {
   const app = fakeApp();
   const send = await startWorker(browser(app));
