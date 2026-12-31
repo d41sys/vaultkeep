@@ -35,6 +35,12 @@ import Testing
         CredentialDraft(title: "Twin", urls: ["https://twin.example"], username: "t", password: "p"),
         CredentialDraft(title: "Unusable code", password: "p", totpSecret: "not a code!"),
         CredentialDraft(title: "Steam", password: "p", totpSecret: "steam://GEZDGNBVGY3TQOJQ"),
+        // A quote and the mark after it are one character to Swift, and two in the file.
+        CredentialDraft(title: "Marks", password: "p", notes: "\"\u{301} \"\u{FE0F}\"\u{200D}\"\u{200C}",
+                        customFields: [.init(name: "\u{301}name", value: "\u{FE0F}value", isSecret: true)]),
+        // Line breaks of other kinds, which do not end a tag or an address.
+        CredentialDraft(title: "Breaks", urls: ["https://a.example", "https://b.example/\r\u{2028}x"], password: "p",
+                        tags: ["a\u{2028}b\r", "c\u{85}d"]),
     ]
 
     @Test func intoAnEmptyVaultTheFileGivesTheSameLogins() throws {

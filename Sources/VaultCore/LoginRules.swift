@@ -16,10 +16,11 @@ extension CredentialDraft {
         let trim = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines) }
         d.title = trim(d.title)
         d.username = trim(d.username)
-        d.urls = d.urls.map(trim).filter { !$0.isEmpty }
+        // One tag or website per line, as the CSV export writes them. The command line can give several in one.
+        d.urls = d.urls.flatMap(\.lines).map(trim).filter { !$0.isEmpty }
         d.totpSecret = trim(d.totpSecret)
         var seen = Set<String>()
-        d.tags = d.tags.map(trim).filter { !$0.isEmpty && seen.insert($0).inserted }
+        d.tags = d.tags.flatMap(\.lines).map(trim).filter { !$0.isEmpty && seen.insert($0).inserted }
         d.customFields = d.customFields.filter { !trim($0.name).isEmpty || !$0.value.isEmpty }
         if !d.totpSecret.isEmpty, d.totpSecret != trim(savedSecret), TOTP(d.totpSecret) == nil { throw .invalidTOTP }
         if d.title.isEmpty, let host = d.urls.lazy.compactMap({ URLMatcher.site($0)?.host }).first { d.title = host }
@@ -138,6 +139,10 @@ private extension CustomField {
 }
 
 extension String {
+    /// The non-empty parts between line feeds, and no other kind of line break. By scalars: CR and LF together are one
+    /// character to Swift.
+    var lines: [String] { unicodeScalars.split(separator: "\n").map { String($0) } }
+
     /// Whether both are the same bytes. `==` also takes two Unicode spellings of a text for the same, but a website
     /// gets the bytes of a username or password.
     public func hasSameBytes(as other: String) -> Bool { utf8.elementsEqual(other.utf8) }

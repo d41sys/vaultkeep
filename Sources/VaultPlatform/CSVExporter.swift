@@ -12,7 +12,8 @@ public final class CSVExporter {
         case warning
         /// The system's confirmation or the choice of a place is up.
         case exporting
-        case saved(URL)
+        /// `refusal` is why VaultKeep cannot import the file it wrote.
+        case saved(URL, refusal: ImportError?)
         case failed(any Error)
     }
 
@@ -72,10 +73,23 @@ public final class CSVExporter {
         }
         session.noteActivity()
         do {
-            try Self.write(CSVExport.data(vault.credentials), to: url)
-            phase = .saved(url)
+            let (data, refusal) = try await Self.file(of: vault.credentials)
+            guard !Task.isCancelled else { return }
+            try Self.write(data, to: url)
+            phase = .saved(url, refusal: refusal)
         } catch {
-            phase = .failed(error)
+            if !Task.isCancelled { phase = .failed(error) }
+        }
+    }
+
+    /// The file, and why VaultKeep could not import it, found by reading it: the user may rely on getting it back.
+    private nonisolated static func file(of logins: [Credential]) async throws -> (Data, ImportError?) {
+        let data = try CSVExport.data(logins)
+        do {
+            _ = try CSVImport(data)
+            return (data, nil)
+        } catch {
+            return (data, error)
         }
     }
 

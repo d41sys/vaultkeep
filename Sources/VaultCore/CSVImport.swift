@@ -142,11 +142,8 @@ public struct CSVImport: Sendable {
                 }
             }
             if isOwn {
-                func lines(_ field: ImportField) -> [String] {
-                    value(field).split(whereSeparator: \.isNewline).map(String.init)
-                }
-                draft.urls += lines(.otherURLs)
-                draft.tags = lines(.tags)
+                draft.urls += value(.otherURLs).lines
+                draft.tags = value(.tags).lines
                 draft.favorite = value(.favorite) == "1"
                 if let column = positions[.customFields], !record.cells[column].isEmpty {
                     if let fields = try? JSONDecoder().decode([CustomField].self, from: Data(record.cells[column].utf8)) {

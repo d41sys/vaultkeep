@@ -59,7 +59,11 @@ public enum CSVExport {
             if cell.utf8.contains(where: { $0 == UInt8(ascii: ",") || $0 == UInt8(ascii: "\"")
                 || $0 == UInt8(ascii: "\r") || $0 == UInt8(ascii: "\n") }) {
                 file.append(UInt8(ascii: "\""))
-                file.append(contentsOf: cell.replacing("\"", with: "\"\"").utf8)
+                // Byte by byte: a quote and a combining mark after it are one character to Swift.
+                for byte in cell.utf8 {
+                    if byte == UInt8(ascii: "\"") { file.append(byte) }
+                    file.append(byte)
+                }
                 file.append(UInt8(ascii: "\""))
             } else {
                 file.append(contentsOf: cell.utf8)

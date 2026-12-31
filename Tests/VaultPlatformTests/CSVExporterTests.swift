@@ -62,9 +62,36 @@ import VaultPlatform
         await app.exporter.export()
 
         #expect(app.dialog.reasons.count == 1)
-        if case .saved(let url) = app.exporter.phase { #expect(url == app.file) } else { Issue.record("not saved") }
+        if case .saved(let url, refusal: nil) = app.exporter.phase { #expect(url == app.file) } else { Issue.record("not saved") }
         #expect(try app.mode() == 0o600)
         #expect(try CSVImport(Data(contentsOf: app.file)).preview(against: []).added.map(\.draft.title) == ["Example"])
+        #expect(try app.filesInDownloads() == ["export.csv"])
+    }
+
+    private func refusal(_ exporter: CSVExporter) -> ImportError? {
+        if case .saved(_, let refusal) = exporter.phase { refusal } else { nil }
+    }
+
+    @Test func aFileWithANULCharacterIsSavedAndSaidToBeOneThatCannotBeImported() async throws {
+        let app = try await App()
+        app.session.vault?.add(CredentialDraft(title: "Nul", password: "a\0b"))
+
+        app.exporter.start()
+        await app.exporter.export()
+
+        #expect(refusal(app.exporter) == .notText)
+        #expect(try Data(contentsOf: app.file).contains(0))
+    }
+
+    @Test func aFileWithTooManyLoginsIsSavedAndSaidToBeOneThatCannotBeImported() async throws {
+        let app = try await App()
+        let drafts = (0..<CSVImport.rowLimit).map { CredentialDraft(title: "\($0)", password: "p") }
+        app.session.vault?.apply(LoginBatch(added: drafts))
+
+        app.exporter.start()
+        await app.exporter.export()
+
+        #expect(refusal(app.exporter) == .tooManyRows)
         #expect(try app.filesInDownloads() == ["export.csv"])
     }
 

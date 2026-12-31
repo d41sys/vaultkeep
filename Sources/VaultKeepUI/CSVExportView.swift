@@ -2,6 +2,7 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+import VaultCore
 import VaultPlatform
 
 /// The sheet of one CSV export: what the file is, before it is written, and where it went.
@@ -72,8 +73,20 @@ struct CSVExportForm: View {
     static func title(_ phase: CSVExporter.Phase) -> String {
         switch phase {
         case .idle, .warning, .exporting: "Export as CSV"
-        case .saved: "Export Finished"
+        case .saved(_, nil): "Export Finished"
+        case .saved: "Saved, but Not for Import"
         case .failed: "Export Failed"
+        }
+    }
+
+    /// Completes "because it …".
+    private static func reason(_ refusal: ImportError) -> String {
+        switch refusal {
+        case .tooLarge: "is larger than \(CSVImport.byteLimit / 1_048_576) MB"
+        case .tooManyRows: "has more than \(CSVImport.rowLimit.formatted()) logins"
+        case .notText: "has a value with a NUL character, which is not text"
+        case .noLogins: "has no logins"
+        case .badQuotes, .empty, .unknownColumns, .noHeader: "cannot be read back"
         }
     }
 
@@ -89,8 +102,12 @@ struct CSVExportForm: View {
                     line("Do not open it in a spreadsheet, which can change values or run them as formulas.",
                          systemImage: "tablecells")
                 }
-            case .saved(let url):
+            case .saved(let url, let refusal):
+                let warning = refusal.map { "VaultKeep cannot import this file, because it \(Self.reason($0))." }
                 Section {
+                    if let warning {
+                        line(warning, systemImage: "xmark.octagon.fill", tint: .red)
+                    }
                     line("The file holds your passwords in plain text. Delete it once you have used it.",
                          systemImage: "exclamationmark.triangle.fill", tint: .orange)
                     LabeledContent("Saved to") {
@@ -101,7 +118,9 @@ struct CSVExportForm: View {
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                         .buttonStyle(.vkSecondary)
                 }
-                .onAppear { announce("Export finished. Saved \(url.lastPathComponent). Delete it once you have used it.") }
+                .onAppear {
+                    announce("Saved \(url.lastPathComponent). \(warning ?? "Export finished.") Delete it once you have used it.")
+                }
             case .failed(let error):
                 let message = "No file was written. \(ErrorText.message(for: error))"
                 Section {

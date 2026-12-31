@@ -99,11 +99,11 @@ You can also add logins one at a time, or paste text on the Paste & Parse screen
 
 ## Export your logins
 
-Unlock VaultKeep and choose File, Export. After you confirm with Touch ID or your Mac password, VaultKeep saves all logins as a CSV file that only your user account can read.
+Unlock VaultKeep and choose File, Export. After you confirm with Touch ID or your Mac password, VaultKeep saves all logins as a CSV file that only your user account can read. On a disk without file permissions, such as one formatted as FAT or exFAT, others can read it too.
 
 The file is plain text: anyone who can open it can read every password. Delete it after you have used it, and do not open it in a spreadsheet, which can change values or run them as formulas. Password history and the list of generated passwords are not in it.
 
-The first six columns have the names Apple Passwords uses. VaultKeep can import the whole file again.
+The first six columns have the names Apple Passwords uses. VaultKeep can import the whole file again, unless it is over 20 MB or 20,000 logins or a value holds a NUL character. It still saves such a file, and says that it cannot import it.
 
 ## Command line
 
