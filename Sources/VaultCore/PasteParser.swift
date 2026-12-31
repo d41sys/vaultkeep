@@ -349,17 +349,7 @@ public enum PasteParser {
 
     private static func otpauth(_ line: String) -> LinkNames? {
         // Also a link TOTP refuses: it belongs in the one-time-code field, where the user is told it cannot be used.
-        guard TOTP.isOTPAuthLink(line) else { return nil }
-        guard let comps = TOTP.components(ofLink: line) else { return (nil, nil) }
-        // The names may have spaces around them ("GitHub:%20alice").
-        func name(_ s: String?) -> String? {
-            s.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
-        }
-        let label = String(comps.path.dropFirst())
-        let parts = label.split(separator: ":", maxSplits: 1).map(String.init)
-        let issuer = comps.queryItems?.first(where: { $0.name.lowercased() == "issuer" })?.value
-            ?? (parts.count == 2 ? parts[0] : nil)
-        return (name(issuer), name(parts.last))
+        TOTP.isOTPAuthLink(line) ? CodeSetup.names(ofLink: line) : nil
     }
 
     private static let commonTLDs: Set<String> = [
