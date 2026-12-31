@@ -79,7 +79,8 @@
   /**
    * Classifies the fields of one form (in document order). Hidden fields are ignored.
    * Returns indices into `fields`: { username: number (-1 if none), passwords: number[], otp: number[] }, plus
-   * `newPasswords`, one flag per entry of `passwords`, and `isNewPassword` if any is set.
+   * `newPasswords`, one flag per entry of `passwords`, `isNewPassword` if any is set, and `asksForCurrent` if the page
+   * calls one of them the current password.
    * Without a password field, a field that looks like a username on its own counts (username-first sign-in pages).
    * Unlabelled pairs are (new, confirm) and unlabelled triples (current, new, confirm).
    */
@@ -100,7 +101,10 @@
       }
     }
     const newPasswords = newPasswordFlags(passwords.map((i) => fields[i]));
-    return { username, passwords, otp, newPasswords, isNewPassword: newPasswords.some(Boolean) };
+    return {
+      username, passwords, otp, newPasswords, isNewPassword: newPasswords.some(Boolean),
+      asksForCurrent: passwords.some((i) => isCurrentPasswordField(fields[i])),
+    };
   }
 
   function isCurrentPasswordField(d) {
@@ -140,7 +144,46 @@
     };
   }
 
-  const api = { passwordMemory, otpScore, isOTPField, isPasswordField, isNewPasswordField, usernameScore, classify, submittedPassword };
+  /** The password fields a saved login goes into: the current ones, else a lone password field. */
+  function loginPasswords({ passwords, newPasswords }) {
+    return passwords.length === 1 ? passwords : passwords.filter((_, k) => !newPasswords[k]);
+  }
+
+  /**
+   * The group a saved login is filled into, of those the content script found: the focused one if its password is not
+   * marked new, else one the page says asks for the current password, else one not marked new, else one with a lone
+   * password field marked new, as some login forms have it, else a username alone, the focused one before others.
+   * Undefined if there is none: codes, or several new passwords, take no login.
+   */
+  function loginGroup(groups, focused, isVisible) {
+    const takesSaved = (g) => g.passwords.some((_, k) => !g.newPasswords[k]);
+    const kinds = [
+      (g) => g === focused && takesSaved(g),
+      (g) => g.asksForCurrent,
+      takesSaved,
+      (g) => g.passwords.length === 1,
+      (g) => g.passwords.length === 0 && g.username,
+    ];
+    const isShown = (g) => g === focused || [...loginPasswords(g), g.username].some((field) => field && isVisible(field));
+    const candidates = [...(focused ? [focused] : []), ...groups].filter(isShown);
+    for (const isKind of kinds) {
+      const group = candidates.find(isKind);
+      if (group) return group;
+    }
+    return undefined;
+  }
+
+  /** What filling `group` with a login writes, as [field, value] pairs. What the login does not have is left as it is. */
+  function loginValues(group, { username, password }) {
+    const values = password ? loginPasswords(group).map((field) => [field, password]) : [];
+    if (group.username && username) values.unshift([group.username, username]);
+    return values;
+  }
+
+  const api = {
+    passwordMemory, otpScore, isOTPField, isPasswordField, isNewPasswordField, usernameScore, classify, submittedPassword,
+    loginPasswords, loginGroup, loginValues,
+  };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.VaultKeepForms = api;
 })(globalThis);
