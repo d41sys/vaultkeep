@@ -289,6 +289,7 @@ extension ImportPreviewList {
     private func untaken(_ match: ImportPreview.Match) -> String {
         let parts = (match.barred.isEmpty ? [] : ["its http address"])
             + (match.oldPasswordsLeftOut == 0 ? [] : ["its old passwords"])
+            + (match.leavesFieldsOut ? ["its custom fields"] : [])
         return parts.formatted(.list(type: .and))
     }
 
@@ -469,6 +470,9 @@ private struct OmissionRows: View {
         switch what {
         case .address(let address): "\(address.hidingUserInfo) is not added: the login has an https address"
         case .oldPasswords(let count): unfit(count)
+        case .fields(let count):
+            (count == 1 ? "1 custom field does not fit" : "\(count) custom fields do not fit")
+                + ": a login takes \(LoginImport.fieldLimit.formatted()) from files"
         case .title(let title): "The title “\(title)” is not kept"
         case .skipped: "Skipped by your choice"
         case .unreadable: names.isEmpty ? "Has more or fewer cells than there are columns" : "Cannot be read"

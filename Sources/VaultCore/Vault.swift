@@ -32,7 +32,9 @@ public struct LoginBatch: Sendable {
 
     public struct Update: Sendable {
         public var id: UUID
+        /// All the values of the login from now on.
         public var draft: CredentialDraft
+        /// The old passwords to add.
         public var oldPasswords: [PasswordHistoryEntry] = []
     }
 
@@ -451,17 +453,17 @@ public final class UnlockedVault {
 
     // MARK: Batches
 
-    /// Makes all the changes in `batch`, and returns the logins that were added. A login is updated once: a second
-    /// update of it, or one of a login that is gone, is added as a new one, so that no value is lost. `VaultSession`
+    /// Makes all the changes in `batch`, and returns the logins that were added. An update of a login that is gone
+    /// adds it as a new one, so that no value is lost. `VaultSession`
     /// runs it on a copy of the vault, which it throws away if the copy cannot be saved. All its changes have the same
     /// date, so that the logins of one import are listed by title.
     @discardableResult
     public func apply(_ batch: LoginBatch) -> [Credential] {
-        var updated: Set<UUID> = [], others: [Credential] = []
+        var others: [Credential] = []
         let stamp = clock.now()
         for update in batch.updated {
-            if var login = self[update.id], updated.insert(update.id).inserted {
-                var changed = login.apply(CredentialDraft(login).taking(update.draft), stamp: stamp)
+            if var login = self[update.id] {
+                var changed = login.apply(update.draft, stamp: stamp)
                 if login.remember(update.oldPasswords) { changed = true }
                 if changed { store(login) }
             } else {

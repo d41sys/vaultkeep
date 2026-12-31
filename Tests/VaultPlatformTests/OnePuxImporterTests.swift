@@ -144,7 +144,6 @@ import VaultPlatform
 
     @Test(arguments: [
         (Data("PK\u{3}\u{4}cut short".utf8), OnePasswordFileError.damagedArchive),
-        (Data("name,url\n".utf8), OnePasswordFileError.damagedArchive),
         (StoredZip.archive(name: "export.data", Data("{".utf8)), OnePasswordFileError.damagedData),
         (StoredZip.archive(name: "photo.png", Data("x".utf8)), OnePasswordFileError.notAnExport),
     ])

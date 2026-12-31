@@ -37,8 +37,8 @@ extension LoginImport {
     }
 }
 
-/// Reads the JSON. A value that is not as described is kept as it is, in a secret field, rather than dropped; a key of
-/// an item that is not described is told by its name.
+/// Reads the JSON. A value that is not as described is kept as it is, in a secret field, rather than dropped; a key
+/// that an item, its overview or its details have beyond what is described is told by its name.
 private struct OnePux {
     private typealias Object = [String: Any]
 
@@ -96,6 +96,7 @@ private struct OnePux {
         let overview = dictionary(object["overview"], "Overview")
         item.title = text(overview["title"], "Title")
         guard !item.trashed else { return }
+        noteUnknown(in: object, known: Self.itemKeys)
         noteUnknown(in: overview, known: Self.overviewKeys)
 
         item.urls = [text(overview["url"], "Website")]
@@ -140,6 +141,8 @@ private struct OnePux {
     /// warnings are hidden.
     private static let overviewKeys: Set = ["title", "url", "urls", "tags", "subtitle", "ainfo", "ps", "pbe", "pgrng",
                                             "icons", "watchtowerExclusions"]
+    private static let itemKeys: Set = ["uuid", "favIndex", "createdAt", "updatedAt", "state", "trashed", "categoryUuid",
+                                        "overview", "details", "file"]
     private static let detailKeys: Set = ["loginFields", "notesPlain", "sections", "passwordHistory", "password",
                                           "documentAttributes"]
 

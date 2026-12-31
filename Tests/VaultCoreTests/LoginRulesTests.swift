@@ -595,7 +595,9 @@ import Testing
         let login = vault.add(CredentialDraft(title: "GitHub", username: "alice", password: "old"))
 
         var batch = LoginBatch()
-        batch.updated = [.init(id: login.id, draft: CredentialDraft(totpSecret: code))]
+        var filled = FilledLogin(login)
+        filled.take(.init(number: 1, draft: CredentialDraft(totpSecret: code)))
+        batch.updated = [.init(id: login.id, draft: filled.draft)]
         vault.apply(batch)
 
         #expect(vault[login.id]?.totpSecret.value == code)

@@ -32,8 +32,8 @@ struct OnePasswordItem {
 
 extension LoginImport {
     static let attachmentsName = "Attached files"
-    /// How many custom fields an item gets; adding one looks at all before it.
-    static let fieldLimit = 1000
+    /// How many custom fields a login gets from files; adding one looks at all before it.
+    public static let fieldLimit = 1000
 
     /// The logins of a 1Password export. A nil item is one that could not be read.
     init(onePassword items: [OnePasswordItem?]) {

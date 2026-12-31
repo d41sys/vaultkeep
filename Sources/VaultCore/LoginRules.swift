@@ -47,36 +47,6 @@ extension CredentialDraft {
         return d
     }
 
-    /// This saved login's values after an import completed or updated it with `row`. Nothing is cleared, and a value
-    /// that the row replaces is kept in a secret custom field; a password goes to the history when it is saved.
-    func taking(_ row: CredentialDraft) -> CredentialDraft {
-        var d = self
-        func setAside(_ name: String, _ value: String) {
-            if !value.isEmpty { d.add(CustomField(name: name, value: value, isSecret: true)) }
-        }
-        if d.title.isEmpty { d.title = row.title }
-        if !row.username.isEmpty, !row.username.hasSameBytes(as: d.username) {
-            setAside("Previous username", d.username)
-            d.username = row.username
-        }
-        if !row.password.isEmpty { d.password = row.password }
-        if !row.totpSecret.isEmpty, !row.totpSecret.isSameCode(as: d.totpSecret) {
-            setAside("Previous one-time code secret", d.totpSecret)
-            d.totpSecret = row.totpSecret
-        }
-        if !d.notes.holdsNotes(row.notes) {
-            setAside("Previous notes", d.notes)
-            d.notes = row.notes
-        }
-        let saved = d.urls.addresses
-        let held = CredentialDraft(urls: saved)
-        d.urls += row.urls.filter { !saved.contains($0) && !held.mustNotRemember($0) }
-        d.tags += row.tags.filter { !d.tags.contains($0) }
-        if row.favorite { d.favorite = true }
-        for field in row.customFields { d.add(field) }
-        return d
-    }
-
     /// The new login for a draft read from pasted text, where a word like "enabled" after "2fa:" also reads as a
     /// one-time-code secret: unless the user confirmed it, such a word is no code, and is kept as a secret field
     /// instead.
@@ -131,7 +101,7 @@ extension CredentialDraft {
         !saved.isEmpty && !saved.isSameCode(as: opened) && !totpSecret.isSameCode(as: saved)
     }
 
-    private var secretAsField: CustomField {
+    var secretAsField: CustomField {
         CustomField(name: Self.setAsideName, value: totpSecret, isSecret: true)
     }
 
@@ -140,7 +110,11 @@ extension CredentialDraft {
 
     /// Whether a secret field made for a code that was set aside holds `secret`, however it is written.
     func holdsSetAside(_ secret: String) -> Bool {
-        customFields.contains { $0.isSecret && $0.isNamed(Self.setAsideName) && $0.value.isSameCode(as: secret) }
+        codesSetAside.contains { $0.isSameCode(as: secret) }
+    }
+
+    var codesSetAside: [String] {
+        customFields.filter { $0.isSecret && $0.isNamed(Self.setAsideName) }.map(\.value)
     }
 
     /// Whether this draft holds anything else than `other`. Unlike `!=` it sees a username or password in another
@@ -154,23 +128,31 @@ extension CredentialDraft {
     public mutating func add(_ field: CustomField) {
         guard !holds(field) else { return }
         let names = Set(customFields.map(\.name))
-        var new = field
-        var number = 2
-        while names.contains(new.name) { new.name = "\(field.name) \(number)"; number += 1 }
-        customFields.append(new)
+        customFields.append(field.numbered { names.contains($0) })
     }
 
     /// Whether the login has this field, also under a numbered name. The value is compared by bytes.
     func holds(_ field: CustomField) -> Bool {
-        customFields.contains {
-            $0.value.hasSameBytes(as: field.value) && $0.isSecret == field.isSecret && $0.isNamed(field.name)
-        }
+        customFields.contains { $0.isSame(as: field) }
     }
 }
 
-private extension CustomField {
+extension CustomField {
+    /// Whether this is `field`, also under a numbered name.
+    func isSame(as field: CustomField) -> Bool {
+        value.hasSameBytes(as: field.value) && isSecret == field.isSecret && isNamed(field.name)
+    }
+
+    /// This field, with a number if its name is taken.
+    func numbered(isTaken: (String) -> Bool) -> CustomField {
+        var new = self
+        var number = 2
+        while isTaken(new.name) { new.name = "\(name) \(number)"; number += 1 }
+        return new
+    }
+
     /// Whether this is named `base`, or `base` with a number.
-    func isNamed(_ base: String) -> Bool {
+    fileprivate func isNamed(_ base: String) -> Bool {
         name == base || name.hasPrefix(base + " ") && Int(name.dropFirst(base.count + 1)) != nil
     }
 }

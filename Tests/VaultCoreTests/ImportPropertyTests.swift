@@ -6,15 +6,33 @@ import Testing
 /// does is checked against the vault it leaves, never against what the preview says about itself.
 @Suite struct ImportPropertyTests {
     @Test func whateverIsImportedIsSavedOrListed() throws {
+        // Each promise is looked at in every example, also where another is broken.
+        var broken: Set<Promise> = []
         for seed in UInt64(0)..<10_000 {
             var random = SplitMix(seed: seed)
             let example = Example(&random)
-            guard try example.failure() != nil else { continue }
-            let smallest = try example.shrunk()
-            Issue.record("seed \(seed): \(try smallest.failure() ?? "")\n\(smallest)")
-            return
+            for promise in try example.failures().keys.sorted(by: { $0.rawValue < $1.rawValue })
+            where broken.insert(promise).inserted {
+                let smallest = try example.shrunk(breaking: promise)
+                Issue.record("seed \(seed), \(promise): \(try smallest.failures()[promise] ?? "")\n\(smallest)")
+            }
         }
     }
+}
+
+private enum Promise: Int {
+    /// The order of the vault's logins makes no difference.
+    case samePreview
+    /// The button counts the logins that are touched.
+    case count
+    /// No value of a saved login is lost.
+    case nothingSavedIsLost
+    /// Each value of the file is in the vault or in the list of what is not, and the list says no more than that.
+    case savedOrListed, listedOnlyIfMissing
+    /// The defaults make no second login of one account, also if the CSV file of the same items came first.
+    case notDoubled, notDoubledAfterCSV
+    /// The same file again changes nothing.
+    case onceIsEnough
 }
 
 private struct SplitMix: RandomNumberGenerator {
@@ -30,6 +48,8 @@ private struct SplitMix: RandomNumberGenerator {
 }
 
 private let codes = ["JBSWY3DPEHPK3PXP", "KRSXG5CTMVRXEZLU"]
+/// Where a second code of a login is kept.
+private let otherCode = "Unused one-time code secret"
 /// The oldest password of a full history: the one an update pushes out.
 private let oldestOfAll = "full \(Credential.historyLimit - 1)"
 
@@ -52,8 +72,9 @@ private struct Entry {
         switch Int.random(in: 0..<12, using: &random) {
         case 0: notes = pick(["note", "other note"])
         case 1: tags = ["tag"]
-        case 2: fields = ["PIN": pick(["1", "2"])]
-        case 3: fields = ["PIN": pick(["1", "2"]), "Key": "3"]
+        case 2, 6, 7: fields = ["PIN": pick(["1", "2", "3", "4"])]
+        case 3: fields = ["PIN": pick(["1", "2", "3", "4"]), pick(["Key", "PIN 2"]): "3"]
+        case 8: fields = [otherCode: pick(codes)]
         case 4: code = pick(codes)
         case 5: favorite = true
         default: break
@@ -143,7 +164,7 @@ private struct Example: CustomStringConvertible {
             + "choices: \(choiceSeed.map { "random, seed \($0)" } ?? (updates ? "update" : "defaults"))"
     }
 
-    func shrunk() throws -> Example {
+    func shrunk(breaking promise: Promise) throws -> Example {
         var smallest = self
         search: while true {
             var candidates: [Example] = []
@@ -163,7 +184,7 @@ private struct Example: CustomStringConvertible {
             for (index, entry) in smallest.file.enumerated() {
                 for less in entry.smaller { with { $0.file[index] = less } }
             }
-            for candidate in candidates where try candidate.failure() != nil {
+            for candidate in candidates where try candidate.failures()[promise] != nil {
                 smallest = candidate
                 continue search
             }
@@ -269,14 +290,16 @@ private struct Example: CustomStringConvertible {
         }
     }
 
-    /// The first promise this breaks, if any.
-    func failure() throws -> String? {
+    /// The promises this breaks, and how.
+    func failures() throws -> [Promise: String] {
+        var failures: [Promise: String] = [:]
+        func fail(_ promise: Promise, _ text: String) { failures[promise] = failures[promise] ?? text }
         let before = savedLogins, vault = try vault(of: before), contents = contents
         let preview = contents.preview(against: before)
         var random = SplitMix(seed: 1)
         for logins in [before.reversed(), before.shuffled(using: &random)] {
             let other = contents.preview(against: logins)
-            guard signature(other) == signature(preview) else { return "the preview is not always the same" }
+            if signature(other) != signature(preview) { fail(.samePreview, "the preview is not always the same") }
         }
         let choices = choices(preview)
         let omitted = preview.notImported(choices: choices)
@@ -287,14 +310,17 @@ private struct Example: CustomStringConvertible {
             + new.compactMap { vault[$0] }.map { Credential(id: id(&ids), copying: $0, stamp: $0.title.stamp) }
 
         let touched = after.count { login in before.first { $0.id == login.id } != login }
-        guard touched == preview.importCount(choices: choices) else {
-            return "the button says \(preview.importCount(choices: choices)), \(touched) logins are touched"
+        if touched != preview.importCount(choices: choices) {
+            fail(.count, "the button says \(preview.importCount(choices: choices)), \(touched) logins are touched")
         }
 
         for login in before {
-            guard let now = after.first(where: { $0.id == login.id }) else { return "a login is gone" }
+            guard let now = after.first(where: { $0.id == login.id }) else {
+                fail(.nothingSavedIsLost, "a login is gone")
+                continue
+            }
             if let lost = lost(from: login, in: now, after: after, omitted: omitted, contents: contents) {
-                return "a saved \(lost) is gone"
+                fail(.nothingSavedIsLost, "a saved \(lost) is gone")
             }
         }
 
@@ -312,15 +338,16 @@ private struct Example: CustomStringConvertible {
                     && (draft.username.isEmpty || login.username.value == draft.username)
                     && (draft.password.isEmpty || login.password.value == draft.password)
                     && (draft.totpSecret.isEmpty || login.totpSecret.value == draft.totpSecret
-                        || values.holdsSetAside(draft.totpSecret))
+                        // In a login without a code, it is none that can be used.
+                        || !login.totpSecret.value.isEmpty && values.holdsSetAside(draft.totpSecret))
                     && login.notes.value.holdsNotes(draft.notes)
                     && draft.tags.allSatisfy(login.tags.value.contains)
                     && (!draft.favorite || login.favorite.value)
                     && draft.customFields.allSatisfy(values.holds)
-                    && row.history.count { !old.contains($0.password) } <= lost
+                    && row.history.count { !old.contains($0.password) } == lost
             }
             if !listed.contains(.skipped), !after.contains(where: { holds($0, excused: listed) }) {
-                return "row \(row.number) is neither saved nor listed: \(listed)"
+                fail(.savedOrListed, "row \(row.number) is neither saved nor listed as it is: \(listed)")
             }
             // What the user chose to leave out may well be in a login already.
             // Only logins the import left alone: what it made or changed may hold the row by what another row brought.
@@ -329,26 +356,26 @@ private struct Example: CustomStringConvertible {
             let held = before.filter { skipped || after.contains($0) }
             if !listed.isEmpty, !(skipped && matched.contains(row.number)),
                held.contains(where: { $0.username.value == draft.username && holds($0, excused: []) }) {
-                return "row \(row.number) is saved, yet listed: \(listed)"
+                fail(.listedOnlyIfMissing, "row \(row.number) is saved, yet listed: \(listed)")
             }
         }
 
         if choiceSeed == nil, !updates {
-            guard !isDoubled(before, after) else { return "a login is doubled" }
+            if isDoubled(before, after) { fail(.notDoubled, "a login is doubled") }
             for start in [[], before] {
                 let vault = try self.vault(of: start)
                 vault.apply(asCSV.preview(against: start).batch(choices: [:]))
                 let first = vault.credentials
                 vault.apply(contents.preview(against: first).batch(choices: [:]))
-                guard !isDoubled(first, vault.credentials) else { return "the CSV file and then the other double a login" }
+                if isDoubled(first, vault.credentials) { fail(.notDoubledAfterCSV, "the CSV file and then the other double a login") }
             }
             let second = try self.vault(of: after)
             second.apply(contents.preview(against: after).batch(choices: [:]))
-            guard Set(second.credentials.map(\.id)) == Set(after.map(\.id)),
-                  after.allSatisfy({ second[$0.id] == $0 })
-            else { return "importing again changes the vault" }
+            if second.credentials.count != after.count || !after.allSatisfy({ second[$0.id] == $0 }) {
+                fail(.onceIsEnough, "importing again changes the vault")
+            }
         }
-        return nil
+        return failures
     }
 
     /// The first value of the saved `login` that is nowhere in `now`, the same login after the import. Old passwords

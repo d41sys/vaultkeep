@@ -200,11 +200,11 @@ import Testing
     /// The format may grow. What is new is named, and its value, which may be a secret, is not shown.
     @Test func anUnknownKeyIsListedByName() throws {
         let item = File.item(overview: #""subtitle":"bob","ps":100,"new":"hidden","none":null"#,
-                             details: #""other":{"secret":"hidden"},"empty":[]"#)
+                             details: #""other":{"secret":"hidden"},"empty":[]"#, extra: #""comments":["hidden"]"#)
         let preview = try preview([item], vault())
 
         #expect(preview.added.count == 1)
-        #expect(preview.notImported(choices: [:]) == [.init(1, .unknown("new")), .init(1, .unknown("other"))])
+        #expect(preview.notImported(choices: [:]) == ["comments", "new", "other"].map { .init(1, .unknown($0)) })
     }
 
     @Test func anItemThatIsNoObjectIsCountedAndTheOthersArrive() throws {
@@ -405,6 +405,121 @@ import Testing
             #expect(Set(saved.tags.value) == Set(file == files[2] ? ["Home", "Work"] : []))
             #expect(try preview(items, vault).alreadySaved == [1, 2])
         }
+    }
+
+    private static func item(pin: String) -> String {
+        File.item(details: File.login(username: "bob", password: "pw")
+            + #","sections":[\#(File.section("", [("PIN", #"{"concealed":"\#(pin)"}"#)]))]"#)
+    }
+
+    /// Imports `items`, which complete the saved login, and then again: that finds everything saved.
+    private func completing(_ saved: CredentialDraft, with items: [String]) throws -> Credential {
+        let vault = try vault([saved])
+        let first = try preview(items, vault)
+        #expect(first.completions.map(\.rowCount) == [items.count])
+        vault.apply(first.batch(choices: [:]))
+        #expect(vault.credentials.count == 1)
+        #expect(try preview(items, vault).alreadySaved == Array(1...items.count))
+        return try #require(vault.credentials.first)
+    }
+
+    private let bob = CredentialDraft(title: "Example", urls: ["https://example.com"], username: "bob", password: "pw")
+
+    /// What is saved is what each item was compared with, so that the next import finds it.
+    @Test func fieldsOfSeveralItemsAreNumberedOnce() throws {
+        var saved = bob
+        saved.customFields = [secret("PIN", "1")]
+        let login = try completing(saved, with: ["2", "3"].map { Self.item(pin: $0) })
+
+        #expect(login.customFields.value == [secret("PIN", "1"), secret("PIN 2", "2"), secret("PIN 3", "3")])
+    }
+
+    @Test func aCodeThatWasSetAsideStaysSo() throws {
+        let codes = ["JBSWY3DPEHPK3PXP", "GEZDGNBVGY3TQOJQ"]
+        var saved = bob
+        saved.customFields = [secret("Unused one-time code secret", codes[1])]
+        let login = try completing(saved, with: codes.map {
+            File.item(details: File.login(username: "bob", password: "pw")
+                + #","sections":[\#(File.section("", [("code", #"{"totp":"\#($0)"}"#)]))]"#)
+        })
+
+        #expect(login.totpSecret.value == codes[0] && login.customFields.value == saved.customFields)
+    }
+
+    /// Each item is told what the login lacks of it, and no other.
+    @Test func oldPasswordsAreListedForTheItemThatHasThem() throws {
+        func item(_ old: [String]) -> String {
+            let history = old.enumerated().map { #"{"value":"\#($1)","time":\#(1_700_000_000 - $0)}"# }.joined(separator: ",")
+            return File.item(details: File.login(username: "bob", password: "pw") + #","passwordHistory":[\#(history)]"#)
+        }
+        let vault = try vault()
+        vault.apply(try preview([item((1...49).map { "saved \($0)" })], vault).batch(choices: [:]))
+        let preview = try preview([item(["first"]), item(["second"])], vault)
+        vault.apply(preview.batch(choices: [:]))
+
+        #expect(preview.notImported(choices: [:]) == [.init(2, .oldPasswords(1))])
+        #expect(vault.credentials.count == 1 && vault.credentials[0].passwordHistory.map(\.password).contains("first"))
+    }
+
+    /// The https address that one item adds keeps out the http one of the next.
+    @Test func anHTTPAddressIsBarredByWhatAnotherItemAdds() throws {
+        var saved = bob
+        saved.urls = ["http://example.com"]
+        let vault = try vault([saved])
+        let login = File.login(username: "bob", password: "pw")
+        let items = [File.item(details: login),
+                     File.item(url: "http://example.com", overview: #""urls":[{"url":"http://router.local"}]"#, details: login)]
+        let preview = try preview(items, vault)
+        vault.apply(preview.batch(choices: [:]))
+
+        #expect(vault.credentials.map(\.urls.value) == [["http://example.com", "https://example.com"]])
+        #expect(preview.notImported(choices: [:]) == [.init(2, .address("http://router.local"))])
+    }
+
+    @Test func aLoginTakesAThousandFieldsFromAFile() throws {
+        func item(_ numbers: Range<Int>) -> String {
+            let fields = numbers.map { ("Field \($0)x", #"{"concealed":"\#($0)"}"#) }
+            return File.item(details: File.login(username: "bob", password: "pw") + #","sections":[\#(File.section("", fields))]"#)
+        }
+        let items = [item(0..<600), item(600..<1200)], vault = try vault([bob])
+        let first = try preview(items, vault)
+        #expect(first.notImported(choices: [:]) == [.init(2, .fields(200))])
+        vault.apply(first.batch(choices: [:]))
+        let saved = vault.credentials
+        #expect(saved.map(\.customFields.value.count) == [1000])
+
+        // The next import says so again, and does nothing.
+        let second = try preview(items, vault)
+        #expect(second.importCount(choices: [:]) == 0 && second.conflicts.map(\.isBlocked) == [true])
+        #expect(second.notImported(choices: [:]) == [.init(2, .fields(200))])
+        vault.apply(second.batch(choices: [:]))
+        #expect(vault.credentials == saved)
+    }
+
+    @Test(arguments: [1, LoginImport.rowLimit])
+    func comparingTwentyThousandItemsIsQuick(logins: Int) throws {
+        let vault = try vault((0..<logins).map {
+            CredentialDraft(title: "Example", urls: ["https://site\($0).example"], username: "bob", password: "pw")
+        })
+        let items: [OnePasswordItem?] = (0..<LoginImport.rowLimit).map { number in
+            var item = OnePasswordItem(title: "Example", username: "bob", password: "pw")
+            item.urls = ["https://site\(number % logins).example", "https://other\(number).example"]
+            item.fields = [.init(title: "PIN", value: "\(number)", isSecret: true)]
+            item.history = [.init(password: "old \(number)", time: Double(1_600_000_000 + number))]
+            return item
+        }
+        let file = LoginImport(onePassword: items)
+        // Into the vault, and once more.
+        for _ in 1...2 {
+            let saved = vault.credentials, start = ContinuousClock.now
+            let preview = file.preview(against: saved)
+            let compared = ContinuousClock.now - start
+            vault.apply(preview.batch(choices: [:]))
+            print("20,000 items for \(logins) logins: compared in \(compared), saved in \(ContinuousClock.now - start - compared)")
+            #expect(compared < .seconds(20))
+        }
+        #expect(vault.credentials.count == logins)
+        #expect(vault.credentials[0].customFields.value.count == (logins == 1 ? LoginImport.fieldLimit : 1))
     }
 
     /// Two items that complete one login are one choice: declined, they are one new login or both left out.
