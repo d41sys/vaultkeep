@@ -3,8 +3,8 @@
 [hidden] { display: none !important; }
 /* The gap between the parts is the gap to the edge, whichever of them are there. */
 body { display: flex; flex-direction: column; gap: 12px; width: 340px; margin: 0; padding: 12px; font: 13px -apple-system, system-ui, sans-serif; }
-header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
-#site { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+header { display: flex; align-items: center; gap: 8px; }
+#site { margin-left: auto; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #message { color: var(--muted); margin: 0; }
 /* It has the keyboard from the start; the caret says so, not a ring. */
 #search { width: 100%; box-sizing: border-box; padding: 7px 8px; border: 0; border-radius: 6px; background: var(--fill); font: inherit; outline: none; }
@@ -28,7 +28,16 @@ button:disabled { opacity: .45; cursor: default; }
 button.primary { background: var(--accent); color: #fff; width: 100%; padding: 7px; }
 button.primary:hover { background: var(--accent-hover); }
 button.primary:focus-visible { outline-offset: 2px; }
-#unsaved, #never { background: var(--fill); border-radius: 8px; padding: 12px; }
+/* As far from the top as from the side: the header grows around it. */
+#more { width: 24px; height: 24px; padding: 0; flex: none; }
+/* Its corners follow those of what it holds: 6 px and 4 px of room. */
+#menu { inset: 40px 12px auto auto; margin: 0; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: Canvas; color: CanvasText; box-shadow: 0 6px 20px #0003; }
+#menu button { display: block; background: none; }
+#menu button:hover { background: var(--hover); }
+#menu button:active { transform: none; }
+#added { overflow-wrap: anywhere; }
+#added p { margin: 0; }
+#unsaved, #never, #added { background: var(--fill); border-radius: 8px; padding: 12px; }
 #never p { margin: 0; overflow-wrap: anywhere; }
 #never button { width: 100%; margin-top: 8px; }
 #unsaved h2 { font-size: 13px; margin: 0 0 8px; }

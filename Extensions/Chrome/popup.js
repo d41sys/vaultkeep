@@ -7,6 +7,7 @@ const MESSAGES = {
   'host-not-installed': 'Chrome is not set up for VaultKeep. In VaultKeep, open Settings, Browser, and click Connect Chrome.',
   'locked': 'VaultKeep is locked. Unlock it in the app.',
   'unknown-client': 'Connect this browser to VaultKeep. The app asks you to approve it each time the browser or VaultKeep restarts.',
+  'bad-mac': 'VaultKeep did not recognise this browser. Connect it again.',
   'unsupported-page': 'VaultKeep works on http and https pages only.',
   'no-fields': 'No login fields found on this page.',
   'save-failed': 'VaultKeep could not save the password, so none was generated.',
@@ -20,6 +21,7 @@ const UNSAVED_REASONS = {
   'locked': 'Not checked: VaultKeep was locked.',
   'not-associated': 'Not checked: this browser was not connected.',
   'unknown-client': 'Not checked: this browser was not connected.',
+  'bad-mac': 'Not checked: this browser was not connected.',
   'busy': 'Another VaultKeep prompt was open.',
   'app-not-running': 'Not checked: VaultKeep was not running.',
   'host-not-installed': 'The browser helper was not installed.',
@@ -39,13 +41,13 @@ async function ask(message) {
   return response.result;
 }
 
-const describe = (code) => MESSAGES[code] ?? `VaultKeep is unavailable (${code}).`;
+const describe = (code) => MESSAGES[code] ?? 'VaultKeep could not do that. Try again.';
 
 function say(code) {
   $('message').textContent = describe(code);
   $('message').hidden = false;
   $('toast').textContent = '';
-  if (code === 'unknown-client') $('connect').hidden = false;
+  if (code === 'unknown-client' || code === 'bad-mac') $('connect').hidden = false;
 }
 
 function toast(text) {
@@ -157,11 +159,74 @@ async function showNever() {
   $('never').hidden = false;
 }
 
+const ADD_ANSWERS = {
+  'pending': 'Choose the login in VaultKeep.',
+  'declined': 'This site was not added to a login.',
+  'locked': 'Not added: VaultKeep is locked.',
+  'busy': 'Not added: another VaultKeep window is open. Answer it first.',
+  'not-found': 'Not added: that login is no longer in VaultKeep.',
+  'save-failed': 'VaultKeep could not save the change. Open VaultKeep to see why.',
+  'unknown-client': 'Not added: this browser is not connected to VaultKeep.',
+  'bad-mac': 'Not added: connect this browser to VaultKeep again.',
+  'host-not-installed': 'Not added: Chrome is not set up for VaultKeep. In VaultKeep, open Settings, Browser, and click Connect Chrome.',
+  'app-not-running': 'Not added: VaultKeep is not running.',
+  // An app from before this request does not know it.
+  'bad-request': 'Not added: update VaultKeep on this Mac, then try again.',
+};
+
+function sayAdded(text) {
+  $('added-text').textContent = text;
+  $('added').hidden = false;
+}
+
+/** Shows what became of "Add this site to a login", which may have been asked in an earlier popup. */
+async function showAdded() {
+  let answer;
+  try {
+    answer = await ask({ type: 'add-site-answer', tabId });
+  } catch {
+    return; // Not a web page.
+  }
+  if (!answer) return;
+  const { result, login } = answer;
+  if (result !== 'added') return sayAdded(ADD_ANSWERS[result] ?? 'Not added: VaultKeep could not do that. Try again.');
+  const who = login.username ? ` (${login.username})` : '';
+  sayAdded(`Added this site to “${login.title}”${who}. Chrome can fill it here now.`);
+}
+
+async function list() {
+  const result = await ask({ type: 'popup-list', tabId });
+  $('site').textContent = new URL(result.url).host;
+  logins = result.logins;
+  $('search').hidden = false;
+  render();
+  // Offered where there is nothing to fill; otherwise it is in the menu.
+  $('add').hidden = logins.length > 0;
+  $('more').hidden = !logins.length;
+  return result;
+}
+
+async function addSite() {
+  $('menu').hidePopover?.();
+  $('add').disabled = $('add-item').disabled = true;
+  sayAdded(ADD_ANSWERS.pending);
+  try {
+    await ask({ type: 'add-site', tabId });
+    await showAdded();
+    await list();
+  } catch (e) {
+    $('added').hidden = true;
+    say(e.message);
+  }
+  $('add').disabled = $('add-item').disabled = false;
+}
+
 async function load() {
   $('message').hidden = true;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   tabId = tab?.id;
   await showNever();
+  await showAdded();
   try {
     const status = await ask({ type: 'status' });
     if (!status.associated) return say('unknown-client');
@@ -169,11 +234,7 @@ async function load() {
     // Only now: before this the app could not generate anything.
     $('footer').hidden = false;
     await showShortcut();
-    const result = await ask({ type: 'popup-list', tabId });
-    $('site').textContent = new URL(result.url).host;
-    logins = result.logins;
-    $('search').hidden = false;
-    render();
+    const result = await list();
     $('search').focus();
     if (result.notice) say(result.notice);
   } catch (e) {
@@ -208,6 +269,8 @@ $('connect').addEventListener('click', async () => {
 });
 
 $('search').addEventListener('input', render);
+$('add').addEventListener('click', addSite);
+$('add-item').addEventListener('click', addSite);
 
 // It answers in its own place: the message below may still say that VaultKeep is locked.
 $('never-off').addEventListener('click', async () => {
