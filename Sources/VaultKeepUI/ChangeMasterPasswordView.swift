@@ -83,8 +83,13 @@ struct ChangeMasterPasswordView: View {
         .confirmationDialog("Delete the old backups?", isPresented: $confirmsDeletion) {
             Button("Delete Old Backups", role: .destructive, action: deleteOldBackups)
         } message: {
-            Text("A new backup is made first. Logins that are only in the old backups cannot be brought back afterwards.")
+            Text("A new backup is made first. Logins that are only in the old backups cannot be brought back afterwards."
+                 + (deletesUpdateBackups ? " This includes the backups made before a new version." : ""))
         }
+    }
+
+    private var deletesUpdateBackups: Bool {
+        oldCopies?.backups.contains { VaultStore.beforeVersion(of: $0) != nil } == true
     }
 
     private var fields: some View {

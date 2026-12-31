@@ -1,9 +1,12 @@
+import CryptoKit
 import Foundation
 
 /// Owns the vault file and its encrypted backups in one directory (the App Group container in the apps):
 ///
 ///     <dir>/vault.vaultkeep
+///     <dir>/last-write.json
 ///     <dir>/Backups/vault-<UTC timestamp>.vaultkeep
+///     <dir>/Backups/vault-<UTC timestamp>-before-<version>.vaultkeep
 ///     <dir>/Kept/damaged-<UTC timestamp>.vaultkeep
 ///     <dir>/Kept/replaced-<UTC timestamp>.vaultkeep
 ///
@@ -17,6 +20,13 @@ import Foundation
 /// future was made while the clock was ahead: it does not put off the next one, and is pruned before those that are not.
 /// Backups are the same encrypted format and open with the password in force when they were made.
 ///
+/// `last-write.json` holds the version of VaultKeep that last wrote the vault file and a checksum of what it wrote.
+/// Before a write over a file that this version did not write last — another version did, or a program that keeps no
+/// record, or there is no record — the file is copied into Backups under the version about to write, however new the
+/// newest backup is. If that copy fails, nothing is written. These copies are pruned only among themselves, keeping the
+/// newest `updateBackupLimit`. The record is written after the vault file, so a process that stops between the two
+/// leaves a record that does not match, and the next write makes one copy more than needed.
+///
 /// What is in Kept is never removed: a vault file that was damaged when it was overwritten, and one that was replaced
 /// with a backup. A file that cannot be read is never copied into Backups, and one a newer version wrote is never
 /// overwritten.
@@ -28,11 +38,16 @@ public struct VaultStore: Sendable {
         /// When the copy was made.
         public let date: Date
         public var id: URL { url }
+        /// For a copy made before a version of VaultKeep first changed the vault, that version.
+        public var beforeVersion: String? { VaultStore.beforeVersion(of: url) }
     }
 
     public let directory: URL
     public var backupLimit = 30
     public var backupInterval: TimeInterval = 15 * 60
+    public var updateBackupLimit = 3
+    /// The version of VaultKeep that writes.
+    public var version = VaultKeepVersion.current
 
     public init(directory: URL) { self.directory = directory }
 
@@ -40,6 +55,7 @@ public struct VaultStore: Sendable {
     public var backupsURL: URL { directory.appending(path: "Backups", directoryHint: .isDirectory) }
     var keptURL: URL { directory.appending(path: "Kept", directoryHint: .isDirectory) }
     var lockURL: URL { directory.appending(path: "vault.lock") }
+    var lastWriteURL: URL { directory.appending(path: "last-write.json") }
 
     public var exists: Bool { FileManager.default.fileExists(atPath: vaultURL.path(percentEncoded: false)) }
 
@@ -66,6 +82,7 @@ public struct VaultStore: Sendable {
         return try withExclusiveLock {
             var absorbed = Set<UUID>()
             var damagedCopy: URL?
+            var replaced: Data?
             if exists {
                 let previous: Data
                 do { previous = try load() } catch {
@@ -75,7 +92,10 @@ public struct VaultStore: Sendable {
                 }
                 do {
                     absorbed = try vault.absorb(previous)
-                    if try newestBackupDate(of: vault.vaultID, until: now).map({ now.timeIntervalSince($0) >= backupInterval }) ?? true {
+                    replaced = previous
+                    // A file this version did not write last gets its own backup when it is written over.
+                    if wroteLast(previous),
+                       try newestBackupDate(of: vault.vaultID, until: now).map({ now.timeIntervalSince($0) >= backupInterval }) ?? true {
                         try addBackup(previous, of: vault.vaultID, now: now)
                     }
                 } catch VaultError.damaged {
@@ -84,7 +104,7 @@ public struct VaultStore: Sendable {
             }
             if let change, vault.passwordKey != change.replacing { throw VaultError.passwordChanged }
             let entry = generated.map { vault.newGeneratedPassword($0.password, site: $0.site) }
-            try write(try vault.serialized(adding: entry, changing: change), to: vaultURL)
+            try writeVault(try vault.serialized(adding: entry, changing: change), over: replaced, now: now)
             vault.markSaved(adding: entry, changing: change)
             if let damagedCopy { keptDamaged(damagedCopy) }
             return absorbed
@@ -99,6 +119,8 @@ public struct VaultStore: Sendable {
     /// `currentIsDamaged` says what only the current file's own master password could show. `checkCurrent` gets the
     /// file that is about to be replaced, or nil if there is none, and can throw to leave everything as it is.
     /// `beforeWriting` runs once the copy is made.
+    ///
+    /// A current file that this version did not write last is also copied into Backups, unless it is damaged.
     public func replaceVault(with vault: UnlockedVault, currentIsDamaged: Bool = false, now: Date = Date(),
                              beforeWriting: () throws -> Void = {},
                              checkCurrent: (Data?) throws -> Void = { _ in }) throws {
@@ -106,6 +128,7 @@ public struct VaultStore: Sendable {
         try withExclusiveLock {
             let current = exists ? try load() : nil
             try checkCurrent(current)
+            var replaced: Data?
             if let current {
                 var kind: Kept = currentIsDamaged ? .damaged : .replaced
                 do {
@@ -114,12 +137,47 @@ public struct VaultStore: Sendable {
                     kind = .damaged
                 }
                 _ = try keep(current, as: kind, now: now)
+                if kind == .replaced { replaced = current }
             }
             vault.renumber(above: UInt64(max(now.timeIntervalSince1970, 0) * 1000))
             try beforeWriting()
-            try write(try vault.serialized(), to: vaultURL)
+            try writeVault(try vault.serialized(), over: replaced, now: now)
             vault.markSaved()
         }
+    }
+
+    private struct LastWrite: Codable, Equatable {
+        let version: String
+        let checksum: Data
+
+        init(version: String, of data: Data) {
+            self.version = version
+            checksum = Data(SHA256.hash(data: data))
+        }
+    }
+
+    /// Whether this version wrote `data`, the vault file, as far as the record says.
+    private func wroteLast(_ data: Data) -> Bool {
+        guard let record = try? Data(contentsOf: lastWriteURL) else { return false }
+        return (try? JSONDecoder().decode(LastWrite.self, from: record)) == LastWrite(version: version, of: data)
+    }
+
+    /// The one way the vault file is written. Call with the lock held. `previous` is the file `data` takes the place
+    /// of, nil if there is none or it cannot be read as a vault.
+    private func writeVault(_ data: Data, over previous: Data?, now: Date) throws {
+        if let previous, !wroteLast(previous) { try backUpBeforeUpdate(previous, now: now) }
+        try write(data, to: vaultURL)
+        // The vault is written whether or not this succeeds. Without the record, the next write makes one more backup.
+        try? write(JSONEncoder().encode(LastWrite(version: version, of: data)), to: lastWriteURL)
+    }
+
+    /// Copies `data` into Backups as the file from before this version, unless that is there already: a save that
+    /// keeps failing tries again and again, and must not push out the copies from before earlier versions.
+    private func backUpBeforeUpdate(_ data: Data, now: Date) throws {
+        let isThere = try backups().contains {
+            Self.beforeVersion(of: $0) == version && (try? Data(contentsOf: $0)) == data
+        }
+        if !isThere { try addBackup(data, of: UnlockedVault.vaultID(in: data), beforeVersion: version, now: now) }
     }
 
     private func withExclusiveLock<T>(_ body: () throws -> T) throws -> T {
@@ -201,12 +259,15 @@ public struct VaultStore: Sendable {
         (try? UnlockedVault.passwordKey(in: Data(contentsOf: url)))?.value
     }
 
-    /// Writes `data` as a new backup of the vault `vaultID` and prunes that vault's oldest others. Call with the lock
-    /// held, and only with data that was read successfully.
+    /// Writes `data` as a new backup of the vault `vaultID` and prunes that vault's oldest others of the same kind:
+    /// ordinary ones, or those from before a version. Call with the lock held, and only with data that was read
+    /// successfully.
     @discardableResult
-    private func addBackup(_ data: Data, of vaultID: UUID, pruning: Bool = true, now: Date) throws -> Backup {
+    private func addBackup(_ data: Data, of vaultID: UUID, beforeVersion: String? = nil, pruning: Bool = true,
+                           now: Date) throws -> Backup {
         try FileManager.default.createDirectory(at: backupsURL, withIntermediateDirectories: true)
-        let url = freeURL(in: backupsURL, prefix: "vault", date: now)
+        let url = freeURL(in: backupsURL, prefix: "vault", suffix: beforeVersion.map { "-before-\($0)" } ?? "",
+                          date: now)
         try write(data, to: url)
         if pruning { try pruneBackups(keeping: url.lastPathComponent, of: vaultID) }
         return Backup(url: url, date: Self.date(ofBackup: url) ?? now)
@@ -225,28 +286,41 @@ public struct VaultStore: Sendable {
         return url
     }
 
-    private func freeURL(in folder: URL, prefix: String, date: Date) -> URL {
+    private func freeURL(in folder: URL, prefix: String, suffix: String = "", date: Date) -> URL {
         var date = date, url: URL
         repeat {
-            url = folder.appending(path: "\(prefix)-\(Self.stampFormatter.string(from: date)).vaultkeep")
+            url = folder.appending(path: "\(prefix)-\(Self.stampFormatter.string(from: date))\(suffix).vaultkeep")
             // A copy made in the same millisecond is another state of the vault: keep both.
             date += 0.001
         } while FileManager.default.fileExists(atPath: url.path(percentEncoded: false))
         return url
     }
 
-    private static func date(ofBackup url: URL) -> Date? {
-        stampFormatter.date(from: String(url.deletingPathExtension().lastPathComponent.drop { $0 != "-" }.dropFirst()))
+    /// For a file in Backups made before a version of VaultKeep first changed the vault, that version.
+    public static func beforeVersion(of url: URL) -> String? { nameParts(of: url).beforeVersion }
+
+    /// The stamp and the version in a name like `vault-<stamp>-before-<version>.vaultkeep`.
+    private static func nameParts(of url: URL) -> (stamp: String, beforeVersion: String?) {
+        let parts = url.deletingPathExtension().lastPathComponent
+            .split(separator: "-", maxSplits: 3, omittingEmptySubsequences: false)
+        return (parts.count > 1 ? String(parts[1]) : "",
+                parts.count == 4 && parts[2] == "before" ? String(parts[3]) : nil)
     }
+
+    private static func date(ofBackup url: URL) -> Date? { stampFormatter.date(from: nameParts(of: url).stamp) }
 
     /// `new` stays even if its name sorts last, which happens after the clock was set back. Those that sort after it
     /// were made while the clock was ahead of where it is now: they are older than they say, and go first.
     private func pruneBackups(keeping new: String, of vaultID: UUID) throws {
-        let others = try backups().filter { $0.lastPathComponent != new }
-        guard others.count >= backupLimit else { return }
+        let isUpdate = Self.beforeVersion(of: backupsURL.appending(path: new)) != nil
+        let limit = isUpdate ? updateBackupLimit : backupLimit
+        let others = try backups().filter {
+            $0.lastPathComponent != new && (Self.beforeVersion(of: $0) != nil) == isUpdate
+        }
+        guard others.count >= limit else { return }
         var own = others.filter { Self.isBackup($0, of: vaultID) }
         own = own.filter { $0.lastPathComponent < new } + own.filter { $0.lastPathComponent > new }
-        for old in own.dropFirst(max(backupLimit - 1, 0)) { try FileManager.default.removeItem(at: old) }
+        for old in own.dropFirst(max(limit - 1, 0)) { try FileManager.default.removeItem(at: old) }
     }
 
     /// Whether the file says it is of the vault `vaultID`. VaultKeep writes the keys sorted, so the id ends the file
@@ -285,7 +359,8 @@ public struct VaultStore: Sendable {
     /// deleted now is tried again at the next write.
     private func deleteUnfinishedFiles(in folder: URL) {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        for file in files where file.lastPathComponent.contains(".vaultkeep.sb-") {
+        for file in files where file.lastPathComponent.contains(".vaultkeep.sb-")
+            || file.lastPathComponent.hasPrefix("\(lastWriteURL.lastPathComponent).sb-") {
             try? FileManager.default.removeItem(at: file)
         }
     }

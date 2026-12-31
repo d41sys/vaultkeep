@@ -11,7 +11,7 @@ final class TemporaryVaultFolder {
     static let password = "correct horse"
     static let kdf = KDFParams(memoryKiB: 8, iterations: 1, parallelism: 1, salt: Data(repeating: 1, count: 16))
 
-    let store = VaultStore(directory: FileManager.default.temporaryDirectory
+    var store = VaultStore(directory: FileManager.default.temporaryDirectory
         .appending(path: "VaultPlatformTests-\(UUID().uuidString)", directoryHint: .isDirectory))
     private let settings = TemporaryDefaults()
 

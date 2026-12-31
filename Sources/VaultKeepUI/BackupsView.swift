@@ -65,13 +65,20 @@ struct BackupsForm: View {
                     .foregroundStyle(.secondary)
             }
             ForEach(backups) { backup in
-                LabeledContent {
+                HStack(spacing: VKSpace.xs) {
+                    VStack(alignment: .leading, spacing: VKSpace.xxs) {
+                        Text(backup.title)
+                        Text(backup.date.formatted(.relative(presentation: .named)))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: VKSpace.xs)
+                    if let mark = backup.versionMark {
+                        TagPill(text: mark, systemImage: "pin.fill")
+                    }
                     Button("Open…") { open(backup) }
                         .disabled(!isUnlocked)
                         .accessibilityLabel("Open the backup from \(backup.title)")
-                } label: {
-                    Text(backup.title)
-                    Text(backup.date.formatted(.relative(presentation: .named)))
                 }
             }
         } header: {
@@ -79,6 +86,9 @@ struct BackupsForm: View {
         } footer: {
             VStack(alignment: .leading, spacing: VKSpace.xxs) {
                 Text(hint)
+                if backups.contains(where: { $0.beforeVersion != nil }) {
+                    Text("A backup marked with a version was made before that version first changed your vault. The newest three of these are kept.")
+                }
                 if let copiedMessage {
                     Label(copiedMessage, systemImage: "checkmark.circle.fill")
                         .foregroundStyle(VKTextColor.success)
@@ -143,6 +153,7 @@ private struct BackupContents {
 
 extension VaultStore.Backup {
     var title: String { date.backupTitle }
+    var versionMark: String? { beforeVersion.map { "Before version \($0)" } }
 }
 
 /// A login of a backup in a list: its title, username and website.
