@@ -12,6 +12,7 @@ test('A popup opened by the shortcut on a page without a form says so, and how t
     status: { associated: true, state: 'unlocked' },
     'popup-list': { url: 'https://example.com/', logins: [], notice: 'no-fields' },
     'unsaved-list': [],
+    'never-state': { site: 'https://example.com', off: false },
   };
   globalThis.chrome = {
     commands: { getAll: async () => [{ name: 'fill-login', shortcut: '' }] },
