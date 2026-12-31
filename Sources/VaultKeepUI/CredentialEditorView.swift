@@ -159,7 +159,9 @@ struct CredentialEditorView: View {
             }
             if replacement.isSaving {
                 Button("Keep the New Code") {
-                    draft.totpSecret = replacement.over
+                    // A field that was not edited leaves the login's code alone.
+                    draft.totpSecret = original.totpSecret
+                    agreed = nil
                     Task { save() }
                 }
             }
