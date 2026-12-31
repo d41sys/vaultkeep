@@ -22,18 +22,17 @@ struct CredentialEditorView: View {
     @State private var isDropTarget = false
     /// A code that would take the place of another one, waiting for the user's word.
     @State private var replacement: Replacement?
-    /// What the user agreed to: this secret in place of the code the login had then.
+    /// What the user agreed to: this secret in place of that code of the login.
     @State private var agreed: (secret: String, over: String)?
 
     private struct Replacement {
         let secret: String
-        /// The code the login had when the question came up. Another may arrive while it is open.
+        /// The code of the login that the question speaks of. Another may arrive by sync, before or while it is open.
         let over: String
         /// Asked by Save, which goes on after a yes.
         var isSaving = false
     }
 
-    private var savedSecret: String { existingID.flatMap(model.credential)?.totpSecret.value ?? "" }
     /// Whether the question is about a field the user emptied.
     private var removesCode: Bool { replacement?.isSaving == true && totpSecret.isEmpty }
     #endif
@@ -155,12 +154,13 @@ struct CredentialEditorView: View {
             Button(removesCode ? "Remove" : "Replace", role: .destructive) {
                 draft.totpSecret = replacement.secret
                 agreed = (replacement.secret, replacement.over)
-                if replacement.isSaving { save() }
+                // Once this question is closed: saving may ask another one.
+                if replacement.isSaving { Task { save() } }
             }
             if replacement.isSaving {
                 Button("Keep the New Code") {
                     draft.totpSecret = replacement.over
-                    save()
+                    Task { save() }
                 }
             }
             Button("Cancel", role: .cancel) {}
@@ -247,7 +247,7 @@ struct CredentialEditorView: View {
     private func use(_ code: CodeSetup) {
         if codeImage.wouldReplaceACode(with: code, field: draft.totpSecret, opened: original.totpSecret,
                                        login: existingID) {
-            replacement = Replacement(secret: code.link, over: savedSecret)
+            replacement = Replacement(secret: code.link, over: original.totpSecret)
         } else {
             draft.totpSecret = code.link
         }
