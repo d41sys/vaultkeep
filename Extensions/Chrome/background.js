@@ -225,9 +225,9 @@ const handlers = {
   'status': () => status(),
   'popup-list': async (m) => {
     const url = await tabURL(m.tabId);
-    const found = (await logins(url)).map(summary);
     const notice = formless?.tabId === m.tabId && formless.url === url ? 'no-fields' : undefined;
     formless = undefined;
+    const found = (await logins(url)).map(summary);
     return { url, logins: found, notice };
   },
   // The app writes the clipboard, so the copy is cleared later and stays on this Mac.
