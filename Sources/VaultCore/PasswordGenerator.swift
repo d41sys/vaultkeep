@@ -217,6 +217,26 @@ public struct PasswordRules: Equatable, Sendable {
         return PasswordOptions(length: length, required: required.map(filter), allowed: filter(allowed),
                                maxConsecutive: maxConsecutive)
     }
+
+    /// The options for a password on a web page that states these rules. A page is not trusted to weaken a
+    /// password: nil, meaning the rules are to be ignored, when they would lead below 8 characters or 10 different
+    /// characters. When they name so many required sets that these would decide more than half of the password,
+    /// only the sets are ignored: the length limits hold, with the usual classes. Without `required` and `allowed`
+    /// the usual classes are used too.
+    public func pageOptions(preferredLength: Int) -> (options: PasswordOptions, setsIgnored: Bool)? {
+        var options = self.options(preferredLength: preferredLength)
+        options.length = min(options.length, PasswordGenerator.maxLength)
+        var usual = PasswordOptions(length: options.length)
+        usual.maxConsecutive = maxConsecutive
+        if required.isEmpty && allowed.isEmpty { options = usual }
+        // A set named twice asks for nothing more.
+        let sets = Set(options.required.map(Set.init))
+        let pool = sets.reduce(into: Set(options.allowed)) { $0.formUnion($1) }
+        guard options.length >= 8, pool.count >= 10 else { return nil }
+        guard sets.count <= options.length / 2 else { return (usual, true) }
+        options.required = sets.map(Array.init)
+        return (options, false)
+    }
 }
 
 private struct RulesScanner {

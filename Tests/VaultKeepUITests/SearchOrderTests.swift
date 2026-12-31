@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import VaultCore
 @testable import VaultKeepUI
@@ -21,7 +22,49 @@ import Testing
     }
 
     private func rows(_ search: String, filter: VaultFilter = .all) -> [String] {
-        VaultItem.sections(logins, filter: filter, search: search).flatMap(\.items).map(\.title)
+        VaultItem.sections(logins, filter: filter, order: .title, search: search).flatMap(\.items).map(\.title)
+    }
+
+    /// Title and rows of every section but the tools, in the order by date changed after `edited` were, in turn.
+    private func sections(after edited: [String], filter: VaultFilter = .all, search: String = "") throws -> [[String]] {
+        var logins = logins
+        for (time, title) in edited.enumerated() {
+            let index = try #require(logins.firstIndex { $0.title.value == title })
+            var draft = CredentialDraft(logins[index])
+            draft.favorite = draft.favorite || title.hasPrefix("Git")
+            draft.notes += "edited"
+            _ = logins[index].apply(draft, stamp: Stamp(millis: UInt64.max - 100 + UInt64(time), counter: 0, node: UUID()))
+        }
+        return VaultItem.sections(logins, filter: filter, order: .dateChanged, search: search)
+            .filter { $0.title != "Tools" }
+            .map { [$0.title ?? ""] + $0.items.map(\.title) }
+    }
+
+    @Test func favoritesAndOtherLoginsAreEachInTheChosenOrder() throws {
+        #expect(try sections(after: ["GitHub", "Clipboard", "Git work notes", "Ngân hàng"]) == [
+            ["Favorites", "Git work notes", "GitHub"],
+            ["Logins", "Ngân hàng", "Clipboard", "Bitbucket", "Đà Nẵng Travel"],
+        ])
+    }
+
+    @Test func theOrderAppliesWithATagAndWithASearch() throws {
+        #expect(try sections(after: ["Bitbucket", "GitHub"], filter: .tag("work")) == [["work", "GitHub"]])
+        #expect(try sections(after: ["Bitbucket"], filter: .tag("Work")) == [["Work", "Bitbucket"]])
+        #expect(try sections(after: ["Git work notes", "GitHub"], search: "git")
+            == [["Results", "GitHub", "Git work notes"]])
+        // Titles that begin with the search stay first, or Return would copy from a login that only has the text.
+        #expect(try sections(after: ["Đà Nẵng Travel", "Git work notes"], search: "n")
+            == [["Results", "Ngân hàng", "Git work notes", "Đà Nẵng Travel"]])
+    }
+
+    @Test func theChosenOrderSurvivesARestart() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "settings-\(UUID().uuidString)")
+        let path = file.path(percentEncoded: false)
+        defer { UserDefaults.standard.removePersistentDomain(forName: path) }
+        let defaults = try #require(UserDefaults(suiteName: path))
+        #expect(defaults.loginOrder == .title)
+        defaults.loginOrder = .dateAdded
+        #expect(try #require(UserDefaults(suiteName: path)).loginOrder == .dateAdded)
     }
 
     @Test func titlesThatBeginWithTheSearchComeFirst() {

@@ -51,6 +51,15 @@ struct MainView: View {
             .onChange(of: tool) { model.session.noteActivity() }
             .onChange(of: selection) { model.session.noteActivity() }
             .onChange(of: search) { model.session.noteActivity() }
+            // Chosen here or in the View menu. The first row of the new list is selected by name: by date, a save from
+            // Chrome or a sync moves rows, and Return must not move with them.
+            .onChange(of: model.loginOrder) {
+                selection = VaultItem.sections(model.credentials, filter: filter, order: model.loginOrder, search: search)
+                    .first?.items.first?.id
+                // Its actions are those of the login that was selected before.
+                if showsActions { closeActions() }
+                model.session.noteActivity()
+            }
             .onChange(of: showsActions) { model.session.noteActivity() }
             .onChange(of: editor?.id) { model.session.noteActivity() }
             // Here, not on the menu: sync can remove a tag while a tool is open. That is not the user's activity.
@@ -148,7 +157,7 @@ struct MainView: View {
 
     private var searchPage: some View {
         let credentials = model.credentials
-        let sections = VaultItem.sections(credentials, filter: filter, search: search)
+        let sections = VaultItem.sections(credentials, filter: filter, order: model.loginOrder, search: search)
         let items = sections.flatMap(\.items)
         let current = current(in: items)
         let actions = current.map(actions) ?? []
@@ -164,7 +173,7 @@ struct MainView: View {
                             VaultItemRow(item: item, marksFavorite: marksFavorites)
                         } menu: { item in
                             VKActionMenuItems(actions: self.actions(for: item))
-                        })
+                        }, order: model.loginOrder)
                         .frame(width: VKLayout.listWidth)
                         Divider()
                         detail(current, isVaultEmpty: credentials.isEmpty)
@@ -210,7 +219,8 @@ struct MainView: View {
             .focused($searchFocused)
             .onSubmit {
                 // Computed again: the field may keep this closure from before the selection moved.
-                let items = VaultItem.sections(model.credentials, filter: filter, search: search).flatMap(\.items)
+                let items = VaultItem.sections(model.credentials, filter: filter, order: model.loginOrder, search: search)
+                    .flatMap(\.items)
                 if let current = self.current(in: items) { self.actions(for: current).first?.perform() }
             }
             .vkMovesSelection(from: current?.id, in: items.map(\.id)) { selection = $0 }
@@ -254,6 +264,9 @@ struct MainView: View {
                 }
                 .pickerStyle(.inline)
             }
+            Divider()
+            LoginOrderPicker(order: Bindable(model).loginOrder)
+                .pickerStyle(.inline)
         } label: {
             HStack(spacing: VKSpace.xxs) {
                 Text(filter.title)
@@ -266,8 +279,8 @@ struct MainView: View {
         .menuIndicator(.hidden)
         .buttonStyle(VKBarButtonStyle())
         .fixedSize()
-        .help("Choose which logins to show")
-        .accessibilityLabel("Showing \(filter.title)")
+        .help("Choose which logins to show and how to sort them")
+        .accessibilityLabel("Showing \(filter.title), sorted by \(model.loginOrder.title)")
     }
 
     private var appMenu: some View {

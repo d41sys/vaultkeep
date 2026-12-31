@@ -80,9 +80,10 @@ enum VaultItem: Identifiable {
     }
 
     /// Favorites, other logins and tools; while searching, one list of logins with the best matches first.
-    static func sections(_ credentials: [Credential], filter: VaultFilter, search: String) -> [VKRowSection<VaultItem>] {
+    static func sections(_ credentials: [Credential], filter: VaultFilter, order: LoginOrder,
+                         search: String) -> [VKRowSection<VaultItem>] {
         let query = SearchQuery(search)
-        let logins = credentials.filter(filter.includes).matching(query)
+        let logins = credentials.filter(filter.includes).ordered(by: order).matching(query)
         let tools = filter == .all ? VaultTool.allCases.filter { query.matches($0.title) } : []
         var sections: [VKRowSection<VaultItem>] = []
         func add(_ title: String, _ items: [VaultItem]) {
