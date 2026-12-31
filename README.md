@@ -11,6 +11,7 @@ VaultKeep 0.1 is a preview. It has not had an independent security audit. Read [
 | Mac app, macOS 15 or later | Supported |
 | Chrome extension, loaded unpacked, Chrome 127 or later | Supported. Other Chromium browsers are not tested |
 | CSV import in the Mac app | Supported. See [Import your logins](#import-your-logins) |
+| CSV export in the Mac app | Supported. See [Export your logins](#export-your-logins) |
 | `vaultkeep` command line tool | Supported. See [CLI.md](CLI.md) |
 | Sync between your devices | Experimental |
 | AutoFill in Safari and apps, Touch ID unlock | Experimental. Not in the preview build |
@@ -75,10 +76,11 @@ Repeat steps 4 and 5 after VaultKeep or Chrome restarts, or after the extension 
 
 ## Import your logins
 
-VaultKeep imports CSV files, UTF-8 text with commas between the values. It recognises a Chrome export by its column names, not by its file name.
+VaultKeep imports CSV files, UTF-8 text with commas between the values. It recognises its own export and a Chrome export by their column names, not by their file names.
 
 | File from | State |
 |---|---|
+| VaultKeep ([Export your logins](#export-your-logins)) | Recognised. Every field is read back |
 | Chrome ([how to export](https://support.google.com/chrome/answer/95606)) | Recognised. Confirmed with an export from Chrome 159 on a Mac |
 | Anything else | You say what each column holds |
 
@@ -96,6 +98,14 @@ For any other CSV file, the first row must name the columns. You need a column f
 A file can be at most 20 MB and 20,000 rows.
 
 You can also add logins one at a time, or paste text on the Paste & Parse screen and check what VaultKeep read before you save it. Updating a saved login from pasted text or a CSV file never replaces its one-time code. A different code is kept as a secret field.
+
+## Export your logins
+
+Unlock VaultKeep and choose File, Export. After you confirm with Touch ID or your Mac password, VaultKeep saves all logins as a CSV file that only your user account can read. On a disk without file permissions, such as one formatted as FAT or exFAT, others can read it too.
+
+The file is plain text: anyone who can open it can read every password. Delete it after you have used it, and do not open it in a spreadsheet, which can change values or run them as formulas. Password history and the list of generated passwords are not in it.
+
+The first six columns have the names Apple Passwords uses. VaultKeep can import the whole file again, unless it is over 20 MB or 20,000 logins or a value holds a NUL character. It still saves such a file, and says that it cannot import it.
 
 ## Command line
 

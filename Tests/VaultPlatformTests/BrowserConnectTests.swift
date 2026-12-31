@@ -7,7 +7,7 @@ import Testing
 @testable import VaultPlatform
 
 /// Stands in for the system's authentication dialog.
-private final class Dialog: AuthenticationContext, Sendable {
+final class Dialog: AuthenticationContext, Sendable {
     enum Behaviour: Sendable {
         case confirms
         case refuses

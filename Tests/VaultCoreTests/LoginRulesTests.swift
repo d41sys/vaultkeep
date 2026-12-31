@@ -413,6 +413,15 @@ import Testing
 }
 
 @Suite struct DraftCleanupTests {
+    /// The CSV export writes one tag or website per line.
+    @Test func aTagOrWebsiteOfSeveralLinesBecomesSeveral() throws {
+        let draft = CredentialDraft(title: "A", urls: ["a.example\nb.example", "c.example\r\nd.example"],
+                                    tags: ["work\nhome", "work"])
+        let cleaned = try draft.cleaned()
+        #expect(cleaned.urls == ["a.example", "b.example", "c.example", "d.example"])
+        #expect(cleaned.tags == ["work", "home"])
+    }
+
     @Test func trimsEverythingButThePasswordAndDropsBlanks() throws {
         let draft = CredentialDraft(title: "  GitHub \n", urls: [" github.com ", "  "], username: " alice ",
                                     password: "  pass word \n", notes: " note ", totpSecret: " JBSWY3DPEHPK3PXP ",

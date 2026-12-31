@@ -16,10 +16,11 @@ extension CredentialDraft {
         let trim = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines) }
         d.title = trim(d.title)
         d.username = trim(d.username)
-        d.urls = d.urls.map(trim).filter { !$0.isEmpty }
+        // One tag or website per line, as the CSV export writes them. The command line can give several in one.
+        d.urls = d.urls.addresses.map(trim)
         d.totpSecret = trim(d.totpSecret)
         var seen = Set<String>()
-        d.tags = d.tags.map(trim).filter { !$0.isEmpty && seen.insert($0).inserted }
+        d.tags = d.tags.flatMap(\.lines).map(trim).filter { !$0.isEmpty && seen.insert($0).inserted }
         d.customFields = d.customFields.filter { !trim($0.name).isEmpty || !$0.value.isEmpty }
         if !d.totpSecret.isEmpty, d.totpSecret != trim(savedSecret), TOTP(d.totpSecret) == nil { throw .invalidTOTP }
         if d.title.isEmpty, let host = d.urls.lazy.compactMap({ URLMatcher.site($0)?.host }).first { d.title = host }
@@ -36,8 +37,10 @@ extension CredentialDraft {
         if !username.isEmpty { d.username = username }
         if !password.isEmpty { d.password = password }
         if d.totpSecret.isEmpty { d.totpSecret = totpSecret }
-        d.urls += urls.filter { !d.urls.contains($0) }
+        let saved = Set(d.urls.addresses)
+        d.urls += urls.filter { !saved.contains($0) }
         d.tags += tags.filter { !d.tags.contains($0) }
+        if favorite { d.favorite = true }
         for field in customFields { d.add(field) }
         if isOtherCode(than: existing.totpSecret.value), !CredentialDraft(existing).holdsSetAside(totpSecret) { d.add(secretAsField) }
         if !d.notes.holdsNotes(notes) { d.notes = d.notes.isEmpty ? notes : d.notes + "\n\n" + notes }
@@ -136,7 +139,23 @@ private extension CustomField {
     }
 }
 
+extension [String] {
+    /// The addresses these website values hold: one per line, none blank. An earlier import could save a cell of
+    /// several lines as one value. Everything that compares or writes websites of an import or export asks here.
+    var addresses: [String] {
+        func isBreak(_ scalar: Unicode.Scalar) -> Bool { scalar == "\n" || scalar == "\r" }
+        func isBlank(_ text: String) -> Bool { text.allSatisfy(\.isWhitespace) }
+        // Nearly always so, and then nothing is copied.
+        if allSatisfy({ !$0.unicodeScalars.contains(where: isBreak) && !isBlank($0) }) { return self }
+        return flatMap { $0.unicodeScalars.split(whereSeparator: isBreak).map { String($0) } }.filter { !isBlank($0) }
+    }
+}
+
 extension String {
+    /// The non-empty parts between line feeds, and no other kind of line break. By scalars: CR and LF together are one
+    /// character to Swift.
+    var lines: [String] { unicodeScalars.split(separator: "\n").map { String($0) } }
+
     /// Whether both are the same bytes. `==` also takes two Unicode spellings of a text for the same, but a website
     /// gets the bytes of a username or password.
     public func hasSameBytes(as other: String) -> Bool { utf8.elementsEqual(other.utf8) }
