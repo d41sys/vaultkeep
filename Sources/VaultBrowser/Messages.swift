@@ -233,6 +233,7 @@ public enum BrowserPayload {
     /// `url` is the page the password is for, stored with it; nil where there is no web page.
     public struct GeneratePassword: Codable, Equatable, Sendable {
         public var length: Int?
+        /// The page the password is for: it is stored with the site, and a listed site's rules apply.
         public var url: String?
         /// The app puts the password on the clipboard and does not send it back.
         public var copy: Bool?
@@ -306,7 +307,7 @@ public enum BrowserResult {
     public struct GeneratedPassword: Codable, Equatable, Sendable {
         /// Nil when the app copied it instead.
         public var password: String?
-        /// The password's length, only when the page's rules made it another than asked for.
+        /// The password's length, only when the rules of the page or of the listed site made it another than asked for.
         public var length: Int?
         /// Nil for a request without rules. An app that does not read rules never sends it.
         public var rulesIgnored: Bool?

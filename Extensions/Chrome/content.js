@@ -161,13 +161,6 @@
     for (const el of newPasswordFields(group)) setValue(el, password);
   }
 
-  /** What the menu says after a generated password was filled; undefined if the page's rules changed nothing. */
-  function generatedNote({ length, rulesIgnored }) {
-    const filled = length ? `Filled a password of ${length} characters.` : '';
-    if (rulesIgnored) return `${filled} VaultKeep ignored this form’s password rules. Check that the site accepts the password.`.trim();
-    return filled || undefined;
-  }
-
   function fillOTP(group, code) {
     const boxes = group.otp.filter(isVisible);
     if (boxes.length > 1 && boxes.every((el) => el.maxLength === 1)) {
@@ -407,7 +400,7 @@
             + 'The unused password is in Generated Passwords.');
         }
         fillNewPassword(target.group, r.result.password);
-        const said = generatedNote(r.result);
+        const said = F.generatedNote(r.result);
         // Filling moved the focus, which closed the menu.
         if (!said || !current) return hide();
         ui.menu.hidden = false;
