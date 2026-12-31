@@ -33,12 +33,14 @@ extension LoginImport {
             case .missing: .notAnExport
             }
         }
-        self.init(onePassword: try OnePux.items(in: data))
+        let file = try OnePux.items(in: data)
+        self.init(onePassword: file.items, outsideItems: file.outside)
     }
 }
 
 /// Reads the JSON. A value that is not as described is kept as it is, in a secret field, rather than dropped; a key
-/// that an item, its overview or its details have beyond what is described is told by its name.
+/// beyond what is described, of the file, an account, a vault, an item, its overview or its details, is told by its
+/// name. Only the data file is read, so what the other files of the archive say of the export is not looked at.
 private struct OnePux {
     private typealias Object = [String: Any]
 
@@ -46,27 +48,69 @@ private struct OnePux {
     /// The names of the item's documents, which the file can give in two places.
     private var documents: Set<String> = []
 
-    static func items(in data: Data) throws(OnePasswordFileError) -> [OnePasswordItem?] {
+    static func items(in data: Data) throws(OnePasswordFileError)
+        -> (items: [OnePasswordItem?], outside: [Omission]) {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? Object,
               let accounts = root["accounts"] as? [Any]
         else { throw .damagedData }
-        var vaults: [(name: String, items: [Any])] = [], count = 0
+        var vaults: [(name: String, items: [Any])] = [], count = 0, number = 0
+        var outside: [Omission] = []
+        func note(_ place: String, _ object: Object, known: Set<String>) {
+            outside += unknownKeys(of: object, known: known).map { .init(nil, .outsideItems(place, key: $0)) }
+        }
+        /// The attributes of an account or a vault, if they are as described.
+        func attributes(_ owner: Object, _ place: String, known: Set<String>) -> Object {
+            guard let value = owner["attrs"] else { return [:] }
+            guard let attributes = value as? Object else {
+                if !isEmpty(value) { outside.append(.init(nil, .outsideItems(place, key: "attrs"))) }
+                return [:]
+            }
+            note(place, attributes, known: known)
+            return attributes
+        }
+        note("File", root, known: ["accounts"])
         for account in accounts {
             guard let account = account as? Object, let list = account["vaults"] as? [Any] else { throw .damagedData }
+            note("Account", account, known: ["attrs", "vaults"])
+            _ = attributes(account, "Account", known: accountAttributes)
             for vault in list {
                 guard let vault = vault as? Object, let items = vault["items"] as? [Any] else { throw .damagedData }
                 count += items.count
                 guard count <= LoginImport.rowLimit else { throw .tooManyItems }
-                vaults.append(((vault["attrs"] as? Object)?["name"] as? String ?? "", items))
+                number += 1
+                let name = (vault["attrs"] as? Object)?["name"] as? String ?? ""
+                let place = name.isEmpty ? "Vault \(number)" : "Vault “\(name)”"
+                note(place, vault, known: ["attrs", "items"])
+                let attributes = attributes(vault, place, known: vaultAttributes)
+                if let description = attributes["desc"], !isEmpty(description) {
+                    outside.append(.init(nil, .outsideItems(place, key: nil)))
+                }
+                vaults.append((name, items))
             }
         }
-        return vaults.flatMap { vault in
+        let items = vaults.flatMap { vault in
             vault.items.map { raw in
                 var read = OnePux.item(raw)
                 if vaults.count > 1, !vault.name.isEmpty { read?.vault = vault.name }
                 return read
             }
         }
+        return (items, outside)
+    }
+
+    /// Of the attributes above the items, only a vault's name is imported, as a tag where there are several, and its
+    /// description, which the user typed, is listed. The others are left without a word: who the account is (its name,
+    /// email address and address of the service) is not in the vault, and `uuid`, `avatar` and `type` are 1Password's own.
+    private static let accountAttributes: Set = ["accountName", "name", "avatar", "email", "uuid", "domain"]
+    private static let vaultAttributes: Set = ["uuid", "desc", "avatar", "name", "type"]
+
+    private static func isEmpty(_ value: Any) -> Bool {
+        value is NSNull || value as? String == "" || (value as? [Any])?.isEmpty == true
+            || (value as? Object)?.isEmpty == true
+    }
+
+    private static func unknownKeys(of object: Object, known: Set<String>) -> [String] {
+        object.filter { !known.contains($0.key) && !isEmpty($0.value) }.keys.sorted()
     }
 
     private static func item(_ raw: Any) -> OnePasswordItem? {
@@ -147,11 +191,7 @@ private struct OnePux {
                                           "documentAttributes"]
 
     private mutating func noteUnknown(in object: Object, known: Set<String>) {
-        item.unknown += object.filter { key, value in
-            let isEmpty = value is NSNull || value as? String == "" || (value as? [Any])?.isEmpty == true
-                || (value as? Object)?.isEmpty == true
-            return !known.contains(key) && !isEmpty
-        }.keys.sorted()
+        item.unknown += Self.unknownKeys(of: object, known: known)
     }
 
     private mutating func attach(_ file: Any, as title: String) {
@@ -207,7 +247,10 @@ private struct OnePux {
                 keep(title, content, in: section)
             }
         case "email":
-            if let text = content as? String ?? (content as? Object)?["email_address"] as? String {
+            // An address with more to it than itself stays whole.
+            let email = content as? Object
+            let isAlone = email?.allSatisfy { $0.key == "email_address" || Self.isEmpty($0.value) } == true
+            if let text = content as? String ?? (isAlone ? email?["email_address"] as? String : nil) {
                 put(text)
             } else {
                 keep(title, content, in: section)

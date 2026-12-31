@@ -36,10 +36,10 @@ extension LoginImport {
     public static let fieldLimit = 1000
 
     /// The logins of a 1Password export. A nil item is one that could not be read.
-    init(onePassword items: [OnePasswordItem?]) {
+    init(onePassword items: [OnePasswordItem?], outsideItems: [Omission] = []) {
         var rows: [ImportPreview.Addition] = [], unreadable: [Int] = [], empty: [Int] = [], otherCodes: [Int] = []
         var names: [Int: String] = [:], attachments: [ImportAttachment] = [], trashed: [Int] = []
-        var unknown: [Omission] = []
+        var unknown = outsideItems
         let now = UInt64(Date().timeIntervalSince1970 * 1000)
         for (index, item) in items.enumerated() {
             let number = index + 1
@@ -87,8 +87,11 @@ extension LoginImport {
                 }
                 draft.add(CustomField(name: name, value: field.value, isSecret: field.isSecret || field.isOneTimeCode))
             }
+            var joinedFields: (field: CustomField, count: Int)?
             if !more.isEmpty {
-                draft.add(CustomField(name: "More fields", value: more.joined(separator: "\n"), isSecret: true))
+                let field = CustomField(name: "More fields", value: more.joined(separator: "\n"), isSecret: true)
+                draft.add(field)
+                joinedFields = (field, more.count)
             }
             if hasOtherCode { otherCodes.append(number) }
             if !item.attachments.isEmpty {
@@ -104,7 +107,7 @@ extension LoginImport {
                 (draft.title, madeUpTitle) = ("Old passwords", true)
             }
             rows.append(.init(number: number, draft: draft, history: history, droppedOldPasswords: dropped,
-                              madeUpTitle: madeUpTitle))
+                              madeUpTitle: madeUpTitle, joinedFields: joinedFields))
         }
         self.init(sourceName: "1Password", isOwnFile: false, rows: rows, unreadable: unreadable, empty: empty,
                   keptColumns: [], leftOut: [], unusableCodes: otherCodes, names: names, trashed: trashed,

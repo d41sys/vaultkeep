@@ -164,7 +164,8 @@ struct FilledLogin {
         var list = row.draft.urls.filter { !urls.contains($0) }.map { Omission.What.address($0) }
         let old = row.history.count { !holds($0) }
         if old > 0 { list.append(.oldPasswords(old)) }
-        let fields = row.draft.customFields.count { !holds($0) }
+        var fields = row.draft.customFields.count { !holds($0) }
+        if let joined = row.joinedFields, !holds(joined.field) { fields += joined.count - 1 }
         if fields > 0 { list.append(.fields(fields)) }
         return list
     }

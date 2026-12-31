@@ -44,6 +44,8 @@ public struct Omission: Sendable, Equatable {
         case trashed
         /// A key of the item that the format does not describe. Only its name is told, never what it holds.
         case unknown(String)
+        /// What a file holds beside its items, by the place: an unknown key, or with none a vault's description.
+        case outsideItems(String, key: String?)
         /// A column of the file that the user left out.
         case column(String)
 
@@ -58,7 +60,7 @@ public struct Omission: Sendable, Equatable {
             case .unreadable: 5
             case .empty: 6
             case .attachment: 7
-            case .unknown: 8
+            case .unknown, .outsideItems: 8
             case .trashed: 9
             case .column: 10
             }
@@ -112,6 +114,8 @@ public struct ImportPreview: Sendable {
         var droppedOldPasswords = 0
         /// The file gives no title: the reader made one, which is nothing to miss.
         var madeUpTitle = false
+        /// The field of the draft that holds several fields of the item, and how many.
+        var joinedFields: (field: CustomField, count: Int)?
 
         /// The title the file gives the row, if it gives one.
         var title: String? { madeUpTitle || draft.title.isEmpty ? nil : draft.title }

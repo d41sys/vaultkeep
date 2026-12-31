@@ -451,6 +451,8 @@ private struct OmissionRows: View {
         var item = ""
         if case .column(let name) = omission.what {
             item = "Column “\(name)”"
+        } else if case .outsideItems(let place, _) = omission.what {
+            item = place
         } else if let number = omission.number {
             item = reading(number).filter { !$0.isEmpty }.joined(separator: " · ")
             if !isAlone { item += ", item \(number) of the file" }
@@ -479,6 +481,8 @@ private struct OmissionRows: View {
         case .empty: "Has nothing to import"
         case .attachment(let file): "Attached file \(file)"
         case .unknown(let key): "Holds “\(key)”, which VaultKeep does not know"
+        case .outsideItems(_, let key?): "Holds “\(key)”, which VaultKeep does not know"
+        case .outsideItems(_, nil): "Its description is not imported"
         case .trashed: "In the trash"
         case .column: "Left out, not imported"
         }

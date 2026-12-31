@@ -207,6 +207,60 @@ import Testing
         #expect(preview.notImported(choices: [:]) == ["comments", "new", "other"].map { .init(1, .unknown($0)) })
     }
 
+    /// The export as the format page shows it, with `rest` added at each level above the items.
+    private func export(file: String = "", account: String = "", accountAttributes: String = "", vault: String = "",
+                        description: String = "") -> Data {
+        File.archive(Data("""
+        {\(file)"accounts":[{\(account)"attrs":{\(accountAttributes)"accountName":"Wendy","name":"Wendy","avatar":"a.png",
+        "email":"wendy@example.com","uuid":"D4RI","domain":"https://my.1password.com/"},
+        "vaults":[{\(vault)"attrs":{"uuid":"rr3l","desc":"\(description)","avatar":"pic.png","name":"Home","type":"P"},
+        "items":[\(File.item())]}]}]}
+        """.utf8))
+    }
+
+    private func omissions(_ archive: Data) throws -> [Omission] {
+        try LoginImport(onePux: archive).preview(against: []).notImported(choices: [:])
+    }
+
+    @Test func anOrdinaryExportListsNothingOfItsAccountAndVault() throws {
+        #expect(try omissions(export()).isEmpty)
+    }
+
+    @Test func aVaultsDescriptionIsListedUnderItsName() throws {
+        #expect(try omissions(export(description: "Alarm code 1234"))
+            == [.init(nil, .outsideItems("Vault “Home”", key: nil))])
+    }
+
+    @Test(arguments: [
+        ("File", #""new":"hidden","#, "", "", ""),
+        ("Account", "", #""new":"hidden","#, "", ""),
+        ("Account", "", "", #""new":"hidden","#, ""),
+        ("Vault “Home”", "", "", "", #""new":"hidden","#),
+    ])
+    func anUnknownKeyAboveTheItemsIsListedByName(place: String, file: String, account: String, attributes: String,
+                                                 vault: String) throws {
+        #expect(try omissions(export(file: file, account: account, accountAttributes: attributes, vault: vault))
+            == [.init(nil, .outsideItems(place, key: "new"))])
+    }
+
+    @Test func anEmailAddressWithMoreToItStaysWhole() throws {
+        func field(_ email: String) -> String {
+            File.item(details: #""sections":[\#(File.section("", [("mail", #"{"email":\#(email)}"#)]))]"#)
+        }
+        let plain = try login(field(#"{"email_address":"a@b.example","provider":null}"#))
+        #expect(plain.customFields.value.map(\.value) == ["a@b.example"])
+        let more = try login(field(#"{"email_address":"a@b.example","provider":"x"}"#))
+        #expect(more.customFields.value == [secret("mail", #"{"email_address":"a@b.example","provider":"x"}"#)])
+    }
+
+    /// Those over the limit are one field of the item, and as many are missing where that is refused.
+    @Test func fieldsOverTheLimitAreCountedOneByOne() throws {
+        let fields = (0..<1500).map { ("Field \($0)x", #"{"concealed":"\#($0)"}"#) }
+        let item = File.item(details: File.login(username: "bob", password: "pw") + #","sections":[\#(File.section("", fields))]"#)
+
+        #expect(try preview([item], vault([bob])).notImported(choices: [:]) == [.init(1, .fields(500))])
+    }
+
     @Test func anItemThatIsNoObjectIsCountedAndTheOthersArrive() throws {
         let preview = try preview(["17", "{}", File.item()], vault())
 
