@@ -13,9 +13,9 @@ import VaultPlatform
 enum ExtensionSession {
     static let shared: VaultSession = {
         let bundle = Bundle.main
-        let group = bundle.object(forInfoDictionaryKey: "VaultKeepAppGroup") as? String ?? "group.dev.vaultkeep"
         let keychain = (bundle.object(forInfoDictionaryKey: "VaultKeepKeychainGroup") as? String)
             .flatMap { $0.isEmpty ? nil : $0 }
+        let group = VaultSession.appGroup(in: bundle)
         return VaultSession(store: VaultStore(directory: VaultSession.vaultDirectory(appGroup: group)),
                             biometrics: BiometricKeyStore(accessGroup: keychain),
                             publishesAutoFillIdentities: false)
@@ -135,6 +135,7 @@ final class AutoFillModel {
         case VaultError.wrongPasswordOrCorrupted: "Wrong master password, or the file is damaged."
         case VaultError.damaged, VaultError.unsupportedKDF:
             "The vault file is damaged. Open the VaultKeep app to recover it."
+        case VaultSession.SessionError.unreachable: "VaultKeep cannot reach its folder. Open the VaultKeep app."
         case VaultSession.SessionError.noVault: "There is no vault yet. Create one in the VaultKeep app."
         case VaultSession.SessionError.locked: "The vault was locked. Unlock it again."
         default: "Couldn't unlock the vault: \(error.localizedDescription)"

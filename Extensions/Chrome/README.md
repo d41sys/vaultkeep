@@ -59,13 +59,12 @@ swift build -c release --product vaultkeep-browser-host
 supported browser that is installed. The manifest points at the binary's current path, so run `install` again if you
 move it. `vaultkeep-browser-host uninstall` removes the manifests.
 
-Socket path resolution:
-- Signed builds with the `group.dev.vaultkeep` entitlement listen on
-  `~/Library/Group Containers/group.dev.vaultkeep/browser.sock`.
-- Builds that are not signed for it (development builds and the ad-hoc signed download) cannot access the App Group container, so they listen on
+Socket path. The app and the host each read their own code signature, and a host reaches only an app of its own kind:
+- Signed builds listen in their app group's folder:
+  `~/Library/Group Containers/<team identifier>.dev.vaultkeep/browser.sock`.
+- Source builds and the ad-hoc signed download have no app group, so they listen on
   `~/Library/Application Support/VaultKeep/browser.sock` (where they also store the vault).
-- `vaultkeep-browser-host` tries that socket and then the group container socket, connecting to
-  whichever is accepting connections.
+- Neither tries the other path. If Chrome is registered for another copy's host, the app offers at launch to reconnect.
 - Debug builds of the app and the host use `$VAULTKEEP_BROWSER_SOCKET` instead if it is set, and the host also takes
   `--socket <path>`. Release builds accept no other path.
 

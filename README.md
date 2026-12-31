@@ -55,7 +55,7 @@ cd vaultkeep
 sh scripts/release.sh
 ```
 
-The app is `.build/dist/VaultKeep.app`, with the command line tool and the Chrome helper inside. Move it to the Applications folder. It is built for the processor of your Mac and has the same limits as the preview build. The extension is in `Extensions/Chrome`, and also in a ZIP next to the app.
+The app is `.build/dist/VaultKeep.app`, with the command line tool and the Chrome helper inside. Move it to the Applications folder. It is built for the processor of your Mac and has the same limits as the preview build. A build you make this way (a source build) keeps its vault in `~/Library/Application Support/VaultKeep`, apart from the one a signed build will keep. The extension is in `Extensions/Chrome`, and also in a ZIP next to the app.
 
 ## First start
 
@@ -65,7 +65,7 @@ VaultKeep locks after 5 minutes without use, which you can change in Settings, a
 
 ## Connect Chrome
 
-1. In VaultKeep, open Settings, choose Browser and click Connect Chrome. You do this once, and again if you move the app.
+1. In VaultKeep, open Settings, choose Browser and click Connect Chrome. You do this once, and again if you move the app. If Chrome is set up for another copy of VaultKeep, VaultKeep offers at launch to reconnect it, and changes nothing unless you say yes.
 2. Unzip the extension into a folder you will keep, because Chrome loads it from there.
 3. In Chrome, open `chrome://extensions`, turn on Developer mode, click Load unpacked and choose that folder.
 4. Unlock VaultKeep. Click the VaultKeep button in Chrome's toolbar, then Connect to VaultKeep.
@@ -148,7 +148,7 @@ vaultkeep copy "Example"
 
 ## Your data
 
-The vault is `~/Library/Application Support/VaultKeep/vault.vaultkeep`. Next to it, `Backups` holds up to 30 earlier copies, made when you save changes, at most one every 15 minutes, and before every import. The first time a different version of VaultKeep, newer or older, changes your vault, it makes a backup first, and if it cannot, the change is not saved. VaultKeep does the same when another program has changed the vault file. It marks these backups with the version and keeps up to three of them on top of the 30, holding on longest to the first one made for each version. A backup opens with the master password you had when it was made. A `Kept` folder holds vault files you replaced with a backup and damaged ones; VaultKeep never deletes them. These copies are on the same disk, so they do not replace a backup of your Mac.
+The preview build and a build from source keep the vault at `~/Library/Application Support/VaultKeep/vault.vaultkeep`. A signed build, which is not published yet, keeps it in the folder it shares with its AutoFill extension, `~/Library/Group Containers/<team identifier>.dev.vaultkeep/Vault`, and neither kind of build opens the other's vault. Next to it, `Backups` holds up to 30 earlier copies, made when you save changes, at most one every 15 minutes, and before every import. The first time a different version of VaultKeep, newer or older, changes your vault, it makes a backup first, and if it cannot, the change is not saved. VaultKeep does the same when another program has changed the vault file. It marks these backups with the version and keeps up to three of them on top of the 30, holding on longest to the first one made for each version. A backup opens with the master password you had when it was made. A `Kept` folder holds vault files you replaced with a backup and damaged ones; VaultKeep never deletes them. These copies are on the same disk, so they do not replace a backup of your Mac.
 
 For a copy that survives this Mac, open Settings, choose Backups and pick a Backup Folder, such as an external disk or a folder in iCloud Drive. Five minutes after your last change, and when it locks or quits, the Mac app copies the vault there: one file per vault, device and day, keeping the newest 30 of its own and touching nothing else. Each copy is read back and opened before it counts; one made at lock or quit is opened at your next unlock. Changes made by AutoFill are copied at the next unlock. If a week passes with changes and no copy, the window says why. The copies are encrypted, but anyone who gets one can try passwords against it for as long as they like.
 

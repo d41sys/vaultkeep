@@ -20,6 +20,7 @@ struct VaultKeepMacApp: App {
         // Starts the browser socket, and sync if it is on, right away: Chrome and the menu bar item work without a
         // window.
         model.activate()
+        model.browser.checkRegistration()
         _model = State(initialValue: model)
         appDelegate.model = model
     }

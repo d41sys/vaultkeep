@@ -1,4 +1,5 @@
 import Foundation
+import Testing
 
 /// What a finished run of `vaultkeep` showed.
 struct CLIResult: Sendable {
@@ -233,3 +234,47 @@ final class DetachedVaultkeep {
 }
 
 private struct NotStarted: Error {}
+
+/// The built command signed again as it would be in a signed or a source build. The group's name is too long for a
+/// socket, so the command says where it would look without trying it, and it may connect nowhere: nothing of the
+/// user's is reached.
+@Suite struct VaultkeepSignatureTests {
+    private static let group = "TEAMID1234.dev.vaultkeep." + String(repeating: "x", count: 80)
+
+    @Test(arguments: [(String?.some(group), true), (String?.none, false),
+                      // The team identifier was empty.
+                      (".dev.vaultkeep", false)])
+    func theCommandTakesItsFolderFromItsOwnSignature(group: String?, shared: Bool) throws {
+        let folder = URL.temporaryDirectory.appending(path: "vk-signed-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let command = folder.appending(path: "vaultkeep")
+        try FileManager.default.copyItem(at: builtExecutable(), to: command)
+        var arguments = ["--force", "--sign", "-"]
+        if let group {
+            let entitlements = folder.appending(path: "command.entitlements")
+            try PropertyListSerialization.data(
+                fromPropertyList: ["com.apple.security.application-groups": [group]], format: .xml, options: 0
+            ).write(to: entitlements)
+            arguments += ["--entitlements", entitlements.path(percentEncoded: false)]
+        }
+        #expect(try run(URL(filePath: "/usr/bin/codesign"), arguments + [command.path(percentEncoded: false)]).status == 0)
+        let status = try run(URL(filePath: "/usr/bin/sandbox-exec"),
+                             ["-p", "(version 1)(allow default)(deny network-outbound)",
+                              command.path(percentEncoded: false), "status"])
+        #expect(status.status != 0)
+        #expect(status.error.contains("/Library/Group Containers/\(Self.group)/") == shared)
+    }
+
+    private func run(_ program: URL, _ arguments: [String]) throws -> (status: Int32, error: String) {
+        let process = Process(), pipe = Pipe()
+        process.executableURL = program
+        process.arguments = arguments
+        process.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("VAULTKEEP_") }
+        process.standardError = pipe
+        try process.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return (process.terminationStatus, String(decoding: data, as: UTF8.self))
+    }
+}

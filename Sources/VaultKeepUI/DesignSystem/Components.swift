@@ -50,6 +50,9 @@ struct VKNotice: View {
     let actionTitle: String
     /// Puts the action below the text, for narrow places.
     var isCompact = false
+    /// A second button, for an offer that can be turned down.
+    var declineTitle: String?
+    var decline: () -> Void = {}
     let action: () -> Void
 
     var body: some View {
@@ -70,9 +73,16 @@ struct VKNotice: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
-                Button(actionTitle, action: action)
-                    .buttonStyle(.vkSecondary)
-                    .fixedSize(horizontal: !isCompact, vertical: true)
+                VKButtonRow { fillsWidth in
+                    Group {
+                        if let declineTitle {
+                            Button(declineTitle, action: decline)
+                        }
+                        Button(actionTitle, action: action)
+                    }
+                    .buttonStyle(.vk(isPrimary: false, fillsWidth: fillsWidth))
+                }
+                .fixedSize(horizontal: !isCompact, vertical: true)
             }
         }
         .vkWarningSurface()

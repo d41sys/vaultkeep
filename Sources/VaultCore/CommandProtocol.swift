@@ -92,6 +92,7 @@ public struct CommandStatus: Codable, Equatable, Sendable {
     public enum Vault: String, Codable, Sendable {
         case unlocked, locked
         case noVault = "none"
+        case unreachable
     }
 
     public var vault: Vault
@@ -115,6 +116,8 @@ public enum CommandError: Error, Codable, Equatable, Sendable {
     /// The vault file is damaged or missing, so there is nothing to unlock until a backup is chosen.
     case needsRecovery
     case noVault
+    /// The app cannot look into the folder of the vault.
+    case unreachable
     /// The user refused, the system did not authenticate them, or the request ended while they were asked.
     case refused
     /// The user is being asked about another request.
