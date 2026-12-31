@@ -93,8 +93,9 @@ extension LoginImport {
             let urls = [value(.url)].addresses
             var draft = CredentialDraft(title: value(.title), urls: urls, username: value(.username),
                                         password: value(.password), notes: value(.notes))
+            var madeUpTitle = false
             if !isOwn, draft.title.isEmpty, let host = urls.lazy.compactMap({ URLMatcher.site($0)?.host }).first {
-                draft.title = host
+                (draft.title, madeUpTitle) = (host, true)
             }
             func keep(_ column: Int) {
                 draft.customFields.append(.init(name: table.columns[column], value: record.cells[column], isSecret: true))
@@ -128,7 +129,7 @@ extension LoginImport {
                 empty.append(record.number)
                 continue
             }
-            rows.append(.init(number: record.number, draft: draft))
+            rows.append(.init(number: record.number, draft: draft, madeUpTitle: madeUpTitle))
         }
         self.init(sourceName: source?.name, isOwnFile: source == .vaultKeep, rows: rows, unreadable: unreadable,
                   empty: empty, keptColumns: filled.sorted().map { table.columns[$0] }, leftOut: leftOut,

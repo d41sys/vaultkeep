@@ -188,6 +188,14 @@ extension [String] {
 }
 
 extension String {
+    /// This address as a list shows it: whatever stands before an "@" in it, such as a password, is left out.
+    public var hidingUserInfo: String {
+        let start = range(of: "://")?.upperBound ?? startIndex
+        let end = self[start...].firstIndex { "/?#".contains($0) } ?? endIndex
+        guard let at = self[start..<end].lastIndex(of: "@") else { return self }
+        return String(self[..<start]) + "…" + String(self[at...])
+    }
+
     /// The non-empty parts between line feeds, and no other kind of line break. By scalars: CR and LF together are one
     /// character to Swift.
     var lines: [String] { unicodeScalars.split(separator: "\n").map { String($0) } }

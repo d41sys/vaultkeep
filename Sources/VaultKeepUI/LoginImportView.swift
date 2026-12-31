@@ -172,20 +172,6 @@ struct ImportPreviewList: View {
                     note("Kept as secret custom fields: \(columns(preview.keptColumns)).")
                 }
             }
-            if !omitted.isEmpty {
-                Section("Not imported") {
-                    if !preview.attachments.isEmpty {
-                        explanation("Save the attached files from 1Password before you leave it. Each login keeps their names.")
-                    }
-                    ForEach(cut(omitted)) { line in
-                        if let omission = line.omission {
-                            OmissionRow(omission: omission, names: preview.names)
-                        } else {
-                            explanation("and \(line.more) more like these")
-                        }
-                    }
-                }
-            }
             if !preview.completions.isEmpty {
                 Section("Adds to a saved login") {
                     explanation("Complete adds what the saved login lacks, and changes nothing it has.")
@@ -196,6 +182,14 @@ struct ImportPreviewList: View {
                 Section("In conflict with a saved login") {
                     explanation("Add as new keeps both. Update takes the file’s values. The old password goes to the history, and other old values become secret fields.")
                     matches(preview.conflicts, all: "All conflicts")
+                }
+            }
+            if !omitted.isEmpty {
+                Section("Not imported") {
+                    if !preview.attachments.isEmpty {
+                        explanation("Save the attached files from 1Password before you leave it. Each login keeps their names.")
+                    }
+                    OmissionRows(omitted: omitted, names: preview.names, usernames: preview.usernames)
                 }
             }
         }
@@ -273,6 +267,7 @@ struct ImportPreviewList: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Text(match.completes ? "Adds \(differs)\(choice == .update ? keptTitle(match) : "")"
+                     : match.isBlocked ? "The saved login cannot take \(untaken(match))"
                      : match.canUpdate ? "Different \(differs)" : "Different \(differs) · can only be added: \(reason(match))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -296,13 +291,18 @@ struct ImportPreviewList: View {
 extension ImportPreviewList {
     /// Said on a completion whose title in the file is another: it is not stored.
     private func keptTitle(_ match: ImportPreview.Match) -> String {
-        let saved = match.existing.title.value
-        guard !saved.isEmpty, !match.draft.title.isEmpty, match.draft.title != saved else { return "" }
-        return " · keeps the title “\(saved)”"
+        match.lostTitle == nil ? "" : " · keeps the title “\(match.existing.title.value)”"
+    }
+
+    private func untaken(_ match: ImportPreview.Match) -> String {
+        let parts = (match.barred.isEmpty ? [] : ["its http address"])
+            + (match.oldPasswordsLeftOut == 0 ? [] : ["its old passwords"])
+        return parts.formatted(.list(type: .and))
     }
 
     private func reason(_ conflict: ImportPreview.Match) -> String {
         if conflict.differences.contains(.title) { return "an update keeps the saved title" }
+        if !conflict.updateChanges { return "an update would change nothing" }
         return "the file has more for this login"
     }
 }
@@ -366,9 +366,7 @@ struct ImportReportForm: View {
             }
             if !report.notImported.isEmpty {
                 Section("Not in your vault") {
-                    ForEach(report.notImported.indices, id: \.self) { index in
-                        OmissionRow(omission: report.notImported[index], names: report.names)
-                    }
+                    OmissionRows(omitted: report.notImported, names: report.names, usernames: report.usernames)
                 }
             }
         }
@@ -430,32 +428,51 @@ private func unfit(_ count: Int) -> String {
     count == 1 ? "1 old password does not fit" : "\(count) old passwords do not fit"
 }
 
-/// One thing of the file that the vault does not get, and the row or item it is from.
-private struct OmissionRow: View {
-    let omission: Omission
+/// One row for each thing of the file that the vault does not get, however many there are: a list makes only those on
+/// screen.
+private struct OmissionRows: View {
+    let omitted: [Omission]
     let names: [Int: String]
+    let usernames: [Int: String]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: VKSpace.hair) {
+        // Rows that would read the same are told apart by the number of their item.
+        var numbers: [[String]: Set<Int>] = [:]
+        if !names.isEmpty {
+            for case let number? in omitted.map(\.number) { numbers[reading(number), default: []].insert(number) }
+        }
+        // Not the indices as they are: a list takes rows with equal ids for one, and the matches have numbers as theirs.
+        return ForEach(omitted.indices, id: \.omissionID) { index in
+            row(omitted[index], isAlone: omitted[index].number.map { numbers[reading($0)]?.count ?? 1 < 2 } ?? true)
+        }
+    }
+
+    private func reading(_ number: Int) -> [String] {
+        [names[number] ?? "Row \(number)", usernames[number] ?? ""]
+    }
+
+    private func row(_ omission: Omission, isAlone: Bool) -> some View {
+        var item = ""
+        if case .column(let name) = omission.what {
+            item = "Column “\(name)”"
+        } else if let number = omission.number {
+            item = reading(number).filter { !$0.isEmpty }.joined(separator: " · ")
+            if !isAlone { item += ", item \(number) of the file" }
+        }
+        return VStack(alignment: .leading, spacing: VKSpace.hair) {
             Text(item)
-            Text(what)
+            Text(what(omission.what))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .lineLimit(2)
-        .truncationMode(.middle)
+        // Nothing is cut: this is what gets checked before the file is deleted.
+        .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .combine)
     }
 
-    private var item: String {
-        if case .column(let name) = omission.what { return "Column “\(name)”" }
-        guard let number = omission.number else { return "" }
-        return names[number] ?? "Row \(number)"
-    }
-
-    private var what: String {
-        switch omission.what {
-        case .address(let address): "\(address) is not added: the login has an https address"
+    private func what(_ what: Omission.What) -> String {
+        switch what {
+        case .address(let address): "\(address.hidingUserInfo) is not added: the login has an https address"
         case .oldPasswords(let count): unfit(count)
         case .title(let title): "The title “\(title)” is not kept"
         case .skipped: "Skipped by your choice"
@@ -468,25 +485,10 @@ private struct OmissionRow: View {
     }
 }
 
-/// A row of the preview's list of omissions: one of them, or how many of its kind are not shown.
-private struct OmissionLine: Identifiable {
-    let id: Int
-    var omission: Omission?
-    var more = 0
-}
+private struct OmissionID: Hashable { let index: Int }
 
-/// Each kind cut after 20: the report after the import, beside which the file is deleted, lists all of them.
-private func cut(_ omitted: [Omission]) -> [OmissionLine] {
-    var lines: [OmissionLine] = [], start = 0
-    while start < omitted.count {
-        let rank = omitted[start].what.rank
-        let end = omitted[start...].firstIndex { $0.what.rank != rank } ?? omitted.count
-        lines += (start..<min(end, start + 20)).map { OmissionLine(id: $0, omission: omitted[$0]) }
-        // Its id is that of the first one not shown.
-        if end - start > 20 { lines.append(OmissionLine(id: start + 20, more: end - start - 20)) }
-        start = end
-    }
-    return lines
+private extension Int {
+    var omissionID: OmissionID { OmissionID(index: self) }
 }
 
 /// "row 3", "rows 3, 5–9 and 12".

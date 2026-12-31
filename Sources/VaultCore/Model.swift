@@ -166,7 +166,8 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
             .prefix(max(0, Self.historyLimit - passwordHistory.count))
         // Two passwords of one history never share a stamp: files imported one after the other can give the same.
         var stamps = Set(passwordHistory.map(\.stamp))
-        let distinct = new.map { entry in
+        // From the oldest up, so that a newer one of the same time counts past it and the order stays.
+        let distinct = new.reversed().map { entry in
             var entry = entry
             while !stamps.insert(entry.stamp).inserted { entry.stamp.counter += 1 }
             return entry

@@ -27,7 +27,7 @@ public final class LoginImporter {
         /// All that the file holds and the vault did not get, and what each item is called, by its number. Names are
         /// empty where rows are told apart by their numbers.
         public let notImported: [Omission]
-        public var names: [Int: String] = [:]
+        public var names: [Int: String] = [:], usernames: [Int: String] = [:]
         public var isFromOnePassword = false
 
         public var skipped: [Int] { numbers(of: .skipped).sorted() }
@@ -210,7 +210,8 @@ public final class LoginImporter {
                 phase = .imported(Report(
                     added: done.added.count, completed: done.result.completed, updated: done.result.updated - others,
                     alreadySaved: shown.alreadySaved.count - skippedRepeats, notImported: omitted,
-                    names: shown.names, isFromOnePassword: shown.isFromOnePassword))
+                    names: shown.names, usernames: shown.usernames,
+                    isFromOnePassword: shown.isFromOnePassword))
                 (self.contents, table) = (nil, nil)
             } else {
                 try session.reloadFromDisk()

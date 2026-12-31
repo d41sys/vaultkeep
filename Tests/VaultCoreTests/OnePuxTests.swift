@@ -323,10 +323,13 @@ import Testing
         #expect(completion.notImported(choices: [1: choice])
             == [.init(1, choice == .update ? .oldPasswords(4) : .skipped)])
         if choice == .update {
-            // With the history full there is nothing to complete, and the rest is not saved: the user says.
+            // With the history full the login cannot take the rest: a second import does nothing unless asked.
             let again = try preview([second], vault)
-            #expect(again.alreadySaved.isEmpty && again.completions.isEmpty)
-            #expect(again.conflicts.map(\.oldPasswordsLeftOut) == [4])
+            #expect(again.completions.isEmpty)
+            #expect(again.conflicts.map(\.choices) == [[.add, .skip]])
+            #expect(again.conflicts.map(\.defaultChoice) == [.skip])
+            #expect(again.batch(choices: [:]).added.isEmpty)
+            #expect(again.notImported(choices: [:]) == [.init(1, .oldPasswords(4))])
         }
     }
 
@@ -457,20 +460,26 @@ import Testing
         #expect(preview.completions.count == (savedPassword.isEmpty ? 1 : 0))
         #expect(preview.notImported(choices: [1: .update])
             == [.init(1, .address(address)), .init(1, .address("http://router.local"))])
-        if !savedPassword.isEmpty { #expect(preview.notImported(choices: [:]).isEmpty) }
 
-        vault.apply(preview.batch(choices: [1: .update]))
+        vault.apply(preview.batch(choices: [:]))
+        // Again, and again: the defaults never make a second login, and what stays out is said each time.
+        for _ in 1...2 {
+            let again = try self.preview([item], vault)
+            #expect(again.notImported(choices: [:])
+                == [.init(1, .address(address)), .init(1, .address("http://router.local"))])
+            vault.apply(again.batch(choices: [:]))
+        }
 
         #expect(vault.credentials.map(\.urls.value) == [["https://example.com"]])
     }
 
-    /// Kept as a new login, which is the default, the address is there and a third import adds nothing.
+    /// Kept as a new login, when the user says so, the address is there and a third import adds nothing.
     @Test func anItemWithAnHTTPAddressOfALoginWithHTTPSCanBeKeptAsNew() throws {
         let vault = try vault([CredentialDraft(title: "Example", urls: ["https://example.com"], username: "bob",
                                                password: "pw")])
         let item = File.item(title: "NAS", url: "http://nas.example.com",
                              details: File.login(username: "bob", password: "pw"))
-        vault.apply(try preview([item], vault).batch(choices: [:]))
+        vault.apply(try preview([item], vault).batch(choices: [1: .add]))
 
         #expect(vault.credentials.map(\.urls.value).sorted { $0[0] < $1[0] }
             == [["http://nas.example.com"], ["https://example.com"]])
@@ -517,6 +526,51 @@ import Testing
     }
 
     // MARK: Nothing disappears without a word
+
+    @Test func aRowIsMatchedToTheLoginThatHasItsTitle() throws {
+        let items = ["Mail", "Other name"].map {
+            File.item(title: $0, details: File.login(username: "bob", password: "pw"))
+        }
+        let vault = try vault()
+        vault.apply(try preview(items, vault).batch(choices: [:]))
+        let again = try preview(items, vault)
+
+        #expect(again.alreadySaved == [1, 2])
+        #expect(again.notImported(choices: [:]).isEmpty)
+    }
+
+    @Test func aTitleTheFileDoesNotGiveIsNeverMissed() throws {
+        let vault = try vault([CredentialDraft(title: "My own name", urls: ["https://example.com"], username: "bob",
+                                               password: "pw")])
+        let preview = try preview([File.item(title: "", details: File.login(username: "bob", password: "pw"))], vault)
+
+        #expect(preview.alreadySaved == [1])
+        #expect(preview.notImported(choices: [:]).isEmpty)
+    }
+
+    @Test func aCompletionSaysOldPasswordsOnlyIfSomeFit() throws {
+        func item(_ old: [Int], tag: String) -> String {
+            let history = old.map { #"{"value":"old \#($0)","time":\#(1_700_000_000 - $0)}"# }.joined(separator: ",")
+            return File.item(overview: #""tags":[\#(tag)]"#, details: File.login(username: "bob", password: "pw")
+                + #","passwordHistory":[\#(history)]"#)
+        }
+        let vault = try vault()
+        vault.apply(try preview([item(Array(1...50), tag: "")], vault).batch(choices: [:]))
+        let preview = try preview([item([51, 52], tag: #""new""#)], vault)
+
+        #expect(preview.completions.map(\.differences) == [[.tags]])
+        #expect(preview.completions.map(\.addsOldPasswords) == [false])
+        #expect(preview.completions.map(\.oldPasswordsLeftOut) == [2])
+    }
+
+    @Test(arguments: [
+        ("http://admin:secret@router.local/a?b=c@d", "http://…@router.local/a?b=c@d"),
+        ("admin:s@cret@router.local", "…@router.local"),
+        ("https://example.com/me@example.com", "https://example.com/me@example.com"),
+    ])
+    func aPasswordInAnAddressIsNotShown(address: String, shown: String) {
+        #expect(address.hidingUserInfo == shown)
+    }
 
     /// Whatever the user chooses, each value of the file is then in the vault or in the list of what is not.
     @Test(arguments: [ConflictChoice.add, .update, .skip])
@@ -581,17 +635,19 @@ import Testing
 
     /// Two files can date different passwords alike, and each entry of a history is told apart by its date.
     @Test func oldPasswordsOfTwoImportsNeverShareAStamp() throws {
-        func item(_ old: String) -> String {
-            File.item(details: File.login(username: "bob", password: "pw") + #","passwordHistory":[{"value":"\#(old)"}]"#)
+        func item(_ old: [String]) -> String {
+            let history = old.map { #"{"value":"\#($0)"}"# }.joined(separator: ",")
+            return File.item(details: File.login(username: "bob", password: "pw") + #","passwordHistory":[\#(history)]"#)
         }
         let vault = try vault()
-        for old in ["one", "two", "one"] {
+        for old in [["a", "b"], ["c", "d"], ["a", "b"]] {
             vault.apply(try preview([item(old)], vault).batch(choices: [:]))
         }
 
         let history = try #require(vault.credentials.first).passwordHistory
-        #expect(Set(history.map(\.password)) == ["one", "two"])
-        #expect(Set(history.map(\.stamp)).count == 2)
+        // Those of one import stay in the order the file gives them.
+        #expect(history.map(\.password) == ["c", "d", "a", "b"])
+        #expect(Set(history.map(\.stamp)).count == 4)
     }
 
     // MARK: Speed

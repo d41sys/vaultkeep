@@ -53,8 +53,9 @@ extension LoginImport {
             var draft = CredentialDraft(title: item.title, urls: Self.unique(item.urls.addresses),
                                         username: item.username, password: item.password, notes: item.notes,
                                         favorite: item.favorite)
+            var madeUpTitle = false
             if draft.title.isEmpty, let host = draft.urls.lazy.compactMap({ URLMatcher.site($0)?.host }).first {
-                draft.title = host
+                (draft.title, madeUpTitle) = (host, true)
             }
             names[number] = draft.title.isEmpty ? "item \(number)" : draft.title
             var tags = item.tags.flatMap(\.lines) + (item.type.map { [$0] } ?? [])
@@ -96,9 +97,10 @@ extension LoginImport {
                     empty.append(number)
                     continue
                 }
-                draft.title = "Old passwords"
+                (draft.title, madeUpTitle) = ("Old passwords", true)
             }
-            rows.append(.init(number: number, draft: draft, history: history, droppedOldPasswords: dropped))
+            rows.append(.init(number: number, draft: draft, history: history, droppedOldPasswords: dropped,
+                              madeUpTitle: madeUpTitle))
         }
         self.init(sourceName: "1Password", isOwnFile: false, rows: rows, unreadable: unreadable, empty: empty,
                   keptColumns: [], leftOut: [], unusableCodes: otherCodes, names: names, trashed: trashed,
@@ -130,7 +132,8 @@ extension LoginImport {
     }
 
     /// The device that imported passwords are said to be from: the same in every import, so that a password two
-    /// devices import from one file is one entry of the history after they sync.
+    /// devices import from one file is one entry of the history after they sync, unless the login of one of them already
+    /// had another with its stamp.
     private static let importNode = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1))
 
     private static func unique(_ values: [String]) -> [String] {
