@@ -18,29 +18,40 @@ public struct TOTP: Equatable, Sendable {
     /// Accepts a base32 secret (spaces and lowercase allowed) or an otpauth://totp URI. A URI naming an algorithm,
     /// digit count or period that cannot be computed is refused; only absent parameters take the defaults.
     public init?(_ string: String) {
+        do { try self.init(reading: string) } catch { return nil }
+    }
+
+    enum Unreadable: Error {
+        /// No usable key or period.
+        case damaged
+        /// An algorithm or a number of digits that cannot be computed.
+        case unsupported
+    }
+
+    init(reading string: String) throws(Unreadable) {
         let s = string.trimmingCharacters(in: .whitespacesAndNewlines)
         // An empty key would still give a normal-looking code.
         func key(_ base32: String?) -> Data? { base32.flatMap(Base32.decode).flatMap { $0.isEmpty ? nil : $0 } }
         if Self.isOTPAuthLink(s) || s.lowercased().hasPrefix("steam://") {
-            guard let comps = Self.components(ofLink: s) else { return nil }
+            guard let comps = Self.components(ofLink: s) else { throw .damaged }
             if comps.scheme?.lowercased() == "steam" {
-                guard let key = key(comps.host) else { return nil }
+                guard let key = key(comps.host) else { throw .damaged }
                 self.init(secret: key, digits: 5, isSteam: true)
                 return
             }
-            guard comps.host?.lowercased() == "totp" else { return nil }
+            guard comps.host?.lowercased() == "totp" else { throw .damaged }
             let q = Dictionary((comps.queryItems ?? []).map { ($0.name.lowercased(), $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
-            guard let key = key(q["secret"]) else { return nil }
+            guard let key = key(q["secret"]) else { throw .damaged }
             let steam = q["encoder"]?.lowercased() == "steam" || comps.path.lowercased().hasPrefix("/steam:")
             // "SHA-256" is a common spelling of "SHA256". Steam codes are always 5 characters, whatever `digits` says.
             guard let algorithm = Algorithm(rawValue: (q["algorithm"] ?? "SHA1").uppercased()
                       .replacingOccurrences(of: "SHA-", with: "SHA")),
-                  let digits = steam ? 5 : q["digits"].map({ Int($0) }) ?? 6, steam || (6...10).contains(digits),
-                  let period = q["period"].map({ Int($0) }) ?? 30, period > 0
-            else { return nil }
+                  let digits = steam ? 5 : q["digits"].map({ Int($0) }) ?? 6, steam || (6...10).contains(digits)
+            else { throw .unsupported }
+            guard let period = q["period"].map({ Int($0) }) ?? 30, period > 0 else { throw .damaged }
             self.init(secret: key, algorithm: algorithm, digits: digits, period: period, isSteam: steam)
         } else {
-            guard let key = key(s) else { return nil }
+            guard let key = key(s) else { throw .damaged }
             self.init(secret: key)
         }
     }
