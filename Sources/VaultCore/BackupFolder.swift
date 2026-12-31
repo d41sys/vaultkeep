@@ -30,6 +30,16 @@ public struct BackupFolderNames: Sendable {
         }
     }
 
+    /// Whether `name` is one that `BackupFolder.write` gives a copy while it is being written.
+    func isOwnTemporary(_ name: String) -> Bool {
+        guard name.hasPrefix("."), name.count > 38 else { return false }
+        let target = name.dropFirst().dropLast(37), end = name.suffix(37)
+        return end.hasPrefix(".") && UUID(uuidString: String(end.dropFirst()))?.uuidString == String(end.dropFirst())
+            && isOwn(String(target))
+    }
+
+    func temporaryName(for name: String) -> String { ".\(name).\(UUID().uuidString)" }
+
     /// Which of `own`, names for which `isOwn` is true, go once `new` is written: all but the newest `keptCopies`.
     /// `new` stays. Those dated after it were made while the clock was ahead, and go first.
     public func surplus(of own: [String], keeping new: String) -> [String] {
@@ -46,6 +56,8 @@ public enum BackupFolderError: Error, Equatable {
     case nameTaken
     /// The file that was written does not hold what was written.
     case readBackDiffers
+    /// Whoever asked for the copy no longer wants it.
+    case abandoned
 }
 
 /// The copies in a folder the user picked. The folder is not trusted: it can hold anything, and a file is this
@@ -64,27 +76,42 @@ public struct BackupFolder: Sendable {
     }
 
     /// Writes `data`, the vault file, as the copy of the day of `date`, replacing an earlier one of that day in one
-    /// step, and reads it back. Returns its name. `written` runs between the two.
-    public func write(_ data: Data, on date: Date, written: () -> Void = {}) throws -> String {
-        // A damaged source must not take the place of a good copy.
+    /// step, and reads it back. Returns its name. The caller has opened `data` with the vault. `isWanted` is asked
+    /// last before the replacement, and `written` runs between it and the reading.
+    public func write(_ data: Data, on date: Date, isWanted: () -> Bool = { true },
+                      written: () -> Void = {}) throws -> String {
         guard try UnlockedVault.vaultID(in: data) == vaultID else { throw VaultError.otherVault }
         let name = names.name(on: date)
         // The disk may not tell upper from lower case.
         for other in try entries() where other.caseInsensitiveCompare(name) == .orderedSame {
             guard other == name, isCopy(name) else { throw BackupFolderError.nameTaken }
         }
-        let file = url.appending(path: name), temporary = url.appending(path: ".\(name).\(UUID().uuidString)")
+        try removeUnfinished()
+        let file = url.appending(path: name), temporary = url.appending(path: names.temporaryName(for: name))
         defer { try? FileManager.default.removeItem(at: temporary) }
-        try data.write(to: temporary, options: .withoutOverwriting)
-        let handle = try FileHandle(forWritingTo: temporary)
+        let descriptor = open(temporary.path(percentEncoded: false), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { throw Self.posixError() }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        try handle.write(contentsOf: data)
         try handle.synchronize()
         try handle.close()
+        // Given up between this and the rename, the copy still takes its place: no lock is held over a disk call.
+        guard isWanted() else { throw BackupFolderError.abandoned }
         guard rename(temporary.path(percentEncoded: false), file.path(percentEncoded: false)) == 0 else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            throw Self.posixError()
         }
         written()
         guard try Data(contentsOf: file, options: .uncached) == data else { throw BackupFolderError.readBackDiffers }
         return name
+    }
+
+    private static func posixError() -> POSIXError { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+
+    /// Removes what an interrupted `write` of this device left: a copy of the vault that nothing else lists.
+    private func removeUnfinished() throws {
+        for name in try entries() where names.isOwnTemporary(name) && isRegular(name) {
+            try? FileManager.default.removeItem(at: url.appending(path: name))
+        }
     }
 
     /// What the copy `name` holds; nil if the folder has no such file that can be read.
@@ -112,6 +139,7 @@ public struct BackupFolder: Sendable {
     /// Removes what `copiesUnderOtherPasswords` lists, once the copy `proof` is seen to hold the wrapping of
     /// `current`; otherwise throws `passwordChanged` and removes nothing. Returns how many were removed.
     public func removeCopiesUnderOtherPasswords(than current: Data, provenBy proof: String) throws -> Int {
+        try removeUnfinished()
         let old = try copiesUnderOtherPasswords(than: current)
         guard let data = try contents(of: proof),
               try UnlockedVault.passwordKey(in: data).value == UnlockedVault.passwordKey(in: current).value else {
@@ -122,6 +150,10 @@ public struct BackupFolder: Sendable {
     }
 
     private func entries() throws -> [String] {
+        // The bookmark follows a folder into the Trash, and what is there goes when the Trash is emptied.
+        guard !url.pathComponents.contains(where: { $0 == ".Trash" || $0 == ".Trashes" }) else {
+            throw BackupFolderError.folderMissing
+        }
         do {
             return try FileManager.default.contentsOfDirectory(atPath: url.path(percentEncoded: false))
         } catch CocoaError.fileReadNoSuchFile {
@@ -133,9 +165,12 @@ public struct BackupFolder: Sendable {
 
     /// Whether the file says it is of this vault. A link or a folder of that name is not a copy.
     private func isCopy(_ name: String) -> Bool {
-        let file = url.appending(path: name)
-        let type = try? FileManager.default.attributesOfItem(atPath: file.path(percentEncoded: false))[.type]
-        return type as? FileAttributeType == .typeRegular && VaultStore.isVaultFile(file, of: vaultID)
+        isRegular(name) && VaultStore.isVaultFile(url.appending(path: name), of: vaultID)
+    }
+
+    private func isRegular(_ name: String) -> Bool {
+        let path = url.appending(path: name).path(percentEncoded: false)
+        return (try? FileManager.default.attributesOfItem(atPath: path)[.type]) as? FileAttributeType == .typeRegular
     }
 
     private func remove(_ copies: [String]) throws {

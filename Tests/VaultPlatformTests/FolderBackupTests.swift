@@ -270,6 +270,96 @@ import Testing
 
         #expect(try target.names() == names)
     }
+
+    /// One changed character inside the base64 of a record: still a vault file by its form, but not one that opens.
+    private func damageTheVaultFile() throws {
+        var text = try String(decoding: vaultFolder.store.load(), as: UTF8.self)
+        let longest = try #require(text.matches(of: /[A-Za-z0-9]{16,}/).max { $0.output.count < $1.output.count })
+        let index = text.index(longest.range.lowerBound, offsetBy: 8)
+        text.replaceSubrange(index...index, with: text[index] == "A" ? "B" : "A")
+        try Data(text.utf8).write(to: vaultFolder.store.vaultURL)
+        _ = try UnlockedVault.vaultID(in: vaultFolder.store.load())
+    }
+
+    private func copy() throws -> Data { try Data(contentsOf: target.url.appending(path: try target.name(0))) }
+
+    @Test func aDamagedVaultFileIsNotCopiedOverAGoodOne() async throws {
+        let (session, backup) = try await started()
+        try add("One", to: session)
+        let good = try copy()
+        try damageTheVaultFile()
+
+        try await quietPasses(backup)
+
+        #expect(try copy() == good)
+        #expect(backup.state?.problem == .vaultFile)
+    }
+
+    @Test func aDamagedVaultFileIsNotCopiedAtLock() async throws {
+        let (session, backup) = try await started()
+        try add("One", to: session)
+        let good = try copy()
+        try damageTheVaultFile()
+        // As on a full disk, the lock cannot write the vault file anew.
+        let directory = vaultFolder.store.directory.path
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory) }
+
+        session.lock()
+        await backup.idle()
+
+        #expect(try copy() == good)
+        #expect(backup.state?.problem == .vaultFile)
+    }
+
+    private func stall(_ disk: StuckDisk) async throws {
+        for _ in 0..<2000 where !disk.wasReached { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(disk.wasReached)
+    }
+
+    @Test func choosingAFolderThatCannotBeRememberedLeavesTheCopiesGoing() async throws {
+        let (session, backup) = try await started()
+        let disk = StuckDisk()
+        defer { disk.release() }
+        backup.beforeRename = disk.wait
+        try add("One", to: session)
+        backup.copyNow()
+        try await stall(disk)
+
+        await #expect(throws: (any Error).self) {
+            try await backup.choose(target.url.appending(path: "gone", directoryHint: .isDirectory))
+        }
+        // Asked for while a copy runs: it comes after that one.
+        try add("Two", to: session)
+        backup.copyNow()
+        disk.release()
+        await backup.idle()
+
+        #expect(try holdsTheVault(try target.name(0)))
+        #expect(backup.state?.problem == nil)
+    }
+
+    /// The disk answers only after the folder was given up.
+    @Test func aCopyThatWasGivenUpDoesNotReplaceAnyAndItsWatchdogIsGone() async throws {
+        let (session, backup) = try await started()
+        let good = try copy()
+        let disk = StuckDisk()
+        defer { disk.release() }
+        backup.beforeRename = disk.wait
+        try add("One", to: session)
+        backup.copyNow()
+        try await stall(disk)
+        try await clock.waits(FolderBackup.answerPatience)
+
+        backup.stop()
+
+        #expect(clock.count(FolderBackup.answerPatience) == 0)
+        disk.release()
+        // The write removes its own file when it has ended.
+        for _ in 0..<2000 where try target.names().count > 1 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(try target.names().count == 1)
+        #expect(try copy() == good)
+    }
 }
 
 private final class TemporaryTarget {

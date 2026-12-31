@@ -28,6 +28,9 @@ public final class FolderBackup {
         /// The copy could not be read back, or did not open.
         case unreadable
         case noAnswer
+        /// The vault file does not open with the open vault, so it was not copied.
+        case vaultFile
+        case passwordChanged
         case other(String)
     }
 
@@ -73,12 +76,47 @@ public final class FolderBackup {
     /// Runs on the folder's thread, before it is reached and between writing a copy and reading it back.
     @ObservationIgnored var onDisk: @Sendable () -> Void = {}
 
+    /// Runs on the folder's thread, before a written copy takes its place.
+    @ObservationIgnored var beforeRename: @Sendable () -> Void = {}
+
     @ObservationIgnored private var timer: Task<Void, Never>?
-    @ObservationIgnored private var copying: Task<Void, Never>?
-    /// The vault that was asked to be copied while a copy was running.
-    @ObservationIgnored private var next: UUID?
-    /// Counts changes of folder: what was begun for an earlier one comes to nothing.
-    @ObservationIgnored private var generation = 0
+    /// The copy that is running. Another one, or one of another folder, is not it, and what it finds is dropped.
+    @ObservationIgnored private var job: Job?
+    /// What was asked for while `job` was running.
+    @ObservationIgnored private var next: Request?
+    /// The latest `choose`: an earlier one that is still waiting for its folder comes to nothing.
+    @ObservationIgnored private var choosing: UUID?
+
+    private struct Request {
+        let vaultID: UUID
+        /// The vault file, opened with the vault; nil if it holds nothing to copy.
+        var data: Data?
+        /// Why there is nothing to copy although there should be.
+        var failure: Problem?
+    }
+
+    /// One copy: what it has to do, and what ends with it.
+    private final class Job {
+        let request: Request
+        let wanted = Wanted()
+        var task: Task<Void, Never>?
+        var watchdog: Task<Void, Never>?
+
+        init(_ request: Request) { self.request = request }
+
+        func abandon() {
+            wanted.withdraw()
+            watchdog?.cancel()
+        }
+    }
+
+    /// Read on the folder's thread, which may be long after nobody waits for it.
+    private final class Wanted: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = true
+        var isSet: Bool { lock.withLock { value } }
+        func withdraw() { lock.withLock { value = false } }
+    }
 
     public init(session: VaultSession, deviceID: UUID, defaults: UserDefaults, now: @escaping () -> Date = Date.init,
                 sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
@@ -99,10 +137,11 @@ public final class FolderBackup {
         defaults.set(true, forKey: Self.explainedKey)
     }
 
-    /// `url` is what the system's open panel gave. Throws if the folder cannot be remembered.
+    /// `url` is what the system's open panel gave. Throws if the folder cannot be remembered, and then the folder
+    /// that was chosen before stays.
     public func choose(_ url: URL) async throws {
-        generation += 1
-        let chosen = generation
+        let choice = UUID()
+        choosing = choice
         let onDisk = onDisk
         let bookmark = try await Self.inBackground {
             onDisk()
@@ -110,55 +149,94 @@ public final class FolderBackup {
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             return try url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
         }
-        guard chosen == generation else { return }
-        forget()
+        guard choosing == choice else { return }
+        abandon()
         state = State(bookmark: bookmark, path: url.path(percentEncoded: false), changedSince: now())
         copyNow()
     }
 
     /// The copies stay in the folder.
     public func stop() {
-        generation += 1
-        forget()
+        choosing = nil
+        abandon()
         state = nil
     }
 
-    private func forget() {
+    private func abandon() {
         timer?.cancel()
-        (timer, copying, next) = (nil, nil, nil)
+        job?.abandon()
+        (timer, job, next) = (nil, nil, nil)
     }
 
     /// Copies what is not copied yet, without waiting for quiet. Nothing while the vault is locked.
     public func copyNow() {
-        guard state != nil, let id = session.vault?.vaultID else { return }
+        guard state != nil, let request = request() else { return }
         timer?.cancel()
         timer = nil
-        guard copying == nil else {
-            next = id
-            return
+        if job == nil {
+            start(request)
+        } else {
+            next = request
         }
-        let generation = generation
-        copying = Task { [weak self] in
-            var id: UUID? = id
-            while let vault = id, let self, generation == self.generation {
-                await self.copy(vault, generation: generation)
-                guard generation == self.generation else { return }
-                (id, self.next) = (self.next, nil)
+    }
+
+    /// What there is to copy now, checked while the vault is open: at a lock, that is the last moment.
+    private func request() -> Request? {
+        guard let vault = session.vault else { return nil }
+        var request = Request(vaultID: vault.vaultID)
+        do {
+            let file = try session.store.load()
+            // A running copy may change what is new.
+            if job != nil || isNew(file) {
+                // A damaged file must not take the place of a good copy.
+                guard try vault.openCopy(file) != nil else { throw Problem.vaultFile }
+                request.data = file
             }
-            if let self, generation == self.generation { self.copying = nil }
+        } catch {
+            request.failure = Self.problem(error)
+            if state?.changedSince == nil { state?.changedSince = now() }
         }
+        return request
+    }
+
+    private func start(_ request: Request) {
+        let job = Job(request)
+        self.job = job
+        job.watchdog = Task { [weak self, weak job, sleep] in
+            guard (try? await sleep(Self.answerPatience)) != nil, !Task.isCancelled else { return }
+            if let self, let job, self.job === job { self.state?.problem = .noAnswer }
+        }
+        job.task = Task { [weak self] in
+            await self?.run(job)
+            job.watchdog?.cancel()
+            guard let self, self.job === job else { return }
+            self.job = nil
+            if let next = self.next {
+                self.next = nil
+                self.start(next)
+            }
+        }
+    }
+
+    private func run(_ job: Job) async {
+        do {
+            try await openUnchecked(job)
+            try await write(job)
+        } catch {
+            if self.job === job { state?.problem = Self.problem(error) }
+        }
+    }
+
+    /// Returns once no copy is running or waiting.
+    func idle() async {
+        while let task = job?.task { await task.value }
     }
 
     var isWaitingForQuiet: Bool { timer != nil }
 
-    /// Returns once no copy is running. For tests.
-    func idle() async {
-        while let copying { await copying.value }
-    }
-
     /// Starts the wait for quiet if the vault file holds something that is not copied.
     public func resume() {
-        if timer == nil, copying == nil { vaultDidChange() }
+        if timer == nil, job == nil { vaultDidChange() }
     }
 
     private func vaultDidChange() {
@@ -180,7 +258,7 @@ public final class FolderBackup {
     /// Whether quitting has to wait for `finishBeforeQuit`.
     public var hasWorkBeforeQuit: Bool {
         guard state != nil else { return false }
-        if copying != nil { return true }
+        if job != nil { return true }
         guard session.vault != nil, let data = try? session.store.load() else { return false }
         return isNew(data)
     }
@@ -188,11 +266,11 @@ public final class FolderBackup {
     /// Copies what is not copied yet, and waits for it, but not for long.
     public func finishBeforeQuit() async {
         if hasWorkBeforeQuit { copyNow() }
-        await wait(for: copying, atMost: Self.quitPatience)
+        await waitForCopies(atMost: Self.quitPatience)
     }
 
-    private func wait(for task: Task<Void, Never>?, atMost patience: Duration) async {
-        guard let task else { return }
+    private func waitForCopies(atMost patience: Duration) async {
+        guard job != nil else { return }
         let sleep = sleep
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             var waiting: CheckedContinuation<Void, Never>? = continuation
@@ -205,71 +283,64 @@ public final class FolderBackup {
                 finish()
             }
             Task {
-                await task.value
+                await idle()
                 timeout.cancel()
                 finish()
             }
         }
     }
 
-    private func copy(_ vaultID: UUID, generation: Int) async {
-        let watchdog = Task { [weak self, sleep] in
-            guard (try? await sleep(Self.answerPatience)) != nil, !Task.isCancelled else { return }
-            self?.state?.problem = .noAnswer
-        }
-        defer { watchdog.cancel() }
-        do {
-            try await openUnchecked(vaultID, generation: generation)
-            try await write(vaultID, generation: generation)
-        } catch {
-            if generation == self.generation { state?.problem = Self.problem(error) }
-        }
-    }
-
     /// Opens what was only compared, if the vault is open.
-    private func openUnchecked(_ vaultID: UUID, generation: Int) async throws {
+    private func openUnchecked(_ job: Job) async throws {
+        let vaultID = job.request.vaultID
         guard let unchecked = state?.unchecked, session.vault?.vaultID == vaultID else { return }
         let data = try await inFolder(vaultID) { try $0.contents(of: unchecked.name) }
-        guard generation == self.generation, let vault = session.vault else { return }
+        guard self.job === job, let vault = session.vault else { return }
         state?.unchecked = nil
         guard let data, VaultSession.digest(data) == unchecked.checksum, (try? vault.openCopy(data)) != nil else {
             state?.problem = .unreadable
             return
         }
-        try await succeeded(unchecked, of: vaultID, generation: generation)
+        try await succeeded(unchecked, job)
     }
 
-    private func write(_ vaultID: UUID, generation: Int) async throws {
-        guard generation == self.generation, state != nil else { return }
-        let data = try session.store.load()
-        guard isNew(data) else {
-            if VaultSession.digest(data) == state?.copied {
+    private func write(_ job: Job) async throws {
+        guard self.job === job else { return }
+        if let failure = job.request.failure { throw failure }
+        guard let data = job.request.data, isNew(data) else {
+            if (try? session.store.load()).map(VaultSession.digest) == state?.copied {
                 state?.changedSince = nil
                 state?.problem = nil
             }
             return
         }
-        let date = now(), onDisk = onDisk
-        let name = try await inFolder(vaultID) { try $0.write(data, on: date, written: onDisk) }
-        guard generation == self.generation else { return }
+        let vaultID = job.request.vaultID, date = now()
+        let wanted = job.wanted, beforeRename = beforeRename, onDisk = onDisk
+        let name = try await inFolder(vaultID) {
+            try $0.write(data, on: date, isWanted: {
+                beforeRename()
+                return wanted.isSet
+            }, written: onDisk)
+        }
+        guard self.job === job else { return }
         let copy = Unchecked(name: name, checksum: VaultSession.digest(data), date: date)
-        guard let vault = session.vault, vault.vaultID == vaultID else {
+        // `data` was opened before it was written and read back the same; a locked vault still opens it once more.
+        guard session.vault?.vaultID == vaultID else {
             state?.unchecked = copy
             state?.problem = nil
             return
         }
-        guard (try? vault.openCopy(data)) != nil else { throw Problem.unreadable }
-        try await succeeded(copy, of: vaultID, generation: generation)
+        try await succeeded(copy, job)
     }
 
-    private func succeeded(_ copy: Unchecked, of vaultID: UUID, generation: Int) async throws {
+    private func succeeded(_ copy: Unchecked, _ job: Job) async throws {
         state?.lastSuccess = copy.date
         state?.copied = copy.checksum
         state?.unchecked = nil
         state?.problem = nil
         let current = (try? session.store.load()).map(VaultSession.digest)
         state?.changedSince = current == copy.checksum ? nil : copy.date
-        try await inFolder(vaultID) { try $0.prune(keeping: copy.name) }
+        try await inFolder(job.request.vaultID) { try $0.prune(keeping: copy.name) }
     }
 
     /// Runs `body` with the chosen folder, on another thread. A bookmark that went stale, as after the folder was
@@ -277,7 +348,7 @@ public final class FolderBackup {
     private func inFolder<T: Sendable>(_ vaultID: UUID,
                                        _ body: @escaping @Sendable (BackupFolder) throws -> T) async throws -> T {
         guard let bookmark = state?.bookmark else { throw Problem.folderMissing }
-        let deviceID = deviceID, onDisk = onDisk, generation = generation
+        let deviceID = deviceID, onDisk = onDisk
         let (result, renewed, path) = try await Self.inBackground {
             onDisk()
             var isStale = false
@@ -295,9 +366,10 @@ public final class FolderBackup {
             let result = try body(BackupFolder(url: url, vaultID: vaultID, deviceID: deviceID))
             return (result, renewed, url.path(percentEncoded: false))
         }
-        if generation == self.generation {
-            if let renewed { state?.bookmark = renewed }
+        // Not if another folder was chosen meanwhile.
+        if state?.bookmark == bookmark {
             state?.path = path
+            if let renewed { state?.bookmark = renewed }
         }
         return result
     }
@@ -317,6 +389,8 @@ public final class FolderBackup {
         case BackupFolderError.folderMissing: return .folderMissing
         case BackupFolderError.nameTaken: return .nameTaken
         case BackupFolderError.readBackDiffers: return .unreadable
+        case VaultError.passwordChanged: return .passwordChanged
+        case is VaultError: return .vaultFile
         default: break
         }
         let cocoa = error as NSError
@@ -358,7 +432,7 @@ public final class FolderBackup {
         state?.copied = nil
         state?.unchecked = nil
         copyNow()
-        await wait(for: copying, atMost: Self.answerPatience)
+        await waitForCopies(atMost: Self.answerPatience)
         guard state?.copied == checksum, let date = state?.lastSuccess else { throw state?.problem ?? Problem.noAnswer }
         return try await reporting {
             try await inFolder(vaultID) {

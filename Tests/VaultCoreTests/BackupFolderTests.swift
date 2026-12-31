@@ -108,7 +108,7 @@ import Testing
 
     @Test func aFolderThatGoesAwayDuringACopyIsAFailure() throws {
         #expect(throws: (any Error).self) {
-            try folder.write(vault.serialized(), on: day(0)) { try? FileManager.default.removeItem(at: root) }
+            try folder.write(vault.serialized(), on: day(0), written: { try? FileManager.default.removeItem(at: root) })
         }
     }
 
@@ -116,7 +116,7 @@ import Testing
         let name = folder.names.name(on: day(0))
 
         #expect(throws: BackupFolderError.readBackDiffers) {
-            try folder.write(vault.serialized(), on: day(0)) { try? Data("changed".utf8).write(to: root.appending(path: name)) }
+            try folder.write(vault.serialized(), on: day(0), written: { try? Data("changed".utf8).write(to: root.appending(path: name)) })
         }
     }
 
@@ -137,5 +137,47 @@ import Testing
         #expect(try folder.removeCopiesUnderOtherPasswords(than: current, provenBy: new) == 1)
 
         #expect(try names() == [new, theirs].sorted())
+    }
+
+    /// What a process that was killed, or lost its disk, while writing leaves behind.
+    private func leftover(of device: UUID, _ end: String = UUID().uuidString) -> String {
+        let name = BackupFolderNames(vaultID: vault.vaultID, deviceID: device).name(on: day(-1))
+        return ".\(name).\(end)"
+    }
+
+    @Test func leftoversOfThisDevicesInterruptedCopiesAreRemoved() throws {
+        let kept = [leftover(of: UUID()), leftover(of: device, "notes"), leftover(of: device, UUID().uuidString.lowercased()),
+                    String(leftover(of: device).dropFirst())]
+        for name in kept { try put(Data("part".utf8), as: name) }
+        try put(vault.serialized(), as: leftover(of: device))
+
+        let name = try folder.write(vault.serialized(), on: day(0))
+
+        #expect(try names() == (kept + [name]).sorted())
+        try put(vault.serialized(), as: leftover(of: device))
+        _ = try folder.removeCopiesUnderOtherPasswords(than: vault.serialized(), provenBy: name)
+        #expect(try names() == (kept + [name]).sorted())
+    }
+
+    @Test func aCopyNoLongerWantedDoesNotTakeThePlaceOfTheOneThere() throws {
+        let first = try vault.serialized(), name = try folder.write(first, on: day(0))
+        vault.add(CredentialDraft(title: "Another"))
+
+        #expect(throws: BackupFolderError.abandoned) {
+            try folder.write(vault.serialized(), on: day(0), isWanted: { false })
+        }
+
+        #expect(try names() == [name])
+        #expect(try read(name) == first)
+    }
+
+    @Test(arguments: [".Trash", ".Trashes/501"])
+    func aFolderInTheTrashCountsAsMissing(trash: String) throws {
+        let url = root.appending(path: "\(trash)/copies", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        let trashed = BackupFolder(url: url, vaultID: vault.vaultID, deviceID: device)
+
+        #expect(throws: BackupFolderError.folderMissing) { try trashed.write(vault.serialized(), on: day(0)) }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: url.path) == [])
     }
 }

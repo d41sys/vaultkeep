@@ -142,7 +142,8 @@ struct ChangeMasterPasswordView: View {
 
     private static let changedText = "Your master password has been changed."
     private static func deletedText(_ count: Int) -> String {
-        count == 1 ? "Deleted 1 old backup and made a new one."
+        count == 0 ? "No old backup was left to delete. A new one was made."
+            : count == 1 ? "Deleted 1 old backup and made a new one."
                    : "Deleted \(count) old backups and made a new one."
     }
 
@@ -249,18 +250,19 @@ struct ChangeMasterPasswordView: View {
     }
 
     private func deleteOldBackups() {
-        guard let before = oldCopies?.backups else { return }
+        let before = oldCopies?.backups
+        let inFolder = folderCopies ?? 0
         isWorking = true
         errorMessage = nil
         Task {
             defer { isWorking = false }
             do {
                 try await model.session.deleteOldBackups(password: password)
-                let inFolder = folderCopies ?? 0
+                var removedFromFolder = 0
                 #if os(macOS)
                 if inFolder > 0 {
                     do {
-                        _ = try await model.folderBackup.replaceOldCopies()
+                        removedFromFolder = try await model.folderBackup.replaceOldCopies()
                     } catch {
                         listOldCopies()
                         fail("The copies in the backup folder were not deleted. \(ErrorText.message(for: error))")
@@ -268,8 +270,8 @@ struct ChangeMasterPasswordView: View {
                     }
                 }
                 #endif
-                let count = before.count + inFolder
                 listOldCopies()
+                let count = max(0, (before?.count ?? 0) - (oldCopies?.backups.count ?? 0)) + removedFromFolder
                 deletedCount = count
                 announce(Self.deletedText(count))
             } catch {
@@ -287,10 +289,12 @@ struct ChangeMasterPasswordView: View {
     private func listOldCopies() {
         guard let vault = model.session.vault else { return }
         #if os(macOS)
+        // What was counted before may be gone.
+        folderCopies = nil
+        folderProblem = nil
         Task {
             do {
                 folderCopies = try await model.folderBackup.countOldCopies()
-                folderProblem = nil
             } catch {
                 folderProblem = ErrorText.message(for: error)
             }

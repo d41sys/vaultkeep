@@ -62,6 +62,8 @@ enum ErrorText {
             case .nameTaken: "A file that is not VaultKeep’s copy has the name the next copy needs."
             case .unreadable: "The copy could not be read back and opened."
             case .noAnswer: "The folder does not answer."
+            case .vaultFile: "The vault file cannot be opened with your open vault, so it was not copied."
+            case .passwordChanged: ErrorText.message(for: VaultError.passwordChanged)
             case .other(let message): message
             }
         }
