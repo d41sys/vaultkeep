@@ -113,7 +113,8 @@ struct BackupRecoveryForm: View {
                 Picker("Backup", selection: $choice) {
                     Text("Newest that opens").tag(VaultStore.Backup?.none)
                     ForEach(backups ?? []) { backup in
-                        Text(backup.title).tag(Optional(backup))
+                        Text([backup.title, backup.versionMark].compactMap(\.self).joined(separator: " · "))
+                            .tag(Optional(backup))
                     }
                 }
                 .labelsHidden()

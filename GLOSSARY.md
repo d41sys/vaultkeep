@@ -31,7 +31,7 @@ A password made for a web page and stored in the **Vault** before the page gets 
 _Avoid_: Password history (that is the earlier passwords of one **Login**)
 
 **Backup**:
-An earlier encrypted copy of the **Vault** that the app keeps automatically. It opens with the **Master Password** in force when it was made.
+An earlier encrypted copy of the **Vault** that the app keeps automatically, among others before a new version of it first changes the Vault. It opens with the **Master Password** in force when it was made.
 _Avoid_: Snapshot, export
 
 **CSV Export**:
