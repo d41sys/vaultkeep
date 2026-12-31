@@ -78,7 +78,8 @@ public enum ColumnUse: Hashable, Sendable {
     public var samples: Samples {
         switch self {
         case .field(.title), .field(.url), .field(.username): .shown
-        case .secretField, .leftOut, .field(.notes), .field(.customFields): .onRequest
+        case .secretField, .leftOut, .field(.notes), .field(.customFields), .field(.tags), .field(.favorite),
+             .field(.otherURLs): .onRequest
         case .field(.password), .field(.totp): .hidden
         }
     }
