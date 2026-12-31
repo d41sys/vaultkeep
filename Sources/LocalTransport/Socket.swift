@@ -247,13 +247,12 @@ public final class LocalSocketServer: Sendable {
 
 /// Client side of `LocalSocketServer`: one connection per exchange.
 public struct LocalSocketClient: Sendable {
-    /// Tried in order for each exchange; the first that accepts a connection is used.
-    public let paths: [String]
+    public let path: String
 
     public let maxMessageLength: Int
 
-    public init(paths: [String], maxMessageLength: Int) {
-        self.paths = paths
+    public init(path: String, maxMessageLength: Int) {
+        self.path = path
         self.maxMessageLength = maxMessageLength
     }
 
@@ -266,7 +265,7 @@ public struct LocalSocketClient: Sendable {
     ///   count.
     public func exchange(_ message: Data, givingUpWith input: Int32? = nil,
                          isInterim: (Data) -> Bool = { _ in false }) throws -> Data {
-        let fd = try connectFirst()
+        let fd = try connectToApp()
         defer { close(fd) }
         let watched = DispatchQueue(label: "dev.vaultkeep.transport.input")
         let watcher = input.flatMap(Self.openQueue).map { queue in
@@ -294,16 +293,14 @@ public struct LocalSocketClient: Sendable {
         return LocalSocketServer.hangUpQueue(input)
     }
 
-    private func connectFirst() throws -> Int32 {
-        for path in paths {
-            guard let address = try? SocketAddress(path) else { continue }
-            let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-            guard fd >= 0 else { throw LocalSocketError.system(call: "socket", errno: errno) }
-            var on: Int32 = 1
-            setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-            if address.withSockaddr({ connect(fd, $0, $1) }) == 0 { return fd }
-            close(fd)
-        }
+    private func connectToApp() throws -> Int32 {
+        guard let address = try? SocketAddress(path) else { throw LocalSocketError.appNotRunning }
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw LocalSocketError.system(call: "socket", errno: errno) }
+        var on: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        if address.withSockaddr({ connect(fd, $0, $1) }) == 0 { return fd }
+        close(fd)
         throw LocalSocketError.appNotRunning
     }
 }

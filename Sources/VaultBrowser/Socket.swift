@@ -10,8 +10,8 @@ extension LocalSocketServer {
 }
 
 extension LocalSocketClient {
-    public static func browser(paths: [String]) -> LocalSocketClient {
-        LocalSocketClient(paths: paths, maxMessageLength: BrowserConfiguration.maxMessageLength)
+    public static func browser(path: String) -> LocalSocketClient {
+        LocalSocketClient(path: path, maxMessageLength: BrowserConfiguration.maxMessageLength)
     }
 }
 
@@ -20,10 +20,10 @@ extension LocalSocketClient {
 public enum NativeMessagingRelay {
     /// Returns the process exit status: 0 when Chrome closes the pipe, 1 on a protocol violation.
     public static func run(input: Int32 = STDIN_FILENO, output: Int32 = STDOUT_FILENO,
-                           socketPaths: [String] = BrowserConfiguration.hostSocketPaths()) -> Int32 {
+                           socketPath: String = BrowserConfiguration.socketPath()) -> Int32 {
         let limit = BrowserConfiguration.maxMessageLength
         let chrome = FrameChannel(fd: input, maxLength: limit), reply = FrameChannel(fd: output, maxLength: limit)
-        let client = LocalSocketClient.browser(paths: socketPaths)
+        let client = LocalSocketClient.browser(path: socketPath)
         while true {
             let message: Data
             do {

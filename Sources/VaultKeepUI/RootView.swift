@@ -23,6 +23,7 @@ public struct RootView: View {
             SaveNotices(model: model, inset: VKSpace.sm, isCompact: isNarrow)
             #if os(macOS)
             BackupFolderOverdueNotice(model: model, inset: VKSpace.sm, isCompact: isNarrow)
+            ChromeReconnectNotice(model: model, inset: VKSpace.sm)
             #endif
         }
         #if os(macOS)

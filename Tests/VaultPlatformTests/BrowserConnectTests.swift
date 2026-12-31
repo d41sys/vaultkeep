@@ -291,4 +291,53 @@ final class Dialog: AuthenticationContext, Sendable {
     }
 
 }
+
+/// The offer at launch to point Chrome at this copy.
+@MainActor
+@Suite struct BrowserReconnectTests {
+    private let folder = TemporaryVaultFolder()
+    private var support: URL { folder.store.directory.appending(path: "Application Support") }
+    private var app: URL { folder.store.directory.appending(path: "VaultKeep.app") }
+    private var manifest: URL { NativeHostManifest.manifestURL(for: .chrome, applicationSupport: support) }
+
+    private func launch(registered: String) throws -> (BrowserCoordinator, Data) {
+        let host = app.appending(path: "Contents/Helpers/vaultkeep-browser-host")
+        try FileManager.default.createDirectory(at: host.deletingLastPathComponent(), withIntermediateDirectories: true)
+        #expect(FileManager.default.createFile(atPath: host.path(percentEncoded: false), contents: Data(),
+                                               attributes: [.posixPermissions: 0o755]))
+        try NativeHostManifest(hostPath: registered, extensionIDs: []).install(applicationSupport: support)
+        let browser = BrowserCoordinator(session: folder.session(), keychainAccessGroup: nil,
+                                         keychainService: "vkb-test-\(UUID().uuidString)", onChange: {})
+        browser.checkRegistration(appBundle: app, applicationSupport: support, temporaryFolders: [])
+        return (browser, try Data(contentsOf: manifest))
+    }
+
+    private let other = "/Applications/Old/VaultKeep.app/Contents/Helpers/vaultkeep-browser-host"
+
+    @Test func anotherCopysRegistrationIsOfferedAndOnlyAYesChangesIt() throws {
+        let (browser, before) = try launch(registered: other)
+        #expect(browser.reconnectOffer != nil)
+        #expect(try Data(contentsOf: manifest) == before)
+        try browser.reconnect()
+        #expect(browser.reconnectOffer == nil)
+        #expect(try Data(contentsOf: manifest) != before)
+    }
+
+    @Test func turningItDownChangesNothing() throws {
+        let (browser, before) = try launch(registered: other)
+        browser.declineReconnect()
+        #expect(browser.reconnectOffer == nil)
+        #expect(try Data(contentsOf: manifest) == before)
+    }
+
+    @Test func theOfferStaysWhenTheRegistrationCannotBeWritten() throws {
+        let (browser, before) = try launch(registered: other)
+        let hosts = manifest.deletingLastPathComponent().path(percentEncoded: false)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: hosts)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: hosts) }
+        #expect(throws: (any Error).self) { try browser.reconnect() }
+        #expect(browser.reconnectOffer != nil)
+        #expect(try Data(contentsOf: manifest) == before)
+    }
+}
 #endif

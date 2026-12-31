@@ -9,8 +9,9 @@ enum AppConnection {
     /// and the exit code of that failure.
     static func send(_ request: CommandRequest) throws -> CommandResponse {
         let client = LocalSocketClient(
-            paths: SocketLocation.clientPaths(CommandProtocol.socketFileName,
-                                              override: CommandProtocol.socketPathEnvironmentKey),
+            path: SocketLocation.path(CommandProtocol.socketFileName,
+                                      override: CommandProtocol.socketPathEnvironmentKey,
+                                      appGroup: AppGroup.current()),
             maxMessageLength: CommandProtocol.maxMessageLength)
         let response: CommandResponse
         do {

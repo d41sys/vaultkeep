@@ -10,49 +10,53 @@ private let packageRoot = URL(filePath: #filePath).deletingLastPathComponent().d
 // MARK: Unsigned builds
 
 @Suite struct UnsignedSocketPathTests {
-    @Test func appAndHostAgreeWithoutTheAppGroupEntitlement() {
-        // The test runner is ad-hoc signed, like the dev bundle: no app group.
-        #expect(!SocketLocation.isEntitled(toAppGroup: SocketLocation.appGroupID))
-        let app = BrowserConfiguration.defaultSocketPath(environment: [:])
-        #expect(app == SocketLocation.developmentPath(BrowserConfiguration.socketFileName))
-        #expect(app.hasSuffix("/Library/Application Support/VaultKeep/browser.sock"))
-        #expect(BrowserConfiguration.hostSocketPaths(environment: [:]) ==
-                [SocketLocation.developmentPath(BrowserConfiguration.socketFileName), SocketLocation.groupPath(BrowserConfiguration.socketFileName)])
+    @Test func aProgramWithoutAnAppGroupUsesApplicationSupport() {
+        // The test runner is ad-hoc signed, like the source build: no app group.
+        #expect(AppGroup.current() == nil)
+        // A name in the bundle is not enough without the signature.
+        #expect(AppGroup.current(bundleName: "TEAMID1234.dev.vaultkeep") == nil)
+        let path = BrowserConfiguration.socketPath(environment: [:])
+        #expect(path == SocketLocation.developmentPath(BrowserConfiguration.socketFileName))
+        #expect(path.hasSuffix("/Library/Application Support/VaultKeep/browser.sock"))
         // Fits in sockaddr_un.sun_path.
-        #expect((try? SocketAddress(app)) != nil)
+        #expect((try? SocketAddress(path)) != nil)
     }
 
-    @Test func environmentOverridesBothSides() {
+    @Test func aProgramWithAnAppGroupUsesItsFolderAndNoOther() {
+        let path = BrowserConfiguration.socketPath(appGroup: "TEAMID1234.dev.vaultkeep", environment: [:])
+        #expect(path.hasSuffix("/Library/Group Containers/TEAMID1234.dev.vaultkeep/browser.sock"))
+        #expect(path.hasPrefix(SocketLocation.userHomeDirectory.path(percentEncoded: false)))
+    }
+
+    @Test func environmentOverridesEitherKind() {
         let env = [BrowserConfiguration.socketPathEnvironmentKey: "/tmp/x.sock"]
-        #expect(BrowserConfiguration.defaultSocketPath(environment: env) == "/tmp/x.sock")
-        #expect(BrowserConfiguration.hostSocketPaths(environment: env) == ["/tmp/x.sock"])
+        #expect(BrowserConfiguration.socketPath(appGroup: nil, environment: env) == "/tmp/x.sock")
+        #expect(BrowserConfiguration.socketPath(appGroup: "TEAMID1234.dev.vaultkeep", environment: env) == "/tmp/x.sock")
     }
 
     @Test func aTrialRunStaysInItsFolder() {
         var env = [TrialDirectory.environmentKey: "/tmp/trial"]
-        #expect(BrowserConfiguration.defaultSocketPath(environment: env) == "/tmp/trial/VaultKeep/browser.sock")
-        // Nowhere else, or the browser would reach the user's own app when the trial's is not running.
-        #expect(BrowserConfiguration.hostSocketPaths(environment: env) == ["/tmp/trial/VaultKeep/browser.sock"])
+        // Also a signed program: it would reach the user's own app.
+        for group in [nil, "TEAMID1234.dev.vaultkeep"] {
+            #expect(BrowserConfiguration.socketPath(appGroup: group, environment: env) == "/tmp/trial/VaultKeep/browser.sock")
+        }
         env[BrowserConfiguration.socketPathEnvironmentKey] = "/tmp/x.sock"
-        #expect(BrowserConfiguration.hostSocketPaths(environment: env) == ["/tmp/x.sock"])
+        #expect(BrowserConfiguration.socketPath(environment: env) == "/tmp/x.sock")
     }
 
-    @Test func clientSkipsMissingAndStaleSocketsAndUsesTheLiveOne() async throws {
+    @Test func aClientGivesUpOnAMissingOrStaleSocket() async throws {
         let dir = "/tmp/vkb-\(UUID().uuidString.prefix(8))"
         defer { try? FileManager.default.removeItem(atPath: dir) }
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        let stalePath = "\(dir)/stale.sock", livePath = "\(dir)/live.sock"
+        let stalePath = "\(dir)/stale.sock"
         // A socket file nobody listens on, as a crashed dev build leaves behind.
         let stale = socket(AF_UNIX, SOCK_STREAM, 0)
         #expect(try SocketAddress(stalePath).withSockaddr { bind(stale, $0, $1) } == 0)
         close(stale)
-        let server = LocalSocketServer.browser(path: livePath) { $0 }
-        try server.start()
-        defer { server.stop() }
-        let client = LocalSocketClient.browser(paths: ["\(dir)/missing.sock", stalePath, livePath])
-        #expect(try await blocking { try client.exchange(Data("ping".utf8)) } == Data("ping".utf8))
-        #expect(throws: LocalSocketError.appNotRunning) {
-            try LocalSocketClient.browser(paths: ["\(dir)/missing.sock", stalePath]).exchange(Data("ping".utf8))
+        for path in ["\(dir)/missing.sock", stalePath] {
+            #expect(throws: LocalSocketError.appNotRunning) {
+                try LocalSocketClient.browser(path: path).exchange(Data("ping".utf8))
+            }
         }
     }
 
@@ -73,6 +77,25 @@ private func hostBinary() -> URL? {
         + [packageRoot.appending(path: ".build/debug")]
     return candidates.map { $0.appending(path: "vaultkeep-browser-host") }
         .first { FileManager.default.isExecutableFile(atPath: $0.path(percentEncoded: false)) }
+}
+
+/// Standard output of a program that must succeed.
+private func output(of program: URL, _ arguments: [String]) async throws -> String {
+    try await blocking {
+        let process = Process(), pipe = Pipe()
+        process.executableURL = program
+        process.arguments = arguments
+        process.standardOutput = pipe
+        try process.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        try #require(process.terminationStatus == 0)
+        return String(decoding: data, as: UTF8.self)
+    }
+}
+
+private extension String {
+    func trimmingSuffix(_ suffix: String) -> String { hasSuffix(suffix) ? String(dropLast(suffix.count)) : self }
 }
 
 /// Chrome's side of one native-messaging connection: stdin/stdout pipes to a spawned host process.
@@ -114,6 +137,34 @@ private final class ChromeConnection: @unchecked Sendable {
 }
 
 @MainActor @Suite struct BuiltHostIntegrationTests {
+    /// The built host signed again as Chrome would find it in either kind of build. Only asked where it would connect:
+    /// nothing here touches the folder it names.
+    @Test(arguments: [(String?.none, "/Library/Application Support/VaultKeep/browser.sock"),
+                      ("TEAMID1234.dev.vaultkeep", "/Library/Group Containers/TEAMID1234.dev.vaultkeep/browser.sock"),
+                      // The team identifier was empty.
+                      (".dev.vaultkeep", "/Library/Application Support/VaultKeep/browser.sock")])
+    func theHostTakesItsFolderFromItsOwnSignature(group: String?, socket: String) async throws {
+        let built = try #require(hostBinary(), "build the vaultkeep-browser-host product first (swift build)")
+        let folder = URL.temporaryDirectory.appending(path: "vk-signed-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let host = folder.appending(path: "vaultkeep-browser-host")
+        try FileManager.default.copyItem(at: built, to: host)
+        var arguments = ["--force", "--sign", "-"]
+        if let group {
+            let entitlements = folder.appending(path: "host.entitlements")
+            try PropertyListSerialization.data(
+                fromPropertyList: ["com.apple.security.application-groups": [group]], format: .xml, options: 0
+            ).write(to: entitlements)
+            arguments += ["--entitlements", entitlements.path(percentEncoded: false)]
+        }
+        _ = try await output(of: URL(filePath: "/usr/bin/codesign"),
+                             arguments + [host.path(percentEncoded: false)])
+        let help = try await output(of: host, ["--help"])
+        #expect(help.contains("\n" + SocketLocation.userHomeDirectory.path(percentEncoded: false)
+            .trimmingSuffix("/") + socket))
+    }
+
     @Test func pairApproveAndLookUpThroughTheRealHostProcess() async throws {
         let host = try #require(hostBinary(), "build the vaultkeep-browser-host product first (swift build)")
 
@@ -257,7 +308,7 @@ private final class ChromeConnection: @unchecked Sendable {
         let service = BrowserService(provider: TestProvider(vault), approveAssociation: { _ in true },
                                      confirmSave: { _ in .decline })
         // What the unsigned app passes to BrowserCoordinator.start (AppModel.activate).
-        let path = BrowserConfiguration.defaultSocketPath(environment: [:])
+        let path = BrowserConfiguration.socketPath(environment: [:])
         #expect(path == SocketLocation.developmentPath(BrowserConfiguration.socketFileName))
         let server = LocalSocketServer.browser(path: path) { await service.handle(message: $0) }
         try server.start()

@@ -244,7 +244,7 @@ func currentCodes() throws -> [String] {
     /// What is not asked for does not leave the app, so it is looked at on the socket itself.
     @Test func aPlainGetCarriesNoSecretOverTheSocket() async throws {
         let app = try await appWithSampleLogins()
-        let client = LocalSocketClient(paths: [app.socket], maxMessageLength: CommandProtocol.maxMessageLength)
+        let client = LocalSocketClient(path: app.socket, maxMessageLength: CommandProtocol.maxMessageLength)
         let request = CommandProtocol.encode(CommandRequest.get(LoginName("Bank"), reveal: false))
 
         // Off the main actor, which answers.

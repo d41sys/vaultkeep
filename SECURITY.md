@@ -29,6 +29,10 @@ A Backup Folder gets encrypted copies of the vault file. Whoever can read the fo
 - **The clipboard.** While a copied password is on it, other programs can read it. VaultKeep clears it after 90 seconds, when it locks and when it quits, and keeps it off your other devices. Programs that record clipboard history may ignore the marks that ask them not to.
 - **A forgotten master password.** There is no recovery.
 
+## Where the files are
+
+A source build, and the preview build, keep the vault, its backups and the app's sockets in `~/Library/Application Support/VaultKeep`. A signed build keeps them in its app group's folder, `~/Library/Group Containers/<team identifier>.dev.vaultkeep`, and macOS asks you before a program signed by someone else reaches it. Each program looks only where its own signature says: the Chrome helper and the `vaultkeep` command of one kind of build never talk to the app of the other.
+
 ## The command line tool
 
 Command-line access is off until you turn it on. While it is on, the app listens on a socket only your user can open.

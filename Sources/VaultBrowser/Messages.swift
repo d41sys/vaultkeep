@@ -10,19 +10,11 @@ public enum BrowserConfiguration {
     /// Overrides the socket path for the host and the app, in debug builds only.
     public static let socketPathEnvironmentKey = "VAULTKEEP_BROWSER_SOCKET"
 
-    /// The path the app listens on.
-    public static func defaultSocketPath(appGroupID: String = SocketLocation.appGroupID,
-                                         environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
-        SocketLocation.serverPath(socketFileName, override: socketPathEnvironmentKey, appGroupID: appGroupID,
-                                  environment: environment)
-    }
-
-    /// Paths the native host tries, in order. The host has no app group of its own (the signed build embeds it
-    /// unentitled).
-    public static func hostSocketPaths(appGroupID: String = SocketLocation.appGroupID,
-                                       environment: [String: String] = ProcessInfo.processInfo.environment) -> [String] {
-        SocketLocation.clientPaths(socketFileName, override: socketPathEnvironmentKey, appGroupID: appGroupID,
-                                   environment: environment)
+    /// Where the app of this program's own kind listens: the app and the native host both use it.
+    public static func socketPath(appGroup: String? = AppGroup.current(),
+                                  environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
+        SocketLocation.path(socketFileName, override: socketPathEnvironmentKey, appGroup: appGroup,
+                            environment: environment)
     }
 }
 

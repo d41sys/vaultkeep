@@ -716,16 +716,25 @@ public final class VaultSession {
 
     // MARK: Location
 
-    /// `<App Group container>/Vault` when the process is entitled to `appGroup`, so the app and its AutoFill
-    /// extension share one file; otherwise `<Application Support>/VaultKeep` (unsigned development builds and
-    /// the ad-hoc signed release). In a trial run, `VaultKeep` in the `TrialDirectory`.
-    public nonisolated static func vaultDirectory(appGroup: String?) -> URL {
+    /// The app group of this app or extension, from its signature and the name in its bundle.
+    public nonisolated static func appGroup(in bundle: Bundle) -> String? {
+        AppGroup.current(bundleName: bundle.object(forInfoDictionaryKey: "VaultKeepAppGroup") as? String)
+    }
+
+    /// `<shared folder>/Vault` for a program with an app group, so the app and its AutoFill extension share one file;
+    /// `<Application Support>/VaultKeep` for one without (source builds). In a trial run, `VaultKeep` in the
+    /// `TrialDirectory`. A shared folder that cannot be reached is not swapped for the other: that would show another
+    /// vault, or none, as this app's own.
+    public nonisolated static func vaultDirectory(
+        appGroup: String?,
+        container: (String) -> URL? = { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) }
+    ) -> URL {
         if let trial = TrialDirectory.url() { return trial.appending(path: "VaultKeep", directoryHint: .isDirectory) }
-        if let appGroup, SocketLocation.isEntitled(toAppGroup: appGroup),
-           let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) {
-            return container.appending(path: "Vault", directoryHint: .isDirectory)
+        guard let appGroup else {
+            return URL.applicationSupportDirectory.appending(path: "VaultKeep", directoryHint: .isDirectory)
         }
-        return URL.applicationSupportDirectory.appending(path: "VaultKeep", directoryHint: .isDirectory)
+        return (container(appGroup) ?? SocketLocation.sharedFolder(appGroup))
+            .appending(path: "Vault", directoryHint: .isDirectory)
     }
 
 }

@@ -13,9 +13,9 @@ import VaultPlatform
 enum ExtensionSession {
     static let shared: VaultSession = {
         let bundle = Bundle.main
-        let group = bundle.object(forInfoDictionaryKey: "VaultKeepAppGroup") as? String ?? "group.dev.vaultkeep"
         let keychain = (bundle.object(forInfoDictionaryKey: "VaultKeepKeychainGroup") as? String)
             .flatMap { $0.isEmpty ? nil : $0 }
+        let group = VaultSession.appGroup(in: bundle)
         return VaultSession(store: VaultStore(directory: VaultSession.vaultDirectory(appGroup: group)),
                             biometrics: BiometricKeyStore(accessGroup: keychain),
                             publishesAutoFillIdentities: false)

@@ -787,7 +787,7 @@ final class ConnectAttempt {
         close(stdinPipe[1])
 
         let (input, output) = (stdinPipe[0], stdoutPipe[1])
-        let status = try await blocking { NativeMessagingRelay.run(input: input, output: output, socketPaths: [path]) }
+        let status = try await blocking { NativeMessagingRelay.run(input: input, output: output, socketPath: path) }
         close(output)
         #expect(status == 0)
 
@@ -809,7 +809,7 @@ final class ConnectAttempt {
         #expect(pipe(&stdinPipe) == 0 && pipe(&stdoutPipe) == 0)
         try FrameChannel(fd: stdinPipe[1], maxLength: BrowserConfiguration.maxMessageLength).writeFrame(Data("{}".utf8))
         close(stdinPipe[1])
-        let status = NativeMessagingRelay.run(input: stdinPipe[0], output: stdoutPipe[1], socketPaths: [path])
+        let status = NativeMessagingRelay.run(input: stdinPipe[0], output: stdoutPipe[1], socketPath: path)
         close(stdoutPipe[1])
         #expect(status == 0)
         #expect(try FrameChannel(fd: stdoutPipe[0], maxLength: BrowserConfiguration.maxMessageLength).readFrame() == Data(#"{"error":"app-not-running"}"#.utf8))
@@ -834,7 +834,7 @@ final class ConnectAttempt {
         var stdinPipe: [Int32] = [0, 0], stdoutPipe: [Int32] = [0, 0]
         #expect(pipe(&stdinPipe) == 0 && pipe(&stdoutPipe) == 0)
         let (input, output) = (stdinPipe[0], stdoutPipe[1])
-        async let relay = blocking { NativeMessagingRelay.run(input: input, output: output, socketPaths: [path]) }
+        async let relay = blocking { NativeMessagingRelay.run(input: input, output: output, socketPath: path) }
         try FrameChannel(fd: stdinPipe[1], maxLength: BrowserConfiguration.maxMessageLength).writeFrame(Data("{}".utf8))
         for await _ in started { break }
         close(stdinPipe[1])
@@ -852,7 +852,7 @@ final class ConnectAttempt {
         #expect(pipe(&stdinPipe) == 0 && pipe(&stdoutPipe) == 0)
         _ = Darwin.write(stdinPipe[1], [UInt8]([0x00, 0x00, 0x20, 0x00]), 4) // 2 MiB announced
         close(stdinPipe[1])
-        let status = NativeMessagingRelay.run(input: stdinPipe[0], output: stdoutPipe[1], socketPaths: ["/tmp/none"])
+        let status = NativeMessagingRelay.run(input: stdinPipe[0], output: stdoutPipe[1], socketPath: "/tmp/none")
         close(stdoutPipe[1])
         #expect(status == 1)
         #expect(try FrameChannel(fd: stdoutPipe[0], maxLength: BrowserConfiguration.maxMessageLength).readFrame() == Data(#"{"error":"message-too-large"}"#.utf8))

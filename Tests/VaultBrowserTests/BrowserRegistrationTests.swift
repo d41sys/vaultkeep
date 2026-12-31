@@ -32,6 +32,85 @@ import Testing
             == ["chrome-extension://jnpmkdcgfenmdidiklfjlnjbaleolopf/"])
     }
 
+    // MARK: Another copy's host
+
+    private let otherHost = "/Applications/Old/VaultKeep.app/Contents/Helpers/vaultkeep-browser-host"
+
+    private var startsAnotherCopy: Bool {
+        NativeHostManifest.startsAnotherCopy(appBundle: app, applicationSupport: support, temporaryFolders: [])
+    }
+
+    private func write(_ text: String, to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: url)
+    }
+
+    @Test func reconnectingPointsAnotherCopysRegistrationHereAndKeepsItsExtensions() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try makeApp()
+        let typed = String(repeating: "b", count: 32)
+        try NativeHostManifest(hostPath: otherHost, extensionIDs: [typed]).install(applicationSupport: support)
+        // Another browser, installed but never connected.
+        try FileManager.default.createDirectory(at: support.appending(path: "BraveSoftware/Brave-Browser"),
+                                                withIntermediateDirectories: true)
+        let before = try Data(contentsOf: chromeManifest)
+        #expect(startsAnotherCopy)
+        #expect(try Data(contentsOf: chromeManifest) == before)
+
+        let written = try NativeHostManifest.reconnect(appBundle: app, applicationSupport: support, temporaryFolders: [])
+        #expect(written == [chromeManifest])
+        #expect(try registration()["path"] as? String == helper.path(percentEncoded: false))
+        #expect(try registration()["allowed_origins"] as? [String] == ["chrome-extension://\(typed)/"])
+        #expect(!startsAnotherCopy)
+    }
+
+    @Test func thisCopysOwnRegistrationIsNotAnothers() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try makeApp()
+        try NativeHostManifest.register(appBundle: app, extensionIDs: [NativeHostManifest.developmentExtensionID],
+                                        applicationSupport: support, temporaryFolders: [])
+        #expect(!startsAnotherCopy)
+        // Also when it reaches this copy through a link.
+        let link = root.appending(path: "Link.app")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: app)
+        try NativeHostManifest(hostPath: link.appending(path: "Contents/Helpers/vaultkeep-browser-host")
+            .path(percentEncoded: false), extensionIDs: []).install(applicationSupport: support)
+        #expect(!startsAnotherCopy)
+    }
+
+    @Test func nothingIsOfferedWithoutARegistration() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try makeApp()
+        #expect(!startsAnotherCopy)
+    }
+
+    @Test(arguments: [
+        "",
+        "not json",
+        #"{"name":"dev.vaultkeep.browser"}"#,
+        // Another program's, under our file name.
+        #"{"name":"com.example.host","description":"","type":"stdio","allowed_origins":[],"path":"/x/vaultkeep-browser-host"}"#,
+        #"{"name":"dev.vaultkeep.browser","description":"","type":"stdio","allowed_origins":[],"path":"/usr/local/bin/wrapper"}"#,
+    ])
+    func aFileThatIsNotARegistrationOfOurHostIsLeftAlone(content: String) throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try makeApp()
+        try write(content, to: chromeManifest)
+        #expect(!startsAnotherCopy)
+        #expect(try NativeHostManifest.reconnect(appBundle: app, applicationSupport: support, temporaryFolders: []).isEmpty)
+        #expect(try Data(contentsOf: chromeManifest) == Data(content.utf8))
+    }
+
+    @Test func aCopyThatCannotTakeItsPlaceOffersNothing() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try NativeHostManifest(hostPath: otherHost, extensionIDs: []).install(applicationSupport: support)
+        // No host inside.
+        #expect(!startsAnotherCopy)
+        // Run from a folder the system empties.
+        try makeApp()
+        #expect(!NativeHostManifest.startsAnotherCopy(appBundle: app, applicationSupport: support))
+    }
+
     @Test func replacesARegistrationThatPointsToAnOldLocation() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         try makeApp()

@@ -76,4 +76,28 @@ struct ChromeConnectionSection: View {
         }
     }
 }
+
+/// Shown from launch while Chrome is set up to start the browser helper of another copy of VaultKeep.
+struct ChromeReconnectNotice: View {
+    let model: AppModel
+    /// Room around the notice, for a parent that has none of its own.
+    var inset: CGFloat = 0
+
+    var body: some View {
+        if model.browser.reconnectOffer != nil {
+            VKNotice(title: "Chrome is connected to another copy of VaultKeep",
+                     message: "The extension may not reach this one. Reconnecting changes which copy Chrome uses.",
+                     actionTitle: "Reconnect Chrome", declineTitle: "Not Now",
+                     decline: model.browser.declineReconnect, action: reconnect)
+                .padding(inset)
+        }
+    }
+
+    private func reconnect() {
+        reportingErrors(to: Binding(get: { model.errorMessage }, set: { model.errorMessage = $0 })) {
+            try model.browser.reconnect()
+            announce("Chrome is connected to this copy of VaultKeep")
+        }
+    }
+}
 #endif
