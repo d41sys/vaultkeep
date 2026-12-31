@@ -3,13 +3,15 @@
 // loaded into the trial app itself, with DYLD_INSERT_LIBRARIES. A release build is signed in a way that refuses it, and
 // nothing here is part of the app.
 //
-// Two things are not the real ones while it is loaded:
+// Three things are not the real ones while it is loaded:
 //   - the clipboard, so that the user's own keeps what is on it;
+//   - the panels to open and save files, which belong to another program: the script says what is chosen in them;
 //   - the system's "Touch ID or password" dialog, which nobody could answer: the script says what it answers.
 // The script can also have the app stay behind the others when it asks to come forward, as macOS may decide.
 //
 // Commands come on file descriptor 3, a line of JSON each, and are answered there. The app ends with the script.
 #import <AppKit/AppKit.h>
+#import <CoreImage/CoreImage.h>
 #import <LocalAuthentication/LocalAuthentication.h>
 #import <dlfcn.h>
 #import <objc/runtime.h>
@@ -19,6 +21,8 @@ static NSPasteboard *board;
 static BOOL confirms = YES;
 static BOOL comesForward = YES;
 static NSMutableArray<NSString *> *askedToConfirm;
+/// What is chosen in every open or save panel: a file or folder to open, or the folder to save in. Nil cancels them.
+static NSString *picked;
 
 static void answer(NSDictionary *reply) {
     NSMutableData *line = [[NSJSONSerialization dataWithJSONObject:reply options:0 error:nil] mutableCopy];
@@ -45,6 +49,8 @@ static NSString *string(id value) {
 /// Adds what `element` and everything in it says of itself. The numbers of `elements` are their places in the list.
 static void collect(id element, NSWindow *window, int depth, NSMutableArray *elements, NSMutableArray *list) {
     if (depth > 60) return;
+    // A sheet is in the window it belongs to, but is clicked in itself.
+    if ([element isKindOfClass:NSWindow.class]) window = element;
     @try {
         NSString *label = string([element accessibilityLabel]);
         if (!label.length) label = string([element accessibilityTitle]);
@@ -146,11 +152,59 @@ static NSArray *pictures(NSString *path) {
     return written;
 }
 
+/// Adds the commands of `menu` with a tick to `found`.
+static void ticks(NSMenu *menu, NSMutableArray<NSString *> *found) {
+    // What the system tells a menu that the user opens. Before that, its ticks can be old.
+    if ([menu.delegate respondsToSelector:@selector(menuNeedsUpdate:)]) [menu.delegate menuNeedsUpdate:menu];
+    if ([menu.delegate respondsToSelector:@selector(menuWillOpen:)]) [menu.delegate menuWillOpen:menu];
+    [menu update];
+    for (NSMenuItem *item in menu.itemArray) {
+        if (item.state == NSControlStateValueOn) [found addObject:[NSString stringWithFormat:@"%@ > %@", menu.title, item.title]];
+        if (item.submenu) ticks(item.submenu, found);
+    }
+    if ([menu.delegate respondsToSelector:@selector(menuDidClose:)]) [menu.delegate menuDidClose:menu];
+}
+
+/// An image of a QR code with a white margin, alone on the clipboard, as a screenshot of one is.
+static BOOL copyQR(NSString *text) {
+    CIFilter *filter = [CIFilter filterWithName:@"CIQRCodeGenerator"];
+    [filter setValue:[text dataUsingEncoding:NSUTF8StringEncoding] forKey:@"inputMessage"];
+    CIImage *code = [filter.outputImage imageByApplyingTransform:CGAffineTransformMakeScale(8, 8)];
+    CIImage *paper = [[CIImage imageWithColor:CIColor.whiteColor] imageByCroppingToRect:CGRectInset(code.extent, -40, -40)];
+    NSBitmapImageRep *image = [[NSBitmapImageRep alloc] initWithCIImage:[code imageByCompositingOverImage:paper]];
+    [board clearContents];
+    return [board setData:[image representationUsingType:NSBitmapImageFileTypePNG properties:@{}] forType:NSPasteboardTypePNG];
+}
+
+/// Sends `url` to this app the way the system does after a click in a browser. Nil if that worked.
+static NSString *openLink(NSString *url) {
+    NSAppleEventDescriptor *app = [NSAppleEventDescriptor descriptorWithProcessIdentifier:getpid()];
+    NSAppleEventDescriptor *event = [NSAppleEventDescriptor appleEventWithEventClass:kInternetEventClass eventID:kAEGetURL
+                                                                    targetDescriptor:app returnID:kAutoGenerateReturnID
+                                                                       transactionID:kAnyTransactionID];
+    [event setParamDescriptor:[NSAppleEventDescriptor descriptorWithString:url] forKeyword:keyDirectObject];
+    NSError *error;
+    [event sendEventWithOptions:NSAppleEventSendNoReply timeout:5 error:&error];
+    return error.description;
+}
+
+static NSWindow *windowTitled(NSString *title) {
+    for (NSWindow *window in NSApp.windows) if (window.isVisible && [window.title isEqual:title]) return window;
+    return nil;
+}
+
 static id perform(NSString *command, id argument) {
     if ([command isEqual:@"read"]) return readWindows();
     if ([command isEqual:@"click"]) { click([argument integerValue]); return @YES; }
     if ([command isEqual:@"type"]) { type(argument); return @YES; }
     if ([command isEqual:@"menu"]) return @(choose(NSApp.mainMenu, argument));
+    if ([command isEqual:@"tickedMenus"]) { NSMutableArray *found = [NSMutableArray new]; ticks(NSApp.mainMenu, found); return found; }
+    if ([command isEqual:@"copyQR"]) return @(copyQR(argument));
+    if ([command isEqual:@"link"]) return openLink(argument) ?: @"";
+    if ([command isEqual:@"picks"]) { picked = argument; return @YES; }
+    if ([command isEqual:@"keyWindow"]) return NSApp.keyWindow.title ?: @"";
+    if ([command isEqual:@"minimize"]) { [windowTitled(argument) miniaturize:nil]; return @YES; }
+    if ([command isEqual:@"closeWindow"]) { [windowTitled(argument) performClose:nil]; return @YES; }
     if ([command isEqual:@"hide"]) { [NSApp hide:nil]; return @YES; }
     if ([command isEqual:@"comesForward"]) { comesForward = [argument boolValue]; return @YES; }
     if ([command isEqual:@"clipboard"]) return [board stringForType:NSPasteboardTypeString] ?: @"";
@@ -197,6 +251,32 @@ __attribute__((constructor)) static void start(void) {
             reply(confirms, confirms ? nil : [NSError errorWithDomain:LAErrorDomain code:LAErrorUserCancel userInfo:nil]);
         });
     });
+    // What a panel really is, the system decides when it makes one: its answers are replaced on that class.
+    NSModalResponse (^answers)(NSSavePanel *) = ^(NSSavePanel *panel) {
+        if (!picked) return NSModalResponseCancel;
+        BOOL opens = [panel isKindOfClass:NSOpenPanel.class];
+        NSURL *url = [NSURL fileURLWithPath:opens ? picked : [picked stringByAppendingPathComponent:panel.nameFieldStringValue]];
+        Class class = object_getClass(panel);
+        // SwiftUI reads the last two.
+        IMP one = imp_implementationWithBlock(^(id self) { return url; });
+        IMP all = imp_implementationWithBlock(^(id self) { return @[url]; });
+        class_replaceMethod(class, @selector(URL), one, "@@:");
+        class_replaceMethod(class, @selector(URLs), all, "@@:");
+        class_replaceMethod(class, NSSelectorFromString(@"_securityScopedURL"), one, "@@:");
+        class_replaceMethod(class, NSSelectorFromString(@"_securityScopedURLs"), all, "@@:");
+        return NSModalResponseOK;
+    };
+    for (Class class in @[NSSavePanel.class, NSOpenPanel.class]) {
+        void (^reply)(NSSavePanel *, void (^)(NSModalResponse)) = ^(NSSavePanel *panel, void (^handler)(NSModalResponse)) {
+            handler = [handler copy];
+            dispatch_async(dispatch_get_main_queue(), ^{ handler(answers(panel)); });
+        };
+        replace(class, @selector(beginSheetModalForWindow:completionHandler:), NO,
+                ^(id self, NSWindow *window, void (^handler)(NSModalResponse)) { reply(self, handler); });
+        replace(class, @selector(beginWithCompletionHandler:), NO,
+                ^(id self, void (^handler)(NSModalResponse)) { reply(self, handler); });
+        replace(class, @selector(runModal), NO, ^NSModalResponse(id self) { return answers(self); });
+    }
     void (*activate)(id, SEL) = (void (*)(id, SEL))[NSApplication instanceMethodForSelector:@selector(activate)];
     replace(NSApplication.class, @selector(activate), NO, ^(id self) { if (comesForward) activate(self, @selector(activate)); });
     [NSThread detachNewThreadWithBlock:^{ takeCommands(); }];

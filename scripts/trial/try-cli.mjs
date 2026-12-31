@@ -485,7 +485,7 @@ async function withAFile() {
     writeFileSync(`${work}/half`, readFileSync(vault).subarray(0, 700));
     writeFileSync(`${work}/not a vault`, 'hello\n');
     for (const file of ['half', 'not a vault']) {
-      await check(mine, `vaultkeep list --vault "${file}"`, asked(fails(16, 'The file is damaged, or is not a vault file.\n')), enter(mine, 'trial'));
+      await check(mine, `vaultkeep list --vault "${file}"`, asked(fails(16, 'This file is damaged, or is not a vault file.\n')), enter(mine, 'trial'));
     }
     const { output, errors, code } = await mine.run('vaultkeep list --vault missing');
     expect([output, errors.startsWith('The file cannot be read: '), code], ['', true, 1], 'a missing file');

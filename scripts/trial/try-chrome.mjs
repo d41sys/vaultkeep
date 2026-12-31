@@ -205,6 +205,20 @@ async function steps() {
     await popup.close();
   });
 
+  await step('The shortcut fills the page\'s only login', async () => {
+    await visit(`${mail.url}/login`);
+    // Nobody can press it here: a key sent to a page does not reach Chrome's own shortcuts. The key would let the
+    // extension see the page, which the toolbar button does as well.
+    await (await chrome.popup()).close();
+    await chrome.worker(`chrome.tabs.query({ active: true }).then((tabs) => {
+      const tab = tabs.find((t) => t.url?.startsWith('${mail.url}/'));
+      if (!tab) throw new Error('the page is not visible to the extension');
+      chrome.commands.onCommand.dispatch('fill-login', tab);
+    })`);
+    await until(() => page.value('password'), 'nothing was filled');
+    expect([await page.value('username'), await page.value('password')], [mail.username, mail.password], 'the filled fields');
+  });
+
   await step('A one-time code is filled', async () => {
     await visit(`${mail.url}/code`);
     await page.openMenu('code');
@@ -241,6 +255,26 @@ async function steps() {
     expect(await page.openMenu('username'), [shop.title + shop.username], 'the logins offered');
   });
 
+  await step('"Never for this site" ends the questions there until the popup turns them on again', async () => {
+    const other = { ...shop, username: 'someone-else' };
+    await typeAndSubmit(other);
+    await app.click('Never for this site');
+    await promptCloses();
+    await visit(`${shop.url}/login`);
+    await page.type('username', other.username);
+    await page.type('password', other.password);
+    await submit('Sign in', { username: other.username, password: other.password });
+    await noPrompt();
+    const popup = await chrome.popup();
+    await popup.sees(`VaultKeep does not offer to save logins on ${shop.url}.`);
+    await popup.clickButton('Ask to save again');
+    await popup.sees('VaultKeep will offer to save here again.');
+    await popup.close();
+    await typeAndSubmit(other);
+    await app.click('Not now');
+    await promptCloses();
+  });
+
   await step('A page that submits by itself gets no question', async () => {
     site.submitted();
     await visit(`${shop.url}/self-submitting`);
@@ -270,6 +304,35 @@ async function steps() {
     await app.click('Save as new');
     await promptCloses();
     await fillAndSubmit(club);
+  });
+
+  await step('A generated password keeps to the limits of the page', async () => {
+    await visit(`${club.url}/limited`);
+    await page.openMenu('password');
+    await page.pick('Generate strong password');
+    const made = await until(() => page.value('password'), 'nothing was filled');
+    expect([made.length, /^[a-z0-9]+$/.test(made), /[a-z]/.test(made), /[0-9]/.test(made)], [12, true, true, true], 'the password');
+    await look('limited');
+  });
+
+  await step('The popup adds the site to a login, which is filled there from then on', async () => {
+    const also = { ...club, url: 'https://also.example' };
+    await visit(`${also.url}/login`);
+    const popup = await chrome.popup();
+    await popup.clickButton('Add this site to a login');
+    await app.find('Add this site to a login');
+    await look('add-site');
+    await app.click('Search logins', { role: 'AXTextField' });
+    await app.type(club.title);
+    await pause(0.5);
+    await look('add-site-found');
+    await app.pick(`${club.title}, ${club.username}`, { window: 'Browser Request' });
+    await look('add-site-chosen');
+    await app.click('Add site');
+    await promptCloses();
+    await popup.sees(`Added this site to “${club.title}” (${club.username}).`);
+    await popup.close();
+    await fillAndSubmit(also);
   });
 
   await step('While the vault is locked, the page says so and an unsaved login is reported without its password', async () => {
