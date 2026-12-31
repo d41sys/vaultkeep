@@ -17,8 +17,8 @@ let usage = """
     usage: vaultkeep-browser-host                                relay (started by the browser)
            vaultkeep-browser-host install --extension-id <id>... register with installed browsers
            vaultkeep-browser-host uninstall                      remove the registration
-    The socket is the first of these that accepts:
-    \(BrowserConfiguration.hostSocketPaths().joined(separator: "\n"))\(socketOverride)
+    It relays to the app of its own kind, on this socket:
+    \(BrowserConfiguration.socketPath())\(socketOverride)
     """
 
 func fail(_ message: String) -> Never {
@@ -61,9 +61,9 @@ case "-h", "--help", "help":
     print(usage)
 default:
     signal(SIGPIPE, SIG_IGN)
-    var paths = BrowserConfiguration.hostSocketPaths()
+    var path = BrowserConfiguration.socketPath()
     #if DEBUG
-    if let path = values(of: "--socket", in: args).last { paths = [path] }
+    if let socket = values(of: "--socket", in: args).last { path = socket }
     #endif
-    exit(NativeMessagingRelay.run(socketPaths: paths))
+    exit(NativeMessagingRelay.run(socketPath: path))
 }

@@ -433,6 +433,7 @@ public final class CommandService {
         case .noVault: throw .noVault
         case .locked: throw .vaultLocked
         case .recovery: throw .needsRecovery
+        case .unreachable: throw .unreachable
         }
     }
 
@@ -541,6 +542,7 @@ public final class CommandService {
         // There is a vault, and it is not open.
         case .locked, .recovery: .locked
         case .unlocked: .unlocked
+        case .unreachable: .unreachable
         }
         let grant = identify(peer).flatMap { grants[$0.session] }
         return CommandStatus(vault: vault, grant: grant.map { !Self.hasEnded($0, now()) } ?? false)

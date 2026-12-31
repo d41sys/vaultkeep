@@ -4,6 +4,8 @@ import Synchronization
 public enum LocalSocketError: Error, Equatable, Sendable {
     /// Nothing is listening at the socket path.
     case appNotRunning
+    /// The system refuses this program the folder of the socket, so whether the app is there is not known.
+    case folderRefused
     /// Another live server already owns the path.
     case alreadyRunning
     /// The path exists and is not a socket; it is left untouched.
@@ -247,26 +249,26 @@ public final class LocalSocketServer: Sendable {
 
 /// Client side of `LocalSocketServer`: one connection per exchange.
 public struct LocalSocketClient: Sendable {
-    /// Tried in order for each exchange; the first that accepts a connection is used.
-    public let paths: [String]
+    public let path: String
 
     public let maxMessageLength: Int
 
-    public init(paths: [String], maxMessageLength: Int) {
-        self.paths = paths
+    public init(path: String, maxMessageLength: Int) {
+        self.path = path
         self.maxMessageLength = maxMessageLength
     }
 
     /// Sends one framed message and returns the app's reply. Waits as long as the app takes (approval prompts).
     /// Messages for which `isInterim` is true came ahead of the reply and are not returned.
-    /// Throws `LocalSocketError.appNotRunning` if nothing is listening or the app goes away mid-exchange.
+    /// Throws `LocalSocketError.appNotRunning` if nothing is listening or the app goes away mid-exchange,
+    /// `.folderRefused` or `.pathTooLong` if the socket cannot be tried at all.
     ///
     /// - Parameter input: where the message came from. If its writer closes it while the app has not replied, the
     ///   connection is given up, which cancels the app's handler. One already closed when the message is sent does not
     ///   count.
     public func exchange(_ message: Data, givingUpWith input: Int32? = nil,
                          isInterim: (Data) -> Bool = { _ in false }) throws -> Data {
-        let fd = try connectFirst()
+        let fd = try connectToApp()
         defer { close(fd) }
         let watched = DispatchQueue(label: "dev.vaultkeep.transport.input")
         let watcher = input.flatMap(Self.openQueue).map { queue in
@@ -294,17 +296,16 @@ public struct LocalSocketClient: Sendable {
         return LocalSocketServer.hangUpQueue(input)
     }
 
-    private func connectFirst() throws -> Int32 {
-        for path in paths {
-            guard let address = try? SocketAddress(path) else { continue }
-            let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-            guard fd >= 0 else { throw LocalSocketError.system(call: "socket", errno: errno) }
-            var on: Int32 = 1
-            setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-            if address.withSockaddr({ connect(fd, $0, $1) }) == 0 { return fd }
-            close(fd)
-        }
-        throw LocalSocketError.appNotRunning
+    private func connectToApp() throws -> Int32 {
+        let address = try SocketAddress(path)
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw LocalSocketError.system(call: "socket", errno: errno) }
+        var on: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        if address.withSockaddr({ connect(fd, $0, $1) }) == 0 { return fd }
+        let failure = errno
+        close(fd)
+        throw failure == EACCES || failure == EPERM ? LocalSocketError.folderRefused : .appNotRunning
     }
 }
 

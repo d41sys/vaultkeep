@@ -214,7 +214,7 @@ private func blocking<T: Sendable>(_ work: @escaping @Sendable () throws -> T) a
 }
 
 private func exchange(_ path: String, _ message: Data, maxMessageLength: Int = limit) async throws -> Data {
-    try await blocking { try LocalSocketClient(paths: [path], maxMessageLength: maxMessageLength).exchange(message) }
+    try await blocking { try LocalSocketClient(path: path, maxMessageLength: maxMessageLength).exchange(message) }
 }
 
 private func readFrame(_ fd: Int32) async throws -> Data? {

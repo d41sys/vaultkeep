@@ -16,6 +16,7 @@ struct BackupsForm: View {
         switch model.session.state {
         case .unlocked: "Open a backup to copy lost logins back. Nothing in your vault is replaced."
         case .recovery: "Your vault needs recovery. The VaultKeep window shows how."
+        case .unreachable: "VaultKeep cannot reach its folder. The VaultKeep window shows more."
         case .locked, .noVault: "Unlock VaultKeep to open a backup."
         }
     }

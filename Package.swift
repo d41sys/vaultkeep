@@ -35,7 +35,7 @@ let package = Package(
         // App and extension entry points. Xcode (project.yml) builds them into signed bundles; these SwiftPM
         // targets exist so `swift build` type-checks them on a Mac without Xcode. iOS-only files are `#if os(iOS)`.
         .executableTarget(name: "VaultKeepMac", dependencies: ["VaultKeepUI"], path: "Apps/macOS",
-                          exclude: ["Info.plist", "VaultKeep.entitlements"]),
+                          exclude: ["Info.plist", "VaultKeep.entitlements", "Helper.entitlements"]),
         .target(name: "AutoFillExtension", dependencies: ["VaultPlatform"], path: "Apps/AutoFill",
                 exclude: ["Info-iOS.plist", "Info-macOS.plist", "AutoFill-iOS.entitlements", "AutoFill-macOS.entitlements"]),
         // The `vaultkeep` command-line tool. No platform or UI modules.

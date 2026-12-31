@@ -8,10 +8,9 @@ enum AppConnection {
     /// The app's answer. A request it could not carry out ends the program here, with the message on standard error
     /// and the exit code of that failure.
     static func send(_ request: CommandRequest) throws -> CommandResponse {
-        let client = LocalSocketClient(
-            paths: SocketLocation.clientPaths(CommandProtocol.socketFileName,
-                                              override: CommandProtocol.socketPathEnvironmentKey),
-            maxMessageLength: CommandProtocol.maxMessageLength)
+        let socket = SocketLocation.path(CommandProtocol.socketFileName, override: CommandProtocol.socketPathEnvironmentKey,
+                                         appGroup: AppGroup.current())
+        let client = LocalSocketClient(path: socket, maxMessageLength: CommandProtocol.maxMessageLength)
         let response: CommandResponse
         do {
             let reply = try client.exchange(CommandProtocol.encode(request)) { message in
@@ -31,6 +30,11 @@ enum AppConnection {
             // The socket is only there while access is on, so the two cannot be told apart.
             throw fail("VaultKeep is not running, or command-line access is off. Open VaultKeep and turn on "
                        + "command-line access in Settings, under Command Line.", code: 10)
+        } catch LocalSocketError.folderRefused {
+            throw fail("macOS refused access to VaultKeep's folder, \((socket as NSString).deletingLastPathComponent).",
+                       code: 11)
+        } catch LocalSocketError.pathTooLong {
+            throw fail("The path of VaultKeep's socket is too long for macOS: \(socket)", code: 1)
         } catch let error as CommandError {
             throw fail(error)
         } catch FramingError.tooLarge {
@@ -62,6 +66,8 @@ enum AppConnection {
             fail("The vault is locked. Unlock it in VaultKeep and try again.", code: 11)
         case .needsRecovery:
             fail("The vault needs recovery. Finish it in VaultKeep, or read a backup with --vault.", code: 11)
+        case .unreachable:
+            fail("VaultKeep cannot reach its folder. See the app.", code: 11)
         case .noVault:
             fail("There is no vault yet. Create one in VaultKeep.", code: 11)
         case .refused:

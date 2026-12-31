@@ -3,6 +3,7 @@
 import { matches, searchWords } from './lib/search.js';
 
 const MESSAGES = {
+  'folder-unreachable': 'macOS refused Chrome’s helper access to VaultKeep’s folder.',
   'app-not-running': 'Open VaultKeep on this Mac to use your passwords.',
   'host-not-installed': 'Chrome is not set up for VaultKeep. In VaultKeep, open Settings, Browser, and click Connect Chrome.',
   'locked': 'VaultKeep is locked. Unlock it in the app.',
