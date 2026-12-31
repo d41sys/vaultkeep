@@ -34,6 +34,9 @@ public enum BrowserAction: String, Codable, Sendable, CaseIterable {
     case saveLogin = "save-login"
     case generatePassword = "generate-password"
     case copy
+    case addSite = "add-site"
+    /// Brings the open window to the front, if there is one.
+    case showPrompt = "show-prompt"
 }
 
 /// Errors are sent unsigned, so the extension treats them only as a reason to not act.
@@ -204,6 +207,12 @@ public enum BrowserPayload {
         }
     }
 
+    /// `add-site`. URL of the page whose site the user wants to add to a login of their choosing.
+    public struct AddSite: Codable, Equatable, Sendable {
+        public var url: String
+        public init(url: String) { self.url = url }
+    }
+
     /// What the new-password fields of a page say about the password, as the page wrote it. Not to be trusted.
     public struct PageRules: Codable, Equatable, Sendable {
         /// The longest `passwordRules` taken, in UTF-16 units, as the page counts them.
@@ -280,6 +289,20 @@ public enum BrowserResult {
         public var id: UUID?
     }
 
+    public struct AddSite: Codable, Equatable, Sendable {
+        public enum Outcome: String, Codable, Sendable { case added, declined }
+        /// The chosen login, without its password.
+        public struct Summary: Codable, Equatable, Sendable {
+            public var id: UUID
+            public var title: String
+            public var username: String
+            public var hasTOTP: Bool
+        }
+        public var result: Outcome
+        /// Nil when the user declined: the answer then says nothing about the vault.
+        public var login: Summary?
+    }
+
     public struct GeneratedPassword: Codable, Equatable, Sendable {
         /// Nil when the app copied it instead.
         public var password: String?
@@ -288,6 +311,9 @@ public enum BrowserResult {
         /// Nil for a request without rules. An app that does not read rules never sends it.
         public var rulesIgnored: Bool?
     }
+
+    /// `show-prompt`.
+    public struct Shown: Codable, Equatable, Sendable {}
 
     /// Empty, except for a one-time code, which the extension shows.
     public struct Copied: Codable, Equatable, Sendable {

@@ -1,0 +1,102 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+/** Just enough of an element for popup.js. */
+function element() {
+  const listeners = {};
+  return {
+    children: [], textContent: '', hidden: true, value: '', className: '',
+    append(...nodes) { this.children.push(...nodes); },
+    replaceChildren(...nodes) { this.children = nodes; },
+    addEventListener(type, listener) { listeners[type] = listener; },
+    focus() {},
+    click() { return listeners.click?.(); },
+  };
+}
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+let popups = 0;
+
+/** Opens a popup on a connected browser. `app` holds the logins of the page and the answer kept for it. */
+async function openPopup(app) {
+  const elements = {};
+  const sent = [];
+  globalThis.document = { getElementById: (id) => (elements[id] ??= element()), createElement: element };
+  globalThis.chrome = {
+    commands: { getAll: async () => [] },
+    tabs: { query: async () => [{ id: 7 }] },
+    runtime: {
+      sendMessage: async (message) => {
+        sent.push(message);
+        const ok = (result) => ({ ok: true, result });
+        switch (message.type) {
+          case 'unsaved-list': return ok([]);
+          case 'status': return ok({ associated: true, state: 'unlocked' });
+          case 'popup-list': return ok({ url: 'https://shop.example/', logins: app.logins });
+          case 'add-site': if (app.fails) return { ok: false, error: app.fails }; app.answer = app.reply(); return ok(undefined);
+          case 'add-site-answer': {
+            const { answer = null } = app;
+            app.answer = null;
+            return ok(answer);
+          }
+          default: return { ok: false, error: 'internal-error' };
+        }
+      },
+    },
+  };
+  await import(`../popup.js?popup=${++popups}`);
+  await settle();
+  const click = async (id) => { await elements[id].click(); await settle(); };
+  return { elements, sent, click };
+}
+
+const shop = { id: 'id-1', title: 'Shop', username: 'alice', hasTOTP: false };
+
+test('a site without a login offers to add it, and then lists the login it was added to', async () => {
+  const app = { logins: [] };
+  app.reply = () => {
+    app.logins = [shop];
+    return { result: 'added', login: shop };
+  };
+  const { elements, sent, click } = await openPopup(app);
+  assert.equal(elements.add.hidden, false);
+  assert.equal(elements.more.hidden, true);
+
+  await click('add');
+  assert.deepEqual(sent.find((m) => m.type === 'add-site'), { type: 'add-site', tabId: 7 });
+  assert.equal(elements['added-text'].textContent, 'Added this site to “Shop” (alice). Chrome can fill it here now.');
+  assert.equal(elements.added.hidden, false);
+  assert.equal(elements.add.hidden, true);
+  assert.equal(elements.more.hidden, false);
+});
+
+test('a site with a login has it in the menu, and a refusal is said', async () => {
+  const app = { logins: [shop], reply: () => ({ result: 'declined' }) };
+  const { elements, click } = await openPopup(app);
+  assert.equal(elements.add.hidden, true);
+  assert.equal(elements.more.hidden, false);
+  assert.equal(document.getElementById('added').hidden, true);
+
+  await click('add-item');
+  assert.equal(elements['added-text'].textContent, 'This site was not added to a login.');
+});
+
+test('the next popup shows the answer that came after the last one closed', async () => {
+  const { elements } = await openPopup({ logins: [], answer: { result: 'save-failed' } });
+  assert.equal(elements['added-text'].textContent, 'VaultKeep could not save the change. Open VaultKeep to see why.');
+});
+
+test('a failure of the helper or an unknown one is said in words', async () => {
+  for (const [result, words] of [['host-not-installed', /Chrome is not set up/], ['replayed-nonce', /could not do that/]]) {
+    const { elements } = await openPopup({ logins: [], answer: { result } });
+    assert.match(elements['added-text'].textContent, words);
+    assert.doesNotMatch(elements['added-text'].textContent, new RegExp(result));
+  }
+});
+
+test('a signature the app does not accept offers to connect again', async () => {
+  const { elements, click } = await openPopup({ logins: [], reply: () => ({ result: 'declined' }), fails: 'bad-mac' });
+  await click('add');
+  assert.equal(elements.connect.hidden, false);
+  assert.match(elements.message.textContent, /Connect it again/);
+});

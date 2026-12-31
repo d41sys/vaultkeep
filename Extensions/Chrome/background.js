@@ -59,7 +59,7 @@ async function call(action, payload) {
   try {
     return await verifyResponse(key, request.nonce, response);
   } catch (error) {
-    if (error.code === 'unknown-client') await chrome.storage.session.set({ associated: false });
+    if (error.code === 'unknown-client' || error.code === 'bad-mac') await chrome.storage.session.set({ associated: false });
     throw error;
   }
 }
@@ -172,6 +172,52 @@ async function saveLogin(url, username, password) {
   }
 }
 
+/** Asked again for something the app has a window open for: it brings that window forward. */
+function showPrompt() {
+  call('show-prompt', {}).catch(() => {}); // The first request is the one that reports.
+}
+
+/** "Add this site to a login" requests the app has not answered yet, by site. */
+const adding = new Map();
+const addedKey = (site) => `added:${site}`;
+
+/**
+ * Has the app ask which login gets the site of `url`. The app's window takes the focus, which closes the popup, so the
+ * answer is kept until the popup has shown it.
+ */
+function addSite(url) {
+  const site = new URL(url).origin;
+  let answered = adding.get(site);
+  if (answered) {
+    showPrompt();
+  } else {
+    answered = (async () => {
+      await chrome.storage.session.remove(addedKey(site));
+      let answer;
+      try {
+        answer = await call('add-site', { url: site });
+      } catch (error) {
+        answer = { result: error instanceof VaultKeepError ? error.code : 'internal-error' };
+      }
+      await chrome.storage.session.set({ [addedKey(site)]: answer });
+    })().finally(() => adding.delete(site));
+    adding.set(site, answered);
+  }
+  return answered;
+}
+
+/** What became of the last request for the site of `url`, once; null when there is nothing to say. */
+async function addSiteAnswer(url) {
+  const site = new URL(url).origin;
+  if (adding.has(site)) return { result: 'pending' };
+  const key = addedKey(site);
+  const { [key]: answer } = await chrome.storage.session.get(key);
+  // An answer that names a login is kept until the vault is open again.
+  if (answer?.login && (await status().catch(() => undefined))?.state !== 'unlocked') return null;
+  if (answer) await chrome.storage.session.remove(key);
+  return answer ?? null;
+}
+
 function summary(login) {
   return { id: login.id, title: login.title, username: login.username, hasTOTP: login.hasTOTP };
 }
@@ -244,6 +290,8 @@ const handlers = {
   // The app writes the clipboard, so the copy is cleared later and stays on this Mac.
   'popup-copy': async (m) => call('copy', { id: m.id, field: m.field, url: await tabURL(m.tabId) }),
   'popup-fill': (m) => fillTab(m.tabId, m.id),
+  'add-site': async (m) => addSite(await tabURL(m.tabId)),
+  'add-site-answer': async (m) => addSiteAnswer(await tabURL(m.tabId)),
   'unsaved-list': () => unsaved.list(),
   'unsaved-dismiss': (m) => unsaved.dismiss(m.id),
   'never-state': async (m) => {
@@ -281,7 +329,9 @@ const handlers = {
     const username = typeof m.username === 'string' ? m.username : '';
     const key = JSON.stringify([new URL(url).origin, username, m.password]);
     let answer = saving.get(key);
-    if (!answer) {
+    if (answer) {
+      showPrompt();
+    } else {
       answer = saveLogin(url, username, m.password).finally(() => saving.delete(key));
       saving.set(key, answer);
     }
@@ -290,7 +340,7 @@ const handlers = {
 };
 
 const popupOnly = new Set(['status', 'popup-list', 'popup-copy', 'popup-fill', 'unsaved-list', 'unsaved-dismiss',
-  'never-state', 'never-remove']);
+  'never-state', 'never-remove', 'add-site', 'add-site-answer']);
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const handler = handlers[message?.type];

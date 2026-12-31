@@ -39,7 +39,7 @@ function connect() {
       setTimeout(() => window.close(), 1500);
       return;
     }
-    end(MESSAGES[error] ?? `VaultKeep is unavailable (${error}).`, true);
+    end(MESSAGES[error] ?? 'VaultKeep could not connect this browser. Try again.', true);
   });
   port.onDisconnect.addListener(() => { if (!ended) end('The connection was interrupted.', true); });
 }
