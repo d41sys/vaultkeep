@@ -103,6 +103,7 @@
         username: c.username >= 0 ? inputs[c.username] : null,
         passwords: c.passwords.map((i) => inputs[i]),
         newPasswords: c.newPasswords,
+        asksForCurrent: c.asksForCurrent,
         otp: c.otp.map((i) => inputs[i]),
       };
       groups.push(group);
@@ -488,11 +489,17 @@
 
   // MARK: Popup fill
 
+  /** The field with the cursor, also when it got it before this script ran or inside a shadow root. */
+  function focusedField() {
+    let el = document.activeElement;
+    for (let root; el && (root = shadowRootOf(el))?.activeElement;) el = root.activeElement;
+    return el;
+  }
+
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (sender.id !== chrome.runtime.id || sender.tab || message?.type !== 'fill-request') return false;
     scan();
-    const focused = current && roles.get(current.el)?.group;
-    const group = F.loginGroup(groups, focused, isVisible);
+    const group = F.loginGroup(groups, roles.get(focusedField())?.group, isVisible);
     if (!group) {
       sendResponse({ ok: false, error: 'no-fields' });
       return false;

@@ -12,7 +12,9 @@ test('plain login form: email then password', () => {
     field({ type: 'password', name: 'password' }),
     field({ type: 'checkbox', name: 'remember' }),
   ]);
-  assert.deepEqual(c, { username: 1, passwords: [2], otp: [], newPasswords: [false], isNewPassword: false });
+  assert.deepEqual(c, {
+    username: 1, passwords: [2], otp: [], newPasswords: [false], isNewPassword: false, asksForCurrent: false,
+  });
 });
 
 test('prefers the labelled username over an unrelated text field', () => {
@@ -72,6 +74,13 @@ test('show-password toggle keeps a text field classified as password', () => {
   assert.ok(forms.isPasswordField(field({ type: 'text', autocomplete: 'current-password' })));
 });
 
+test('a form says whether the page calls its password the current one', () => {
+  const password = (props) => forms.classify([field({ type: 'password', ...props })]).asksForCurrent;
+  assert.equal(password({ autocomplete: 'current-password' }), true);
+  assert.equal(password({ name: 'password' }), false);
+  assert.equal(password({ autocomplete: 'new-password' }), false);
+});
+
 test('submitted password picks the new one on change and sign-up forms', () => {
   assert.equal(forms.submittedPassword([]), null);
   assert.equal(forms.submittedPassword([{ value: '', isNew: false }]), null);
@@ -117,6 +126,9 @@ test('a form that asks for the current password wins over any other, focused or 
   assert.equal(forms.loginGroup([shortSignUp, signIn], shortSignUp, shown), signIn);
   assert.equal(forms.loginGroup([newsletter, signIn], newsletter, shown), signIn);
   assert.equal(forms.loginGroup([signIn, other], other, shown), other);
+  const markedCurrent = { ...other, asksForCurrent: true };
+  assert.equal(forms.loginGroup([signIn, markedCurrent], undefined, shown), markedCurrent);
+  assert.equal(forms.loginGroup([signIn, markedCurrent], signIn, shown), signIn);
   // Some login forms mark their only password field as new.
   assert.equal(forms.loginGroup([newsletter, shortSignUp], undefined, shown), shortSignUp);
   assert.equal(forms.loginGroup([signIn, newsletter], undefined, (field) => field === 'news'), newsletter);
