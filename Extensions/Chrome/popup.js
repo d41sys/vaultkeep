@@ -39,8 +39,10 @@ async function ask(message) {
   return response.result;
 }
 
+const describe = (code) => MESSAGES[code] ?? `VaultKeep is unavailable (${code}).`;
+
 function say(code) {
-  $('message').textContent = MESSAGES[code] ?? `VaultKeep is unavailable (${code}).`;
+  $('message').textContent = describe(code);
   $('message').hidden = false;
   $('toast').textContent = '';
   if (code === 'unknown-client') $('connect').hidden = false;
@@ -207,16 +209,15 @@ $('connect').addEventListener('click', async () => {
 
 $('search').addEventListener('input', render);
 
+// It answers in its own place: the message below may still say that VaultKeep is locked.
 $('never-off').addEventListener('click', async () => {
   try {
     await ask({ type: 'never-remove', tabId });
+    $('never-text').textContent = 'VaultKeep will offer to save here again.';
+    $('never-off').hidden = true;
   } catch (e) {
-    return say(e.message);
+    $('never-text').textContent = describe(e.message);
   }
-  $('never').hidden = true;
-  $('toast').textContent = '';
-  $('message').textContent = 'VaultKeep will offer to save here again.';
-  $('message').hidden = false;
 });
 
 $('generate').addEventListener('click', async () => {

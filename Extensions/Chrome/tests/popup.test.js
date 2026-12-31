@@ -83,7 +83,8 @@ test('copying goes through the app, and the popup writes nothing to the clipboar
   await popup.click('generate');
   assert.equal(toast.textContent, 'New password copied');
 
-  assert.deepEqual(popup.sent.filter((m) => !['unsaved-list', 'never-state', 'status', 'popup-list'].includes(m.type)), [
+  // After the four that load the popup.
+  assert.deepEqual(popup.sent.slice(4), [
     { type: 'popup-copy', tabId: 7, id: 'id-1', field: 'username' },
     { type: 'popup-copy', tabId: 7, id: 'id-1', field: 'password' },
     { type: 'popup-copy', tabId: 7, id: 'id-1', field: 'totp' },
