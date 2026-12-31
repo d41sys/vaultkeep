@@ -104,6 +104,21 @@ private final class Dialog: AuthenticationContext, Sendable {
             return (response, request.nonce)
         }
 
+        /// The connected browser asks to add its page's site; waits for the window.
+        func addSite() async throws -> (response: Task<BrowserResponse, Never>, nonce: String) {
+            let request = try BrowserRequest.signed(
+                .addSite, clientID: "client-001", key: key,
+                payload: BrowserPayload.AddSite(url: "https://shop.example/login"))
+            let service = browser.service!
+            let response = Task { await service.handle(request) }
+            while browser.pendingAddSite == nil { await Task.yield() }
+            return (response, request.nonce)
+        }
+
+        func added(_ add: (response: Task<BrowserResponse, Never>, nonce: String)) async throws -> BrowserResult.AddSite {
+            try await add.response.value.result(BrowserResult.AddSite.self, key: key, nonce: add.nonce)
+        }
+
         func outcome(of save: (response: Task<BrowserResponse, Never>, nonce: String)) async throws -> BrowserResult.SaveLogin.Outcome {
             try await save.response.value.result(BrowserResult.SaveLogin.self, key: key, nonce: save.nonce).result
         }
@@ -196,5 +211,43 @@ private final class Dialog: AuthenticationContext, Sendable {
         #expect(app.session.vault!.credentials.count == saved)
         #expect(app.browser.pendingSave == nil)
     }
+
+    /// The answer is on disk before the browser hears it, and a window that closes late answers nothing.
+    @Test func theChosenLoginGetsTheSiteInTheVaultFile() async throws {
+        let app = try await App()
+        let response = try await app.connect()
+        await app.approve()
+        _ = await response.value
+        let id = app.session.vault!.credentials[0].id
+
+        let first = try await app.addSite()
+        let earlier = try #require(app.browser.pendingAddSite?.id)
+        app.browser.answerAddSite(earlier, login: nil)
+        #expect(try await app.added(first).result == .declined)
+
+        let add = try await app.addSite()
+        app.browser.answerAddSite(earlier, login: nil)
+        app.browser.answerAddSite(try #require(app.browser.pendingAddSite?.id), login: id)
+        #expect(try await app.added(add).result == .added)
+        #expect(app.browser.pendingAddSite == nil)
+
+        let reopened = app.folder.session()
+        try await reopened.unlock(password: TemporaryVaultFolder.password)
+        #expect(reopened.vault?[id]?.fills(on: "https://shop.example/login") == true)
+    }
+
+    /// The window lists the logins, so it does not stay up over a locked vault.
+    @Test func lockingClosesTheWindowThatAddsASite() async throws {
+        let app = try await App()
+        let response = try await app.connect()
+        await app.approve()
+        _ = await response.value
+
+        let add = try await app.addSite()
+        app.session.lock()
+        try #require(app.browser.pendingAddSite == nil)
+        #expect(await add.response.value.error == .locked)
+    }
+
 }
 #endif

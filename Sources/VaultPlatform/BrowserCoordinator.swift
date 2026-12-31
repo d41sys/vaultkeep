@@ -6,8 +6,8 @@ import Security
 import VaultBrowser
 import VaultCore
 
-/// Mac only: serves the Chrome extension through a `LocalSocketServer` and turns its association and save
-/// requests into prompts the UI answers (`pendingAssociation`, `pendingSave`). Approved extension keys are
+/// Mac only: serves the Chrome extension through a `LocalSocketServer` and turns its association, save and add-site
+/// requests into prompts the UI answers (`pendingAssociation`, `pendingSave`, `pendingAddSite`). Approved extension keys are
 /// kept in the Keychain.
 @MainActor
 @Observable
@@ -26,7 +26,14 @@ public final class BrowserCoordinator: BrowserVaultProvider {
         fileprivate let reply: CheckedContinuation<BrowserSaveDecision, Never>
     }
 
+    public struct PendingAddSite: Identifiable {
+        public let id = UUID()
+        public let request: BrowserAddSiteRequest
+        fileprivate let reply: CheckedContinuation<UUID?, Never>
+    }
+
     public private(set) var pendingAssociation: PendingAssociation?
+    public private(set) var pendingAddSite: PendingAddSite?
     public private(set) var pendingSave: PendingSave?
     public private(set) var clients: [BrowserClient] = []
     public private(set) var serverError: String?
@@ -65,10 +72,16 @@ public final class BrowserCoordinator: BrowserVaultProvider {
                 guard let self else { return .decline }
                 return await withCheckedContinuation { self.pendingSave = .init(request: request, reply: $0) }
             },
+            chooseLogin: { [weak self] request in
+                guard let self else { return nil }
+                return await withCheckedContinuation { self.pendingAddSite = .init(request: request, reply: $0) }
+            },
             clientsDidChange: { [weak self] clients in self?.persist(clients) })
         session.onLock { [weak self] in
-            guard let self, let pending = pendingAssociation else { return }
-            finish(pending.id, approved: false)
+            guard let self else { return }
+            // Its window lists the logins.
+            if let pending = pendingAddSite { answerAddSite(pending.id, login: nil) }
+            if let pending = pendingAssociation { finish(pending.id, approved: false) }
         }
     }
 
@@ -169,6 +182,13 @@ public final class BrowserCoordinator: BrowserVaultProvider {
     /// Closing the window is "Not now", never an answer that lasts.
     public func closeSavePrompt() {
         answerSave(.decline)
+    }
+
+    /// The login that gets the site, or nil to add it to none. An answer to a window that has closed does nothing.
+    public func answerAddSite(_ id: PendingAddSite.ID, login: UUID?) {
+        guard let pending = pendingAddSite, pending.id == id else { return }
+        pendingAddSite = nil
+        pending.reply.resume(returning: login)
     }
 
     public func revoke(_ clientID: String) {

@@ -34,6 +34,7 @@ public enum BrowserAction: String, Codable, Sendable, CaseIterable {
     case saveLogin = "save-login"
     case generatePassword = "generate-password"
     case copy
+    case addSite = "add-site"
 }
 
 /// Errors are sent unsigned, so the extension treats them only as a reason to not act.
@@ -204,6 +205,12 @@ public enum BrowserPayload {
         }
     }
 
+    /// `add-site`. URL of the page whose site the user wants to add to a login of their choosing.
+    public struct AddSite: Codable, Equatable, Sendable {
+        public var url: String
+        public init(url: String) { self.url = url }
+    }
+
     /// `generate-password`. Length defaults to 20 and is clamped to `BrowserService.passwordLengthRange`.
     /// `url` is the page the password is for, stored with it; nil where there is no web page.
     public struct GeneratePassword: Codable, Equatable, Sendable {
@@ -260,6 +267,20 @@ public enum BrowserResult {
         public var result: Outcome
         /// The saved or updated credential; nil when nothing was saved.
         public var id: UUID?
+    }
+
+    public struct AddSite: Codable, Equatable, Sendable {
+        public enum Outcome: String, Codable, Sendable { case added, declined }
+        /// The chosen login, without its password.
+        public struct Summary: Codable, Equatable, Sendable {
+            public var id: UUID
+            public var title: String
+            public var username: String
+            public var hasTOTP: Bool
+        }
+        public var result: Outcome
+        /// Nil when the user declined: the answer then says nothing about the vault.
+        public var login: Summary?
     }
 
     public struct GeneratedPassword: Codable, Equatable, Sendable {

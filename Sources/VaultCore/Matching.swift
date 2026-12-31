@@ -86,11 +86,18 @@ extension CredentialDraft {
     /// Adds `address`, the site of a page the user used this login on, unless a saved address covers it already. A login
     /// with an https address never gains an http one: it would start filling on pages the network can read and rewrite.
     public mutating func remember(_ address: String) {
-        guard let site = URLMatcher.site(address),
-              !urls.contains(where: { URLMatcher.match(saved: $0, requested: address) != nil }),
-              site.isSecure || !urls.contains(where: { URLMatcher.site($0)?.isSecure == true })
-        else { return }
+        guard URLMatcher.site(address) != nil, !covers(address), !mustNotRemember(address) else { return }
         urls.append(address)
+    }
+
+    /// Whether `remember` turns `address` down: an http one that no saved address covers, for a login with an https one.
+    public func mustNotRemember(_ address: String) -> Bool {
+        URLMatcher.site(address)?.isSecure == false && !covers(address)
+            && urls.contains { URLMatcher.site($0)?.isSecure == true }
+    }
+
+    private func covers(_ address: String) -> Bool {
+        urls.contains { URLMatcher.match(saved: $0, requested: address) != nil }
     }
 }
 

@@ -35,7 +35,7 @@ final class TestProvider: BrowserVaultProvider {
 @MainActor
 struct Harness {
     let provider: TestProvider
-    let service: BrowserService
+    private(set) var service: BrowserService
     let key = Data((1...32).map { UInt8($0) })
     let clientID = "client-1"
     var now: Date
@@ -53,6 +53,13 @@ struct Harness {
         service = BrowserService(provider: provider,
                                  clients: [BrowserClient(id: clientID, name: "Chrome", key: key, associatedAt: now)],
                                  approveAssociation: { _ in false }, confirmSave: confirmSave, now: { now })
+    }
+
+    /// The same vault and clock behind another service.
+    func with(_ service: BrowserService) -> Harness {
+        var other = self
+        other.service = service
+        return other
     }
 
     func request(_ action: BrowserAction, _ payload: some Encodable, nonce: String = BrowserRequest.randomToken(byteCount: 18),
@@ -803,5 +810,140 @@ final class ConnectAttempt {
         #expect(throws: NativeHostManifest.Error.relativeHostPath("host")) {
             try NativeHostManifest(hostPath: "host", extensionIDs: [String(repeating: "b", count: 32)])
         }
+    }
+}
+
+// MARK: Adding a site to a login
+
+@MainActor @Suite struct AddSiteTests {
+    private func add(_ h: Harness, _ url: String) async throws -> BrowserResult.AddSite {
+        try await h.send(.addSite, BrowserPayload.AddSite(url: url), as: BrowserResult.AddSite.self)
+    }
+
+    /// The user chooses the login titled `title`, after `meanwhile`.
+    private func choosing(_ title: String?, _ drafts: [CredentialDraft], meanwhile: @escaping @MainActor () -> Void = {},
+                          locked: Bool = false) throws -> (Harness, asked: () -> [BrowserAddSiteRequest]) {
+        var asked: [BrowserAddSiteRequest] = []
+        var provider: TestProvider?
+        let h = try Harness(drafts, locked: locked)
+        provider = h.provider
+        let service = BrowserService(
+            provider: h.provider, clients: h.service.clients, approveAssociation: { _ in false },
+            confirmSave: { _ in .decline },
+            chooseLogin: { request in
+                asked.append(request)
+                let id = provider?.vault?.credentials.first { $0.title.value == title }?.id
+                meanwhile()
+                return id
+            }, now: { h.now })
+        return (h.with(service), { asked })
+    }
+
+    @Test func addsThePagesSiteAndAnswersWithTheChosenLoginOnlyAfterTheSave() async throws {
+        let (h, asked) = try choosing("Mail", [login("Mail", ["https://mail.com"], totp: "JBSWY3DPEHPK3PXP"), login("Bank", ["https://bank.com"])])
+        let r = try h.request(.addSite, BrowserPayload.AddSite(url: "https://webmail.example/in?user=alice#top"))
+        let response = await h.service.handle(r)
+        let result = try response.result(BrowserResult.AddSite.self, key: h.key, nonce: r.nonce)
+
+        #expect(asked() == [BrowserAddSiteRequest(url: "https://webmail.example")])
+        #expect(result.result == .added && result.login?.title == "Mail" && result.login?.username == "alice")
+        #expect(result.login?.hasTOTP == true)
+        #expect(!response.payload!.contains("secret") && !response.payload!.contains("Bank"))
+        #expect(h.provider.saves == 1)
+        let filled = try await h.send(.getLogins, BrowserPayload.Logins(url: "https://webmail.example/in"), as: BrowserResult.Logins.self)
+        #expect(filled.logins.map(\.title) == ["Mail"])
+    }
+
+    @Test func choosingNothingSaysNothingAboutTheVault() async throws {
+        let (h, _) = try choosing(nil, [login("Mail", ["https://mail.com"])])
+        let r = try h.request(.addSite, BrowserPayload.AddSite(url: "https://webmail.example"))
+        #expect(await h.service.handle(r).payload == #"{"result":"declined"}"#)
+        #expect(h.provider.saves == 0)
+    }
+
+    @Test func anHttpPageIsNotAddedToAnHttpsLogin() async throws {
+        let (h, _) = try choosing("Mail", [login("Mail", ["https://mail.com"])])
+        #expect(try await add(h, "http://router.local").result == .declined)
+        #expect(h.provider.vault!.credentials[0].urls.value == ["https://mail.com"])
+        #expect(h.provider.saves == 0)
+    }
+
+    @Test func anHttpPageIsAddedToALoginWithoutAnHttpsAddress() async throws {
+        let (h, _) = try choosing("Router", [login("Router", ["http://192.168.0.1"])])
+        #expect(try await add(h, "http://router.local:8080/login").result == .added)
+        #expect(h.provider.vault!.credentials[0].urls.value == ["http://192.168.0.1", "http://router.local:8080"])
+    }
+
+    @Test func aFailedSaveIsNotSuccessAndTheNextTrySavesIt() async throws {
+        let (h, _) = try choosing("Mail", [login("Mail", ["https://mail.com"])])
+        h.provider.failsToSave = true
+        await #expect(throws: BrowserErrorCode.saveFailed) { try await add(h, "https://webmail.example") }
+        await #expect(throws: BrowserErrorCode.saveFailed) { try await add(h, "https://webmail.example") }
+        h.provider.failsToSave = false
+        #expect(try await add(h, "https://webmail.example").result == .added)
+        #expect(h.provider.saves == 1)
+        #expect(h.provider.vault!.credentials[0].urls.value == ["https://mail.com", "https://webmail.example"])
+    }
+
+    @Test func aLockedVaultAsksNothingAndALockMeanwhileAddsNothing() async throws {
+        let (closed, asked) = try choosing("Mail", [login("Mail", ["https://mail.com"])], locked: true)
+        await #expect(throws: BrowserErrorCode.locked) { try await add(closed, "https://webmail.example") }
+        #expect(asked().isEmpty)
+
+        var lock: @MainActor () -> Void = {}
+        let (h, _) = try choosing("Mail", [login("Mail", ["https://mail.com"])], meanwhile: { lock() })
+        lock = { h.provider.vault = nil }
+        await #expect(throws: BrowserErrorCode.locked) { try await add(h, "https://webmail.example") }
+        #expect(h.provider.saves == 0)
+    }
+
+    @Test func aLoginDeletedMeanwhileIsNotFound() async throws {
+        var delete: @MainActor () -> Void = {}
+        let (h, _) = try choosing("Mail", [login("Mail", ["https://mail.com"])], meanwhile: { delete() })
+        delete = { try! h.provider.vault!.delete(h.provider.vault!.credentials[0].id) }
+        await #expect(throws: BrowserErrorCode.notFound) { try await add(h, "https://webmail.example") }
+    }
+
+    @Test func onlyAWebPageCanBeAdded() async throws {
+        let (h, asked) = try choosing("Mail", [login("Mail", ["https://mail.com"])])
+        await #expect(throws: BrowserErrorCode.badRequest) { try await add(h, "file:///etc/passwd") }
+        #expect(asked().isEmpty)
+    }
+
+    @Test func anUnapprovedBrowserIsNotAsked() async throws {
+        let (h, asked) = try choosing("Mail", [login("Mail", ["https://mail.com"])])
+        h.service.revoke(clientID: h.clientID)
+        await #expect(throws: BrowserErrorCode.unknownClient) { try await add(h, "https://webmail.example") }
+        #expect(asked().isEmpty)
+    }
+
+    /// One window at a time, shared with the save prompt and the connect window.
+    @Test func whileTheWindowIsOpenOtherPromptsAreBusyAndTheOtherWayRound() async throws {
+        var chosen: CheckedContinuation<UUID?, Never>?
+        var saved: CheckedContinuation<BrowserSaveDecision, Never>?
+        var h = try Harness()
+        h = h.with(BrowserService(
+            provider: h.provider, clients: h.service.clients, approveAssociation: { _ in false },
+            confirmSave: { _ in await withCheckedContinuation { saved = $0 } },
+            chooseLogin: { _ in await withCheckedContinuation { chosen = $0 } }, now: { [now = h.now] in now }))
+        let save = BrowserPayload.SaveLogin(url: "https://a.com", username: "u", password: "1")
+        let key = Data(repeating: 9, count: 32)
+        let connect = try BrowserRequest.signed(
+            .associate, clientID: "client-002", key: key,
+            payload: BrowserPayload.Associate(key: key.base64EncodedString(), name: "b"), date: h.now)
+
+        let adding = Task { [h] in try await add(h, "https://webmail.example") }
+        while chosen == nil { await Task.yield() }
+        await #expect(throws: BrowserErrorCode.busy) { try await h.send(.saveLogin, save, as: BrowserResult.SaveLogin.self) }
+        await #expect(throws: BrowserErrorCode.busy) { try await add(h, "https://other.example") }
+        #expect(await h.service.handle(connect).error == .busy)
+        chosen?.resume(returning: nil)
+        _ = try await adding.value
+
+        let saving = Task { [h] in try await h.send(.saveLogin, save, as: BrowserResult.SaveLogin.self) }
+        while saved == nil { await Task.yield() }
+        await #expect(throws: BrowserErrorCode.busy) { try await add(h, "https://other.example") }
+        saved?.resume(returning: .decline)
+        _ = try await saving.value
     }
 }

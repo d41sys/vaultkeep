@@ -39,6 +39,7 @@ function fakeApp() {
       answer = app.state === 'locked' ? { error: 'locked' } : { logins: await app.logins(payload.url) };
     }
     if (request.action === 'save-login') answer = await app.save(payload);
+    if (request.action === 'add-site') answer = await app.addSite(payload);
     if (answer.error) return answer;
     const result = JSON.stringify(answer);
     const k = await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -649,4 +650,63 @@ test('filling and generating go on where saving is off', async () => {
   assert.equal((await send({ type: 'generate' }, sender)).ok, true);
   assert.equal(app.seen.at(-1), 'generate-password');
   assert.deepEqual(app.payloads.at(-1), { url: 'https://shop.example/signup' });
+});
+
+/** A connected browser on a tab of shop.example, and the app's window that the test answers. */
+async function addingSite() {
+  const app = fakeApp();
+  const chrome = browser(app);
+  chrome.tabs = { get: async () => ({ url: 'https://shop.example/signin?next=%2Fcart#top' }) };
+  const send = await startWorker(chrome);
+  await connect(chrome);
+  const windows = [];
+  app.addSite = (payload) => new Promise((answer) => windows.push({ payload, answer }));
+  const ask = () => send({ type: 'add-site', tabId: 1 });
+  const answer = async () => (await send({ type: 'add-site-answer', tabId: 1 })).result;
+  return { app, chrome, send, windows, ask, answer };
+}
+
+test('adding a site sends only its address, and keeps the answer until the popup has shown it', async () => {
+  const { windows, ask, answer } = await addingSite();
+  const summary = { id: 'id-1', title: 'Shop', username: 'alice', hasTOTP: false };
+
+  assert.equal(await answer(), null);
+  const asked = ask();
+  await settle();
+  assert.deepEqual(await answer(), { result: 'pending' });
+  const again = ask();
+  await settle();
+  assert.deepEqual(windows.map((w) => w.payload), [{ url: 'https://shop.example' }]);
+
+  windows[0].answer({ result: 'added', login: summary });
+  assert.equal((await asked).ok, true);
+  assert.equal((await again).ok, true);
+  assert.deepEqual(await answer(), { result: 'added', login: summary });
+  assert.equal(await answer(), null);
+});
+
+test('a refusal or an error of the app is kept as the answer', async () => {
+  const { windows, ask, answer } = await addingSite();
+  for (const [reply, result] of [[{ result: 'declined' }, 'declined'], [{ error: 'busy' }, 'busy'],
+    [{ error: 'save-failed' }, 'save-failed']]) {
+    const asked = ask();
+    await settle();
+    windows.at(-1).answer(reply);
+    await asked;
+    assert.deepEqual(await answer(), { result });
+  }
+});
+
+test('no message from a page or content script adds its site to a login', async () => {
+  const { app, chrome, windows } = await addingSite();
+  for (const sender of [page('https://shop.example/signin'), page('chrome-extension://ext/popup.html')]) {
+    for (const type of ['add-site', 'add-site-answer']) {
+      let answered = false;
+      assert.equal(chrome.listener({ type, tabId: 1 }, sender, () => { answered = true; }), false, type);
+      await settle();
+      assert.equal(answered, false, type);
+    }
+  }
+  assert.equal(windows.length, 0);
+  assert.deepEqual(app.seen, ['associate']);
 });

@@ -140,6 +140,31 @@ struct VaultItemRow: View {
     }
 }
 
+/// A title and the account after it. The account takes at most half, and the title gives way before the account does:
+/// it may be all that tells two logins apart.
+private struct TitleAndAccount: Layout {
+    /// `.trailing` puts the account at the end of the row, `.leading` right after the title.
+    let accountAlignment: Alignment
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let title = subviews[0].sizeThatFits(.unspecified), account = subviews[1].sizeThatFits(.unspecified)
+        let ideal = title.width + VKSpace.xs + account.width
+        let width = proposal.width ?? ideal
+        return CGSize(width: width.isFinite ? width : ideal, height: max(title.height, account.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let limit = ProposedViewSize(width: min(subviews[1].sizeThatFits(.unspecified).width, bounds.width / 2),
+                                     height: bounds.height)
+        let account = subviews[1].sizeThatFits(limit).width
+        let rest = ProposedViewSize(width: max(bounds.width - account - VKSpace.xs, 0), height: bounds.height)
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: rest)
+        let atEnd = accountAlignment == .trailing
+        let x = atEnd ? bounds.maxX : bounds.minX + subviews[0].sizeThatFits(rest).width + VKSpace.xs
+        subviews[1].place(at: CGPoint(x: x, y: bounds.midY), anchor: atEnd ? .trailing : .leading, proposal: limit)
+    }
+}
+
 /// A login on one line: monogram, title with its marks, the account, and what the caller adds at the end.
 struct LoginRow<Marks: View, Trailing: View>: View {
     let credential: Credential
@@ -157,21 +182,12 @@ struct LoginRow<Marks: View, Trailing: View>: View {
                 if account.isEmpty || account == credential.displayTitle {
                     title(spoken: credential.displayTitle)
                 } else {
-                    // Beside a long title the account would be a sliver, so then the title stands alone.
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: VKSpace.xs) {
-                            title(spoken: credential.displayTitle)
-                                .layoutPriority(1)
-                            Text(account)
-                                .fontWeight(.regular)
-                                .foregroundStyle(.secondary)
-                                .truncationMode(.middle)
-                                // Text that was shortened leaves a few points free, by default at its end.
-                                .multilineTextAlignment(accountAlignment == .trailing ? .trailing : .leading)
-                                .frame(minWidth: VKLayout.rowAccountMinWidth, idealWidth: VKLayout.rowAccountMinWidth,
-                                       maxWidth: .infinity, alignment: accountAlignment)
-                        }
-                        title(spoken: "\(credential.displayTitle), \(account)")
+                    TitleAndAccount(accountAlignment: accountAlignment) {
+                        title(spoken: credential.displayTitle)
+                        Text(account)
+                            .fontWeight(.regular)
+                            .foregroundStyle(.secondary)
+                            .truncationMode(.middle)
                     }
                 }
             }
