@@ -150,6 +150,7 @@ async function load() {
     if (status.state === 'locked') return say('locked');
     // Only now: before this the app could not generate anything.
     $('footer').hidden = false;
+    await showShortcut();
     const result = await ask({ type: 'popup-list', tabId });
     $('site').textContent = new URL(result.url).host;
     logins = result.logins;
@@ -200,5 +201,4 @@ $('generate').addEventListener('click', async () => {
 });
 
 showUnsaved().catch((e) => say(e.message));
-showShortcut().catch((e) => say(e.message));
 load();

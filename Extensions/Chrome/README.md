@@ -106,7 +106,8 @@ extension ID shown in `chrome://extensions` (`chrome-extension://jnpmkdcgfenmdid
   Otherwise, or when VaultKeep is locked or the browser is not connected, it opens the toolbar popup. The same site
   rules apply as for any fill, and only your key press starts it, not a page. You can change the key at
   `chrome://extensions/shortcuts`; the popup shows the one in force. Chrome may leave it unset if another extension
-  already has it.
+  already has it. A page with only an email field, such as a newsletter box, looks like the first step of a login and
+  gets the username.
 - When you submit a form with a password VaultKeep does not have, the app asks whether to save it or update an
   existing login. It asks only after you click or press Enter; a page that submits a form by itself does not count.
 - If a submitted login is not saved (the app is closed or locked, the browser is not connected, another VaultKeep prompt

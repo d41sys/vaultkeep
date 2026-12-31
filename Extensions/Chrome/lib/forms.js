@@ -147,17 +147,19 @@
 
   /**
    * The group a saved login is filled into, of those the content script found; the focused one first. Undefined if
-   * none has a field for it: a group of only one-time-code or new-password fields takes none.
+   * none is a login form: one-time codes take no login, and several new passwords make a sign-up or change form.
    */
   function loginGroup(groups, focused, isVisible) {
-    if (focused && (focused.username || loginPasswords(focused).length)) return focused;
-    return groups.find((g) => loginPasswords(g).some(isVisible))
-      ?? groups.find((g) => g.username && isVisible(g.username));
+    const isLoginForm = (g) => g.passwords.length ? loginPasswords(g).length > 0 : Boolean(g.username);
+    if (focused && isLoginForm(focused)) return focused;
+    const forms = groups.filter(isLoginForm);
+    return forms.find((g) => loginPasswords(g).some(isVisible))
+      ?? forms.find((g) => g.username && isVisible(g.username));
   }
 
-  /** What filling `group` with a login writes, as [field, value] pairs. */
+  /** What filling `group` with a login writes, as [field, value] pairs. What the login does not have is left as it is. */
   function loginValues(group, { username, password }) {
-    const values = loginPasswords(group).map((field) => [field, password]);
+    const values = password ? loginPasswords(group).map((field) => [field, password]) : [];
     if (group.username && username) values.unshift([group.username, username]);
     return values;
   }

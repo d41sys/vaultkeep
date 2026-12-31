@@ -96,6 +96,7 @@ const shown = () => true;
 const saved = { username: 'alice', password: 'secret' };
 const codeOnly = group({ otp: ['code'] });
 const newAndConfirm = group({ passwords: ['new', 'confirm'], newPasswords: [true, true] });
+const signUp = group({ username: 'email', passwords: ['new', 'confirm'], newPasswords: [true, true] });
 const signIn = group({ username: 'user', passwords: ['password'], newPasswords: [false] });
 
 test('a fill never chooses fields a saved login cannot go into, focused or not', () => {
@@ -104,6 +105,13 @@ test('a fill never chooses fields a saved login cannot go into, focused or not',
   assert.equal(forms.loginGroup([newAndConfirm], newAndConfirm, shown), undefined);
   assert.equal(forms.loginGroup([codeOnly, signIn], codeOnly, shown), signIn);
   assert.equal(forms.loginGroup([newAndConfirm, signIn], newAndConfirm, shown), signIn);
+  assert.equal(forms.loginGroup([signUp], undefined, shown), undefined);
+  assert.equal(forms.loginGroup([signUp, signIn], signUp, shown), signIn);
+});
+
+test('a login without a password leaves the password field as it is', () => {
+  assert.deepEqual(forms.loginValues(signIn, { username: 'alice', password: '' }), [['user', 'alice']]);
+  assert.deepEqual(forms.loginValues(signIn, { username: '', password: '' }), []);
 });
 
 test('a lone password field takes the password, even one marked new', () => {
