@@ -20,7 +20,10 @@ public enum ImportError: Error, Equatable, Sendable {
 /// What a column of an import file holds.
 public enum ImportField: CaseIterable, Sendable {
     case title, url, username, password, totp, notes
-    /// No column is assigned to this: it is the columns that have no field of their own.
+    /// Columns of VaultKeep's own file, which are not assigned by hand.
+    case tags, favorite, otherURLs
+    /// In VaultKeep's own file, the column of all custom fields. Elsewhere no column is assigned to this: it is the
+    /// columns that have no field of their own.
     case customFields
 }
 
@@ -32,12 +35,17 @@ public struct ImportSource: Equatable, Sendable {
     /// The fields whose column some versions of the program do not write.
     let optional: Set<ImportField>
 
+    static let vaultKeep = ImportSource(
+        name: "VaultKeep",
+        columns: Dictionary(uniqueKeysWithValues: CSVExport.columns.map { ($0.field, $0.name.lowercased()) }),
+        optional: [])
+
     static let chrome = ImportSource(
         name: "Chrome",
         columns: [.title: "name", .url: "url", .username: "username", .password: "password", .notes: "note"],
         optional: [.notes])
 
-    public static let all = [chrome]
+    public static let all = [vaultKeep, chrome]
 
     static func recognise(_ header: [String]) -> (source: ImportSource, positions: [ImportField: Int])? {
         all.lazy.compactMap { source in source.positions(in: header).map { (source, $0) } }.first
@@ -112,10 +120,14 @@ public struct CSVImport: Sendable {
                 continue
             }
             func value(_ field: ImportField) -> String { positions[field].map { record.cells[$0] } ?? "" }
-            let url = value(.url)
-            var draft = CredentialDraft(title: value(.title), urls: url.isEmpty ? [] : [url], username: value(.username),
+            // VaultKeep's own file holds logins as they were saved: nothing is made up or judged.
+            let isOwn = source == .vaultKeep
+            let urls = [value(.url)].addresses
+            var draft = CredentialDraft(title: value(.title), urls: urls, username: value(.username),
                                         password: value(.password), notes: value(.notes))
-            if draft.title.isEmpty, let host = URLMatcher.site(url)?.host { draft.title = host }
+            if !isOwn, draft.title.isEmpty, let host = urls.lazy.compactMap({ URLMatcher.site($0)?.host }).first {
+                draft.title = host
+            }
             func keep(_ column: Int) {
                 draft.customFields.append(.init(name: table.columns[column], value: record.cells[column], isSecret: true))
             }
@@ -124,11 +136,24 @@ public struct CSVImport: Sendable {
                 filled.insert(column)
             }
             if let column = positions[.totp], !record.cells[column].isEmpty {
-                if TOTP(record.cells[column]) == nil {
+                if !isOwn, TOTP(record.cells[column]) == nil {
                     keep(column)
                     unusableCodes.append(record.number)
                 } else {
                     draft.totpSecret = record.cells[column]
+                }
+            }
+            if isOwn {
+                draft.urls += [value(.otherURLs)].addresses
+                draft.tags = value(.tags).lines
+                draft.favorite = value(.favorite) == "1"
+                if let column = positions[.customFields], !record.cells[column].isEmpty {
+                    if let fields = try? JSONDecoder().decode([CustomField].self, from: Data(record.cells[column].utf8)) {
+                        draft.customFields = fields
+                    } else {
+                        keep(column)
+                        filled.insert(column)
+                    }
                 }
             }
             guard draft != CredentialDraft() else {
@@ -142,7 +167,7 @@ public struct CSVImport: Sendable {
         self.unreadable = unreadable
         self.empty = empty
         self.unusableCodes = unusableCodes
-        keptColumns = kept.filter(filled.contains).map { table.columns[$0] }
+        keptColumns = filled.sorted().map { table.columns[$0] }
         self.leftOut = leftOut
     }
 }
@@ -228,7 +253,7 @@ extension CSVImport {
                                     unusableCodes: unusableCodes, empty: empty, unreadable: unreadable)
         var held = HeldValues(), candidates = DuplicateIndex()
         for login in logins {
-            held.insert(CredentialDraft(login), as: .login(login.id))
+            held.insert(CredentialDraft(comparing: login), as: .login(login.id))
             candidates.insert(login)
         }
         // The logins that rows of the file have as they are saved now.
@@ -244,21 +269,22 @@ extension CSVImport {
                 }
                 continue
             }
-            held.insert(row.draft, as: .row(row.number))
+            // Two logins of VaultKeep's file that look alike were two logins of the vault it came from.
+            if source != .vaultKeep { held.insert(row.draft, as: .row(row.number)) }
             // As `UnlockedVault.duplicates(of:)` looks at it; what gets saved stays as the file has it.
             let draft = (try? row.draft.cleaned()) ?? row.draft
             // The username decides before the website: an update writes the row's over the login's.
             let matches = UnlockedVault.byCloseness(
                 UnlockedVault.duplicates(of: draft, among: candidates.candidates(for: draft)),
                 to: row.draft.username).first?.sorted { $0.precedes($1) } ?? []
-            let sameWebsite = matches.first { !Set($0.urls.value).isDisjoint(with: row.draft.urls) }
+            let sameWebsite = matches.first { !Set($0.urls.value.addresses).isDisjoint(with: row.draft.urls) }
             guard let existing = sameWebsite ?? matches.first else {
                 preview.added.append(.init(number: row.number, draft: row.draft))
                 continue
             }
             inConflict.insert(row.number)
             preview.conflicts.append(.init(number: row.number, draft: row.draft, existing: existing,
-                                           differences: CredentialDraft(existing).lacks(row.draft, titleCounts: false)))
+                                           differences: CredentialDraft(comparing: existing).lacks(row.draft, titleCounts: false)))
         }
         for index in preview.conflicts.indices {
             let conflict = preview.conflicts[index]
@@ -270,6 +296,12 @@ extension CSVImport {
 }
 
 private extension CredentialDraft {
+    /// The values of a saved login as a row is compared with them.
+    init(comparing login: Credential) {
+        self.init(login)
+        urls = urls.addresses
+    }
+
     /// The fields of `row` whose value this login does not have. Skipping the row loses nothing if there are none.
     /// Another title alone does not count, unless the title is what tells such a row apart: `titleCounts`, or the row
     /// has no website, or neither a username nor a password.
@@ -290,6 +322,8 @@ private extension CredentialDraft {
         }
         if !notes.holdsNotes(row.notes) { fields.append(.notes) }
         if !row.customFields.allSatisfy(holds) { fields.append(.customFields) }
+        if !row.tags.allSatisfy(tags.contains) { fields.append(.tags) }
+        if row.favorite, !favorite { fields.append(.favorite) }
         return fields
     }
 }
@@ -343,7 +377,7 @@ private struct DuplicateIndex {
     mutating func insert(_ login: Credential) {
         let user = login.username.value.usernameKey
         var names: Set<String> = [login.title.value.lowercased()]
-        let hosts = Set(login.urls.value.compactMap { URLMatcher.site($0)?.host })
+        let hosts = Set(login.urls.value.addresses.compactMap { URLMatcher.site($0)?.host })
         var domains: Set<String> = []
         for host in hosts {
             byHost["\(user)\n\(host)", default: []].append(login)

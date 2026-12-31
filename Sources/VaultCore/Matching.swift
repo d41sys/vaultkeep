@@ -215,7 +215,7 @@ extension UnlockedVault {
         return a == b
     }
 
-    private static func hosts(of urls: [String]) -> Set<String> { Set(urls.compactMap { URLMatcher.site($0)?.host }) }
+    private static func hosts(of urls: [String]) -> Set<String> { Set(urls.addresses.compactMap { URLMatcher.site($0)?.host }) }
 
     /// Whether `draft`, whose websites have the hosts `draftHosts`, is the login with this title, username and websites.
     private static func isSame(_ draft: CredentialDraft, at draftHosts: Set<String>, title: String, username: String, urls: [String]) -> Bool {
