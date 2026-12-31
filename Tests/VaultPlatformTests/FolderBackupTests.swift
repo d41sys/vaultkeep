@@ -182,10 +182,10 @@ import Testing
         try add("One", to: session)
 
         let quit = Task { await backup.finishBeforeQuit() }
+        try await stall(disk)
         try await clock.pass(FolderBackup.quitPatience)
         await quit.value
 
-        #expect(disk.wasReached)
         // Nor does anything else wait for it: the vault can still be saved and locked.
         try add("Two", to: session)
         session.lock()

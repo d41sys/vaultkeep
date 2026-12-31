@@ -8,7 +8,7 @@ import VaultPlatform
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(2))) struct CSVImporterTests {
     let folder = TemporaryVaultFolder()
-    let downloads = FileManager.default.temporaryDirectory.appending(path: "CSVImporterTests-\(UUID().uuidString)")
+    var downloads: URL { folder.downloads }
 
     private func file(_ rows: String = "New,https://new.example,bob,pw,\n") throws -> URL {
         try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
