@@ -150,7 +150,8 @@ jobs:
           real export. Logins, passwords, one-time codes, tags, favorites, custom fields and old passwords arrive. Other
           items become logins without username and password, tagged with their type.
           Not imported: passkeys (they are not in the file; replace them before you leave 1Password), attached files and
-          documents (the app names each one), the labels of websites and items in the trash.
+          documents (the app names each one), the labels of websites, the descriptions of vaults, details of the
+          1Password account and items in the trash.
 
           VaultKeep has not had an independent security audit. It does not protect against malware running as your
           user. Read [SECURITY.md] before you trust it with passwords, and keep another copy of them. [README.md] and

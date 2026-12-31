@@ -207,7 +207,7 @@ import Testing
         #expect(preview.notImported(choices: [:]) == ["comments", "new", "other"].map { .init(1, .unknown($0)) })
     }
 
-    /// The export as the format page shows it, with `rest` added at each level above the items.
+    /// The export as the format page shows it, with what is given added at that level above the items.
     private func export(file: String = "", account: String = "", accountAttributes: String = "", vault: String = "",
                         description: String = "") -> Data {
         File.archive(Data("""
