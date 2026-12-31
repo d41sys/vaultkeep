@@ -280,12 +280,17 @@ struct TagPill: View {
     var systemImage = "tag.fill"
 
     var body: some View {
-        Label(text, systemImage: systemImage)
-            .font(.caption.weight(.medium))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, VKSpace.sm - 2)
-            .padding(.vertical, VKSpace.xxs)
-            .background(VKSurface.subtle, in: Capsule())
+        // Not a Label: a form gives one's icon a column of its own, far from the words.
+        HStack(spacing: VKSpace.xxs) {
+            Image(systemName: systemImage)
+                .accessibilityHidden(true)
+            Text(text)
+        }
+        .font(.caption.weight(.medium))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, VKSpace.sm - 2)
+        .padding(.vertical, VKSpace.xxs)
+        .background(VKSurface.subtle, in: Capsule())
     }
 }
 

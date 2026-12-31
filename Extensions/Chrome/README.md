@@ -107,6 +107,10 @@ extension ID shown in `chrome://extensions` (`chrome-extension://jnpmkdcgfenmdid
 - The toolbar popup lists the logins saved for the current site. You can search them by words of the title and username,
   with or without accents, copy the username, password or current one-time code, and fill the page. VaultKeep does the
   copying, so a copy is cleared and kept on this Mac like one made in the app; the popup never writes to the clipboard.
+- **Add this site to a login**, a button in the popup on a site without a login and otherwise under its **⋯** button,
+  adds the page's scheme, host and port to a login you choose in the app. The app gets only that address and answers with
+  the chosen login's title and username, never its password. An `http` page is not added to a login with an `https`
+  address. The popup closes when the app comes forward; open it again to see what happened.
 - Command-Shift-L fills the page when exactly one login is saved for it and the page has a login form outside any frame.
   Otherwise, or when VaultKeep is locked or the browser is not connected, it opens the toolbar popup. The same site
   rules apply as for any fill, and only your key press starts it, not a page. You can change the key at
