@@ -45,6 +45,7 @@ async function openPopup(replies) {
     value: { clipboard: { writeText: async (value) => { written.push(value); } } },
   });
   globalThis.chrome = {
+    commands: { getAll: async () => [{ name: '_execute_action', shortcut: '⇧⌘Y' }, { name: 'fill-login', shortcut: '⇧⌘L' }] },
     tabs: { query: async () => [{ id: 7 }] },
     runtime: {
       sendMessage: async (message) => {
@@ -69,6 +70,9 @@ test('copying goes through the app, and the popup writes nothing to the clipboar
   const popup = await openPopup(replies);
   const [toast, message, logins] = ['toast', 'message', 'logins'].map((id) => document.getElementById(id));
 
+  assert.equal(document.getElementById('shortcut').textContent, 'Press ⇧⌘L to fill the login for a page.');
+  assert.equal(document.getElementById('shortcut').hidden, false);
+
   await popup.click('Copy username');
   assert.equal(toast.textContent, 'Username copied');
   await popup.click('Copy password');
@@ -79,7 +83,8 @@ test('copying goes through the app, and the popup writes nothing to the clipboar
   await popup.click('generate');
   assert.equal(toast.textContent, 'New password copied');
 
-  assert.deepEqual(popup.sent.slice(3), [
+  // After the four that load the popup.
+  assert.deepEqual(popup.sent.slice(4), [
     { type: 'popup-copy', tabId: 7, id: 'id-1', field: 'username' },
     { type: 'popup-copy', tabId: 7, id: 'id-1', field: 'password' },
     { type: 'popup-copy', tabId: 7, id: 'id-1', field: 'totp' },

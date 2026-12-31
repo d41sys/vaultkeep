@@ -166,6 +166,11 @@ public final class BrowserCoordinator: BrowserVaultProvider {
         pendingSave = nil
     }
 
+    /// Closing the window is "Not now", never an answer that lasts.
+    public func closeSavePrompt() {
+        answerSave(.decline)
+    }
+
     public func revoke(_ clientID: String) {
         service.revoke(clientID: clientID)
     }
