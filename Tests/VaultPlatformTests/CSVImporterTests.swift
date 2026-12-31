@@ -56,7 +56,7 @@ import VaultPlatform
         #expect(try session.store.backups().count == backups + 1)
         #expect(exists(url))
 
-        importer.deleteFile()
+        await importer.deleteFile()
         #expect(!exists(url))
     }
 
@@ -269,7 +269,7 @@ import VaultPlatform
         _ = try file("Later,https://later.example,bob,pw,\n")
 
         await importer.importLogins()
-        importer.deleteFile()
+        await importer.deleteFile()
 
         #expect(try titlesOnDisk() == ["Example", "New"])
         #expect(exists(url))
@@ -284,7 +284,7 @@ import VaultPlatform
         try FileManager.default.removeItem(at: url)
 
         await importer.importLogins()
-        importer.deleteFile()
+        await importer.deleteFile()
 
         #expect(try titlesOnDisk() == ["Example", "New"])
         guard case .gone = importer.fileState else { return #expect(Bool(false), "not reported as gone") }
@@ -299,7 +299,7 @@ import VaultPlatform
 
         await importer.open(link)
         await importer.importLogins()
-        importer.deleteFile()
+        await importer.deleteFile()
 
         #expect(!exists(url))
     }

@@ -69,7 +69,8 @@ extension CredentialDraft {
             d.notes = row.notes
         }
         let saved = d.urls.addresses
-        d.urls += row.urls.filter { !saved.contains($0) && !saved.hasSecurely($0) }
+        let held = CredentialDraft(urls: saved)
+        d.urls += row.urls.filter { !saved.contains($0) && !held.mustNotRemember($0) }
         d.tags += row.tags.filter { !d.tags.contains($0) }
         if row.favorite { d.favorite = true }
         for field in row.customFields { d.add(field) }
@@ -184,17 +185,6 @@ extension [String] {
         if allSatisfy({ !$0.unicodeScalars.contains(where: isBreak) && !isBlank($0) }) { return self }
         return flatMap { $0.unicodeScalars.split(whereSeparator: isBreak).map { String($0) } }.filter { !isBlank($0) }
     }
-
-    /// Whether `url` is an http address of a site that one of these has with https.
-    func hasSecurely(_ url: String) -> Bool {
-        guard let site = URLMatcher.site(url), !site.isSecure else { return false }
-        return contains {
-            URLMatcher.site($0).map { $0.isSecure && $0.host == site.host && $0.port == site.port } ?? false
-        }
-    }
-
-    /// Whether an import adds none of an address of `urls` to these, for that reason.
-    func leavesOut(_ urls: [String]) -> Bool { urls.contains { !contains($0) && hasSecurely($0) } }
 }
 
 extension String {

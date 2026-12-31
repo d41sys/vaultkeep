@@ -62,7 +62,7 @@ import VaultPlatform
         let saved = try #require(try loginsOnDisk().first { $0.title.value == "New" })
         #expect(saved.passwordHistory.map(\.password) == ["before"])
         #expect(try folder.store.backups().count == 1)
-        importer.deleteFile()
+        await importer.deleteFile()
         #expect(!exists(url))
 
         // The same items again: nothing to add.
@@ -83,6 +83,21 @@ import VaultPlatform
         guard case .imported(let report) = importer.phase else { return #expect(Bool(false), "not imported") }
         #expect(report.completed == 1 && report.updated == 0 && report.added == 0)
         #expect(try loginsOnDisk().count == 2)
+    }
+
+    /// The size is looked at before anything is read: the file of the test is a hole.
+    @Test func aFileOverFourGigabytesIsRefusedAsSuch() async throws {
+        let importer = LoginImporter(session: try await unlocked())
+        let url = try file(Data())
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.truncate(atOffset: 5 << 30)
+        try handle.close()
+
+        await importer.open(url)
+
+        guard case .refused(let error) = importer.phase else { return #expect(Bool(false), "not refused") }
+        #expect(error as? OnePasswordFileError == .fileTooLarge)
+        try FileManager.default.removeItem(at: url)
     }
 
     @Test(arguments: [

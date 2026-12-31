@@ -24,6 +24,12 @@ public struct ImportAttachment: Sendable, Equatable {
     public let file: String
 }
 
+/// An http address of an item that a saved login does not get.
+public struct LeftOutAddress: Sendable, Equatable {
+    public let number: Int
+    public let address: String
+}
+
 /// The logins of a file, read but not yet compared with a vault. Every reader makes one.
 public struct LoginImport: Sendable {
     public static let rowLimit = 20_000
@@ -70,6 +76,8 @@ public struct ImportPreview: Sendable {
         /// The fields in which the row has what the login does not, and whether it has older passwords besides.
         public let differences: [ImportField]
         public let addsOldPasswords: Bool
+        /// How many of the row's old passwords the history of the login has no place for.
+        public let oldPasswordsLeftOut: Int
         /// The row only adds to the login: nothing that both have differs.
         public let completes: Bool
         /// False if updating would take from the login what another row of the file has, if a row before this one
@@ -113,8 +121,10 @@ public struct ImportPreview: Sendable {
     public fileprivate(set) var alreadySaved: [Int] = []
     /// Of those, the ones that only repeat a row in conflict, by that row's number: they are lost if it is skipped.
     public fileprivate(set) var repeats: [Int: [Int]] = [:]
-    /// The numbers of the rows whose http address is not added to a login that has the site with https.
-    public fileprivate(set) var insecureAddresses: [Int] = []
+    /// The http addresses that are not added to a login that has an https one.
+    public fileprivate(set) var insecureAddresses: [LeftOutAddress] = []
+    /// The numbers of the rows that are skipped although the full history of the login lacks old passwords of theirs.
+    public fileprivate(set) var fullHistories: [Int] = []
     public let unreadable: [Int]
     /// What each item is called, by its number. Empty where rows are told apart by their numbers.
     public let names: [Int: String]
@@ -144,6 +154,7 @@ public struct ImportPreview: Sendable {
         func same(_ a: Match, _ b: Match) -> Bool {
             a.number == b.number && a.existing.id == b.existing.id && a.canUpdate == b.canUpdate
                 && a.differences == b.differences && a.addsOldPasswords == b.addsOldPasswords && a.replaced == b.replaced
+                && a.oldPasswordsLeftOut == b.oldPasswordsLeftOut
         }
         return added.map(\.number) == other.added.map(\.number) && alreadySaved == other.alreadySaved
             && completions.elementsEqual(other.completions, by: same) && conflicts.elementsEqual(other.conflicts, by: same)
@@ -170,11 +181,12 @@ extension LoginImport {
         var kept: Set<UUID> = [], completed: Set<UUID> = []
         var inConflict: Set<Int> = []
         for row in rows {
-            if let (holder, saved) = held.holder(of: row) {
+            if let (holder, saved, history) = held.holder(of: row) {
                 preview.alreadySaved.append(row.number)
-                if saved.urls.leavesOut(row.draft.urls) { preview.insecureAddresses.append(row.number) }
                 switch holder {
-                case .login(let id): kept.insert(id)
+                case .login(let id):
+                    kept.insert(id)
+                    if !saved.holds(row.history, history: history) { preview.fullHistories.append(row.number) }
                 case .row(let number):
                     if inConflict.contains(number) { preview.repeats[number, default: []].append(row.number) }
                 }
@@ -184,10 +196,25 @@ extension LoginImport {
             if !isOwnFile { held.insert(row.draft, history: row.history, as: .row(row.number)) }
             // As `UnlockedVault.duplicates(of:)` looks at it; what gets saved stays as the file has it.
             let draft = (try? row.draft.cleaned()) ?? row.draft
+            let duplicates = UnlockedVault.duplicates(of: draft, among: candidates.candidates(for: draft))
+            func leaveOut(_ saved: CredentialDraft) {
+                preview.insecureAddresses += saved.barred(row.draft.urls).map { .init(number: row.number, address: $0) }
+            }
+            // A login that has all of the row but the addresses it does not get.
+            let holder = duplicates.lazy.map { (login: $0, saved: CredentialDraft(comparing: $0)) }.first {
+                !$0.saved.barred(row.draft.urls).isEmpty
+                    && $0.saved.lacks(row.draft, titleCounts: false, exceptBarred: true).isEmpty
+                    && $0.saved.holdsOrIsFull(row.history, history: $0.login.passwordHistory)
+            }
+            if let holder {
+                preview.alreadySaved.append(row.number)
+                kept.insert(holder.login.id)
+                leaveOut(holder.saved)
+                continue
+            }
             // The username decides before the website: an update writes the row's over the login's.
-            let matches = UnlockedVault.byCloseness(
-                UnlockedVault.duplicates(of: draft, among: candidates.candidates(for: draft)),
-                to: row.draft.username).first?.sorted { $0.precedes($1) } ?? []
+            let matches = UnlockedVault.byCloseness(duplicates, to: row.draft.username).first?
+                .sorted { $0.precedes($1) } ?? []
             let sameWebsite = matches.first { !Set($0.urls.value.addresses).isDisjoint(with: row.draft.urls) }
             guard let existing = sameWebsite ?? matches.first else {
                 preview.added.append(row)
@@ -195,14 +222,18 @@ extension LoginImport {
             }
             inConflict.insert(row.number)
             let saved = CredentialDraft(comparing: existing)
-            if saved.urls.leavesOut(row.draft.urls) { preview.insecureAddresses.append(row.number) }
+            leaveOut(saved)
             // A login is completed by one row. Which of several logins a row means, only the user can say.
-            let completes = matches.count == 1 && saved.isCompleted(by: row.draft) && completed.insert(existing.id).inserted
-            let match = ImportPreview.Match(number: row.number, draft: row.draft, history: row.history,
-                                            existing: existing,
-                                            differences: saved.lacks(row.draft, titleCounts: false),
-                                            addsOldPasswords: !saved.holds(row.history, history: existing.passwordHistory),
-                                            completes: completes)
+            let completes = duplicates.count == 1
+                && saved.isCompleted(by: row.draft) && completed.insert(existing.id).inserted
+            let replaces = !row.draft.password.isEmpty && !saved.password.isEmpty
+                && !row.draft.password.hasSameBytes(as: saved.password)
+            let match = ImportPreview.Match(
+                number: row.number, draft: row.draft, history: row.history, existing: existing,
+                differences: saved.lacks(row.draft, titleCounts: false, exceptBarred: true),
+                addsOldPasswords: !saved.holdsOrIsFull(row.history, history: existing.passwordHistory),
+                oldPasswordsLeftOut: saved.unfit(row.history, history: existing.passwordHistory, replaces: replaces),
+                completes: completes)
             if completes { preview.completions.append(match) } else { preview.conflicts.append(match) }
         }
         for index in preview.conflicts.indices {
@@ -228,16 +259,30 @@ private extension CredentialDraft {
             let fields = Dictionary(grouping: customFields, by: \.name)
             guard row.customFields.allSatisfy({ fields[$0.name] == nil || holds($0) }) else { return false }
         }
-        return taking(row).lacks(row, titleCounts: false).isEmpty
+        return taking(row).lacks(row, titleCounts: false, exceptBarred: true).isEmpty
     }
 
-    /// Whether these passwords are the login's: its password, one of `history`, or too old for a full history.
+    /// The addresses of `urls` that this saved login lacks and does not get.
+    func barred(_ urls: [String]) -> [String] { urls.filter { !self.urls.contains($0) && mustNotRemember($0) } }
+
+    /// Whether these passwords are the login's: its password or one of `history`.
     func holds(_ old: [PasswordHistoryEntry], history: [PasswordHistoryEntry]) -> Bool {
-        old.allSatisfy { entry in
-            entry.password.hasSameBytes(as: password)
-                || history.contains { $0.password.hasSameBytes(as: entry.password) }
-                || history.count >= Credential.historyLimit && history.last.map { entry.stamp <= $0.stamp } == true
-        }
+        old.allSatisfy { has($0, history: history) }
+    }
+
+    /// `holds`, or `history` is full, and an import adds nothing to it.
+    func holdsOrIsFull(_ old: [PasswordHistoryEntry], history: [PasswordHistoryEntry]) -> Bool {
+        history.count >= Credential.historyLimit || holds(old, history: history)
+    }
+
+    /// How many of `old` that the login lacks find no free place. A replaced password takes one of them.
+    func unfit(_ old: [PasswordHistoryEntry], history: [PasswordHistoryEntry], replaces: Bool) -> Int {
+        let free = Credential.historyLimit - history.count - (replaces ? 1 : 0)
+        return max(0, old.count { !has($0, history: history) } - max(0, free))
+    }
+
+    private func has(_ old: PasswordHistoryEntry, history: [PasswordHistoryEntry]) -> Bool {
+        old.password.hasSameBytes(as: password) || history.contains { $0.password.hasSameBytes(as: old.password) }
     }
 }
 
@@ -250,14 +295,15 @@ private extension CredentialDraft {
 
     /// The fields of `row` whose value this login does not have. Skipping the row loses nothing if there are none.
     /// Another title alone does not count, unless the title is what tells such a row apart: `titleCounts`, or the row
-    /// has no website, or neither a username nor a password.
-    func lacks(_ row: CredentialDraft, titleCounts: Bool) -> [ImportField] {
+    /// has no website, or neither a username nor a password. `exceptBarred` passes over the addresses the login does
+    /// not get.
+    func lacks(_ row: CredentialDraft, titleCounts: Bool, exceptBarred: Bool = false) -> [ImportField] {
         var fields: [ImportField] = []
         if titleCounts || row.urls.isEmpty || row.username.isEmpty && row.password.isEmpty, !row.title.isEmpty,
            row.title != title {
             fields.append(.title)
         }
-        if !row.urls.allSatisfy({ urls.contains($0) || urls.hasSecurely($0) }) { fields.append(.url) }
+        if !row.urls.allSatisfy({ urls.contains($0) || exceptBarred && mustNotRemember($0) }) { fields.append(.url) }
         if !row.username.isEmpty, !row.username.utf8.elementsEqual(username.utf8) { fields.append(.username) }
         // By bytes: Swift takes two spellings of an accented letter for the same, a website does not.
         if !row.password.isEmpty, !row.password.utf8.elementsEqual(password.utf8) { fields.append(.password) }
@@ -295,11 +341,11 @@ private struct HeldValues {
     }
 
     /// The first that has every value of `row`, with what it has. The vault's logins were put in first.
-    func holder(of row: ImportPreview.Addition) -> (Holder, CredentialDraft)? {
+    func holder(of row: ImportPreview.Addition) -> (Holder, CredentialDraft, [PasswordHistoryEntry])? {
         let draft = row.draft
         // Any of these lists has every entry that could hold the row. The shortest is taken: one password, username or
-        // website can be shared by thousands. An http address can be held by the https one.
-        var lists: [[Int]] = draft.urls.filter { !$0.lowercased().hasPrefix("http:") }.map { byURL[$0] ?? [] }
+        // website can be shared by thousands.
+        var lists: [[Int]] = draft.urls.map { byURL[$0] ?? [] }
         if !draft.password.isEmpty { lists.append(byPassword[draft.password] ?? []) }
         if !draft.username.isEmpty { lists.append(byUsername[draft.username] ?? []) }
         // Without either of those the title counts, so that thousands of notes are not each compared with all.
@@ -310,8 +356,9 @@ private struct HeldValues {
             if case .row = entries[index].holder { isFromFile = true }
             let entry = entries[index]
             if entry.draft.lacks(draft, titleCounts: isFromFile).isEmpty,
-               entry.draft.holds(row.history, history: entry.history) {
-                return (entry.holder, entry.draft)
+               isFromFile ? entry.draft.holds(row.history, history: entry.history)
+                   : entry.draft.holdsOrIsFull(row.history, history: entry.history) {
+                return (entry.holder, entry.draft, entry.history)
             }
         }
         return nil

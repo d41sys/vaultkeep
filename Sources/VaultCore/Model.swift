@@ -156,12 +156,14 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
         passwordHistory = []
     }
 
-    /// Adds passwords the login had elsewhere to the history, but none it has already. Returns whether any was added.
+    /// Adds passwords the login had elsewhere, newest first, to the free places of the history, so that none saved here
+    /// is pushed out; none it has already. Returns whether any was added.
     mutating func remember(_ old: [PasswordHistoryEntry]) -> Bool {
         guard !old.isEmpty else { return false }
         var held = Set(passwordHistory.map { Data($0.password.utf8) })
         held.insert(Data(password.value.utf8))
         let new = old.filter { !$0.password.isEmpty && held.insert(Data($0.password.utf8)).inserted }
+            .prefix(max(0, Self.historyLimit - passwordHistory.count))
         let history = Self.normalizedHistory(passwordHistory + new)
         guard history != passwordHistory else { return false }
         passwordHistory = history

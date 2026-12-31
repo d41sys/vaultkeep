@@ -237,7 +237,9 @@ struct CredentialDetailView: View {
             VStack(spacing: 0) {
                 if historyExpanded {
                     ForEach(c.passwordHistory, id: \.stamp) { entry in
-                        VKMetadataRow(label: "Set \(entry.stamp.date.formatted(date: .abbreviated, time: .shortened))") {
+                        // An imported password can have no date.
+                        VKMetadataRow(label: entry.stamp.millis == 0 ? "Old password"
+                                      : "Set \(entry.stamp.date.formatted(date: .abbreviated, time: .shortened))") {
                             SecretText(value: entry.password, revealed: revealedHistory.contains(entry.stamp))
                         } accessory: {
                             RevealButton(label: "old password",

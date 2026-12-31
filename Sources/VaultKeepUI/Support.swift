@@ -37,6 +37,8 @@ enum ErrorText {
             case .damagedData: return "The data in this file is damaged. \(again)"
             case .tooLarge:
                 return "This file is too large. The limit is \(LoginImport.onePuxDataLimit / 1_048_576) MB of data, not counting attached files."
+            case .fileTooLarge:
+                return "This file is too large. A .1pux file can be at most 4 GB, attached files included."
             case .tooManyItems:
                 return "This file has too many items. The limit is \(LoginImport.rowLimit.formatted())."
             }

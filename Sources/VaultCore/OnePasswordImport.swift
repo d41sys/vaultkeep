@@ -12,7 +12,7 @@ struct OnePasswordItem {
 
     struct OldPassword {
         var password: String
-        /// Seconds since 1970; zero if the file does not say.
+        /// When the password stopped being used, in seconds since 1970; zero if the file does not say.
         var time: Double
     }
 
@@ -21,6 +21,8 @@ struct OnePasswordItem {
     var title = "", username = "", password = "", notes = ""
     var urls: [String] = [], tags: [String] = [], fields: [Field] = [], history: [OldPassword] = []
     var attachments: [String] = []
+    /// When the item was made, in seconds since 1970; zero if the file does not say.
+    var created = 0.0
     /// The vault's name, if the file has more than one vault.
     var vault: String?
     var favorite = false, archived = false, trashed = false
@@ -28,6 +30,8 @@ struct OnePasswordItem {
 
 extension LoginImport {
     static let attachmentsName = "Attached files"
+    /// How many custom fields an item gets; adding one looks at all before it.
+    static let fieldLimit = 1000
 
     /// The logins of a 1Password export. A nil item is one that could not be read.
     init(onePassword items: [OnePasswordItem?]) {
@@ -60,7 +64,7 @@ extension LoginImport {
             // A title that two fields share does not say which is which.
             var titles: [String: Int] = [:]
             for field in item.fields { titles[field.title, default: 0] += 1 }
-            var hasOtherCode = false
+            var hasOtherCode = false, more: [String] = []
             for field in item.fields where !field.value.isEmpty {
                 if field.isOneTimeCode {
                     if draft.totpSecret.isEmpty, TOTP(field.value) != nil {
@@ -71,33 +75,52 @@ extension LoginImport {
                 }
                 var name = field.title.isEmpty ? "Field" : field.title
                 if titles[field.title, default: 0] > 1, !field.section.isEmpty { name = "\(field.section): \(name)" }
+                guard draft.customFields.count < Self.fieldLimit else {
+                    more.append("\(name): \(field.value)")
+                    continue
+                }
                 draft.add(CustomField(name: name, value: field.value, isSecret: field.isSecret || field.isOneTimeCode))
+            }
+            if !more.isEmpty {
+                draft.add(CustomField(name: "More fields", value: more.joined(separator: "\n"), isSecret: true))
             }
             if hasOtherCode { otherCodes.append(number) }
             if !item.attachments.isEmpty {
                 draft.add(CustomField(name: Self.attachmentsName, value: item.attachments.joined(separator: "\n")))
                 attachments += item.attachments.map { .init(number: number, file: $0) }
             }
-            guard draft != CredentialDraft() else {
-                empty.append(number)
-                continue
-            }
-
-            // Newest first. The counter keeps two of the same second apart.
-            var seen: Set<Data> = [Data(draft.password.utf8)]
-            let history = item.history.sorted { $0.time > $1.time }
-                .filter { !$0.password.isEmpty && seen.insert(Data($0.password.utf8)).inserted }
-                .prefix(Credential.historyLimit)
-                .enumerated().map { position, old in
-                    let millis = old.time > 0 ? min(old.time * 1000, Double(now)) : 0
-                    return PasswordHistoryEntry(password: old.password, stamp: Stamp(
-                        millis: UInt64(millis), counter: UInt32(Credential.historyLimit - position), node: Self.importNode))
+            let history = Self.history(of: item, password: draft.password, now: now)
+            if draft == CredentialDraft() {
+                guard !history.isEmpty else {
+                    empty.append(number)
+                    continue
                 }
+                draft.title = "Old passwords"
+            }
             rows.append(.init(number: number, draft: draft, history: history))
         }
         self.init(sourceName: "1Password", isOwnFile: false, rows: rows, unreadable: unreadable, empty: empty,
                   keptColumns: [], leftOut: [], unusableCodes: otherCodes, names: names, trashed: trashed,
                   attachments: attachments, isFromOnePassword: true)
+    }
+
+    /// The old passwords of `item`, newest first, each stamped with when it was set: when the one before it stopped
+    /// being used, and for the oldest when the item was made. Where the file does not say, the stamp has no time.
+    private static func history(of item: OnePasswordItem, password: String, now: UInt64) -> [PasswordHistoryEntry] {
+        let old = item.history.sorted { $0.time > $1.time }
+        var seen: Set<Data> = [Data(password.utf8)]
+        return old.indices
+            .filter { !old[$0].password.isEmpty && seen.insert(Data(old[$0].password.utf8)).inserted }
+            .prefix(Credential.historyLimit)
+            .enumerated().map { position, index in
+                var set = index + 1 < old.count ? old[index + 1].time : item.created
+                // An item made after its oldest password was dropped, as a copy can be, does not date it.
+                if old[index].time > 0, set > old[index].time { set = 0 }
+                let millis = set > 0 ? min(set * 1000, Double(now)) : 0
+                // The counter keeps the order of two of the same time, or of none.
+                return PasswordHistoryEntry(password: old[index].password, stamp: Stamp(
+                    millis: UInt64(millis), counter: UInt32(Credential.historyLimit - position), node: importNode))
+            }
     }
 
     /// The device that imported passwords are said to be from: the same in every import, so that a password two

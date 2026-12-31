@@ -96,14 +96,14 @@ For any other CSV file, the first row must name the columns. You need a column f
 5. Import. VaultKeep makes a backup first and saves all logins at once, or none.
 6. The file still holds your passwords in plain text. Delete it. VaultKeep offers to do that, and the file does not go to the Trash.
 
-Completing and updating never clear anything. An update takes the file's values: the old password goes to the history, and an old username, note or one-time code is kept as a secret field. An `http` address is not added to a login that has the site with `https`.
+Completing and updating never clear anything. An update takes the file's values: the old password goes to the history, and an old username, note or one-time code is kept as a secret field. An `http` address is never added to a login that has an `https` one. Old passwords from a file fill only the free places of the history, which keeps 50.
 
-A CSV file can be at most 20 MB and 20,000 rows. A `.1pux` file can hold at most 200 MB of data, not counting attached files, and 20,000 items.
+A CSV file can be at most 20 MB and 20,000 rows. A `.1pux` file can be at most 4 GB, with at most 200 MB of data besides attached files, and 20,000 items.
 
 ### From 1Password
 
 - **Imported:** logins and passwords with title, websites, username, password, notes, favorite, tags, one-time code, custom fields and old passwords (the newest 50). Other items, such as cards, notes and identities, become logins without username and password, tagged with their type. Archived items are tagged `archived`. With more than one vault, the vault's name is a tag.
-- **Not imported:** passkeys, attached files and documents, and items in the trash. VaultKeep names each attached file; save those from 1Password before you leave it.
+- **Not imported:** passkeys, attached files and documents, the labels of websites, and items in the trash. VaultKeep names each attached file; save those from 1Password before you leave it.
 - **Passkeys** are not in the file. On each site where you use one, create a new passkey elsewhere or set a password before you leave 1Password.
 
 You can also add logins one at a time, or paste text on the Paste & Parse screen and check what VaultKeep read before you save it. Updating a saved login from pasted text never replaces its one-time code. A different code is kept as a secret field.

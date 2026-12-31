@@ -70,7 +70,7 @@ struct LoginImportView: View {
                 .disabled(importer.isSaving)
         case .imported(let report):
             ImportReportForm(report: report, fileName: importer.fileName, fileState: importer.fileState,
-                             onDelete: importer.deleteFile)
+                             onDelete: { Task { await importer.deleteFile() } })
         }
     }
 
@@ -178,7 +178,12 @@ struct ImportPreviewList: View {
                          : "A second or unusable one-time code, kept as a secret custom field: \(named(preview.unusableCodes, preview.names)).")
                 }
                 if !preview.insecureAddresses.isEmpty {
-                    note("An http address is not added to a login that has the site with https: \(named(preview.insecureAddresses, preview.names)).")
+                    note("An http address is not added to a login that has an https one: \(addresses(preview.insecureAddresses)).")
+                }
+                if !preview.fullHistories.isEmpty {
+                    note(preview.names.isEmpty
+                         ? "Old passwords not added, because the history of the login is full: \(rows(preview.fullHistories))."
+                         : "Old passwords not added, because the history of the login is full: \(named(preview.fullHistories, preview.names)).")
                 }
                 if !preview.keptColumns.isEmpty {
                     note("Kept as secret custom fields: \(columns(preview.keptColumns)).")
@@ -259,12 +264,14 @@ struct ImportPreviewList: View {
         let title = match.existing.displayTitle
         let host = match.draft.urls.lazy.compactMap { URLMatcher.site($0)?.host }.first
         let account = [match.draft.username, host ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
-        let number = preview.names.isEmpty ? "row \(match.number)" : nil
+        // Two items can match one login, and then only their own titles tell them apart.
+        let name = preview.names[match.number]
+        let number = preview.names.isEmpty ? "row \(match.number)" : name.flatMap { $0 == title ? nil : "“\($0)” in the file" }
         let second = [account, number ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
         let differs = (match.differences.map(\.title) + (match.addsOldPasswords ? ["old passwords"] : []))
             .formatted(.list(type: .and))
         return LabeledContent {
-            Picker("For \(title), \(number ?? preview.names[match.number] ?? "")", selection: Binding(
+            Picker("For \(title), \(number ?? name ?? "")", selection: Binding(
                 get: { choices[match.number] ?? match.defaultChoice }, set: { choices[match.number] = $0 })) {
                 ForEach(match.choices, id: \.self) {
                     Text($0.title(completes: match.completes)).tag($0)
@@ -280,10 +287,15 @@ struct ImportPreviewList: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Text(match.completes ? "Adds \(differs)"
+                Text(match.completes ? "Adds \(differs)\(keptTitle(match))"
                      : match.canUpdate ? "Different \(differs)" : "Different \(differs) · can only be added: \(reason(match))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                if match.oldPasswordsLeftOut > 0 {
+                    Text("\(match.oldPasswordsLeftOut) old passwords do not fit: the history keeps \(Credential.historyLimit)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 if !match.completes, match.canUpdate, !match.replaced.isEmpty {
                     Text("Update keeps the old \(match.replaced.map(\.title).formatted(.list(type: .and))) in secret fields")
                         .font(.caption)
@@ -297,6 +309,21 @@ struct ImportPreviewList: View {
 }
 
 extension ImportPreviewList {
+    /// Said on a completion whose title in the file is another: it is not stored.
+    private func keptTitle(_ match: ImportPreview.Match) -> String {
+        let saved = match.existing.title.value
+        guard !saved.isEmpty, !match.draft.title.isEmpty, match.draft.title != saved else { return "" }
+        return " · keeps the title “\(saved)”"
+    }
+
+    /// Each left-out address with the item it is from.
+    private func addresses(_ leftOut: [LeftOutAddress]) -> String {
+        listed(leftOut) {
+            let host = URLMatcher.site($0.address)?.host ?? $0.address
+            return "\(host) of \(preview.names[$0.number].map { "“\($0)”" } ?? "row \($0.number)")"
+        }
+    }
+
     private func reason(_ conflict: ImportPreview.Match) -> String {
         if conflict.differences.contains(.title) { return "an update keeps the saved title" }
         return "the file has more for this login"
@@ -430,7 +457,14 @@ private func rows(_ numbers: [Int]) -> String {
 
 /// The items by name, or the rows by number where they have no names.
 private func named(_ numbers: [Int], _ names: [Int: String]) -> String {
-    names.isEmpty ? rows(numbers) : numbers.map { "“\(names[$0] ?? String($0))”" }.formatted(.list(type: .and))
+    names.isEmpty ? rows(numbers) : listed(numbers) { "“\(names[$0] ?? String($0))”" }
+}
+
+/// Cut after 20: thousands of names in one text would have to be laid out at once.
+private func listed<Element>(_ elements: [Element], _ name: (Element) -> String) -> String {
+    let shown = 20
+    let more = elements.count > shown ? ["\(elements.count - shown) more"] : []
+    return (elements.prefix(shown).map(name) + more).formatted(.list(type: .and))
 }
 
 /// "the column “pin”", "the columns “pin” and “junk”".

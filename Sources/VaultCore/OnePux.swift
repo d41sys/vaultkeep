@@ -8,7 +8,10 @@ public enum OnePasswordFileError: Error, Equatable, Sendable {
     /// A ZIP file without the data file of a 1Password export.
     case notAnExport
     case damagedData
+    /// The data file in the archive is over the limit.
     case tooLarge
+    /// The whole file, attached files included, is over what a ZIP file without the large format holds.
+    case fileTooLarge
     case tooManyItems
 }
 
@@ -39,6 +42,8 @@ private struct OnePux {
     private typealias Object = [String: Any]
 
     private var item = OnePasswordItem()
+    /// The names of the item's documents, which the file can give in two places.
+    private var documents: Set<String> = []
 
     static func items(in data: Data) throws(OnePasswordFileError) -> [OnePasswordItem?] {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? Object,
@@ -65,7 +70,8 @@ private struct OnePux {
 
     private static func item(_ raw: Any) -> OnePasswordItem? {
         guard var object = raw as? Object else { return nil }
-        if let wrapped = object["item"] as? Object { object = wrapped }
+        var beside: Any?
+        if let wrapped = object["item"] as? Object { (beside, object) = (object["file"], wrapped) }
         // A file that stands by itself among the items.
         if object["overview"] == nil, object["details"] == nil, let file = object["file"] as? Object,
            let name = attachmentName(file) {
@@ -74,12 +80,14 @@ private struct OnePux {
         guard object["overview"] != nil || object["details"] != nil else { return nil }
         var reader = OnePux()
         reader.read(object)
+        if let beside, !reader.item.trashed { reader.attach(beside, as: "Attached file") }
         return reader.item
     }
 
     private mutating func read(_ object: Object) {
         let category = object["categoryUuid"] as? String ?? ""
         item.type = category == "001" || category == "005" ? nil : Self.types[category] ?? "1Password item"
+        item.created = (object["createdAt"] as? NSNumber)?.doubleValue ?? 0
         item.favorite = (object["favIndex"] as? NSNumber)?.intValue ?? 0 > 0
         let state = object["state"] as? String
         item.archived = state == "archived"
@@ -121,20 +129,13 @@ private struct OnePux {
                 keep("Old password", old)
             }
         }
-        if let document = details["documentAttributes"] {
-            if let name = (document as? Object).flatMap(Self.attachmentName) {
-                item.attachments.append(name)
-            } else {
-                keep("Document", document)
-            }
-        }
-        if let file = object["file"] {
-            if let name = (file as? Object).flatMap(Self.attachmentName) {
-                item.attachments.append(name)
-            } else {
-                keep("Attached file", file)
-            }
-        }
+        if let document = details["documentAttributes"] { attach(document, as: "Document") }
+        if let file = object["file"] { attach(file, as: "Attached file") }
+    }
+
+    private mutating func attach(_ file: Any, as title: String) {
+        guard let name = (file as? Object).flatMap(Self.attachmentName) else { return keep(title, file) }
+        if documents.insert(name).inserted { item.attachments.append(name) }
     }
 
     /// A field of the web form the login was saved from.

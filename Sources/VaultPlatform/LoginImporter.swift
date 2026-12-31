@@ -38,7 +38,7 @@ public final class LoginImporter {
     }
 
     /// What became of the file after the import.
-    public enum FileState {
+    public enum FileState: Sendable {
         case kept
         case deleted
         /// It was no longer there.
@@ -57,6 +57,7 @@ public final class LoginImporter {
     public private(set) var isSaving = false
     /// The last try to import saved nothing, because the vault had changed: the preview is a new one.
     public private(set) var vaultChanged = false
+    @ObservationIgnored private var isDeleting = false
     /// By row number; a conflict without one is added as new.
     public var choices: [Int: ConflictChoice] = [:]
     /// What the user says the columns of a file of no known source hold.
@@ -219,21 +220,27 @@ public final class LoginImporter {
     }
 
     /// Deletes the imported file, not to the Trash, if it still holds what was imported.
-    public func deleteFile() {
-        guard case .imported = phase, let file else { return }
+    public func deleteFile() async {
+        guard case .imported = phase, let file, !isDeleting else { return }
+        isDeleting = true
+        defer { isDeleting = false }
+        let generation = generation
+        let state = await Self.delete(file, holding: digest)
+        if generation == self.generation { fileState = state }
+    }
+
+    /// Off the main actor: the file is read whole, and can be gigabytes.
+    private nonisolated static func delete(_ file: URL, holding digest: Data?) async -> FileState {
         let scoped = file.startAccessingSecurityScopedResource()
         defer { if scoped { file.stopAccessingSecurityScopedResource() } }
         do {
-            guard VaultSession.digest(try Data(contentsOf: file, options: .mappedIfSafe)) == digest else {
-                fileState = .changed
-                return
-            }
+            guard VaultSession.digest(try Data(contentsOf: file, options: .mappedIfSafe)) == digest else { return .changed }
             try FileManager.default.removeItem(at: file)
-            fileState = .deleted
+            return .deleted
         } catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile {
-            fileState = .gone
+            return .gone
         } catch {
-            fileState = .notDeleted(error)
+            return .notDeleted(error)
         }
     }
 
@@ -255,7 +262,7 @@ public final class LoginImporter {
         // A 1Password export holds the attached files too, which are not read: it is mapped, not copied into memory.
         let isNamedOnePux = url.pathExtension.lowercased() == "1pux"
         guard values.fileSize ?? 0 <= (isNamedOnePux ? Int(UInt32.max) : LoginImport.byteLimit) else {
-            throw isNamedOnePux ? OnePasswordFileError.tooLarge : ImportError.tooLarge
+            throw isNamedOnePux ? OnePasswordFileError.fileTooLarge : ImportError.tooLarge
         }
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
         let file: File
