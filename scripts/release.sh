@@ -44,6 +44,8 @@ cp LICENSE NOTICE "$APP/Contents/Resources/"
 # Where NOTICE says it is.
 mkdir -p "$APP/Contents/Resources/Sources/CArgon2"
 cp Sources/CArgon2/LICENSE "$APP/Contents/Resources/Sources/CArgon2/"
+mkdir -p "$APP/Contents/Resources/Sources/VaultCore"
+cp Sources/VaultCore/PasswordRulesList-LICENSE.txt "$APP/Contents/Resources/Sources/VaultCore/"
 
 # The Info.plist of the Xcode build, with its build settings filled in. Without the app group and keychain group
 # keys: an ad-hoc signature grants neither, and the app falls back to its defaults.
