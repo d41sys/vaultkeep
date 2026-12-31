@@ -53,6 +53,10 @@ public final class VaultSession {
         case needsRecovery
         /// The vault file is no longer the one the user agreed to replace.
         case fileChanged
+        /// The place picked for a copy is in the folder of the vault.
+        case inVaultFolder
+        /// What was picked to start from is not a regular file, or too large for a vault file.
+        case notAVaultFile
     }
 
     /// Changes that are only in memory because they could not be written.
@@ -103,6 +107,8 @@ public final class VaultSession {
     private static let damagedFileKey = "VaultKeepDamagedFile"
     /// A backup opened with no vault open, to look at until the user confirms replacing the vault file with it.
     public internal(set) var openedBackup: OpenedBackup?
+    /// A file opened where there is no vault, until the user confirms starting from it.
+    public internal(set) var openedFile: OpenedFile?
     /// Raised to make a backup that is still opening come to nothing, like `lockCount` for unlocking.
     @ObservationIgnored var backupRequest = 0
     /// Runs before the vault file is replaced with a backup: what was synced from other devices has to be asked for
@@ -350,7 +356,7 @@ public final class VaultSession {
     }
 
     private var autoLockDeadline: ContinuousClock.Instant? {
-        guard vault != nil || openedBackup != nil, let autoLockInterval else { return nil }
+        guard vault != nil || openedBackup != nil || openedFile != nil, let autoLockInterval else { return nil }
         return lastActivity.advanced(by: autoLockInterval)
     }
 
@@ -622,7 +628,7 @@ public final class VaultSession {
     }
 
     /// Creating and joining write a new vault file, which must never happen where a vault is or was.
-    private func expectNoVaultToReplace() throws(SessionError) {
+    func expectNoVaultToReplace() throws(SessionError) {
         guard case .noVault = Self.closedState(store: store, defaults: defaults) else { throw .vaultExists }
     }
 

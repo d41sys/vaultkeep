@@ -4,7 +4,7 @@ import VaultCore
 
 /// Where a command that only reads gets its answer: the running app, or the file that `--vault` names.
 struct SourceOptions: ParsableArguments {
-    @Option(help: ArgumentHelp("Read this vault or backup file, without the app.", valueName: "file"), completion: .file())
+    @Option(help: ArgumentHelp("Read this vault, backup or encrypted copy file, without the app.", valueName: "file"), completion: .file())
     var vault: String?
 
     @Flag(help: "With --vault: read the master password from standard input.")
@@ -42,7 +42,7 @@ enum DirectMode {
         } catch VaultError.unsupportedFormat {
             throw AppConnection.fail("The file was written by a newer version of VaultKeep. Update VaultKeep.", code: 16)
         } catch VaultError.damaged, VaultError.unsupportedKDF {
-            throw AppConnection.fail("The file is damaged, or is not a vault file.", code: 16)
+            throw AppConnection.fail(VaultError.notAVaultFile, code: 16)
         }
     }
 }

@@ -38,6 +38,10 @@ _Avoid_: Snapshot, export
 A folder the user picks, to which the app copies the **Vault** on its own, one file per day and device. Its copies are **Backups** outside the app's own folder.
 _Avoid_: Sync folder, export folder
 
+**Encrypted Copy**:
+The **Vault** file, saved by the user to a place of their choice to keep or to move to another Mac. It holds everything, the **Generated Passwords** too, and opens with the **Master Password** in force when it was saved. Unlike a **Backup**, the app does not make it by itself and does not look after it.
+_Avoid_: Export, encrypted export, backup file
+
 **CSV Export**:
 A plain-text file of **Logins** for use in another program, which VaultKeep can also import. Anyone who opens it can read every password. It is not a **Backup**: it has no password history and no **Generated Passwords**.
 _Avoid_: Backup file, encrypted export
@@ -63,7 +67,7 @@ The CLI's normal way of working: it asks the running, **Unlocked** app and needs
 _Avoid_: Relay mode, connected mode
 
 **Direct Mode**:
-The CLI opens one **Vault** or **Backup** file that the user names, with the **Master Password**, without the app. It never writes.
+The CLI opens one **Vault**, **Backup** or **Encrypted Copy** file that the user names, with the **Master Password**, without the app. It never writes.
 _Avoid_: Offline mode, headless mode
 
 ### Release

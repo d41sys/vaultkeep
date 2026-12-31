@@ -1,6 +1,7 @@
 import Foundation
 import LocalTransport
 import Observation
+import UniformTypeIdentifiers
 import VaultCore
 import VaultPlatform
 import VaultSync
@@ -66,6 +67,7 @@ public final class AppModel {
     public let folderBackup: FolderBackup
     let csvImport: CSVImporter
     let csvExport: CSVExporter
+    let copySaver: EncryptedCopySaver
     /// What the menu bar asked of the main window.
     let windowRequests: MainWindowRequests
     private(set) var loginCommandRequest: LoginCommandRequest?
@@ -122,7 +124,13 @@ public final class AppModel {
         browser = BrowserCoordinator(session: session, keychainAccessGroup: configuration.keychainAccessGroup,
                                      onChange: { [weak sync] in sync?.vaultDidChange() })
         csvImport = CSVImporter(session: session)
-        csvExport = CSVExporter(session: session, chooseDestination: CSVExportView.chooseDestination)
+        csvExport = CSVExporter(session: session) {
+            await chooseFileToSave(named: "VaultKeep Export.csv", of: .commaSeparatedText)
+        }
+        copySaver = EncryptedCopySaver(session: session) {
+            await chooseFileToSave(named: "VaultKeep Copy.vaultkeep",
+                                   of: UTType(filenameExtension: "vaultkeep") ?? .data)
+        }
         windowRequests = MainWindowRequests(session: session)
         folderBackup = FolderBackup(session: session, deviceID: device.id, defaults: defaults)
         commands = CommandCoordinator(session: session, socketPath: SocketLocation.serverPath(
@@ -168,6 +176,9 @@ public final class AppModel {
     public func requestImport() { windowRequests.make(.importFile) }
 
     public func requestExport() { windowRequests.make(.exportFile) }
+
+    /// Ignored while the vault is locked.
+    public func requestEncryptedCopy() { windowRequests.make(.saveCopy) }
 
     func request(_ command: LoginCommand) {
         guard session.vault != nil else { return }

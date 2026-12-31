@@ -48,10 +48,11 @@ extension VaultSession {
         scheduleAutoLock()
     }
 
-    /// Also makes sure that a backup that is still opening does not end up open.
+    /// Also drops `openedFile`, and makes sure that what is still opening does not end up open.
     public func closeBackup() {
         backupRequest += 1
         openedBackup = nil
+        openedFile = nil
     }
 
     /// Replaces the vault file with `openedBackup`, once the user confirmed it, and unlocks it. The current file is
