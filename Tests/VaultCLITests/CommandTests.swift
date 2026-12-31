@@ -116,7 +116,7 @@ import VaultCore
         let app = try RunningApp()
         app.turnOnAccess()
         try await app.createVault()
-        let client = LocalSocketClient(paths: [app.socket], maxMessageLength: CommandProtocol.maxMessageLength)
+        let client = LocalSocketClient(path: app.socket, maxMessageLength: CommandProtocol.maxMessageLength)
         let newer = Data("{\"name\":\"vaultkeep-cli\",\"version\":2}\n{\"lock\":{}}".utf8)
 
         let reply = try await blocking { try client.exchange(newer) }

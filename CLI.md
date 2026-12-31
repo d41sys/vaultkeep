@@ -49,7 +49,7 @@ Vault: unlocked
 Terminal approved: no
 ```
 
-The vault is `unlocked`, `locked` or `none` (no vault yet). A damaged or missing vault file that has to be restored from a backup also shows as `locked`. Commands that need the vault then exit with 11 and say that the vault needs recovery: finish it in VaultKeep, or read a backup with `--vault`.
+The vault is `unlocked`, `locked`, `none` (no vault yet) or `unreachable` (VaultKeep cannot look into its folder, so it does not know). A damaged or missing vault file that has to be restored from a backup also shows as `locked`. Commands that need the vault then exit with 11 and say that the vault needs recovery: finish it in VaultKeep, or read a backup with `--vault`.
 
 ## lock
 
@@ -185,7 +185,7 @@ vaultkeep list --vault ~/Library/Application\ Support/VaultKeep/vault.vaultkeep
 printf '%s\n' "$MASTER_PASSWORD" | vaultkeep get "Example" --field username --vault backup.vaultkeep --password-stdin
 ```
 
-`list`, `get` and `totp` take `--vault <file>`. The master password is asked for on the terminal, or read from standard input with `--password-stdin`. It is never taken from an argument or the environment, and never sent to the app. The file and its folder are not changed. The file can be the vault, a backup or an encrypted copy saved with File, Save an Encrypted Copy. Use this over SSH, or to read a backup when the app cannot open the vault. Backups are in `~/Library/Application Support/VaultKeep/Backups`.
+`list`, `get` and `totp` take `--vault <file>`. The master password is asked for on the terminal, or read from standard input with `--password-stdin`. It is never taken from an argument or the environment, and never sent to the app. The file and its folder are not changed. The file can be the vault, a backup or an encrypted copy saved with File, Save an Encrypted Copy. Use this over SSH, or to read a backup when the app cannot open the vault. Backups are in `~/Library/Application Support/VaultKeep/Backups` (a signed build keeps them in `~/Library/Group Containers/<team identifier>.dev.vaultkeep/Vault/Backups`).
 
 ## JSON
 
@@ -211,7 +211,7 @@ vaultkeep list --json | jq -r '.logins[].title'
 | 0 | Done |
 | 1 | Failed: not saved, output or clipboard could not be written, the request or answer is too large, the file is missing or unreadable, or the app and the command are different versions |
 | 10 | VaultKeep is not running, or command-line access is off |
-| 11 | The vault is locked or needs recovery, or there is no vault yet |
+| 11 | The vault is locked or needs recovery, there is no vault yet, or its folder cannot be reached |
 | 12 | Refused, the approval timed out, another approval is open, or prompts are paused |
 | 13 | No such login or field, or a one-time-code secret that cannot be used |
 | 14 | The name matches more than one login or field |

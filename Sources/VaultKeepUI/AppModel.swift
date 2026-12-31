@@ -14,21 +14,21 @@ import UIKit
 
 /// Identifiers the signed apps share with their extensions. Set from the Xcode build (Info.plist keys
 /// `VaultKeepAppGroup` and `VaultKeepKeychainGroup`), so one source tree serves any team / bundle prefix.
+/// A source build has neither.
 public struct AppConfiguration: Sendable {
-    public var appGroup: String
+    public var appGroup: String?
     /// Full keychain access group including the team prefix, e.g. `ABCDE12345.dev.vaultkeep.shared`.
     public var keychainAccessGroup: String?
 
-    public init(appGroup: String, keychainAccessGroup: String?) {
+    public init(appGroup: String?, keychainAccessGroup: String?) {
         self.appGroup = appGroup
         self.keychainAccessGroup = keychainAccessGroup
     }
 
-    /// Reads the two Info.plist keys; falls back to `group.dev.vaultkeep` and the default keychain group.
+    /// The app group this process is signed for, and the keychain group of its Info.plist, if any.
     public static func fromBundle(_ bundle: Bundle = .main) -> AppConfiguration {
-        let group = bundle.object(forInfoDictionaryKey: "VaultKeepAppGroup") as? String
         let keychain = bundle.object(forInfoDictionaryKey: "VaultKeepKeychainGroup") as? String
-        return AppConfiguration(appGroup: group ?? "group.dev.vaultkeep",
+        return AppConfiguration(appGroup: VaultSession.appGroup(in: bundle),
                                 keychainAccessGroup: keychain.flatMap { $0.isEmpty ? nil : $0 })
     }
 
@@ -48,7 +48,8 @@ public struct AppConfiguration: Sendable {
 
     /// Settings shared with the app's extensions.
     var sharedDefaults: UserDefaults {
-        TrialDirectory.url() == nil ? UserDefaults(suiteName: appGroup) ?? .standard : defaults
+        TrialDirectory.url() == nil
+            ? appGroup.flatMap { UserDefaults(suiteName: $0) } ?? .standard : defaults
     }
 }
 
@@ -65,6 +66,7 @@ public final class AppModel {
     public let browser: BrowserCoordinator
     public let commands: CommandCoordinator
     public let folderBackup: FolderBackup
+    public let backupChecker: BackupChecker
     /// The one-time-code set-up link the user clicked.
     public let codeLinks: CodeLinkRequests
     let loginImport: LoginImporter
@@ -135,10 +137,11 @@ public final class AppModel {
         }
         windowRequests = MainWindowRequests(session: session)
         folderBackup = FolderBackup(session: session, deviceID: device.id, defaults: defaults)
+        backupChecker = BackupChecker(session: session, folder: folderBackup)
         codeLinks = CodeLinkRequests(session: session)
-        commands = CommandCoordinator(session: session, socketPath: SocketLocation.serverPath(
+        commands = CommandCoordinator(session: session, socketPath: SocketLocation.path(
             CommandProtocol.socketFileName, override: CommandProtocol.socketPathEnvironmentKey,
-            appGroupID: configuration.appGroup), defaults: defaults)
+            appGroup: configuration.appGroup), defaults: defaults)
         #endif
         if let seconds = defaults.object(forKey: Self.autoLockKey) as? Int {
             autoLockInterval = seconds > 0 ? .seconds(seconds) : nil
@@ -156,7 +159,7 @@ public final class AppModel {
         try? session.saveUnsavedChanges()
         sync.start()
         #if os(macOS)
-        browser.start(socketPath: BrowserConfiguration.defaultSocketPath(appGroupID: configuration.appGroup))
+        browser.start(socketPath: BrowserConfiguration.socketPath(appGroup: configuration.appGroup))
         commands.start()
         folderBackup.resume()
         #endif
@@ -215,7 +218,8 @@ public final class AppModel {
         }
     }
 
-    /// A stable random id per installation (stored in the App Group defaults) and the user-visible device name.
+    /// A stable random id per installation (stored in the defaults shared with the extensions) and the user-visible
+    /// device name.
     private static func localDevice(defaults: UserDefaults) -> DeviceInfo {
         let key = "VaultKeepDeviceID"
         let id = defaults.string(forKey: key).flatMap(UUID.init(uuidString:)) ?? {

@@ -181,6 +181,7 @@
   // MARK: Inline menu
 
   const MESSAGES = {
+    'folder-unreachable': 'macOS refused Chrome’s helper access to VaultKeep’s folder.',
     'app-not-running': 'Open VaultKeep to fill passwords.',
     'locked': 'Unlock VaultKeep to fill passwords.',
     'unknown-client': 'Connect VaultKeep from the toolbar button.',

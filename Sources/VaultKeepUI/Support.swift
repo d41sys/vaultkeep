@@ -119,6 +119,7 @@ enum ErrorText {
             switch error {
             case .locked: return "The vault is locked. Unlock it first."
             case .noVault: return "There is no vault on this device yet."
+            case .unreachable: return "VaultKeep cannot reach its folder."
             case .vaultExists: return "This device already has a vault."
             case .needsRecovery: return "Your vault file is missing. Open a backup in the VaultKeep window."
             case .fileChanged: return "The vault file changed meanwhile. Open the backup again."

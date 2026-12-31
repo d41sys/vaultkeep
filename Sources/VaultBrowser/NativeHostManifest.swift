@@ -58,6 +58,21 @@ public struct NativeHostManifest: Codable, Equatable, Sendable {
     public enum Browser: String, CaseIterable, Sendable {
         case chrome, chromeBeta, chromeDev, chromeCanary, chromium, brave, edge, vivaldi, arc
 
+        /// What the user calls it.
+        public var name: String {
+            switch self {
+            case .chrome: "Chrome"
+            case .chromeBeta: "Chrome Beta"
+            case .chromeDev: "Chrome Dev"
+            case .chromeCanary: "Chrome Canary"
+            case .chromium: "Chromium"
+            case .brave: "Brave"
+            case .edge: "Edge"
+            case .vivaldi: "Vivaldi"
+            case .arc: "Arc"
+            }
+        }
+
         public var profileDirectory: String {
             switch self {
             case .chrome: "Google/Chrome"
@@ -121,12 +136,58 @@ public struct NativeHostManifest: Codable, Equatable, Sendable {
     public static func register(appBundle: URL, extensionIDs: [String],
                                 applicationSupport: URL = applicationSupportDirectory,
                                 temporaryFolders: [String] = temporaryFolders) throws -> [URL] {
-        try checkLasting(appBundle, temporaryFolders: temporaryFolders)
-        let host = appBundle.resolvingSymlinksInPath().appending(path: "Contents/Helpers/vaultkeep-browser-host")
-            .path(percentEncoded: false)
-        guard FileManager.default.isExecutableFile(atPath: host) else { throw Error.missingHost }
+        let host = try lastingHost(in: appBundle, temporaryFolders: temporaryFolders)
         return try NativeHostManifest(hostPath: host, extensionIDs: extensionIDs)
             .install(applicationSupport: applicationSupport)
+    }
+
+    private static let hostFileName = "vaultkeep-browser-host"
+
+    /// The path of the host inside the app at `appBundle`, if a registration of it would keep working.
+    private static func lastingHost(in appBundle: URL, temporaryFolders: [String]) throws -> String {
+        try checkLasting(appBundle, temporaryFolders: temporaryFolders)
+        let host = appBundle.resolvingSymlinksInPath().appending(path: "Contents/Helpers/\(hostFileName)")
+            .path(percentEncoded: false)
+        guard FileManager.default.isExecutableFile(atPath: host) else { throw Error.missingHost }
+        return host
+    }
+
+    /// The browsers whose registration starts the host of another copy of VaultKeep, if this app has a host that could
+    /// take its place. A file that is not a registration, or that names some other program, does not count.
+    public static func browsersStartingAnotherCopy(appBundle: URL, applicationSupport: URL = applicationSupportDirectory,
+                                                   temporaryFolders: [String] = temporaryFolders) -> [Browser] {
+        (try? repointed(appBundle: appBundle, applicationSupport: applicationSupport,
+                        temporaryFolders: temporaryFolders))?.map(\.browser) ?? []
+    }
+
+    /// Points those registrations at this app's host, keeping the extensions each one allows. Other browsers are
+    /// left as they are. Returns the files written.
+    @discardableResult
+    public static func reconnect(appBundle: URL, applicationSupport: URL = applicationSupportDirectory,
+                                 temporaryFolders: [String] = temporaryFolders) throws -> [URL] {
+        try repointed(appBundle: appBundle, applicationSupport: applicationSupport, temporaryFolders: temporaryFolders)
+            .map { _, url, manifest in
+                try JSONEncoder.browser.encode(manifest).write(to: url, options: .atomic)
+                return url
+            }
+    }
+
+    /// The registrations of another copy's host, as they would read for this one.
+    private static func repointed(appBundle: URL, applicationSupport: URL,
+                                  temporaryFolders: [String]) throws
+        -> [(browser: Browser, url: URL, manifest: NativeHostManifest)] {
+        let host = try lastingHost(in: appBundle, temporaryFolders: temporaryFolders)
+        return Browser.allCases.compactMap { browser in
+            let url = manifestURL(for: browser, applicationSupport: applicationSupport)
+            guard let data = try? Data(contentsOf: url),
+                  var manifest = try? JSONDecoder().decode(NativeHostManifest.self, from: data),
+                  manifest.name == hostName, manifest.path.hasPrefix("/") else { return nil }
+            let registered = URL(filePath: manifest.path)
+            guard registered.lastPathComponent == hostFileName,
+                  registered.resolvingSymlinksInPath().path(percentEncoded: false) != host else { return nil }
+            manifest.path = host
+            return (browser, url, manifest)
+        }
     }
 
     /// Removes the manifest from every browser. Returns the files removed.

@@ -112,7 +112,7 @@ private func copied(_ app: RunningApp) -> String? { app.pasteboard.string(forTyp
     /// The value goes to the clipboard in the app, so it is looked for on the socket itself.
     @Test func noValueCrossesTheSocket() async throws {
         let app = try await appWithSampleLogins()
-        let client = LocalSocketClient(paths: [app.socket], maxMessageLength: CommandProtocol.maxMessageLength)
+        let client = LocalSocketClient(path: app.socket, maxMessageLength: CommandProtocol.maxMessageLength)
         let request = CommandProtocol.encode(CommandRequest.copy(LoginName("Bank"), .password))
 
         // Off the main actor, which answers.

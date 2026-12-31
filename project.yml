@@ -1,8 +1,7 @@
 # XcodeGen spec: `brew install xcodegen && xcodegen generate`, then open VaultKeep.xcodeproj.
 # Before the first signed build, set DEVELOPMENT_TEAM below (or in Xcode) and, if dev.vaultkeep is taken in
-# your account, change VAULTKEEP_BUNDLE_PREFIX, VAULTKEEP_APP_GROUP and VAULTKEEP_KEYCHAIN_SUFFIX together.
-# The Chrome native host and the vaultkeep command look for their sockets in the group.dev.vaultkeep container
-# (SocketLocation.appGroupID); keep it in sync with VAULTKEEP_APP_GROUP.
+# your account, change VAULTKEEP_BUNDLE_PREFIX, both VAULTKEEP_APP_GROUP lines and VAULTKEEP_KEYCHAIN_SUFFIX together.
+# On the Mac the app group is named after the team. Every program there reads it from its own signature.
 name: VaultKeep
 options:
   bundleIdPrefix: dev.vaultkeep
@@ -20,6 +19,7 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     VAULTKEEP_BUNDLE_PREFIX: dev.vaultkeep
     VAULTKEEP_APP_GROUP: group.dev.vaultkeep
+    "VAULTKEEP_APP_GROUP[sdk=macosx*]": $(DEVELOPMENT_TEAM).dev.vaultkeep
     VAULTKEEP_KEYCHAIN_SUFFIX: dev.vaultkeep.shared
     ENABLE_HARDENED_RUNTIME: YES
     GENERATE_INFOPLIST_FILE: NO
@@ -120,6 +120,7 @@ targets:
       base:
         PRODUCT_NAME: vaultkeep-browser-host
         PRODUCT_BUNDLE_IDENTIFIER: $(VAULTKEEP_BUNDLE_PREFIX).browser-host
+        CODE_SIGN_ENTITLEMENTS: Apps/macOS/Helper.entitlements
         SKIP_INSTALL: YES
     dependencies:
       - package: VaultKeep

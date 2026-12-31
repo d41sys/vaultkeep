@@ -72,6 +72,14 @@ _Avoid_: Offline mode, headless mode
 
 ### Release
 
+**Signed Build**:
+The notarized app the project publishes. It has system AutoFill and Touch ID unlock, and keeps its **Vault** in a folder shared with its AutoFill extension.
+_Avoid_: Official build, release build
+
+**Source Build**:
+An app a person builds with Command Line Tools. It has neither AutoFill nor Touch ID unlock, and keeps its **Vault** in Application Support, apart from a **Signed Build**'s.
+_Avoid_: Development build, unsigned release
+
 **Supported**:
 A surface that v0.1.0 tests before release and accepts bug reports for.
 _Avoid_: Stable, official
