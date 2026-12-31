@@ -168,6 +168,41 @@ private struct SeededRNG: RandomNumberGenerator {
         #expect(p.count == 6 && p.allSatisfy(\.isNumber))
     }
 
+    @Test(arguments: [
+        "maxlength: 4;", "maxlength: 7; required: digit;", "allowed: [abcdefghi];", "required: [a];",
+        // Twenty sets of one character each would leave a password nothing to choose.
+        "allowed: digit; " + "abcdefghijklmnopqrst".map { "required: [\($0)];" }.joined(),
+    ])
+    func aPageCannotWeakenAPassword(rules: String) {
+        #expect(PasswordRules(parsing: rules).pageOptions(preferredLength: 20) == nil)
+    }
+
+    @Test func aPageWithoutCharacterRulesKeepsTheUsualClasses() throws {
+        let options = try #require(PasswordRules(parsing: "maxlength: 12; max-consecutive: 2;").pageOptions(preferredLength: 20))
+        var usual = PasswordOptions(length: 12)
+        usual.maxConsecutive = 2
+        #expect(Set(options.required.map(Set.init)) == Set(usual.required.map(Set.init)))
+        #expect(options.length == 12 && options.maxConsecutive == 2 && options.allowed.isEmpty)
+    }
+
+    @Test func aRequiredSetNamedOverAndOverDoesNotTakeThePasswordOver() throws {
+        var rng = SeededRNG(state: 10)
+        let rules = PasswordRules(parsing: "allowed: digit; " + String(repeating: "required: [a];", count: 40))
+        let options = try #require(rules.pageOptions(preferredLength: 20))
+        let password = try PasswordGenerator.password(options, using: &rng)
+        #expect(password.count == 20 && password.contains("a") && password.contains(where: \.isNumber))
+    }
+
+    @Test(arguments: [
+        ("allowed: digit;", 20), ("required: digit; maxlength: 8", 8), ("minlength: 30; maxlength: 12", 12),
+        ("minlength: 99999999999999999999; maxlength: -5", 20), ("minlength: 1000000000", 128),
+        (";;:::[[[", 20), ("required: [é😀]; maxlength: １２;", 20), ("", 20),
+    ])
+    func strangeRulesStillGiveAPassword(rules: String, length: Int) throws {
+        let options = try #require(PasswordRules(parsing: rules).pageOptions(preferredLength: 20))
+        #expect(try PasswordGenerator.password(options).count == length)
+    }
+
     @Test func excludeAmbiguousAppliesToRules() throws {
         var rng = SeededRNG(state: 9)
         let options = PasswordRules(parsing: "required: lower, upper, digit").options(excludeAmbiguous: true)

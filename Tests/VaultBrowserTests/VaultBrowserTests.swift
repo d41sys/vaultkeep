@@ -514,6 +514,81 @@ final class ConnectAttempt {
             .password?.count == 40)
     }
 
+    private func generate(_ rules: BrowserPayload.PageRules?, in h: Harness) async throws -> BrowserResult.GeneratedPassword {
+        let result = try await h.send(.generatePassword,
+                                      BrowserPayload.GeneratePassword(url: "https://shop.example/signup", rules: rules),
+                                      as: BrowserResult.GeneratedPassword.self)
+        // Whatever the page said, the password that goes back is the one that was stored.
+        #expect(h.provider.generated.last?.password == result.password)
+        return result
+    }
+
+    @Test func aRequestWithoutRulesIsAnsweredAsBefore() async throws {
+        let h = try Harness()
+        let result = try await generate(nil, in: h)
+        let password = try #require(result.password)
+        #expect(password.count == 20 && password.contains(where: \.isLowercase) && password.contains(where: \.isUppercase))
+        #expect(password.contains(where: \.isNumber) && password.contains { PasswordCharacters.special.contains($0) })
+        #expect(result.length == nil && result.rulesIgnored == nil)
+    }
+
+    @Test func aPagesRulesAreApplied() async throws {
+        let h = try Harness()
+        let digits = try await generate(.init(passwordRules: "required: digit;", maxLength: 12), in: h)
+        #expect(digits.password?.count == 12 && digits.password?.allSatisfy(\.isNumber) == true)
+        #expect(digits.length == 12 && digits.rulesIgnored == false)
+
+        let long = try await generate(.init(minLength: 32), in: h)
+        #expect(long.password?.count == 32 && long.length == 32 && long.rulesIgnored == false)
+
+        // The attribute and the rules both hold: the stricter limit of each.
+        let both = try await generate(.init(passwordRules: "minlength: 10; maxlength: 30", minLength: 24, maxLength: 16), in: h)
+        #expect(both.password?.count == 16 && both.length == 16)
+
+        // A limit that changes nothing is not worth a word.
+        let roomy = try await generate(.init(minLength: 8, maxLength: 64), in: h)
+        #expect(roomy.password?.count == 20 && roomy.length == nil && roomy.rulesIgnored == false)
+    }
+
+    @Test(arguments: [
+        BrowserPayload.PageRules(maxLength: 4), .init(maxLength: 0), .init(minLength: 12, maxLength: 6),
+        .init(passwordRules: "allowed: [ab]; maxlength: 12"), .init(passwordRules: "maxlength: 1;"),
+    ])
+    func rulesBelowTheFloorAreIgnored(rules: BrowserPayload.PageRules) async throws {
+        let result = try await generate(rules, in: try Harness())
+        #expect(result.password?.count == 20 && result.rulesIgnored == true && result.length == nil)
+    }
+
+    @Test func rulesThatAreTooLongAreIgnoredAndTheLengthAttributesStillHold() async throws {
+        let h = try Harness()
+        let atTheLimit = "required: digit;".padding(toLength: 1000, withPad: " ", startingAt: 0)
+        let within = try await generate(.init(passwordRules: atTheLimit), in: h)
+        #expect(within.password?.allSatisfy(\.isNumber) == true && within.rulesIgnored == false)
+
+        // 1,001 units, as the page counts them.
+        let over = "required: digit;" + String(repeating: "😀", count: 492) + "x"
+        for rules in [BrowserPayload.PageRules(passwordRules: over, maxLength: 12), .init(maxLength: 12, tooLong: true)] {
+            let result = try await generate(rules, in: h)
+            #expect(result.password?.count == 12 && result.password?.allSatisfy(\.isNumber) == false)
+            #expect(result.length == 12 && result.rulesIgnored == true)
+        }
+    }
+
+    @Test func theRulesAreReadAsTheExtensionSendsThem() async throws {
+        let h = try Harness()
+        let sent: [String: [String: String]] = ["rules": ["passwordRules": "required: digit;"]]
+        let result = try await h.send(.generatePassword, sent, as: BrowserResult.GeneratedPassword.self)
+        #expect(result.password?.allSatisfy(\.isNumber) == true && result.rulesIgnored == false)
+    }
+
+    @Test func lengthsThatAreNotNumbersAreABadRequestAndStoreNothing() async throws {
+        let h = try Harness()
+        await #expect(throws: BrowserErrorCode.badRequest) {
+            try await h.send(.generatePassword, ["rules": ["maxLength": "4"]], as: BrowserResult.GeneratedPassword.self)
+        }
+        #expect(h.provider.generated.isEmpty)
+    }
+
     @Test func aGeneratedPasswordIsStoredForItsSiteBeforeItIsReturned() async throws {
         let h = try Harness()
         let result = try await h.send(.generatePassword, BrowserPayload.GeneratePassword(url: "https://Shop.example/register?x=1"),

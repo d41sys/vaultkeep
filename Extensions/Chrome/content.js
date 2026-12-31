@@ -153,8 +153,19 @@
     return values.length > 0;
   }
 
+  function newPasswordFields(group) {
+    return group.passwords.filter((_, k) => group.newPasswords[k]);
+  }
+
   function fillNewPassword(group, password) {
-    group.passwords.forEach((el, k) => { if (group.newPasswords[k]) setValue(el, password); });
+    for (const el of newPasswordFields(group)) setValue(el, password);
+  }
+
+  /** What the menu says after a generated password was filled; undefined if the page's rules changed nothing. */
+  function generatedNote({ length, rulesIgnored }) {
+    const filled = length ? `Filled a password of ${length} characters.` : '';
+    if (rulesIgnored) return `${filled} VaultKeep ignored this form’s password rules. Check that the site accepts the password.`.trim();
+    return filled || undefined;
   }
 
   function fillOTP(group, code) {
@@ -382,11 +393,25 @@
     const items = [];
     if (target.kind === 'new-password') {
       items.push(item('Generate strong password', 'Fills the new password fields', async (visible) => {
-        const r = await ask({ type: 'generate' });
+        const rules = F.pageRules(newPasswordFields(target.group).map((el) => ({
+          passwordRules: el.getAttribute('passwordrules'), minLength: el.minLength, maxLength: el.maxLength,
+        })));
+        const r = await ask({ type: 'generate', rules });
         if (!r.ok) return note(failure(r));
         if (!visible()) return;
+        // An older app makes its usual password, which the form may cut short or refuse.
+        if (rules && r.result.rulesIgnored === undefined) {
+          return note('Nothing filled: this VaultKeep app cannot read the form’s password rules. Update VaultKeep.');
+        }
         fillNewPassword(target.group, r.result.password);
-        hide();
+        const said = generatedNote(r.result);
+        // Filling moved the focus, which closed the menu.
+        if (!said || !current) return hide();
+        ui.menu.hidden = false;
+        note(said);
+        // It lies over the form, often over its submit button.
+        ui.menu.firstChild.addEventListener('click', hide);
+        place();
       }));
     }
     if (!list.ok) {

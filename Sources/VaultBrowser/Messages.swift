@@ -202,6 +202,22 @@ public enum BrowserPayload {
         }
     }
 
+    /// What the new-password fields of a page say about the password, as the page wrote it. Not to be trusted.
+    public struct PageRules: Codable, Equatable, Sendable {
+        /// The longest `passwordRules` taken, in UTF-16 units, as the page counts them.
+        public static let maxTextLength = 1000
+        /// The `passwordrules` attribute.
+        public var passwordRules: String?
+        public var minLength: Int?
+        public var maxLength: Int?
+        /// The page's `passwordrules` was over `maxTextLength` and was left out.
+        public var tooLong: Bool?
+        public init(passwordRules: String? = nil, minLength: Int? = nil, maxLength: Int? = nil, tooLong: Bool? = nil) {
+            self.passwordRules = passwordRules; self.minLength = minLength
+            self.maxLength = maxLength; self.tooLong = tooLong
+        }
+    }
+
     /// `generate-password`. Length defaults to 20 and is clamped to `BrowserService.passwordLengthRange`.
     /// `url` is the page the password is for, stored with it; nil where there is no web page.
     public struct GeneratePassword: Codable, Equatable, Sendable {
@@ -209,8 +225,10 @@ public enum BrowserPayload {
         public var url: String?
         /// The app puts the password on the clipboard and does not send it back.
         public var copy: Bool?
-        public init(length: Int? = nil, url: String? = nil, copy: Bool? = nil) {
-            self.length = length; self.url = url; self.copy = copy
+        /// Nil when the page states nothing.
+        public var rules: PageRules?
+        public init(length: Int? = nil, url: String? = nil, copy: Bool? = nil, rules: PageRules? = nil) {
+            self.length = length; self.url = url; self.copy = copy; self.rules = rules
         }
     }
 
@@ -263,6 +281,10 @@ public enum BrowserResult {
     public struct GeneratedPassword: Codable, Equatable, Sendable {
         /// Nil when the app copied it instead.
         public var password: String?
+        /// The password's length, only when the page's rules made it another than asked for.
+        public var length: Int?
+        /// Nil for a request without rules. An app that does not read rules never sends it.
+        public var rulesIgnored: Bool?
     }
 
     /// Empty, except for a one-time code, which the extension shows.

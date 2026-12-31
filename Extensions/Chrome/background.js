@@ -240,7 +240,9 @@ const handlers = {
     const url = sender.tab ? sender.url : await tabURL(m.tabId).catch(() => undefined);
     // Only the popup can have the app copy the new password; the app then does not send it back.
     if (m.copy && sender.tab) throw new VaultKeepError('bad-request');
-    return call('generate-password', { length: m.length, url: url && isWebURL(url) ? url : undefined, copy: m.copy });
+    // The page's rules go to the app as the content script bounded them; the popup has no field to read any from.
+    const rules = sender.tab ? m.rules : undefined;
+    return call('generate-password', { length: m.length, url: url && isWebURL(url) ? url : undefined, copy: m.copy, rules });
   },
 
   // From content scripts; the URL is the sender's frame.
