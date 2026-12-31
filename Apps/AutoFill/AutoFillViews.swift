@@ -218,7 +218,7 @@ struct CredentialPicker: View {
                 .padding([.horizontal, .bottom])
                 .padding(.top, 8)
             if sections.matches.isEmpty && sections.others.isEmpty {
-                ContentUnavailableView(query.isEmpty ? emptyTitle : "No Results",
+                ContentUnavailableView(query.isEmpty ? (isPlainHTTP ? "Nothing for This Page" : emptyTitle) : "No Results",
                                        systemImage: kind == .password ? "key" : "number",
                                        description: Text(query.isEmpty ? emptyDetail : "Nothing matches “\(query)”."))
             } else {
@@ -252,8 +252,11 @@ struct CredentialPicker: View {
 
     private var allHeader: String { kind == .password ? "All Logins" : "All Codes" }
     private var emptyTitle: String { kind == .password ? "No Logins" : "No Verification Codes" }
+    /// Logins saved for https sites are left out of such a page's list, so an empty one does not mean an empty vault.
+    private var isPlainHTTP: Bool { sites.contains { URLMatcher.site($0)?.isSecure == false } }
     private var emptyDetail: String {
-        kind == .password
+        if isPlainHTTP { return "A login saved for an https site is not offered on an http page." }
+        return kind == .password
             ? "Logins you add in VaultKeep appear here."
             : "Add a setup key to a login in VaultKeep to fill its codes here."
     }
