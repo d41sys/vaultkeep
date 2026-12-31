@@ -63,6 +63,8 @@ public final class AppModel {
     #if os(macOS)
     public let browser: BrowserCoordinator
     public let commands: CommandCoordinator
+    /// The one-time-code set-up link the user clicked.
+    public let codeLinks: CodeLinkRequests
     let csvImport: CSVImporter
     let csvExport: CSVExporter
     /// What the menu bar asked of the main window.
@@ -122,6 +124,7 @@ public final class AppModel {
         csvImport = CSVImporter(session: session)
         csvExport = CSVExporter(session: session, chooseDestination: CSVExportView.chooseDestination)
         windowRequests = MainWindowRequests(session: session)
+        codeLinks = CodeLinkRequests(session: session)
         commands = CommandCoordinator(session: session, socketPath: SocketLocation.serverPath(
             CommandProtocol.socketFileName, override: CommandProtocol.socketPathEnvironmentKey,
             appGroupID: configuration.appGroup), defaults: defaults)

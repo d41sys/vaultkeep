@@ -9,6 +9,7 @@ import VaultPlatform
 public enum MacWindowID {
     public static let main = "main"
     public static let browserRequest = "browser-request"
+    public static let codeLink = "code-link"
 }
 
 /// The main window's sizes.
