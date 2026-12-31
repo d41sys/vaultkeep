@@ -75,6 +75,16 @@ If a site has no login because you saved yours for another address, open the Vau
 
 Repeat steps 4 and 5 after VaultKeep or Chrome restarts, or after the extension reloads. [Extensions/Chrome/README.md](Extensions/Chrome/README.md) says what the extension does.
 
+## One-time codes
+
+A login can make the codes a website asks for in two-factor authentication. When the website sets this up, give VaultKeep what it shows, in one of these ways:
+
+- **A setup key or link.** Edit the login and type or paste it as the one-time code.
+- **A QR code.** Edit the login, then drop or paste an image of the QR code, or choose the file.
+- **A setup link you can click** (it starts with `otpauth:`). The Mac app opens, asks you to unlock if it is locked, and shows the service and account from the link. Choose a login or make a new one. Nothing is saved until you do. A login that has another code is replaced only after you agree. VaultKeep forgets a link that you have not used after 10 minutes.
+
+Any web page can send such a link, so add the code only if you asked the website for it. Another app on your Mac may also open `otpauth:` links, and then macOS decides which app gets them.
+
 ## Import your logins
 
 VaultKeep imports CSV files, UTF-8 text with commas between the values. It recognises its own export and a Chrome export by their column names, not by their file names.

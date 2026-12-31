@@ -148,15 +148,18 @@ struct CredentialEditorView: View {
             case .failure(let error): errorMessage = ErrorText.message(for: error)
             }
         }
-        .alert(removesCode ? "Remove the one-time code?" : "Replace the one-time code?", isPresented: Binding(
-            get: { replacement != nil }, set: { if !$0 { replacement = nil } }),
-            presenting: replacement) { replacement in
-            Button(removesCode ? "Remove" : "Replace", role: .destructive) {
-                draft.totpSecret = replacement.secret
-                agreed = (replacement.secret, replacement.over)
-                // Once this question is closed: saving may ask another one.
-                if replacement.isSaving { Task { save() } }
-            }
+        .asksToReplaceACode($replacement,
+                            title: removesCode ? "Remove the one-time code?" : "Replace the one-time code?",
+                            action: removesCode ? "Remove" : "Replace") { replacement in
+            replacement.isSaving
+                ? "This login got a new one-time code while you were editing it. If you go on, the new code is lost."
+                : "The old one is lost once you save this login."
+        } replace: { replacement in
+            draft.totpSecret = replacement.secret
+            agreed = (replacement.secret, replacement.over)
+            // Once this question is closed: saving may ask another one.
+            if replacement.isSaving { Task { save() } }
+        } extra: { replacement in
             if replacement.isSaving {
                 Button("Keep the New Code") {
                     // A field that was not edited leaves the login's code alone.
@@ -165,11 +168,6 @@ struct CredentialEditorView: View {
                     Task { save() }
                 }
             }
-            Button("Cancel", role: .cancel) {}
-        } message: { replacement in
-            Text(replacement.isSaving
-                 ? "This login got a new one-time code while you were editing it. If you go on, the new code is lost."
-                 : "The old one is lost once you save this login.")
         }
         .errorAlert($errorMessage)
     }

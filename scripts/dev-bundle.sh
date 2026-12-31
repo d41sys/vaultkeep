@@ -81,6 +81,19 @@ mv -f "$BUNDLE/Contents/Helpers/vaultkeep-browser-host.new" "$BUNDLE/Contents/He
 		<string>_vaultkeep-sync._tcp</string>
 		<string>_vaultkeep-sync._udp</string>
 	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>One-time code set-up link</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>otpauth</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>
 PLIST

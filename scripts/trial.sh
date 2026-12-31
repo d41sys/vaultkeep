@@ -59,6 +59,8 @@ plutil -replace CFBundleExecutable -string trial "$PLIST"
 plutil -replace CFBundleIdentifier -string dev.vaultkeep.trial "$PLIST"
 plutil -replace CFBundleName -string "VaultKeep Trial" "$PLIST"
 plutil -replace CFBundleDisplayName -string "VaultKeep Trial" "$PLIST"
+# A set-up link clicked in a browser must reach your app, not the trial.
+plutil -remove CFBundleURLTypes "$PLIST"
 
 if [ -e "$APP" ]; then mv "$APP" "$WORK/old"; fi
 mv "$NEW" "$APP"

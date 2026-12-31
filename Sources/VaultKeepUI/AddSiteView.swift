@@ -11,10 +11,6 @@ struct AddSitePrompt: View {
     let answer: (UUID?) -> Void
     @State private var query = ""
     @State private var selection: UUID?
-    @FocusState private var searchFocused: Bool
-
-    /// The list keeps the height of all the logins, up to this many rows, so the window does not move while one types.
-    private static let visibleRows = 7
 
     var body: some View {
         let results = logins.matching(SearchQuery(query))
@@ -34,37 +30,9 @@ struct AddSitePrompt: View {
                     .textSelection(.enabled)
             }
 
-            // One quiet surface for the search and what it finds, with a line between them and no ring.
-            VStack(spacing: 0) {
-                HStack(spacing: VKSpace.xxs) {
-                    TextField("Search logins…", text: $query)
-                        .accessibilityLabel("Search logins")
-                        .textFieldStyle(.plain)
-                        .autocorrectionDisabled()
-                        .font(.title3)
-                        .focused($searchFocused)
-                        .focusedOnAppear($searchFocused)
-                        // A login that the search hides must not stay chosen.
-                        .onChange(of: query) {
-                            selection = nil
-                            onActivity()
-                        }
-                        .vkMovesSelection(from: selection, in: results.map(\.id)) { select($0) }
-                    if !query.isEmpty {
-                        VKIconButton(title: "Clear search", systemImage: "xmark.circle.fill") { query = "" }
-                    }
-                }
-                .padding(.leading, VKSpace.sm)
-                .padding(.trailing, VKSpace.inset)
-                .frame(height: VKLayout.metadataRowHeight)
-
-                Divider()
-
-                list(results)
-                    .frame(height: CGFloat(min(max(logins.count, 1), Self.visibleRows)) * VKLayout.rowHeight
-                        + 2 * VKSpace.inset)
-            }
-            .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.md + VKSpace.inset))
+            LoginSearchList(query: $query, selection: $selection,
+                            sections: [VKRowSection(title: nil, items: results)], loginCount: logins.count,
+                            onActivity: onActivity)
 
             if refused, let chosen {
                 Label("“\(chosen.displayTitle)” has an https address, so VaultKeep does not add this http one. Others on your network can read and change an http page.",
@@ -95,25 +63,5 @@ struct AddSitePrompt: View {
     }
 
     private var host: String { URLMatcher.site(request.url)?.host ?? request.url }
-
-    private func select(_ id: UUID) {
-        selection = id
-        onActivity()
-    }
-
-    @ViewBuilder private func list(_ results: [Credential]) -> some View {
-        if results.isEmpty {
-            Text(logins.isEmpty ? "VaultKeep has no logins yet." : "No login matches your search.")
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            VKSelectableList(rows: VKSelectableRows(
-                sections: [VKRowSection(title: nil, items: results)], selection: selection,
-                onSelect: { select($0.id) }
-            ) { credential, _ in
-                LoginRow(credential: credential, accountAlignment: .trailing) {} trailing: {}
-            } menu: { _ in EmptyView() })
-        }
-    }
 }
 #endif
