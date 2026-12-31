@@ -36,6 +36,8 @@ public final class BrowserCoordinator: BrowserVaultProvider {
     public private(set) var pendingAddSite: PendingAddSite?
     public private(set) var pendingSave: PendingSave?
     public private(set) var clients: [BrowserClient] = []
+    /// Counts the times the browser asked again while a window was open, so the UI can bring it forward.
+    public private(set) var askedAgainCount = 0
     public private(set) var serverError: String?
     /// Counts logins from the browser that could not be saved, so the UI can show the app and its warning.
     public private(set) var failedSaveCount = 0
@@ -70,12 +72,15 @@ public final class BrowserCoordinator: BrowserVaultProvider {
             approveAssociation: { [weak self] request in await self?.ask(request) ?? false },
             confirmSave: { [weak self] request in
                 guard let self else { return .decline }
+                self.session.noteActivity()
                 return await withCheckedContinuation { self.pendingSave = .init(request: request, reply: $0) }
             },
             chooseLogin: { [weak self] request in
                 guard let self else { return nil }
+                self.session.noteActivity()
                 return await withCheckedContinuation { self.pendingAddSite = .init(request: request, reply: $0) }
             },
+            showPrompt: { [weak self] in self?.askedAgainCount += 1 },
             clientsDidChange: { [weak self] clients in self?.persist(clients) })
         session.onLock { [weak self] in
             guard let self else { return }
@@ -151,6 +156,7 @@ public final class BrowserCoordinator: BrowserVaultProvider {
 
     /// Shows the prompt until the user answers, the time runs out, the vault locks or the browser stops waiting.
     private func ask(_ request: BrowserAssociationRequest) async -> Bool {
+        session.noteActivity()
         let id = UUID()
         let timeout = Task { [sleep] in
             await sleep(Self.connectTime)

@@ -94,6 +94,7 @@ struct BrowserRequestPresenter: ViewModifier {
             .onChange(of: model.browser.pendingAddSite?.id, initial: true) { _, id in
                 if id != nil { present() }
             }
+            .onChange(of: model.browser.askedAgainCount) { present() }
     }
 
     private func present() {

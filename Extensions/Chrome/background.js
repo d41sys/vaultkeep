@@ -64,6 +64,9 @@ async function call(action, payload) {
   }
 }
 
+/** Sends the connect request the app has not answered once more, which brings its window forward. */
+let askConnectAgain;
+
 /**
  * Asks the app to approve this browser session's key, for the connect window at the other end of `page`. The request
  * has a native port of its own, so that closing the window takes it back.
@@ -73,6 +76,7 @@ async function connect(page) {
   let native;
   page.onDisconnect.addListener(() => {
     closed = true;
+    askConnectAgain = undefined;
     native?.disconnect();
   });
   const tell = (message) => { if (!closed) page.postMessage(message); };
@@ -80,13 +84,18 @@ async function connect(page) {
     const { clientID, key } = await identity();
     tell({ code: await connectCode(key, clientID) });
     const brand = navigator.userAgentData?.brands?.find((b) => !/not.?a.?brand|chromium/i.test(b.brand))?.brand ?? 'Chromium';
-    const request = await signRequest(key, 'associate', clientID, { key: bytesToBase64(key), name: `${brand} extension` });
+    const payload = { key: bytesToBase64(key), name: `${brand} extension` };
+    const request = await signRequest(key, 'associate', clientID, payload);
     if (closed) return;
     const response = await new Promise((resolve, reject) => {
       native = chrome.runtime.connectNative(HOST_NAME);
       native.onMessage.addListener(resolve);
       native.onDisconnect.addListener(() => reject(new VaultKeepError('host-not-installed')));
       native.postMessage(request);
+      askConnectAgain = async () => {
+        const again = await signRequest(key, 'associate', clientID, payload);
+        await chrome.runtime.sendNativeMessage(HOST_NAME, again);
+      };
     });
     native.disconnect();
     await verifyResponse(key, request.nonce, response);
@@ -95,6 +104,8 @@ async function connect(page) {
     tell({ connected: true });
   } catch (error) {
     tell({ error: error instanceof VaultKeepError ? error.code : 'internal-error' });
+  } finally {
+    askConnectAgain = undefined;
   }
 }
 
@@ -172,6 +183,11 @@ async function saveLogin(url, username, password) {
   }
 }
 
+/** Asked again for something the app has a window open for: it brings that window forward. */
+function showPrompt() {
+  call('show-prompt', {}).catch(() => {}); // The first request is the one that reports.
+}
+
 /** "Add this site to a login" requests the app has not answered yet, by site. */
 const adding = new Map();
 const addedKey = (site) => `added:${site}`;
@@ -183,7 +199,9 @@ const addedKey = (site) => `added:${site}`;
 function addSite(url) {
   const site = new URL(url).origin;
   let answered = adding.get(site);
-  if (!answered) {
+  if (answered) {
+    showPrompt();
+  } else {
     answered = (async () => {
       await chrome.storage.session.remove(addedKey(site));
       let answer;
@@ -205,6 +223,8 @@ async function addSiteAnswer(url) {
   if (adding.has(site)) return { result: 'pending' };
   const key = addedKey(site);
   const { [key]: answer } = await chrome.storage.session.get(key);
+  // An answer that names a login is kept until the vault is open again.
+  if (answer?.login && (await status().catch(() => undefined))?.state !== 'unlocked') return null;
   if (answer) await chrome.storage.session.remove(key);
   return answer ?? null;
 }
@@ -281,6 +301,7 @@ const handlers = {
   // The app writes the clipboard, so the copy is cleared later and stays on this Mac.
   'popup-copy': async (m) => call('copy', { id: m.id, field: m.field, url: await tabURL(m.tabId) }),
   'popup-fill': (m) => fillTab(m.tabId, m.id),
+  'connect-again': () => { askConnectAgain?.().catch(() => {}); },
   'add-site': async (m) => addSite(await tabURL(m.tabId)),
   'add-site-answer': async (m) => addSiteAnswer(await tabURL(m.tabId)),
   'unsaved-list': () => unsaved.list(),
@@ -320,7 +341,9 @@ const handlers = {
     const username = typeof m.username === 'string' ? m.username : '';
     const key = JSON.stringify([new URL(url).origin, username, m.password]);
     let answer = saving.get(key);
-    if (!answer) {
+    if (answer) {
+      showPrompt();
+    } else {
       answer = saveLogin(url, username, m.password).finally(() => saving.delete(key));
       saving.set(key, answer);
     }
@@ -329,7 +352,7 @@ const handlers = {
 };
 
 const popupOnly = new Set(['status', 'popup-list', 'popup-copy', 'popup-fill', 'unsaved-list', 'unsaved-dismiss',
-  'never-state', 'never-remove', 'add-site', 'add-site-answer']);
+  'never-state', 'never-remove', 'add-site', 'add-site-answer', 'connect-again']);
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const handler = handlers[message?.type];

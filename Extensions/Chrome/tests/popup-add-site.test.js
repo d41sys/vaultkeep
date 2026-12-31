@@ -85,3 +85,11 @@ test('the next popup shows the answer that came after the last one closed', asyn
   const { elements } = await openPopup({ logins: [], answer: { result: 'save-failed' } });
   assert.equal(elements['added-text'].textContent, 'VaultKeep could not save the change. Open VaultKeep to see why.');
 });
+
+test('a failure of the helper or an unknown one is said in words', async () => {
+  for (const [result, words] of [['host-not-installed', /Chrome is not set up/], ['replayed-nonce', /could not do that/]]) {
+    const { elements } = await openPopup({ logins: [], answer: { result } });
+    assert.match(elements['added-text'].textContent, words);
+    assert.doesNotMatch(elements['added-text'].textContent, new RegExp(result));
+  }
+});

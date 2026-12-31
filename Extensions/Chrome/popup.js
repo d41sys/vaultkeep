@@ -39,7 +39,7 @@ async function ask(message) {
   return response.result;
 }
 
-const describe = (code) => MESSAGES[code] ?? `VaultKeep is unavailable (${code}).`;
+const describe = (code) => MESSAGES[code] ?? 'VaultKeep could not do that. Try again.';
 
 function say(code) {
   $('message').textContent = describe(code);
@@ -165,6 +165,8 @@ const ADD_ANSWERS = {
   'not-found': 'Not added: that login is no longer in VaultKeep.',
   'save-failed': 'VaultKeep could not save the change. Open VaultKeep to see why.',
   'unknown-client': 'Not added: this browser is not connected to VaultKeep.',
+  'bad-mac': 'Not added: connect this browser to VaultKeep again.',
+  'host-not-installed': 'Not added: Chrome is not set up for VaultKeep. In VaultKeep, open Settings, Browser, and click Connect Chrome.',
   'app-not-running': 'Not added: VaultKeep is not running.',
   // An app from before this request does not know it.
   'bad-request': 'Not added: update VaultKeep on this Mac, then try again.',
@@ -185,7 +187,7 @@ async function showAdded() {
   }
   if (!answer) return;
   const { result, login } = answer;
-  if (result !== 'added') return sayAdded(ADD_ANSWERS[result] ?? `Not added (${result}).`);
+  if (result !== 'added') return sayAdded(ADD_ANSWERS[result] ?? 'Not added: VaultKeep could not do that. Try again.');
   const who = login.username ? ` (${login.username})` : '';
   sayAdded(`Added this site to “${login.title}”${who}. Chrome can fill it here now.`);
 }
@@ -255,8 +257,10 @@ $('connect').addEventListener('click', async () => {
   try {
     const url = chrome.runtime.getURL('connect.html');
     const [open] = await chrome.runtime.getContexts({ documentUrls: [url] });
-    if (open) await chrome.windows.update(open.windowId, { focused: true });
-    else await chrome.windows.create({ url, type: 'popup', width: 380, height: 300 });
+    if (open) {
+      await chrome.windows.update(open.windowId, { focused: true });
+      await ask({ type: 'connect-again' }); // VaultKeep's window too, after Chrome's.
+    } else await chrome.windows.create({ url, type: 'popup', width: 380, height: 300 });
     window.close();
   } catch (e) {
     $('connect').disabled = false;

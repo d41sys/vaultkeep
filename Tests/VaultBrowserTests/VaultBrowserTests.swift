@@ -998,32 +998,63 @@ final class ConnectAttempt {
         #expect(asked().isEmpty)
     }
 
+    @Test func aBrowserDisconnectedWhileItsWindowWasOpenChangesNothing() async throws {
+        var revoke: @MainActor () -> Void = {}
+        let (h, _) = try choosing("Mail", [login("Mail", ["https://mail.com"])], meanwhile: { revoke() })
+        revoke = { h.service.revoke(clientID: h.clientID) }
+        await #expect(throws: BrowserErrorCode.unknownClient) { try await add(h, "https://webmail.example") }
+        #expect(h.provider.saves == 0 && h.provider.vault!.credentials[0].urls.value == ["https://mail.com"])
+    }
+
+    @Test func aBrowserDisconnectedWhileTheSavePromptWasOpenSavesNothing() async throws {
+        var revoke: @MainActor () -> Void = {}
+        let h = try Harness {
+            revoke()
+            return .save($0.draft)
+        }
+        revoke = { h.service.revoke(clientID: h.clientID) }
+        await #expect(throws: BrowserErrorCode.unknownClient) {
+            try await h.send(.saveLogin, BrowserPayload.SaveLogin(url: "https://a.com", username: "u", password: "1"),
+                             as: BrowserResult.SaveLogin.self)
+        }
+        #expect(h.provider.saves == 0 && h.provider.vault!.credentials.isEmpty)
+    }
+
     /// One window at a time, shared with the save prompt and the connect window.
     @Test func whileTheWindowIsOpenOtherPromptsAreBusyAndTheOtherWayRound() async throws {
         var chosen: CheckedContinuation<UUID?, Never>?
         var saved: CheckedContinuation<BrowserSaveDecision, Never>?
+        var shown = 0
         var h = try Harness()
         h = h.with(BrowserService(
             provider: h.provider, clients: h.service.clients, approveAssociation: { _ in false },
             confirmSave: { _ in await withCheckedContinuation { saved = $0 } },
-            chooseLogin: { _ in await withCheckedContinuation { chosen = $0 } }, now: { [now = h.now] in now }))
+            chooseLogin: { _ in await withCheckedContinuation { chosen = $0 } }, showPrompt: { shown += 1 }, now: { [now = h.now] in now }))
         let save = BrowserPayload.SaveLogin(url: "https://a.com", username: "u", password: "1")
         let key = Data(repeating: 9, count: 32)
         let connect = try BrowserRequest.signed(
             .associate, clientID: "client-002", key: key,
             payload: BrowserPayload.Associate(key: key.base64EncodedString(), name: "b"), date: h.now)
 
+        // With no window open there is nothing to bring forward.
+        _ = try await h.send(.showPrompt, BrowserPayload.Empty(), as: BrowserResult.Shown.self)
+        #expect(shown == 0)
+
         let adding = Task { [h] in try await add(h, "https://webmail.example") }
         while chosen == nil { await Task.yield() }
         await #expect(throws: BrowserErrorCode.busy) { try await h.send(.saveLogin, save, as: BrowserResult.SaveLogin.self) }
         await #expect(throws: BrowserErrorCode.busy) { try await add(h, "https://other.example") }
         #expect(await h.service.handle(connect).error == .busy)
+        #expect(shown == 3)
+        _ = try await h.send(.showPrompt, BrowserPayload.Empty(), as: BrowserResult.Shown.self)
+        #expect(shown == 4)
         chosen?.resume(returning: nil)
         _ = try await adding.value
 
         let saving = Task { [h] in try await h.send(.saveLogin, save, as: BrowserResult.SaveLogin.self) }
         while saved == nil { await Task.yield() }
         await #expect(throws: BrowserErrorCode.busy) { try await add(h, "https://other.example") }
+        #expect(shown == 5)
         saved?.resume(returning: .decline)
         _ = try await saving.value
     }

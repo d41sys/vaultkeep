@@ -249,5 +249,28 @@ final class Dialog: AuthenticationContext, Sendable {
         #expect(await add.response.value.error == .locked)
     }
 
+
+    /// A window that opens is the user at work, so the vault does not lock under it at once.
+    @Test func eachRequestThatOpensAWindowCountsAsActivity() async throws {
+        let app = try await App()
+        var before = ContinuousClock.now
+        let response = try await app.connect()
+        #expect(app.session.lastActivity >= before)
+        await app.approve()
+        _ = await response.value
+
+        before = .now
+        let save = try await app.save()
+        #expect(app.session.lastActivity >= before)
+        app.browser.answerSave(.decline)
+        _ = await save.response.value
+
+        before = .now
+        let add = try await app.addSite()
+        #expect(app.session.lastActivity >= before)
+        app.browser.answerAddSite(try #require(app.browser.pendingAddSite?.id), login: nil)
+        _ = await add.response.value
+    }
+
 }
 #endif

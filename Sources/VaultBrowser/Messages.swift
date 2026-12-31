@@ -35,6 +35,8 @@ public enum BrowserAction: String, Codable, Sendable, CaseIterable {
     case generatePassword = "generate-password"
     case copy
     case addSite = "add-site"
+    /// Brings the open window to the front, if there is one.
+    case showPrompt = "show-prompt"
 }
 
 /// Errors are sent unsigned, so the extension treats them only as a reason to not act.
@@ -309,6 +311,9 @@ public enum BrowserResult {
         /// Nil for a request without rules. An app that does not read rules never sends it.
         public var rulesIgnored: Bool?
     }
+
+    /// `show-prompt`.
+    public struct Shown: Codable, Equatable, Sendable {}
 
     /// Empty, except for a one-time code, which the extension shows.
     public struct Copied: Codable, Equatable, Sendable {

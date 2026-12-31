@@ -93,6 +93,7 @@ public final class BrowserService {
     private let approveAssociation: @MainActor (BrowserAssociationRequest) async -> Bool
     private let confirmSave: @MainActor (BrowserSaveRequest) async -> BrowserSaveDecision
     private let chooseLogin: @MainActor (BrowserAddSiteRequest) async -> UUID?
+    private let showPrompt: @MainActor () -> Void
     private let clientsDidChange: @MainActor ([BrowserClient]) -> Void
     private let now: () -> Date
     /// clientID -> nonce -> request timestamp, kept until the timestamp is too old to pass the freshness check.
@@ -107,17 +108,19 @@ public final class BrowserService {
     ///     the browser stops waiting.
     ///   - confirmSave: asks the user whether to save or update a submitted login.
     ///   - chooseLogin: asks the user which login gets the page's site; nil if they choose none.
+    ///   - showPrompt: brings the open window to the front, for someone who asks again.
     ///   - clientsDidChange: persist the list (Keychain); called after an approval or revocation.
     public init(provider: any BrowserVaultProvider,
                 clients: [BrowserClient] = [],
                 approveAssociation: @escaping @MainActor (BrowserAssociationRequest) async -> Bool,
                 confirmSave: @escaping @MainActor (BrowserSaveRequest) async -> BrowserSaveDecision,
                 chooseLogin: @escaping @MainActor (BrowserAddSiteRequest) async -> UUID? = { _ in nil },
+                showPrompt: @escaping @MainActor () -> Void = {},
                 clientsDidChange: @escaping @MainActor ([BrowserClient]) -> Void = { _ in },
                 now: @escaping () -> Date = Date.init) {
         self.provider = provider; self.clients = clients
         self.approveAssociation = approveAssociation; self.confirmSave = confirmSave
-        self.chooseLogin = chooseLogin; self.clientsDidChange = clientsDidChange; self.now = now
+        self.chooseLogin = chooseLogin; self.showPrompt = showPrompt; self.clientsDidChange = clientsDidChange; self.now = now
     }
 
     public func revoke(clientID: String) {
@@ -178,7 +181,7 @@ public final class BrowserService {
             case .getTOTP:
                 return .success(try totp(try decode(BrowserPayload.TOTP.self, request.payload)), nonce: request.nonce, key: key)
             case .saveLogin:
-                return .success(try await save(try decode(BrowserPayload.SaveLogin.self, request.payload)),
+                return .success(try await save(try decode(BrowserPayload.SaveLogin.self, request.payload), for: request.clientID),
                                 nonce: request.nonce, key: key)
             case .generatePassword:
                 return .success(try generate(try decode(BrowserPayload.GeneratePassword.self, request.payload)),
@@ -187,8 +190,11 @@ public final class BrowserService {
                 return .success(try copy(try decode(BrowserPayload.Copy.self, request.payload)),
                                 nonce: request.nonce, key: key)
             case .addSite:
-                return .success(try await addSite(try decode(BrowserPayload.AddSite.self, request.payload)),
+                return .success(try await addSite(try decode(BrowserPayload.AddSite.self, request.payload), for: request.clientID),
                                 nonce: request.nonce, key: key)
+            case .showPrompt:
+                if hasPrompt { showPrompt() }
+                return .success(BrowserResult.Shown(), nonce: request.nonce, key: key)
             }
         } catch {
             return .failure(error)
@@ -202,7 +208,7 @@ public final class BrowserService {
         guard provider.vault != nil else { throw .locked }
         if clients.contains(where: { $0.id == clientID && $0.key == key }) { return .init(clientID: clientID) }
         // Its window would cover a login prompt, and closing it would answer both.
-        guard !associationPending && !loginPromptPending else { throw .busy }
+        try requireNoPrompt()
         associationPending = true
         defer { associationPending = false }
         let approved = await approveAssociation(BrowserAssociationRequest(clientID: clientID, name: p.name, key: key))
@@ -282,7 +288,7 @@ public final class BrowserService {
         return result
     }
 
-    private func save(_ p: BrowserPayload.SaveLogin) async throws(BrowserErrorCode) -> BrowserResult.SaveLogin {
+    private func save(_ p: BrowserPayload.SaveLogin, for clientID: String) async throws(BrowserErrorCode) -> BrowserResult.SaveLogin {
         guard let origin = Self.webOrigin(p.url), let site = URLMatcher.site(p.url), !p.password.isEmpty else {
             throw .badRequest
         }
@@ -297,11 +303,12 @@ public final class BrowserService {
             return .init(result: .unchanged, id: same.id)
         }
         // A connect prompt hides this one, and closing that window would decline a save nobody saw.
-        guard !loginPromptPending && !associationPending else { throw .busy }
+        try requireNoPrompt()
         loginPromptPending = true
         defer { loginPromptPending = false }
         let decision = await confirmSave(BrowserSaveRequest(url: p.url, draft: draft, duplicates: duplicates,
                                                            offersNever: p.offersNever == true))
+        try requireClient(clientID)
         // About the site, not the vault, which may have locked meanwhile.
         if decision == .never { return .init(result: .never, id: nil) }
         // The user may have locked the vault while the prompt was up.
@@ -325,13 +332,14 @@ public final class BrowserService {
         return result
     }
 
-    private func addSite(_ p: BrowserPayload.AddSite) async throws(BrowserErrorCode) -> BrowserResult.AddSite {
+    private func addSite(_ p: BrowserPayload.AddSite, for clientID: String) async throws(BrowserErrorCode) -> BrowserResult.AddSite {
         guard let origin = Self.webOrigin(p.url), URLMatcher.site(origin) != nil else { throw .badRequest }
         guard provider.vault != nil else { throw .locked }
-        guard !loginPromptPending && !associationPending else { throw .busy }
+        try requireNoPrompt()
         loginPromptPending = true
         defer { loginPromptPending = false }
         let chosen = await chooseLogin(BrowserAddSiteRequest(url: origin))
+        try requireClient(clientID)
         // The user may have locked the vault while the window was up.
         guard let vault = provider.vault else { throw .locked }
         guard let id = chosen else { return .init(result: .declined, login: nil) }
@@ -352,6 +360,20 @@ public final class BrowserService {
     }
 
     // MARK: Helpers
+
+    private var hasPrompt: Bool { associationPending || loginPromptPending }
+
+    /// One window at a time. Whoever asks while one is open gets to see it.
+    private func requireNoPrompt() throws(BrowserErrorCode) {
+        guard hasPrompt else { return }
+        showPrompt()
+        throw .busy
+    }
+
+    /// The user may have disconnected the browser while a window was up.
+    private func requireClient(_ id: String) throws(BrowserErrorCode) {
+        guard clients.contains(where: { $0.id == id }) else { throw .unknownClient }
+    }
 
     private func decode<T: Decodable>(_ type: T.Type, _ payload: String) throws(BrowserErrorCode) -> T {
         do { return try JSONDecoder().decode(T.self, from: Data(payload.utf8)) } catch { throw .badRequest }

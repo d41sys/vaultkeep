@@ -34,22 +34,37 @@ struct AddSitePrompt: View {
                     .textSelection(.enabled)
             }
 
-            TextField("Search logins…", text: $query)
-                .autocorrectionDisabled()
-                .focused($searchFocused)
-                .vkField("Search logins")
-                .focusedOnAppear($searchFocused)
-                // A login that the search hides must not stay chosen.
-                .onChange(of: query) {
-                    selection = nil
-                    onActivity()
+            // One quiet surface for the search and what it finds, with a line between them and no ring.
+            VStack(spacing: 0) {
+                HStack(spacing: VKSpace.xxs) {
+                    TextField("Search logins…", text: $query)
+                        .accessibilityLabel("Search logins")
+                        .textFieldStyle(.plain)
+                        .autocorrectionDisabled()
+                        .font(.title3)
+                        .focused($searchFocused)
+                        .focusedOnAppear($searchFocused)
+                        // A login that the search hides must not stay chosen.
+                        .onChange(of: query) {
+                            selection = nil
+                            onActivity()
+                        }
+                        .vkMovesSelection(from: selection, in: results.map(\.id)) { select($0) }
+                    if !query.isEmpty {
+                        VKIconButton(title: "Clear search", systemImage: "xmark.circle.fill") { query = "" }
+                    }
                 }
-                .vkMovesSelection(from: selection, in: results.map(\.id)) { select($0) }
+                .padding(.leading, VKSpace.sm)
+                .padding(.trailing, VKSpace.inset)
+                .frame(height: VKLayout.metadataRowHeight)
 
-            list(results)
-                .frame(height: CGFloat(min(max(logins.count, 1), Self.visibleRows)) * VKLayout.rowHeight
-                    + 2 * VKSpace.inset)
-                .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.md + VKSpace.inset))
+                Divider()
+
+                list(results)
+                    .frame(height: CGFloat(min(max(logins.count, 1), Self.visibleRows)) * VKLayout.rowHeight
+                        + 2 * VKSpace.inset)
+            }
+            .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.md + VKSpace.inset))
 
             if refused, let chosen {
                 Label("“\(chosen.displayTitle)” has an https address, so VaultKeep does not add this http one. Others on your network can read and change an http page.",

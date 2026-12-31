@@ -35,6 +35,7 @@ function fakeApp() {
       { nonce: request.nonce, timestamp: request.timestamp });
     if (expected.mac !== request.mac) return { error: 'bad-mac' };
     let answer = request.action === 'associate' ? { clientID: request.clientID } : { state: app.state };
+    if (request.action === 'show-prompt') answer = {};
     if (request.action === 'get-logins') {
       answer = app.state === 'locked' ? { error: 'locked' } : { logins: await app.logins(payload.url) };
     }
@@ -681,16 +682,20 @@ async function addingSite() {
   return { app, chrome, send, windows, ask, answer };
 }
 
+const shown = (app) => app.seen.filter((action) => action === 'show-prompt').length;
+
 test('adding a site sends only its address, and keeps the answer until the popup has shown it', async () => {
-  const { windows, ask, answer } = await addingSite();
+  const { app, windows, ask, answer } = await addingSite();
   const summary = { id: 'id-1', title: 'Shop', username: 'alice', hasTOTP: false };
 
   assert.equal(await answer(), null);
   const asked = ask();
   await settle();
   assert.deepEqual(await answer(), { result: 'pending' });
+  assert.equal(shown(app), 0);
   const again = ask();
   await settle();
+  assert.equal(shown(app), 1);
   assert.deepEqual(windows.map((w) => w.payload), [{ url: 'https://shop.example' }]);
 
   windows[0].answer({ result: 'added', login: summary });
@@ -724,4 +729,50 @@ test('no message from a page or content script adds its site to a login', async 
   }
   assert.equal(windows.length, 0);
   assert.deepEqual(app.seen, ['associate']);
+});
+
+test('an answer that names a login waits for the vault to be open', async () => {
+  const { app, windows, ask, answer } = await addingSite();
+  const login = { id: 'id-1', title: 'Shop', username: 'alice', hasTOTP: false };
+  const asked = ask();
+  await settle();
+  windows[0].answer({ result: 'added', login });
+  await asked;
+
+  app.state = 'locked';
+  assert.equal(await answer(), null);
+  app.state = 'unlocked';
+  assert.deepEqual(await answer(), { result: 'added', login });
+});
+
+test('sending a login again while its prompt is open brings the prompt forward', async () => {
+  const { app, send } = await connected();
+  let saved;
+  app.save = () => new Promise((resolve) => { saved = resolve; });
+  const first = send(save(), page());
+  await settle();
+  const again = send(save(), page());
+  await settle();
+  assert.equal(app.seen.filter((a) => a === 'save-login').length, 1);
+  assert.equal(app.seen.filter((a) => a === 'show-prompt').length, 1);
+  saved({ result: 'declined' });
+  assert.deepEqual(await first, await again);
+});
+
+test('asking to connect again while the app has not answered sends the request again', async () => {
+  const app = fakeApp();
+  const chrome = browser(app);
+  const send = await startWorker(chrome);
+  const respond = app.respond;
+  chrome.runtime.connectNative = () => ({ ...events('onMessage', 'onDisconnect'), disconnect() {}, postMessage() {} });
+
+  await send({ type: 'connect-again' });
+  assert.deepEqual(app.seen, []);
+  const window = openConnectWindow(chrome);
+  await settle();
+  app.respond = respond;
+  await send({ type: 'connect-again' });
+  await settle();
+  assert.deepEqual(app.seen, ['associate']);
+  window.close();
 });
