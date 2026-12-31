@@ -9,9 +9,11 @@ public struct BackupFolderNames: Sendable {
     public static let keptCopies = 30
     private static let prefix = "VaultKeep-"
     private let suffix: String
+    private let deviceEnd: String
 
     public init(vaultID: UUID, deviceID: UUID) {
-        suffix = "-\(vaultID.uuidString.prefix(8))-\(deviceID.uuidString.prefix(8)).vaultkeep"
+        deviceEnd = "-\(deviceID.uuidString.prefix(8)).vaultkeep"
+        suffix = "-\(vaultID.uuidString.prefix(8))\(deviceEnd)"
     }
 
     public func name(on date: Date, in timeZone: TimeZone = .current) -> String {
@@ -22,13 +24,18 @@ public struct BackupFolderNames: Sendable {
     }
 
     /// Whether `name` is exactly one that this device gives this vault's copies.
+    public func isOwn(_ name: String) -> Bool { isDated(name, endingIn: suffix) }
+
+    /// Whether `name` is one that this device gives the copies of some vault.
+    func isOfThisDevice(_ name: String) -> Bool { isDated(name, endingIn: deviceEnd) }
+
     /// The day a copy of this name was made on; midnight GMT stands for it.
     public static func day(of name: String) -> Date? {
         try? Date(String(name.dropFirst(prefix.count).prefix(10)), strategy: .iso8601.year().month().day())
     }
 
-    public func isOwn(_ name: String) -> Bool {
-        guard name.hasPrefix(Self.prefix), name.hasSuffix(suffix),
+    private func isDated(_ name: String, endingIn end: String) -> Bool {
+        guard name.hasPrefix(Self.prefix), name.hasSuffix(end),
               name.utf8.count == Self.prefix.utf8.count + 10 + suffix.utf8.count else { return false }
         return name.dropFirst(Self.prefix.count).prefix(10).utf8.enumerated().allSatisfy { i, c in
             i == 4 || i == 7 ? c == UInt8(ascii: "-") : (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(c)
@@ -187,8 +194,13 @@ public struct BackupFolder: Sendable {
         }
     }
 
-    /// The names of this device's copies of the vault. Which of them opens is not looked at.
-    public func copies() throws -> [String] { try entries().filter { names.isOwn($0) && isCopy($0) } }
+    private func copies() throws -> [String] { try entries().filter { names.isOwn($0) && isCopy($0) } }
+
+    /// The files to check: those with a name this device gives copies, whatever they hold, so that a damaged one is
+    /// not left out. `ofAnyVault` where the vault file no longer says which vault is meant.
+    public func namedCopies(ofAnyVault: Bool) throws -> [String] {
+        try entries().filter { (ofAnyVault ? names.isOfThisDevice($0) : names.isOwn($0)) && isRegular($0) }
+    }
 
     /// Whether the file says it is of this vault. A link or a folder of that name is not a copy.
     private func isCopy(_ name: String) -> Bool {

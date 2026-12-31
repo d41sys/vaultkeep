@@ -86,7 +86,8 @@ extension VaultSession {
         guard values.isRegularFile == true, values.fileSize ?? 0 <= openedFileByteLimit else {
             throw SessionError.notAVaultFile
         }
-        return try Data(contentsOf: url)
+        // From the disk, not from what the system remembers of it: a check is about what is there.
+        return try Data(contentsOf: url, options: .uncached)
     }
 }
 

@@ -47,6 +47,9 @@ public final class BackupChecker {
         }
     }
 
+    /// The user is doing something on the screen.
+    public func noteActivity() { session.noteActivity() }
+
     /// The screen closed.
     public func close() {
         screen += 1
@@ -65,13 +68,14 @@ public final class BackupChecker {
         isChecking = false
     }
 
-    /// The vault whose copies the folder is looked through for; a locked vault's file still says which it is.
+    /// The vault whose copies the folder is looked through for; a locked vault's file still says which it is. Nil if
+    /// the file is missing, out of reach or damaged.
     private var vaultID: UUID? {
         session.vault?.vaultID ?? (try? UnlockedVault.vaultID(in: session.store.load()))
     }
 
     public func lookInFolder() async {
-        guard folder.state != nil, let vaultID else { return }
+        guard folder.state != nil else { return }
         let screen = screen
         isLookingInFolder = true
         folderProblem = nil
@@ -89,8 +93,8 @@ public final class BackupChecker {
         guard let source, !password.isEmpty, !isChecking else { return }
         drop()
         isChecking = true
-        let started = check, password = password
-        session.noteActivity()
+        let started = check
+        noteActivity()
         let result: Result<VaultSummary, any Error>
         do {
             let data: Data
@@ -99,10 +103,10 @@ public final class BackupChecker {
                 // Not on a thread of Swift's own: the file can be on a disk that does not answer.
                 data = try await FolderBackup.inBackground { try VaultSession.vaultFileData(at: url) }
             case .folderCopy(let name):
-                guard let vaultID else { throw FolderBackup.Problem.folderMissing }
-                data = try await folder.data(ofCopy: name, of: vaultID)
+                data = try await folder.data(ofCopy: name)
             }
-            // A lock or a closed screen while the file was read: the password is not used any more.
+            // A lock or a closed screen while the file was read: the password is not used any more. It is taken only
+            // now, so that no copy of it waits for a disk that may never answer.
             guard started == check else { return }
             result = .success(try await Self.summary(of: data, password: password))
         } catch {

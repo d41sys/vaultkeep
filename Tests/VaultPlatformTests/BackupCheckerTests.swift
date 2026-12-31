@@ -91,6 +91,30 @@ import Testing
         #expect(session.vault == nil)
     }
 
+    @Test func aDamagedCopyInTheFolderIsStillListedAndSaidToBeDamaged() async throws {
+        let (_, _, checker, sources) = try await start()
+        guard case .folderCopy(let name) = sources[1] else { return }
+        let copy = other.appending(path: "Target").appending(path: name)
+        try Data(contentsOf: copy).dropLast(20).write(to: copy)
+
+        await checker.lookInFolder()
+        #expect(checker.folderCopies == [name])
+        await check(sources[1], with: checker)
+        #expect(throws: VaultError.damaged) { try checker.outcome?.get() }
+    }
+
+    /// When a good copy matters most: the vault file cannot say which vault this is.
+    @Test func theCopiesAreListedWhenTheVaultFileIsGone() async throws {
+        let (_, folder, _, sources) = try await start()
+        try FileManager.default.removeItem(at: vaultFolder.store.vaultURL)
+        let checker = BackupChecker(session: vaultFolder.session(), folder: folder)
+
+        await checker.lookInFolder()
+        #expect(checker.folderCopies.map(BackupChecker.Source.folderCopy) == [sources[1]])
+        await check(sources[1], with: checker)
+        #expect(try checker.outcome?.get().loginCount == 1)
+    }
+
     @Test func aDamagedFileAndANewerFormatAreNotAWrongPassword() async throws {
         let (_, _, checker, _) = try await start()
         let good = try vaultFolder.store.load()

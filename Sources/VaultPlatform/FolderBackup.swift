@@ -423,14 +423,18 @@ public final class FolderBackup {
 
     // MARK: Checking a copy
 
-    /// The names of this device's copies of the vault `vaultID`, newest first. Throws a `Problem`.
-    public func copies(of vaultID: UUID) async throws -> [String] {
-        try await reporting { try await inFolder(vaultID) { try $0.copies().sorted(by: >) } }
+    /// The names of the files in the folder that this device named as copies of the vault `vaultID`, or of any vault
+    /// if that is not known; newest first. Throws a `Problem`.
+    public func copies(of vaultID: UUID?) async throws -> [String] {
+        try await reporting {
+            try await inFolder(vaultID ?? UUID()) { try $0.namedCopies(ofAnyVault: vaultID == nil).sorted(by: >) }
+        }
     }
 
     /// What the copy `name` holds.
-    func data(ofCopy name: String, of vaultID: UUID) async throws -> Data {
-        try await inFolder(vaultID) { try VaultSession.vaultFileData(at: $0.url.appending(path: name)) }
+    func data(ofCopy name: String) async throws -> Data {
+        // The name says which file, so no vault is needed.
+        try await inFolder(UUID()) { try VaultSession.vaultFileData(at: $0.url.appending(path: name)) }
     }
 
     // MARK: After a change of the master password

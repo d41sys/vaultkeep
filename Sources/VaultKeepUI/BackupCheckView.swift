@@ -37,12 +37,14 @@ struct BackupCheckView: View {
             if checker.source == nil {
                 checker.source = backups.first.map { .file($0.url) }
             }
-            passwordFocused = true
             await checker.lookInFolder()
             if checker.source == nil {
                 checker.source = checker.folderCopies.first.map(BackupChecker.Source.folderCopy)
             }
         }
+        // Using this screen is using the app: it must not lock in the middle.
+        .onChange(of: checker.password) { checker.noteActivity() }
+        .onChange(of: checker.source) { checker.noteActivity() }
         .onChange(of: checker.outcome.map(message)) { _, message in
             if let message { announce(message) }
         }
@@ -63,7 +65,7 @@ struct BackupCheckView: View {
                 if !backups.isEmpty {
                     Section("On this Mac") {
                         ForEach(backups) { backup in
-                            Text(backup.title).tag(Optional(BackupChecker.Source.file(backup.url)))
+                            Text(title(of: backup)).tag(Optional(BackupChecker.Source.file(backup.url)))
                         }
                     }
                 }
@@ -84,8 +86,17 @@ struct BackupCheckView: View {
             }
             SecureField("Master password", text: $checker.password)
                 .focused($passwordFocused)
+                .focusedOnAppear($passwordFocused)
                 .onSubmit(check)
                 .disabled(checker.isChecking)
+            if case .failure(let error) = checker.outcome {
+                Label {
+                    Text(message(.failure(error)))
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(VKTextColor.danger)
+                }
+            }
         } footer: {
             VStack(alignment: .leading, spacing: VKSpace.xxs) {
                 Text("A backup opens with the master password you had when it was made. Checking changes nothing.")
@@ -114,8 +125,7 @@ struct BackupCheckView: View {
                 }
             }
         }
-        switch checker.outcome {
-        case .success(let summary):
+        if case .success(let summary) = checker.outcome {
             Section {
                 Label {
                     Text(message(.success(summary)))
@@ -125,17 +135,6 @@ struct BackupCheckView: View {
                 LabeledContent("Last change", value: summary.lastChange.backupTitle)
                 LabeledContent("Logins", value: summary.loginCount.formatted())
             }
-        case .failure(let error):
-            Section {
-                Label {
-                    Text(message(.failure(error)))
-                        .fixedSize(horizontal: false, vertical: true)
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(VKTextColor.danger)
-                }
-            }
-        case nil:
-            EmptyView()
         }
     }
 
@@ -151,6 +150,13 @@ struct BackupCheckView: View {
         case .failure(let error):
             ErrorText.message(for: error)
         }
+    }
+
+    /// What the list in Settings shows, to the second where two backups were made in one minute.
+    private func title(of backup: VaultStore.Backup) -> String {
+        let isShared = backups.contains { $0.id != backup.id && $0.title == backup.title }
+        let date = isShared ? backup.date.formatted(date: .abbreviated, time: .standard) : backup.title
+        return backup.versionMark.map { "\(date) · \($0)" } ?? date
     }
 
     private func title(ofCopy name: String) -> String {
