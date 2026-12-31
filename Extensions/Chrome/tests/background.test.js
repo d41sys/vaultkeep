@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { base64ToBytes, bytesToBase64, canonicalResponse, connectCode, signRequest } from '../lib/protocol.js';
 
 /** chrome.storage area backed by a plain object, so tests can read what was written and wipe it. */
@@ -19,7 +20,9 @@ function fakeApp() {
   const keys = new Map();
   const seen = [];
   const payloads = [];
-  const app = { keys, seen, payloads, respond, save: async () => ({ result: 'saved' }) };
+  const app = {
+    keys, seen, payloads, respond, state: 'unlocked', save: async () => ({ result: 'saved' }), logins: async () => [],
+  };
   async function respond(request) {
     seen.push(request.action);
     const payload = JSON.parse(request.payload);
@@ -31,7 +34,10 @@ function fakeApp() {
     const expected = await signRequest(key, request.action, request.clientID, payload,
       { nonce: request.nonce, timestamp: request.timestamp });
     if (expected.mac !== request.mac) return { error: 'bad-mac' };
-    let answer = request.action === 'associate' ? { clientID: request.clientID } : { state: 'unlocked' };
+    let answer = request.action === 'associate' ? { clientID: request.clientID } : { state: app.state };
+    if (request.action === 'get-logins') {
+      answer = app.state === 'locked' ? { error: 'locked' } : { logins: await app.logins(payload.url) };
+    }
     if (request.action === 'save-login') answer = await app.save(payload);
     if (answer.error) return answer;
     const result = JSON.stringify(answer);
@@ -58,8 +64,11 @@ async function startWorker(chrome) {
 function browser(app, local = area(), session = area()) {
   return {
     storage: { local, session },
+    commands: { onCommand: { addListener(listener) { this.press = listener; } } },
     action: {
       badge: '',
+      opened: [],
+      async openPopup(options) { this.opened.push(options); },
       async setBadgeText({ text }) { this.badge = text; },
       async setBadgeBackgroundColor() {},
     },
@@ -414,4 +423,93 @@ test('only the connect window can ask to connect', async () => {
 
   assert.deepEqual(window.posted, []);
   assert.deepEqual(app.seen, []);
+});
+
+const manifest = JSON.parse(await readFile(new URL('../manifest.json', import.meta.url), 'utf8'));
+const alice = { id: 'id-1', title: 'Shop', username: 'alice', password: 'secret', hasTOTP: false };
+
+/**
+ * A connected browser showing shop.example in tab 1. `saved` are the app's logins for that site; `page.form` says
+ * whether the top frame has a login form, and `page.filled` collects what it was asked to fill.
+ */
+async function onShop({ saved = [alice], approve = true } = {}) {
+  const app = fakeApp();
+  app.logins = async (url) => (new URL(url).host === 'shop.example' ? saved : []);
+  const chrome = browser(app);
+  const page = { url: 'https://shop.example/login', form: true, filled: [], active: 1 };
+  chrome.tabs = {
+    get: async () => ({ url: page.url }),
+    query: async () => [{ id: page.active, url: page.url }],
+    sendMessage: async (tabId, message, { frameId }) => {
+      if (!page.form) return { ok: false, error: 'no-fields' };
+      page.filled.push({ tabId, frameId, id: message.id });
+      return { ok: true };
+    },
+  };
+  const send = await startWorker(chrome);
+  if (approve) await connect(chrome);
+  // Chrome ignores what the listener returns; here it says when the key press has been dealt with.
+  const press = () => chrome.commands.onCommand.press(Object.keys(manifest.commands)[0], { id: 1, windowId: 9, url: page.url });
+  return { app, chrome, page, send, press };
+}
+
+test('the shortcut fills the only login into the top frame, without opening the popup', async () => {
+  const { chrome, page, press } = await onShop();
+  await press();
+  assert.deepEqual(page.filled, [{ tabId: 1, frameId: 0, id: 'id-1' }]);
+  assert.deepEqual(chrome.action.opened, []);
+});
+
+for (const [name, setUp] of [
+  ['no login', { saved: [] }],
+  ['several logins', { saved: [alice, { ...alice, id: 'id-2', username: 'bob' }] }],
+  ['a locked vault', { state: 'locked' }],
+  ['a browser not approved', { approve: false }],
+  ['a page that is not a web page', { url: 'chrome://newtab/' }],
+]) {
+  test(`the shortcut opens the popup and fills nothing with ${name}`, async () => {
+    const { app, chrome, page, press } = await onShop(setUp);
+    if (setUp.state) app.state = setUp.state;
+    if (setUp.url) page.url = setUp.url;
+    await press();
+    assert.deepEqual(chrome.action.opened, [{ windowId: 9 }]);
+    assert.deepEqual(page.filled, []);
+  });
+}
+
+test('without a login form the shortcut opens the popup, which is told once that there is none', async () => {
+  const { chrome, page, send, press } = await onShop();
+  page.form = false;
+  await press();
+  assert.deepEqual(chrome.action.opened, [{ windowId: 9 }]);
+  assert.equal((await send({ type: 'popup-list', tabId: 1 })).result.notice, 'no-fields');
+  assert.equal((await send({ type: 'popup-list', tabId: 1 })).result.notice, undefined);
+  // The popup's own Fill says so as well.
+  assert.deepEqual(await send({ type: 'popup-fill', tabId: 1, id: 'id-1' }), { ok: false, error: 'no-fields' });
+});
+
+test('a tab that moved on, or is no longer in front, while the app was answering is not filled', async () => {
+  for (const change of [{ url: 'https://other.example/' }, { url: 'https://shop.example/other' }, { active: 2 }]) {
+    const { app, chrome, page, press } = await onShop();
+    app.logins = async () => {
+      Object.assign(page, change);
+      return [alice];
+    };
+    await press();
+    assert.deepEqual(page.filled, [], JSON.stringify(change));
+    assert.deepEqual(chrome.action.opened, [], JSON.stringify(change));
+  }
+});
+
+test('no message from a page or content script presses the shortcut', async () => {
+  const { app, chrome, page } = await onShop();
+  const asked = app.seen.length;
+  const sender = { id: 'ext', tab: { id: 1, url: page.url }, frameId: 0, url: page.url };
+  for (const type of [...Object.keys(manifest.commands), 'command', 'popup-fill']) {
+    assert.equal(chrome.listener({ type, command: 'fill-login', tabId: 1, id: 'id-1' }, sender, () => {}), false, type);
+  }
+  await settle();
+  assert.equal(app.seen.length, asked);
+  assert.deepEqual(page.filled, []);
+  assert.deepEqual(chrome.action.opened, []);
 });

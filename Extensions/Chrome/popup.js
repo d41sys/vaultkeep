@@ -150,15 +150,27 @@ async function load() {
     if (status.state === 'locked') return say('locked');
     // Only now: before this the app could not generate anything.
     $('footer').hidden = false;
+    await showShortcut();
     const result = await ask({ type: 'popup-list', tabId });
     $('site').textContent = new URL(result.url).host;
     logins = result.logins;
     $('search').hidden = false;
     render();
     $('search').focus();
+    if (result.notice) say(result.notice);
   } catch (e) {
     say(e.message);
   }
+}
+
+/** The key that fills, as the user has it set in Chrome. */
+async function showShortcut() {
+  const commands = await chrome.commands.getAll();
+  const key = commands.find((c) => c.name === 'fill-login')?.shortcut;
+  $('shortcut').textContent = key
+    ? `Press ${key} to fill the login for a page.`
+    : 'No shortcut is set for filling. To set one, open chrome://extensions/shortcuts.';
+  $('shortcut').hidden = false;
 }
 
 // Approving happens in the app, which takes the focus and would close this popup: a small window of its own stays.
