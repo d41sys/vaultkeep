@@ -254,8 +254,8 @@ public final class BrowserService {
         if let n = page?.maxLength { rules.maxLength = min(rules.maxLength ?? n, n) }
         if let listed {
             let result = listed.listedOptions(preferredLength: length, page: rules)
-            // Rules too long to read matter only where the list leaves the characters to the page.
-            let unread = tooLong && listed.required.isEmpty && listed.allowed.isEmpty
+            // Rules too long to read matter only where the list leaves the characters or the maximum to the page.
+            let unread = tooLong && (listed.maxLength == nil || listed.required.isEmpty && listed.allowed.isEmpty)
             return (result.options, page.map { _ in unread || result.pageIgnored })
         }
         guard let page = rules.pageOptions(preferredLength: length) else { return (usual, true) }

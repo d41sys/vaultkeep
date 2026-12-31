@@ -171,6 +171,28 @@ private struct Checker {
         #expect(try await generate("https://ea.com/", .init(maxLength: 12), in: h).password?.count == 20)
     }
 
+    @Test func whereTheListStatesNoMinimumOrLongestRunThePagesHold() async throws {
+        let h = try Harness()
+        // ssa.gov states characters only.
+        #expect(try await generate("https://ssa.gov/", .init(minLength: 24), in: h).password?.count == 24)
+        #expect(try await generate("https://ssa.gov/", .init(minLength: 1_000_000), in: h).password?.count == PasswordGenerator.maxLength)
+        // twitter.com states a minimum only.
+        let rules = BrowserPayload.PageRules(passwordRules: "required: digit; max-consecutive: 1;")
+        for _ in 0..<20 {
+            let password = Array(try #require(try await generate("https://twitter.com/", rules, in: h).password))
+            #expect(zip(password, password.dropFirst()).allSatisfy { $0 != $1 })
+        }
+    }
+
+    @Test func pageRulesThatAreNotTakenAreReportedOnAListedSiteToo() async throws {
+        let h = try Harness()
+        // microsoft.com names characters and no maximum, which the text that was too long may have held.
+        #expect(try await generate("https://microsoft.com/", .init(tooLong: true), in: h).rulesIgnored == true)
+        // allianz.com.br takes 4 characters: three required sets would decide most of them.
+        let pin = try await generate("https://allianz.com.br/", .init(passwordRules: "required: lower; required: upper; required: digit;"), in: h)
+        #expect(pin.password?.count == 4 && pin.rulesIgnored == true)
+    }
+
     @Test func aListedSiteThatNamesNoCharactersGetsEveryUsualKind() async throws {
         let h = try Harness()
         // twitter.com states lengths only.

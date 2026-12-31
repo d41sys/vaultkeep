@@ -231,9 +231,9 @@ public struct PasswordRules: Equatable, Sendable {
     }
 
     /// The options for a password on a listed site, whose entry these rules are. The list wins over the page, and is
-    /// trusted to go below what a page may ask for. Where it says nothing, the page's rules hold: its maximum length,
-    /// from 8 characters up and not below the listed minimum, and its character classes, as far as a page's classes
-    /// are trusted. `pageIgnored` tells that one of these was refused.
+    /// trusted to go below what a page may ask for. Where it says nothing, the page's rules hold: its minimum length and
+    /// longest run, its maximum length, from 8 characters up and not below the listed minimum, and its character
+    /// classes, as far as a page's classes are trusted. `pageIgnored` tells that one of these was refused.
     public func listedOptions(preferredLength: Int,
                               page: PasswordRules) -> (options: PasswordOptions, pageIgnored: Bool) {
         var rules = self
@@ -241,6 +241,8 @@ public struct PasswordRules: Equatable, Sendable {
         if maxLength == nil, let n = page.maxLength {
             if n >= Swift.max(8, minLength ?? 8) { rules.maxLength = n } else { ignored = true }
         }
+        rules.minLength = minLength ?? page.minLength.map { Swift.min($0, PasswordGenerator.maxLength) }
+        rules.maxConsecutive = maxConsecutive ?? page.maxConsecutive
         let takesPageClasses = required.isEmpty && allowed.isEmpty && !(page.required.isEmpty && page.allowed.isEmpty)
         if takesPageClasses { (rules.required, rules.allowed) = (page.required, page.allowed) }
         let options = rules.optionsWithUsualClasses(preferredLength: preferredLength)
