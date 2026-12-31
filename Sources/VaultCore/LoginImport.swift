@@ -104,6 +104,16 @@ public struct ImportPreview: Sendable {
         var droppedOldPasswords = 0
         /// The file gives no title: the reader made one, which is nothing to miss.
         var madeUpTitle = false
+
+        /// The title the file gives the row, if it gives one.
+        var title: String? { madeUpTitle || draft.title.isEmpty ? nil : draft.title }
+
+        /// The draft as saved logins are compared with it: a title the file does not give tells nothing apart.
+        var compared: CredentialDraft {
+            var draft = draft
+            if madeUpTitle { draft.title = "" }
+            return draft
+        }
     }
 
     /// A row that the duplicate check matches with a saved login, which it is not the same as.
@@ -120,8 +130,10 @@ public struct ImportPreview: Sendable {
         /// the history then has no place for.
         public let barred: [String]
         public let oldPasswordsLeftOut: Int
+        /// The title the file gives the row, if it gives one.
+        let ownTitle: String?
         /// The row's title, if completing or updating leaves the login another.
-        public let lostTitle: String?
+        public var lostTitle: String? { ownTitle == existing.title.value ? nil : ownTitle }
         /// All that the row has and the login lacks is what the login cannot take, so nothing is done unless the user
         /// asks for a new login.
         public let isBlocked: Bool
@@ -192,7 +204,9 @@ public struct ImportPreview: Sendable {
 
     /// The parts of a row that a login can leave out.
     fileprivate struct Part: Equatable, Sendable {
-        let number: Int, urls: [String], oldPasswords: Int, hasTitle: Bool
+        let number: Int, urls: [String], oldPasswords: Int
+        /// The one the file gives it, if any.
+        let title: String?
     }
 
     /// All that the file holds and the vault does not get, if the rows that match saved logins are treated as
@@ -204,14 +218,14 @@ public struct ImportPreview: Sendable {
         var titles = lostTitles
         for match in completions + conflicts {
             let parts = [Part(number: match.number, urls: match.draft.urls, oldPasswords: match.history.count,
-                              hasTitle: true)] + (repeats[match.number] ?? []).compactMap { repeated[$0] }
+                              title: match.ownTitle)] + (repeats[match.number] ?? []).compactMap { repeated[$0] }
             /// What the login does not take of the match's row, and of the rows that say the same or less.
             func leftOut() {
                 for part in parts {
                     list += match.barred.filter(part.urls.contains).map { .init(part.number, .address($0)) }
                     let old = min(match.oldPasswordsLeftOut, part.oldPasswords)
                     if old > 0 { list.append(.init(part.number, .oldPasswords(old))) }
-                    if let title = match.lostTitle, part.hasTitle {
+                    if let title = part.title, title != match.existing.title.value {
                         titles[part.number] = .init(title: title, login: match.existing.id)
                     }
                 }
@@ -263,7 +277,7 @@ public struct ImportPreview: Sendable {
             a.number == b.number && a.existing.id == b.existing.id && a.canUpdate == b.canUpdate
                 && a.differences == b.differences && a.addsOldPasswords == b.addsOldPasswords && a.replaced == b.replaced
                 && a.barred == b.barred && a.oldPasswordsLeftOut == b.oldPasswordsLeftOut
-                && a.isBlocked == b.isBlocked && a.lostTitle == b.lostTitle
+                && a.isBlocked == b.isBlocked && a.ownTitle == b.ownTitle
                 && a.existing.title.value == b.existing.title.value
         }
         return added.map(\.number) == other.added.map(\.number) && alreadySaved == other.alreadySaved
@@ -303,7 +317,8 @@ extension LoginImport {
         // The logins that rows of the file have as they are saved now, and those a row completes.
         var kept: Set<UUID> = [], completed: Set<UUID> = []
         var matched: Set<Int> = []
-        // A password that a row of the file has is not outdated.
+        // The saved login that has each row that one holds, itself or through the row it repeats.
+        var holding: [Int: (id: UUID, title: String)] = [:]
         // A password that a row of the file has is not outdated.
         let inFile = Set(rows.map(\.draft.password))
         for row in rows {
@@ -312,23 +327,21 @@ extension LoginImport {
                 switch holder {
                 case .login(let id):
                     kept.insert(id)
-                    // Another title alone makes no other login, but the vault does not get it.
-                    if !row.madeUpTitle, !row.draft.title.isEmpty, row.draft.title != saved.title {
-                        preview.lostTitles[row.number] = .init(title: row.draft.title, login: id)
-                    }
+                    holding[row.number] = (id, saved.title)
                     // A later row can say the same as this one, on this import as on the next.
                     if !isOwnFile { held.insert(row.draft, history: row.history, as: .row(row.number)) }
                 case .row(let number):
-                    // Its title is as little in the vault as that of the row it repeats.
-                    if let lost = preview.lostTitles[number], !row.madeUpTitle, !row.draft.title.isEmpty {
-                        preview.lostTitles[row.number] = .init(title: row.draft.title, login: lost.login)
-                    }
+                    holding[row.number] = holding[number]
                     if matched.contains(number) {
                         preview.repeats[number, default: []].append(row.number)
                         preview.repeated[row.number] = .init(
                             number: row.number, urls: row.draft.urls, oldPasswords: row.history.count,
-                            hasTitle: !row.madeUpTitle && !row.draft.title.isEmpty)
+                            title: row.title)
                     }
+                }
+                // Another title alone makes no other login, but the vault does not get it.
+                if let login = holding[row.number], let title = row.title, title != login.title {
+                    preview.lostTitles[row.number] = .init(title: title, login: login.id)
                 }
                 continue
             }
@@ -341,7 +354,7 @@ extension LoginImport {
             /// Whether the login lacks of the row only what it cannot take.
             func blocks(_ login: Credential) -> Bool {
                 let saved = CredentialDraft(comparing: login), history = login.passwordHistory
-                return saved.lacks(row.draft, titleCounts: false, exceptBarred: true).isEmpty
+                return saved.lacks(row.compared, titleCounts: false, exceptBarred: true).isEmpty
                     && (history.count >= Credential.historyLimit || saved.holds(row.history, history: history))
             }
             /// Whether an update would replace a password of the login that the file no longer has.
@@ -369,16 +382,18 @@ extension LoginImport {
                 && saved.isCompleted(by: row, history: history) && completed.insert(existing.id).inserted
             let replaces = !row.draft.password.isEmpty && !saved.password.isEmpty
                 && !row.draft.password.hasSameBytes(as: saved.password)
-            let unfit = saved.unfit(row.history, history: history, replaces: replaces)
-            let fits = saved.missing(row.history, history: history) > unfit
-            let title = saved.title
+            // The old passwords are looked for, and find room, in the login as the new password leaves it.
+            var after = saved
+            if !row.draft.password.isEmpty { after.password = row.draft.password }
+            let kept = replaces ? existing.historyAfterReplacingPassword() : history
+            let unfit = after.unfit(row.history, history: kept)
+            let fits = after.missing(row.history, history: kept) > unfit
             let match = ImportPreview.Match(
                 number: row.number, draft: row.draft, history: row.history, existing: existing,
                 // What completing does not add is not said to be added.
-                differences: saved.lacks(row.draft, titleCounts: false, exceptBarred: completes),
+                differences: saved.lacks(row.compared, titleCounts: false, exceptBarred: completes),
                 addsOldPasswords: fits, barred: saved.barred(row.draft.urls), oldPasswordsLeftOut: unfit,
-                lostTitle: row.madeUpTitle || row.draft.title.isEmpty || row.draft.title == title
-                    ? nil : row.draft.title,
+                ownTitle: row.title,
                 isBlocked: isBlocked, updateChanges: fits || saved.taking(row.draft).differs(from: saved),
                 completes: completes)
             if completes { preview.completions.append(match) } else { preview.conflicts.append(match) }
@@ -397,7 +412,7 @@ private extension CredentialDraft {
     /// Whether `addition` only adds to this saved login, and adds something: nothing both have differs, and once added
     /// the login holds it, but for what a completion never adds.
     func isCompleted(by addition: ImportPreview.Addition, history: [PasswordHistoryEntry]) -> Bool {
-        let row = addition.draft
+        let row = addition.compared
         guard row.username.isEmpty || username.isEmpty || row.username.hasSameBytes(as: username),
               row.password.isEmpty || password.isEmpty || row.password.hasSameBytes(as: password),
               row.totpSecret.isEmpty || totpSecret.isEmpty || row.totpSecret.isSameCode(as: totpSecret)
@@ -427,10 +442,9 @@ private extension CredentialDraft {
         old.count { !has($0, history: history) }
     }
 
-    /// How many of those find no free place. A replaced password takes one.
-    func unfit(_ old: [PasswordHistoryEntry], history: [PasswordHistoryEntry], replaces: Bool) -> Int {
-        let free = Credential.historyLimit - history.count - (replaces ? 1 : 0)
-        return max(0, missing(old, history: history) - max(0, free))
+    /// How many of those find no free place.
+    func unfit(_ old: [PasswordHistoryEntry], history: [PasswordHistoryEntry]) -> Int {
+        max(0, missing(old, history: history) - max(0, Credential.historyLimit - history.count))
     }
 
     private func has(_ old: PasswordHistoryEntry, history: [PasswordHistoryEntry]) -> Bool {
@@ -494,9 +508,7 @@ private struct HeldValues {
 
     /// The first that has every value of `row`, with what it has. The vault's logins were put in first.
     func holder(of row: ImportPreview.Addition) -> (Holder, CredentialDraft)? {
-        var draft = row.draft
-        // A title the file does not give tells nothing apart.
-        if row.madeUpTitle { draft.title = "" }
+        let draft = row.compared
         // Any of these lists has every entry that could hold the row. The shortest is taken: one password, username or
         // website can be shared by thousands.
         var lists: [[Int]] = draft.urls.map { byURL[$0] ?? [] }

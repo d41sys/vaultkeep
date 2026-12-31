@@ -178,6 +178,13 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
         return true
     }
 
+    /// The history once the password is replaced, which pushes the oldest out of a full one.
+    func historyAfterReplacingPassword() -> [PasswordHistoryEntry] {
+        var login = self
+        login.archive(password)
+        return login.passwordHistory
+    }
+
     private mutating func archive(_ old: Versioned<String>) {
         guard !old.value.isEmpty else { return }
         passwordHistory = Self.normalizedHistory(passwordHistory + [PasswordHistoryEntry(password: old.value, stamp: old.stamp)])

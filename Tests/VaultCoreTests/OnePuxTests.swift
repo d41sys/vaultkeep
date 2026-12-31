@@ -591,6 +591,46 @@ import Testing
         #expect(preview.importCount(choices: [:]) == 0)
     }
 
+    /// Replacing the password of a login with a full history pushes its oldest out, also one the file has.
+    @Test func anOldPasswordThatAnUpdatePushesOutIsListed() throws {
+        func item(_ password: String, old: [Int]) -> String {
+            let history = old.map { #"{"value":"old \#($0)","time":\#(1_700_000_000 - $0)}"# }.joined(separator: ",")
+            return File.item(details: File.login(username: "bob", password: password)
+                + #","passwordHistory":[\#(history)]"#)
+        }
+        let vault = try vault()
+        vault.apply(try preview([item("pw", old: Array(1...50))], vault).batch(choices: [:]))
+        let preview = try preview([item("new", old: [50])], vault)
+
+        #expect(preview.conflicts.map(\.oldPasswordsLeftOut) == [1])
+        #expect(preview.notImported(choices: [1: .update]) == [.init(1, .oldPasswords(1))])
+    }
+
+    @Test(arguments: ["https://example.com", "http://example.com"])
+    func aTitleTheFileDoesNotGiveMakesNoSecondLogin(address: String) throws {
+        let vault = try vault([CredentialDraft(title: "Mail", urls: ["https://example.com"])])
+        let preview = try preview([File.item(title: "", url: address, overview: #""tags":["t"]"#,
+                                             details: File.login(username: "", password: ""))], vault)
+        vault.apply(preview.batch(choices: [:]))
+
+        #expect(vault.credentials.map(\.title.value) == ["Mail"])
+        #expect(preview.notImported(choices: [:]).map(\.what)
+            == (address.hasPrefix("https") ? [] : [.address(address)]))
+    }
+
+    /// The row without a title is named after its host, which the next row gives as its title.
+    @Test(arguments: ["", "note"])
+    func aTitleThatOnlyRepeatsAMadeUpOneIsListed(note: String) throws {
+        let vault = try vault([CredentialDraft(title: "Mail", urls: ["https://example.com"], username: "bob",
+                                               password: "pw")])
+        let preview = try preview([
+            File.item(title: "", details: File.login(username: "bob", password: "pw") + #","notesPlain":"\#(note)""#),
+            File.item(title: "example.com", details: File.login(username: "", password: "")),
+        ], vault)
+
+        #expect(preview.notImported(choices: [:]) == [.init(2, .title("example.com"))])
+    }
+
     @Test func aRowIsMatchedToTheLoginThatHasItsTitle() throws {
         let items = ["Mail", "Other name"].map {
             File.item(title: $0, details: File.login(username: "bob", password: "pw"))

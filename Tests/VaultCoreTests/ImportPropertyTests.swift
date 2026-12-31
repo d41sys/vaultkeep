@@ -29,30 +29,37 @@ private struct SplitMix: RandomNumberGenerator {
     }
 }
 
+private let codes = ["JBSWY3DPEHPK3PXP", "KRSXG5CTMVRXEZLU"]
+/// The oldest password of a full history: the one an update pushes out.
+private let oldestOfAll = "full \(Credential.historyLimit - 1)"
+
 /// One saved login, or one item of the file.
 private struct Entry {
-    var title = "", username = "", password = "", notes = ""
-    var urls: [String] = [], tags: [String] = [], field = "", old: [String] = []
-    var full = false
+    var title = "", username = "", password = "", notes = "", code = ""
+    var urls: [String] = [], tags: [String] = [], fields: [String: String] = [:], old: [String] = []
+    var favorite = false, full = false
 
     init(_ random: inout SplitMix) {
         func pick(_ values: [String]) -> String { values.randomElement(using: &random)! }
-        title = pick(["", "Mail", "NAS"])
-        username = pick(["", "bob"])
+        title = pick(["", "", "Mail", "NAS", "example.com", "nas.example"])
+        username = pick(["", "", "bob", "bob", "Bob", "bob "])
         password = pick(["", "one", "two"])
         let addresses = ["https://example.com", "http://example.com", "https://a.example.com", "http://nas.example"]
         for _ in 0..<[0, 1, 1, 1, 2].randomElement(using: &random)! {
             let url = pick(addresses)
             if !urls.contains(url) { urls.append(url) }
         }
-        switch Int.random(in: 0..<8, using: &random) {
-        case 0: notes = "note"
+        switch Int.random(in: 0..<12, using: &random) {
+        case 0: notes = pick(["note", "other note"])
         case 1: tags = ["tag"]
-        case 2: field = "value"
+        case 2: fields = ["PIN": pick(["1", "2"])]
+        case 3: fields = ["PIN": pick(["1", "2"]), "Key": "3"]
+        case 4: code = pick(codes)
+        case 5: favorite = true
         default: break
         }
         for _ in 0..<[0, 0, 0, 1, 2].randomElement(using: &random)! {
-            let value = pick(["one", "two", "older", "oldest"])
+            let value = pick(["one", "two", "older", oldestOfAll])
             if !old.contains(value) { old.append(value) }
         }
         full = Int.random(in: 0..<6, using: &random) == 0
@@ -60,7 +67,9 @@ private struct Entry {
 
     var isEmpty: Bool { title.isEmpty && username.isEmpty && password.isEmpty && urls.isEmpty && old.isEmpty }
 
-    var fields: [CustomField] { field.isEmpty ? [] : [CustomField(name: "PIN", value: field, isSecret: true)] }
+    var customFields: [CustomField] {
+        fields.sorted { $0.key < $1.key }.map { CustomField(name: $0.key, value: $0.value, isSecret: true) }
+    }
 
     mutating func take(oneOf other: Entry, _ random: inout SplitMix) {
         switch Int.random(in: 0..<6, using: &random) {
@@ -69,7 +78,7 @@ private struct Entry {
         case 2: password = other.password
         case 3: urls = other.urls
         case 4: old = other.old
-        default: (notes, tags, field) = (other.notes, other.tags, other.field)
+        default: (notes, tags, fields, code, favorite) = (other.notes, other.tags, other.fields, other.code, other.favorite)
         }
     }
 
@@ -86,7 +95,9 @@ private struct Entry {
         if !password.isEmpty { with { $0.password = "" } }
         if !notes.isEmpty { with { $0.notes = "" } }
         if !tags.isEmpty { with { $0.tags = [] } }
-        if !field.isEmpty { with { $0.field = "" } }
+        if !code.isEmpty { with { $0.code = "" } }
+        if favorite { with { $0.favorite = false } }
+        for name in fields.keys.sorted() { with { $0.fields[name] = nil } }
         if full { with { $0.full = false } }
         for index in urls.indices { with { $0.urls.remove(at: index) } }
         for index in old.indices { with { $0.old.remove(at: index) } }
@@ -124,7 +135,8 @@ private struct Example: CustomStringConvertible {
             entries.map {
                 "  title \($0.title.debugDescription) user \($0.username.debugDescription) password "
                     + "\($0.password.debugDescription) urls \($0.urls) old \($0.old)\($0.full ? " + full history" : "")"
-                    + " \($0.notes) \($0.tags) \($0.field)"
+                    + " \($0.notes) \($0.tags) \($0.customFields.map { "\($0.name)=\($0.value)" }) \($0.code)"
+                    + ($0.favorite ? " favorite" : "")
             }.joined(separator: "\n")
         }
         return "vault:\n\(show(saved))\nfile\(isOwnFile ? " (VaultKeep's own)" : ""):\n\(show(file))\n"
@@ -161,29 +173,47 @@ private struct Example: CustomStringConvertible {
 
     // MARK: Running it
 
-    private func vault() throws -> UnlockedVault {
+    /// A vault of `logins`, so that nothing of a run is left to chance.
+    private func vault(of logins: [Credential]) throws -> UnlockedVault {
         let vault = try UnlockedVault.create(password: "pw", kdf: KDFParams(memoryKiB: 8, iterations: 1, parallelism: 1,
                                                                            salt: Data(repeating: 1, count: 16)))
-        var batch = LoginBatch()
-        batch.added = saved.filter { !$0.isEmpty }.map { entry in
-            let old = entry.old + (entry.full ? (entry.old.count..<Credential.historyLimit).map { "full \($0)" } : [])
-            return .init(draft: CredentialDraft(title: entry.title, urls: entry.urls, username: entry.username,
-                                                password: entry.password, notes: entry.notes,
-                                                customFields: entry.fields, tags: entry.tags),
-                         oldPasswords: old.enumerated().map {
-                             .init(password: $1, stamp: Stamp(millis: UInt64(1000 - $0), counter: 0, node: UUID()))
-                         })
-        }
-        vault.apply(batch)
+        vault.adopt(logins.enumerated().map { SavedLogin(login: $1, sequence: UInt64($0) + 1000) })
         return vault
+    }
+
+    private var savedLogins: [Credential] {
+        var ids = SplitMix(seed: 2)
+        let node = id(&ids)
+        return saved.filter { !$0.isEmpty }.map { entry in
+            var login = Credential(id: id(&ids),
+                                   draft: CredentialDraft(title: entry.title, urls: entry.urls,
+                                                          username: entry.username, password: entry.password,
+                                                          notes: entry.notes, totpSecret: entry.code,
+                                                          customFields: entry.customFields, tags: entry.tags,
+                                                          favorite: entry.favorite),
+                                   stamp: Stamp(millis: 2000, counter: 0, node: node))
+            let filler = entry.full ? (entry.old.count..<Credential.historyLimit).map { "full \($0)" } : []
+            _ = login.remember((entry.old.filter { $0 != oldestOfAll || !entry.full } + filler).enumerated().map {
+                .init(password: $1, stamp: Stamp(millis: UInt64(1000 - $0), counter: 0, node: node))
+            })
+            return login
+        }
+    }
+
+    private func id(_ random: inout SplitMix) -> UUID {
+        let (high, low) = (random.next(), random.next())
+        return withUnsafeBytes(of: (high, low)) { UUID(uuid: $0.load(as: uuid_t.self)) }
     }
 
     private var contents: LoginImport {
         let items = file.map { entry in
             var item = OnePasswordItem()
             (item.title, item.username, item.password, item.notes) = (entry.title, entry.username, entry.password, entry.notes)
-            (item.urls, item.tags) = (entry.urls, entry.tags)
-            item.fields = entry.fields.map { .init(title: $0.name, value: $0.value, isSecret: true) }
+            (item.urls, item.tags, item.favorite) = (entry.urls, entry.tags, entry.favorite)
+            item.fields = entry.customFields.map { .init(title: $0.name, value: $0.value, isSecret: true) }
+            if !entry.code.isEmpty {
+                item.fields.append(.init(title: "code", value: entry.code, isOneTimeCode: true))
+            }
             item.history = entry.old.enumerated().map { .init(password: $1, time: Double(1_700_000_000 - $0)) }
             return item
         }
@@ -212,43 +242,52 @@ private struct Example: CustomStringConvertible {
 
     /// The first promise this breaks, if any.
     func failure() throws -> String? {
-        let vault = try vault(), contents = contents
-        let before = vault.credentials
+        let before = savedLogins, vault = try vault(of: before), contents = contents
         let preview = contents.preview(against: before)
-        for logins in [before, before.reversed(), before.shuffled()] {
+        var random = SplitMix(seed: 1)
+        for logins in [before.reversed(), before.shuffled(using: &random)] {
             let other = contents.preview(against: logins)
             guard signature(other) == signature(preview) else { return "the preview is not always the same" }
         }
         let choices = choices(preview)
         let omitted = preview.notImported(choices: choices)
-        vault.apply(preview.batch(choices: choices))
-        let after = vault.credentials
+        // The logins it adds get their identifiers from the seed too, as they settle which of two goes first.
+        var ids = SplitMix(seed: 3)
+        let new = vault.apply(preview.batch(choices: choices)).map(\.id)
+        let after = vault.credentials.filter { !new.contains($0.id) }
+            + new.compactMap { vault[$0] }.map { Credential(id: id(&ids), copying: $0, stamp: $0.title.stamp) }
 
         let touched = after.count { login in before.first { $0.id == login.id } != login }
         guard touched == preview.importCount(choices: choices) else {
             return "the button says \(preview.importCount(choices: choices)), \(touched) logins are touched"
         }
 
-        // Rows the import leaves alone because the vault has them.
-        let left = Set(preview.alreadySaved
-            + (preview.completions + preview.conflicts).filter { $0.isBlocked && $0.allowed(choices[$0.number] ?? $0.defaultChoice) == .skip }.map(\.number))
+        for login in before {
+            guard let now = after.first(where: { $0.id == login.id }) else { return "a login is gone" }
+            if let lost = lost(from: login, in: now, after: after, omitted: omitted, contents: contents) {
+                return "a saved \(lost) is gone"
+            }
+        }
+
         let matched = Set((preview.completions + preview.conflicts).map(\.number))
         for row in contents.rows {
             let listed = omitted.filter { $0.number == row.number }.map(\.what)
-            let draft = row.draft
+            let draft = row.compared
             /// Whether the login has the row, but for what `listed` excuses.
             func holds(_ login: Credential, excused listed: [Omission.What]) -> Bool {
-                let old = Set(login.passwordHistory.map(\.password)).union([login.password.value])
+                let old = Set(login.passwordHistory.map(\.password) + [login.password.value])
                 let lost = listed.reduce(0) { if case .oldPasswords(let count) = $1 { $0 + count } else { $0 } }
-                let password = draft.password.isEmpty || login.password.value == draft.password
-                    || !left.contains(row.number) && old.contains(draft.password)
-                return (row.madeUpTitle || draft.title.isEmpty || login.title.value == draft.title
-                            || listed.contains(.title(draft.title)))
+                let values = CredentialDraft(login)
+                return (draft.title.isEmpty || login.title.value == draft.title || listed.contains(.title(draft.title)))
                     && draft.urls.allSatisfy { login.urls.value.contains($0) || listed.contains(.address($0)) }
                     && (draft.username.isEmpty || login.username.value == draft.username)
-                    && password && login.notes.value.holdsNotes(draft.notes)
+                    && (draft.password.isEmpty || login.password.value == draft.password)
+                    && (draft.totpSecret.isEmpty || login.totpSecret.value == draft.totpSecret
+                        || values.holdsSetAside(draft.totpSecret))
+                    && login.notes.value.holdsNotes(draft.notes)
                     && draft.tags.allSatisfy(login.tags.value.contains)
-                    && draft.customFields.allSatisfy(CredentialDraft(login).holds)
+                    && (!draft.favorite || login.favorite.value)
+                    && draft.customFields.allSatisfy(values.holds)
                     && row.history.count { !old.contains($0.password) } <= lost
             }
             if !listed.contains(.skipped), !after.contains(where: { holds($0, excused: listed) }) {
@@ -260,18 +299,61 @@ private struct Example: CustomStringConvertible {
             let skipped = listed.contains(.skipped)
             let held = before.filter { skipped || after.contains($0) }
             if !listed.isEmpty, !(skipped && matched.contains(row.number)),
-               held.contains(where: {
-                   $0.username.value == draft.username && (draft.password.isEmpty || $0.password.value == draft.password)
-                       && holds($0, excused: [])
-               }) {
+               held.contains(where: { $0.username.value == draft.username && holds($0, excused: []) }) {
                 return "row \(row.number) is saved, yet listed: \(listed)"
             }
         }
 
         if choiceSeed == nil, !updates {
-            let again = contents.preview(against: after)
-            vault.apply(again.batch(choices: [:]))
-            guard vault.credentials == after else { return "importing again changes the vault" }
+            let second = try self.vault(of: after)
+            second.apply(contents.preview(against: after).batch(choices: [:]))
+            guard Set(second.credentials.map(\.id)) == Set(after.map(\.id)),
+                  after.allSatisfy({ second[$0.id] == $0 })
+            else { return "importing again changes the vault" }
+        }
+        return nil
+    }
+
+    /// The first value of the saved `login` that is nowhere in `now`, the same login after the import. Old passwords
+    /// may be pushed out of a full history, the oldest first, if the file does not have them or says that it left them.
+    private func lost(from login: Credential, in now: Credential, after: [Credential], omitted: [Omission],
+                      contents: LoginImport) -> String? {
+        let values = CredentialDraft(now)
+        /// Whether it is where it was, or filed as a secret field, as an update does with what it replaces.
+        func kept(_ value: String, _ current: String) -> Bool {
+            value.isEmpty || value == current || values.customFields.contains { $0.isSecret && $0.value == value }
+        }
+        if !login.title.value.isEmpty, now.title.value != login.title.value { return "title" }
+        if !login.urls.value.allSatisfy(now.urls.value.contains) { return "address" }
+        if !kept(login.username.value, now.username.value) { return "username" }
+        if !kept(login.totpSecret.value, now.totpSecret.value) { return "code" }
+        if !now.notes.value.holdsNotes(login.notes.value), !kept(login.notes.value, now.notes.value) { return "note" }
+        if !login.customFields.value.allSatisfy(values.holds) { return "field" }
+        if !login.tags.value.allSatisfy(now.tags.value.contains) { return "tag" }
+        if login.favorite.value, !now.favorite.value { return "favorite" }
+
+        let history = now.passwordHistory
+        let oldest = history.count == Credential.historyLimit ? history.last?.stamp : nil
+        var old = login.passwordHistory
+        if !login.password.value.isEmpty {
+            old.append(.init(password: login.password.value, stamp: login.password.stamp))
+        }
+        for entry in old
+        where entry.password != now.password.value && !history.contains(where: { $0.password == entry.password }) {
+            guard let oldest, entry.stamp < oldest else { return "password" }
+            let inFile = contents.rows.filter {
+                $0.draft.password == entry.password || $0.history.contains { $0.password == entry.password }
+            }
+            let isElsewhere = after.contains { $0.password.value == entry.password
+                || $0.passwordHistory.contains { $0.password == entry.password } }
+            let isSaid = inFile.allSatisfy { row in
+                omitted.contains {
+                    guard $0.number == row.number else { return false }
+                    if case .oldPasswords = $0.what { return true }
+                    return $0.what == .skipped
+                }
+            }
+            if !isElsewhere, !isSaid { return "password of the file, pushed out of the history," }
         }
         return nil
     }
