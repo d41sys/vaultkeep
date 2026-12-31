@@ -123,7 +123,6 @@ import VaultPlatform
 
         guard case .refused(let error) = importer.phase else { return #expect(Bool(false), "not refused") }
         #expect(error as? OnePasswordFileError == .fileTooLarge)
-        try FileManager.default.removeItem(at: url)
     }
 
     /// The name does not say what a file is: attached files make an export larger than a CSV file can be.
@@ -139,7 +138,6 @@ import VaultPlatform
 
         guard case .preview(let preview) = importer.phase else { return #expect(Bool(false), "not read") }
         #expect(preview.added.count == 1)
-        try FileManager.default.removeItem(at: url)
     }
 
     @Test(arguments: [
@@ -173,21 +171,51 @@ import VaultPlatform
         var measured: [(longest: Duration, total: Duration)] = []
         for _ in 0..<5 {
             let importer = LoginImporter(session: session)
-            let reading = Task { await importer.open(url) }
-            let start = ContinuousClock.now
-            var longest = Duration.zero, last = start
-            while true {
-                await Task.yield()
-                try await Task.sleep(for: .milliseconds(5))
-                longest = max(longest, ContinuousClock.now - last)
-                last = .now
-                if case .preview = importer.phase { break }
-            }
-            await reading.value
-            measured.append((longest, last - start))
-            if longest * 20 < last - start { return }
+            let probe = MainThreadProbe(), start = ContinuousClock.now
+            await importer.open(url)
+            let total = ContinuousClock.now - start, longest = probe.stop()
+            guard case .preview = importer.phase else { return #expect(Bool(false), "not read") }
+            measured.append((longest, total))
+            if longest * 20 < total { return }
         }
         Issue.record("the main actor was held in every import: \(measured)")
+    }
+}
+
+/// Measures how long the main thread keeps others waiting, from a thread of its own. A task cannot: on a machine with
+/// few cores the work it watches can have all of Swift's threads, and the task then wakes up late on a free main thread.
+private final class MainThreadProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var longest = Duration.zero, last = ContinuousClock.now, isStopped = false
+
+    init() {
+        Thread.detachNewThread { [self] in
+            let answered = DispatchSemaphore(value: 0)
+            while !lock.withLock({ isStopped }) {
+                DispatchQueue.main.async { answered.signal() }
+                answered.wait()
+                note()
+                Thread.sleep(forTimeInterval: 0.005)
+            }
+        }
+    }
+
+    /// The time between two answers counts whole, so that a hold is never missed.
+    private func note() {
+        lock.withLock {
+            guard !isStopped else { return }
+            longest = max(longest, .now - last)
+            last = .now
+        }
+    }
+
+    /// The longest wait, with the one that has not ended yet.
+    func stop() -> Duration {
+        note()
+        return lock.withLock {
+            isStopped = true
+            return longest
+        }
     }
 }
 
