@@ -21,6 +21,7 @@ Priority: **P0** first release · **P1** next · **P2** later · **Skip** does n
 | Face ID / Touch ID: vault key in a biometry-bound Keychain item, invalidated when enrollment changes | Strongbox, Apple | P0 |
 | Auto-lock (timer, sleep, background), blurred app-switcher preview, clipboard auto-clear | all | P0 |
 | Encrypted versioned automatic backups | Strongbox | P0 |
+| Daily encrypted copy to a folder the user picks (Mac) | Strongbox | P1 |
 | Wipe the app after N failed passcodes | KeePassium | P1 |
 | Screenshot / screen-capture blocking | KeePassXC | P1 |
 | Apple Watch unlock on Mac | Strongbox, Secrets | P1 |

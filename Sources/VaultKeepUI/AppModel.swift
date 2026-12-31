@@ -63,6 +63,7 @@ public final class AppModel {
     #if os(macOS)
     public let browser: BrowserCoordinator
     public let commands: CommandCoordinator
+    public let folderBackup: FolderBackup
     let csvImport: CSVImporter
     let csvExport: CSVExporter
     /// What the menu bar asked of the main window.
@@ -113,7 +114,8 @@ public final class AppModel {
         let session = VaultSession(store: configuration.vaultStore, biometrics: configuration.biometricKeyStore,
                                    defaults: defaults)
         self.session = session
-        let sync = SyncCoordinator(session: session, device: Self.localDevice(defaults: configuration.sharedDefaults),
+        let device = Self.localDevice(defaults: configuration.sharedDefaults)
+        let sync = SyncCoordinator(session: session, device: device,
                                    keychainAccessGroup: configuration.keychainAccessGroup, defaults: defaults)
         self.sync = sync
         #if os(macOS)
@@ -122,6 +124,7 @@ public final class AppModel {
         csvImport = CSVImporter(session: session)
         csvExport = CSVExporter(session: session, chooseDestination: CSVExportView.chooseDestination)
         windowRequests = MainWindowRequests(session: session)
+        folderBackup = FolderBackup(session: session, deviceID: device.id, defaults: defaults)
         commands = CommandCoordinator(session: session, socketPath: SocketLocation.serverPath(
             CommandProtocol.socketFileName, override: CommandProtocol.socketPathEnvironmentKey,
             appGroupID: configuration.appGroup), defaults: defaults)
@@ -144,6 +147,7 @@ public final class AppModel {
         #if os(macOS)
         browser.start(socketPath: BrowserConfiguration.defaultSocketPath(appGroupID: configuration.appGroup))
         commands.start()
+        folderBackup.resume()
         #endif
     }
 

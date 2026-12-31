@@ -19,6 +19,10 @@ struct ChangeMasterPasswordView: View {
     /// The copies that still open with an earlier password; nil while unknown.
     @State private var oldCopies: (backups: [URL], kept: [URL])?
     @State private var deletedCount: Int?
+    /// The copies in the backup folder that an earlier password may open; nil while unknown.
+    @State private var folderCopies: Int?
+    /// Why the backup folder could not be looked into.
+    @State private var folderProblem: String?
     @State private var confirmsDeletion = false
     @FocusState private var currentFocused: Bool
 
@@ -84,12 +88,23 @@ struct ChangeMasterPasswordView: View {
             Button("Delete Old Backups", role: .destructive, action: deleteOldBackups)
         } message: {
             Text("A new backup is made first. Logins that are only in the old backups cannot be brought back afterwards."
-                 + (deletesUpdateBackups ? " This includes the backups made before a new version." : ""))
+                 + (deletesUpdateBackups ? " This includes the backups made before a new version." : "")
+                 + ((folderCopies ?? 0) > 0 ? " The older copies this Mac made in the backup folder go too." : ""))
         }
     }
 
     private var deletesUpdateBackups: Bool {
         oldCopies?.backups.contains { VaultStore.beforeVersion(of: $0) != nil } == true
+    }
+
+    private var oldCount: Int { (oldCopies?.backups.count ?? 0) + (folderCopies ?? 0) }
+
+    private var oldSummary: String {
+        let backups = oldCopies?.backups.count ?? 0, folder = folderCopies ?? 0
+        let parts = [backups > 0 ? (backups == 1 ? "1 backup" : "\(backups) backups") : nil,
+                     folder > 0 ? (folder == 1 ? "1 copy in the backup folder" : "\(folder) copies in the backup folder") : nil]
+            .compactMap(\.self)
+        return "\(parts.joined(separator: " and ")) \(oldCount == 1 ? "opens" : "open") with an earlier password."
     }
 
     private var fields: some View {
@@ -144,9 +159,8 @@ struct ChangeMasterPasswordView: View {
 
     private var oldBackups: some View {
         Section {
-            if let count = oldCopies?.backups.count, count > 0 {
-                LabeledContent(count == 1 ? "1 backup opens with an earlier password."
-                                          : "\(count) backups open with an earlier password.") {
+            if oldCount > 0 {
+                LabeledContent(oldSummary) {
                     Button("Delete…", role: .destructive) { confirmsDeletion = true }
                         .accessibilityLabel("Delete the old backups")
                         .disabled(isWorking)
@@ -155,6 +169,15 @@ struct ChangeMasterPasswordView: View {
                 Text(Self.deletedText(deletedCount))
             } else if oldCopies != nil {
                 Text("VaultKeep found no backup that opens with an earlier password. A backup it cannot read stays.")
+            }
+            #if os(macOS)
+            if model.folderBackup.state != nil, folderCopies == nil, folderProblem == nil {
+                Text("Looking in your backup folder…")
+                    .foregroundStyle(.secondary)
+            }
+            #endif
+            if let folderProblem {
+                Text("Copies in your backup folder may open with an earlier password. \(folderProblem)")
             }
             if let kept = oldCopies?.kept, !kept.isEmpty {
                 Text("VaultKeep never deletes what is in its Kept folder. Vault files you replaced with a backup still open with an earlier password, and damaged ones may.")
@@ -233,9 +256,22 @@ struct ChangeMasterPasswordView: View {
             defer { isWorking = false }
             do {
                 try await model.session.deleteOldBackups(password: password)
+                let inFolder = folderCopies ?? 0
+                #if os(macOS)
+                if inFolder > 0 {
+                    do {
+                        _ = try await model.folderBackup.replaceOldCopies()
+                    } catch {
+                        listOldCopies()
+                        fail("The copies in the backup folder were not deleted. \(ErrorText.message(for: error))")
+                        return
+                    }
+                }
+                #endif
+                let count = before.count + inFolder
                 listOldCopies()
-                deletedCount = before.count
-                announce(Self.deletedText(before.count))
+                deletedCount = count
+                announce(Self.deletedText(count))
             } catch {
                 // Some may be gone already.
                 listOldCopies()
@@ -250,6 +286,16 @@ struct ChangeMasterPasswordView: View {
 
     private func listOldCopies() {
         guard let vault = model.session.vault else { return }
+        #if os(macOS)
+        Task {
+            do {
+                folderCopies = try await model.folderBackup.countOldCopies()
+                folderProblem = nil
+            } catch {
+                folderProblem = ErrorText.message(for: error)
+            }
+        }
+        #endif
         do {
             oldCopies = try model.session.store.copiesUnderOtherPasswords(than: vault)
         } catch {
