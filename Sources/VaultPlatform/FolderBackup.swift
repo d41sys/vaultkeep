@@ -384,7 +384,7 @@ public final class FolderBackup {
     }
 
     /// Not Swift's own background threads, which a disk that never answers would use up.
-    private nonisolated static func inBackground<T: Sendable>(
+    nonisolated static func inBackground<T: Sendable>(
         _ body: @escaping @Sendable () throws -> T
     ) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
@@ -419,6 +419,18 @@ public final class FolderBackup {
             return nil
         }
         return state.problem
+    }
+
+    // MARK: Checking a copy
+
+    /// The names of this device's copies of the vault `vaultID`, newest first. Throws a `Problem`.
+    public func copies(of vaultID: UUID) async throws -> [String] {
+        try await reporting { try await inFolder(vaultID) { try $0.copies().sorted(by: >) } }
+    }
+
+    /// What the copy `name` holds.
+    func data(ofCopy name: String, of vaultID: UUID) async throws -> Data {
+        try await inFolder(vaultID) { try VaultSession.vaultFileData(at: $0.url.appending(path: name)) }
     }
 
     // MARK: After a change of the master password

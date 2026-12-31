@@ -65,6 +65,7 @@ public final class AppModel {
     public let browser: BrowserCoordinator
     public let commands: CommandCoordinator
     public let folderBackup: FolderBackup
+    public let backupChecker: BackupChecker
     /// The one-time-code set-up link the user clicked.
     public let codeLinks: CodeLinkRequests
     let csvImport: CSVImporter
@@ -135,6 +136,7 @@ public final class AppModel {
         }
         windowRequests = MainWindowRequests(session: session)
         folderBackup = FolderBackup(session: session, deviceID: device.id, defaults: defaults)
+        backupChecker = BackupChecker(session: session, folder: folderBackup)
         codeLinks = CodeLinkRequests(session: session)
         commands = CommandCoordinator(session: session, socketPath: SocketLocation.serverPath(
             CommandProtocol.socketFileName, override: CommandProtocol.socketPathEnvironmentKey,

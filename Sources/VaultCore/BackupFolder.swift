@@ -22,6 +22,11 @@ public struct BackupFolderNames: Sendable {
     }
 
     /// Whether `name` is exactly one that this device gives this vault's copies.
+    /// The day a copy of this name was made on; midnight GMT stands for it.
+    public static func day(of name: String) -> Date? {
+        try? Date(String(name.dropFirst(prefix.count).prefix(10)), strategy: .iso8601.year().month().day())
+    }
+
     public func isOwn(_ name: String) -> Bool {
         guard name.hasPrefix(Self.prefix), name.hasSuffix(suffix),
               name.utf8.count == Self.prefix.utf8.count + 10 + suffix.utf8.count else { return false }
@@ -182,7 +187,8 @@ public struct BackupFolder: Sendable {
         }
     }
 
-    private func copies() throws -> [String] { try entries().filter { names.isOwn($0) && isCopy($0) } }
+    /// The names of this device's copies of the vault. Which of them opens is not looked at.
+    public func copies() throws -> [String] { try entries().filter { names.isOwn($0) && isCopy($0) } }
 
     /// Whether the file says it is of this vault. A link or a folder of that name is not a copy.
     private func isCopy(_ name: String) -> Bool {

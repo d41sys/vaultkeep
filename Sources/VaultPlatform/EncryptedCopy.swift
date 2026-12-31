@@ -74,6 +74,11 @@ extension VaultSession {
 
     private nonisolated static func open(contentsOf url: URL,
                                          password: String) async throws -> sending UnlockedVault {
+        try UnlockedVault.open(vaultFileData(at: url), password: password)
+    }
+
+    /// What a file the user picked holds, if it can be a vault file at all.
+    nonisolated static func vaultFileData(at url: URL) throws -> Data {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         // Looked at first, so that a huge file is not read into memory, nor anything without an end.
@@ -81,7 +86,7 @@ extension VaultSession {
         guard values.isRegularFile == true, values.fileSize ?? 0 <= openedFileByteLimit else {
             throw SessionError.notAVaultFile
         }
-        return try UnlockedVault.open(Data(contentsOf: url), password: password)
+        return try Data(contentsOf: url)
     }
 }
 
