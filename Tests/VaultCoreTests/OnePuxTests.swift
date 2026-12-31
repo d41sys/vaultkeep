@@ -527,6 +527,70 @@ import Testing
 
     // MARK: Nothing disappears without a word
 
+    /// Left out for what its login cannot take, a row still has its password in that login and nowhere else.
+    @Test func noRowUpdatesALoginThatAnotherRowIsLeftOutFor() throws {
+        let vault = try vault([CredentialDraft(title: "Example", urls: ["https://example.com"], username: "bob",
+                                               password: "one")])
+        let preview = try preview([File.item(url: "http://example.com",
+                                             details: File.login(username: "bob", password: "one")),
+                                   File.item(details: File.login(username: "bob", password: "two"))], vault)
+
+        #expect(preview.conflicts.map(\.choices) == [[.add, .skip], [.add, .skip]])
+    }
+
+    @Test func theLoginWithTheRowsOwnAddressAndAnOutdatedPasswordIsTheOneToUpdate() throws {
+        let vault = try vault([
+            CredentialDraft(title: "A", urls: ["https://nas.example"], username: "bob", password: "new"),
+            CredentialDraft(title: "B", urls: ["http://nas.example"], username: "bob", password: "old"),
+        ])
+        let preview = try preview([File.item(title: "B", url: "http://nas.example",
+                                             details: File.login(username: "bob", password: "new"))], vault)
+
+        #expect(preview.conflicts.map(\.existing.title.value) == ["B"])
+        #expect(preview.conflicts.map(\.canUpdate) == [true])
+    }
+
+    @Test func theTitleOfARowLeftOutIsListedAlsoWhenTheSavedLoginHasNone() throws {
+        let vault = try vault([CredentialDraft(urls: ["https://example.com"], username: "bob", password: "pw")])
+        let preview = try preview([File.item(title: "NAS", url: "http://example.com",
+                                             details: File.login(username: "bob", password: "pw"))], vault)
+
+        #expect(preview.notImported(choices: [:]).map(\.what)
+            == [.address("http://example.com"), .title("NAS")])
+    }
+
+    @Test func aRowTheVaultHasIsNotSkippedWithARowOfTheSameTitle() throws {
+        let vault = try vault([CredentialDraft(title: "My name", urls: ["https://example.com"], username: "bob",
+                                               password: "pw")])
+        let login = File.login(username: "bob", password: "pw")
+        let preview = try preview([File.item(title: "Mail", details: login + #","notesPlain":"note""#),
+                                   File.item(title: "Mail", details: login)], vault)
+
+        #expect(preview.alreadySaved == [2])
+        #expect(preview.notImported(choices: [1: .skip]).filter { $0.number == 2 }.map(\.what) == [.title("Mail")])
+    }
+
+    @Test func aRepeatOfARowThatIsLeftOutLosesTheSame() throws {
+        let vault = try vault([CredentialDraft(title: "Example", urls: ["https://example.com"], username: "bob",
+                                               password: "pw")])
+        let item = File.item(url: "http://example.com", details: File.login(username: "bob", password: "pw"))
+        let preview = try preview([item, item], vault)
+
+        #expect(preview.notImported(choices: [:])
+            == [.init(1, .address("http://example.com")), .init(2, .address("http://example.com"))])
+    }
+
+    /// A row that says no more than a saved one of the same file is not new on the next import either.
+    @Test func importingAgainAddsNothingForARowThatOnlyRepeatsATitle() throws {
+        let vault = try vault([CredentialDraft(title: "Saved", urls: ["https://example.com"], username: "bob")])
+        let items = [File.item(title: "Mail", details: File.login(username: "bob", password: "")),
+                     File.item(title: "Mail", url: "", details: File.login(username: "", password: ""))]
+        let preview = try preview(items, vault)
+
+        #expect(preview.alreadySaved == [1, 2])
+        #expect(preview.importCount(choices: [:]) == 0)
+    }
+
     @Test func aRowIsMatchedToTheLoginThatHasItsTitle() throws {
         let items = ["Mail", "Other name"].map {
             File.item(title: $0, details: File.login(username: "bob", password: "pw"))

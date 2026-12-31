@@ -101,8 +101,7 @@ struct LoginImportView: View {
                     .disabled(importer.isSaving)
             }
             ToolbarItem(placement: .confirmationAction) {
-                let count = preview.added.count
-                    + (preview.completions + preview.conflicts).count(where: { importer.choices[$0.number] != .skip })
+                let count = preview.importCount(choices: importer.choices)
                 Button(importer.isSaving ? "Importing…" : count == 0 ? "Finish Without Importing"
                        : count == 1 ? "Import 1 Login" : "Import \(count) Logins") {
                     Task {
@@ -436,14 +435,12 @@ private struct OmissionRows: View {
     let usernames: [Int: String]
 
     var body: some View {
-        // Rows that would read the same are told apart by the number of their item.
-        var numbers: [[String]: Set<Int>] = [:]
-        if !names.isEmpty {
-            for case let number? in omitted.map(\.number) { numbers[reading(number), default: []].insert(number) }
-        }
+        // Items of the file that would read the same are told apart by their numbers, also if only one is left out.
+        var alike: [[String]: Int] = [:]
+        for number in names.keys { alike[reading(number), default: 0] += 1 }
         // Not the indices as they are: a list takes rows with equal ids for one, and the matches have numbers as theirs.
         return ForEach(omitted.indices, id: \.omissionID) { index in
-            row(omitted[index], isAlone: omitted[index].number.map { numbers[reading($0)]?.count ?? 1 < 2 } ?? true)
+            row(omitted[index], isAlone: omitted[index].number.map { alike[reading($0)] ?? 1 < 2 } ?? true)
         }
     }
 

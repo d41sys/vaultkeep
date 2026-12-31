@@ -68,7 +68,7 @@ public final class LoginImporter {
     public private(set) var isSaving = false
     /// The last try to import saved nothing, because the vault had changed: the preview is a new one.
     public private(set) var vaultChanged = false
-    /// By row number; a conflict without one is added as new.
+    /// By row number; a match without one is treated as its `defaultChoice`.
     public var choices: [Int: ConflictChoice] = [:]
     /// What the user says the columns of a file of no known source hold.
     public var assignment = ColumnAssignment()
