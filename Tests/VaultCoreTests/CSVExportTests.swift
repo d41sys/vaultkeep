@@ -114,6 +114,21 @@ import Testing
         #expect(vault.credentials.map(\.favorite.value) == [true])
     }
 
+    /// A file of another program can have several addresses in one cell, which the export writes one to a line.
+    @Test func aWebsiteCellOfSeveralLinesIsSavedAsSeveralAddresses() throws {
+        let vault = try vault([CredentialDraft(title: "A", urls: ["https://a.example"], username: "a", password: "old")])
+        let table = try CSVTable(Data("title,url,username,password\nA,\"https://a.example\r\nhttps://b.example\n\",a,new\n".utf8))
+        let assignment = ColumnAssignment(uses: [.field(.title), .field(.url), .field(.username), .field(.password)])
+        vault.apply(try CSVImport(table, assignment: assignment).preview(against: vault.credentials)
+            .batch(choices: [2: .update]))
+        #expect(vault.credentials.map(\.urls.value) == [["https://a.example", "https://b.example"]])
+
+        let again = try preview(CSVExport.data(vault.credentials), vault)
+
+        #expect(again.added.isEmpty && again.conflicts.isEmpty)
+        #expect(again.alreadySaved == [2])
+    }
+
     @Test func customFieldsThatAreNoLongerAsWrittenAreKeptAsTheyStand() throws {
         let row = "A,,a,p,,,,,,pin=1234\r\n"
 

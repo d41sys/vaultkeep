@@ -122,10 +122,13 @@ public struct CSVImport: Sendable {
             func value(_ field: ImportField) -> String { positions[field].map { record.cells[$0] } ?? "" }
             // VaultKeep's own file holds logins as they were saved: nothing is made up or judged.
             let isOwn = source == .vaultKeep
-            let url = value(.url)
-            var draft = CredentialDraft(title: value(.title), urls: url.isEmpty ? [] : [url], username: value(.username),
+            // One address per line, as the export writes them. A cell of another program can end its lines in any way.
+            let urls = isOwn ? value(.url).lines : value(.url).split(whereSeparator: \.isNewline).map(String.init)
+            var draft = CredentialDraft(title: value(.title), urls: urls, username: value(.username),
                                         password: value(.password), notes: value(.notes))
-            if !isOwn, draft.title.isEmpty, let host = URLMatcher.site(url)?.host { draft.title = host }
+            if !isOwn, draft.title.isEmpty, let host = urls.lazy.compactMap({ URLMatcher.site($0)?.host }).first {
+                draft.title = host
+            }
             func keep(_ column: Int) {
                 draft.customFields.append(.init(name: table.columns[column], value: record.cells[column], isSecret: true))
             }

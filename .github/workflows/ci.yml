@@ -135,12 +135,13 @@ jobs:
           cat > notes.md <<'EOF'
           **Preview, not notarized.** Apple has not checked this build. For Apple silicon Macs with macOS 15 or later.
 
-          Supported: the Mac app, filling and saving in Chrome, CSV import, and the `vaultkeep`
-          command line tool. Experimental: device sync, the iPhone app (source only) and Credential Exchange import.
+          Supported: the Mac app, filling and saving in Chrome, CSV import and export, and the
+          `vaultkeep` command line tool. Experimental: device sync, the iPhone app (source only) and Credential Exchange import.
           AutoFill and Touch ID unlock are not in this build, and you approve Chrome again after VaultKeep or Chrome
           restarts. Intel Macs can build from source, which is not tested.
 
           CSV import recognises files from:
+          - VaultKeep itself: its own CSV export, with every field.
           - Chrome: confirmed with an export from Chrome 159 on a Mac.
 
           For any other CSV file whose first row names the columns, you say what each column holds.

@@ -11,7 +11,7 @@ VaultKeep 0.1 is a preview. It has not had an independent security audit. Read [
 | Mac app, macOS 15 or later | Supported |
 | Chrome extension, loaded unpacked | Supported. Other Chromium browsers are not tested |
 | CSV import in the Mac app | Supported. See [Import your logins](#import-your-logins) |
-| CSV export in the Mac app | See [Export your logins](#export-your-logins) |
+| CSV export in the Mac app | Supported. See [Export your logins](#export-your-logins) |
 | `vaultkeep` command line tool | Supported. See [CLI.md](CLI.md) |
 | Sync between your devices | Experimental |
 | AutoFill in Safari and apps, Touch ID unlock | Experimental. Not in the preview build |

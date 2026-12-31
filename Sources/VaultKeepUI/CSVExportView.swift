@@ -74,7 +74,7 @@ struct CSVExportForm: View {
         switch phase {
         case .idle, .warning, .exporting: "Export as CSV"
         case .saved(_, nil): "Export Finished"
-        case .saved: "Saved, but Not for Import"
+        case .saved: "Saved, but Cannot Be Imported"
         case .failed: "Export Failed"
         }
     }
