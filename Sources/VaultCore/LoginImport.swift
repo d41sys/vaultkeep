@@ -46,6 +46,8 @@ public struct Omission: Sendable, Equatable {
         case unknown(String)
         /// What a file holds beside its items, by the place: an unknown key, or with none a vault's description.
         case outsideItems(String, key: String?)
+        /// A folder of the file in which no item is.
+        case folder(String)
         /// A column of the file that the user left out.
         case column(String)
 
@@ -60,7 +62,7 @@ public struct Omission: Sendable, Equatable {
             case .unreadable: 5
             case .empty: 6
             case .attachment: 7
-            case .unknown, .outsideItems: 8
+            case .unknown, .outsideItems, .folder: 8
             case .trashed: 9
             case .column: 10
             }
@@ -99,6 +101,7 @@ public struct LoginImport: Sendable {
     /// What the items hold that the reader does not know, by name.
     var unknown: [Omission] = []
     var isFromOnePassword = false
+    var onePif: OnePifPick?
 
     public var rowCount: Int { rows.count + unreadable.count + empty.count }
 }
@@ -203,6 +206,8 @@ public struct ImportPreview: Sendable {
     /// The program the file is from; nil if the columns were assigned by hand.
     public let sourceName: String?
     public let isFromOnePassword: Bool
+    /// How the file of 1Password 7 was picked; nil if it is another file.
+    public let onePif: OnePifPick?
     /// The columns whose values go into secret custom fields, and those that are not imported.
     public let keptColumns: [String], leftOut: [String]
     /// The numbers of the rows with a one-time-code value that goes into a secret custom field.
@@ -321,7 +326,7 @@ extension LoginImport {
     /// Compares with `logins`, the vault's. Takes them rather than the vault, so that it can run off the main actor.
     public func preview(against logins: [Credential]) -> ImportPreview {
         var preview = ImportPreview(sourceName: sourceName, isFromOnePassword: isFromOnePassword,
-                                    keptColumns: keptColumns, leftOut: leftOut, unusableCodes: unusableCodes,
+                                    onePif: onePif, keptColumns: keptColumns, leftOut: leftOut, unusableCodes: unusableCodes,
                                     empty: empty, unreadable: unreadable, names: names,
                                     usernames: Dictionary(rows.compactMap {
                                         $0.draft.username.isEmpty ? nil : ($0.number, $0.draft.username)

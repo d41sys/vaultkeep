@@ -10,7 +10,7 @@ VaultKeep 0.1 is a preview. It has not had an independent security audit. Read [
 |---|---|
 | Mac app, macOS 15 or later | Supported |
 | Chrome extension, loaded unpacked, Chrome 127 or later | Supported. Other Chromium browsers are not tested |
-| CSV and 1Password (`.1pux`) import in the Mac app | Supported. See [Import your logins](#import-your-logins) |
+| CSV and 1Password (`.1pux`, `.1pif`) import in the Mac app | Supported. See [Import your logins](#import-your-logins) |
 | CSV export in the Mac app | Supported. See [Export your logins](#export-your-logins) |
 | Encrypted copy, and starting from it on a new Mac | Supported. See [Move to a new Mac](#move-to-a-new-mac) |
 | `vaultkeep` command line tool | Supported. See [CLI.md](CLI.md) |
@@ -87,11 +87,12 @@ Any web page can send such a link, so add the code only if you asked the website
 
 ## Import your logins
 
-VaultKeep imports the `.1pux` file of 1Password 8 and CSV files, UTF-8 text with commas between the values. It recognises its own export and a Chrome export by their column names, not by their file names.
+VaultKeep imports the `.1pux` file of 1Password 8, the `.1pif` file of 1Password 7 and CSV files. A CSV file is UTF-8 text with commas between the values. It recognises its own export and a Chrome export by their column names, not by their file names.
 
 | File from | State |
 |---|---|
 | 1Password 8, `.1pux` ([how to export](https://support.1password.com/export/)) | Read as [1Password describes it](https://support.1password.com/1pux-format/). Not yet confirmed with a real export |
+| 1Password 7, `.1pif` file or folder | 1Password does not describe it; read as open-source converters show it. Not yet confirmed with a real export |
 | VaultKeep ([Export your logins](#export-your-logins)) | Recognised. Every field is read back |
 | Chrome ([how to export](https://support.google.com/chrome/answer/95606)) | Recognised. Confirmed with an export from Chrome 159 on a Mac |
 | Any other CSV file | You say what each column holds |
@@ -109,13 +110,14 @@ For any other CSV file, the first row must name the columns. You need a column f
 
 Completing and updating never clear anything. An update takes the file's values: the old password goes to the history, and an old username, note or one-time code is kept as a secret field. An `http` address is never added to a login that has an `https` one, unless an `http` address of the login already covers it. Old passwords from a file fill only the free places of the history, which keeps 50, and a login takes custom fields from a file up to 1,000 in all. A login in the file whose only news is an `http` address, old passwords or custom fields that the saved login cannot take is skipped, unless you choose to add it as a new one. Before and after saving, VaultKeep lists the items, values and files it leaves out. The labels of websites, and the name, email address and sign-in address of the 1Password account, are not imported and are not in that list. Another title alone does not add a login that is already saved, and the list names that title.
 
-A CSV file can be at most 20 MB and 20,000 rows. A `.1pux` file can be at most 4 GB, with at most 200 MB of data besides attached files, and 20,000 items.
+A CSV file can be at most 20 MB and 20,000 rows. A `.1pux` file can be at most 4 GB, with at most 200 MB of data besides attached files, and 20,000 items. A `.1pif` file can be at most 200 MB and 20,000 items.
 
 ### From 1Password
 
 - **Imported:** logins and passwords with title, websites, username, password, notes, favorite, tags, one-time code, custom fields and old passwords (the newest 50). Other items, such as cards, notes and identities, become logins without username and password, tagged with their type. Archived items are tagged `archived`. With more than one vault, the vault's name is a tag.
 - **Not imported:** passkeys, attached files and documents, the labels of websites, the descriptions of vaults, details of the 1Password account, and items in the trash. VaultKeep names each attached file; save those from 1Password before you leave it.
 - **Passkeys** are not in the file. On each site where you use one, create a new passkey elsewhere or set a password before you leave 1Password.
+- **1Password 7** exports one vault at a time, so import the file of each vault. Its folders become tags. Choose the `.1pif` folder rather than the `data.1pif` file in it, so that VaultKeep can name the attached files; it never opens them, and Delete File removes only `data.1pif`. An archived item may arrive without the tag `archived`. This import is not yet confirmed with a real export: check your logins before you delete anything.
 
 You can also add logins one at a time, or paste text on the Paste & Parse screen and check what VaultKeep read before you save it. Updating a saved login from pasted text never replaces its one-time code. A different code is kept as a secret field.
 

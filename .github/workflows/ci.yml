@@ -149,6 +149,8 @@ jobs:
           1Password import reads the `.1pux` file of 1Password 8, as 1Password describes it; it is not yet confirmed with a
           real export. Logins, passwords, one-time codes, tags, favorites, custom fields and old passwords arrive. Other
           items become logins without username and password, tagged with their type.
+          It also reads the `.1pif` file or folder of 1Password 7, one vault at a time. This import is unconfirmed: the
+          format is not described by 1Password, and it has not been tried with a real export.
           Not imported: passkeys (they are not in the file; replace them before you leave 1Password), attached files and
           documents (the app names each one), the labels of websites, the descriptions of vaults, details of the
           1Password account and items in the trash.

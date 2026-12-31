@@ -148,6 +148,9 @@ struct ImportPreviewList: View {
             if preview.isFromOnePassword {
                 PasskeyNotice()
             }
+            if let picked = preview.onePif {
+                OnePifNotice(picked: picked)
+            }
             Section {
                 LabeledContent("To add", value: preview.added.count, format: .number)
                 if !preview.completions.isEmpty {
@@ -300,19 +303,40 @@ extension ImportPreviewList {
     }
 }
 
-/// Said before and after an import from 1Password, whose file does not show which logins had a passkey.
-private struct PasskeyNotice: View {
-    static let text = "Passkeys are not in this file. On each site where you use one, create a new passkey elsewhere or set a password before you leave 1Password."
+/// Something to know about an import before the numbers of it.
+private struct ImportNotice: View {
+    let text: String
+    let systemImage: String
+    var color = Color.secondary
 
     var body: some View {
         Label {
-            Text(Self.text)
+            Text(text)
                 .fixedSize(horizontal: false, vertical: true)
         } icon: {
-            Image(systemName: "person.badge.key")
-                .foregroundStyle(.orange)
+            Image(systemName: systemImage)
+                .foregroundStyle(color)
         }
         .listRowSeparator(.hidden)
+    }
+}
+
+/// Said before and after an import from 1Password, whose file does not show which logins had a passkey.
+private struct PasskeyNotice: View {
+    var body: some View {
+        ImportNotice(text: "Passkeys are not in this file. On each site where you use one, create a new passkey elsewhere or set a password before you leave 1Password.",
+                     systemImage: "person.badge.key", color: .orange)
+    }
+}
+
+/// Said before an import from 1Password 7.
+private struct OnePifNotice: View {
+    let picked: OnePifPick
+
+    var body: some View {
+        ImportNotice(text: "1Password 7 exports one vault at a time, so import the file of each vault. This import is not yet confirmed with a real export: check your logins before you delete anything."
+                     + (picked == .file ? " To have attached files named, choose the .1pif folder, not the file inside it." : ""),
+                     systemImage: "info.circle")
     }
 }
 
@@ -453,6 +477,10 @@ private struct OmissionRows: View {
             item = "Column “\(name)”"
         } else if case .outsideItems(let place, _) = omission.what {
             item = place
+        } else if case .folder(let name) = omission.what {
+            item = "Folder “\(name)”"
+        } else if case .attachment = omission.what, omission.number == nil {
+            item = "Attachments folder"
         } else if let number = omission.number {
             item = reading(number).filter { !$0.isEmpty }.joined(separator: " · ")
             if !isAlone { item += ", item \(number) of the file" }
@@ -483,6 +511,7 @@ private struct OmissionRows: View {
         case .unknown(let key): "Holds “\(key)”, which VaultKeep does not know"
         case .outsideItems(_, let key?): "Holds “\(key)”, which VaultKeep does not know"
         case .outsideItems(_, nil): "Its description is not imported"
+        case .folder: "Has no items, so its name is not imported"
         case .trashed: "In the trash"
         case .column: "Left out, not imported"
         }
