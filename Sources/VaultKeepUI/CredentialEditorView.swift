@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import VaultCore
 import VaultPlatform
 
@@ -15,6 +16,13 @@ struct CredentialEditorView: View {
     @State private var newTag = ""
     @State private var showGenerator = false
     @State private var errorMessage: String?
+    #if os(macOS)
+    @State private var codeImage: CodeImageImport
+    @State private var isChoosingImage = false
+    @State private var isDropTarget = false
+    /// A code read from an image that would take the place of another one.
+    @State private var replacement: CodeSetup?
+    #endif
 
     init(model: AppModel, existing: Credential?, prefill: CredentialDraft = CredentialDraft(),
          onSaved: @escaping (UUID) -> Void) {
@@ -23,6 +31,9 @@ struct CredentialEditorView: View {
         self.onSaved = onSaved
         original = existing.map(CredentialDraft.init) ?? prefill
         _draft = State(initialValue: original)
+        #if os(macOS)
+        _codeImage = State(initialValue: CodeImageImport(session: model.session))
+        #endif
     }
 
     private var totpSecret: String { draft.totpSecret.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -84,23 +95,7 @@ struct CredentialEditorView: View {
                     }
                     Divider()
                     row("Websites") { URLListEditor(urls: $draft.urls) }
-                    row("One-time code") {
-                        SecretTextField(title: "Secret key or otpauth:// link", text: $draft.totpSecret) { model.copy($0) }
-                            .vkField("One-time code secret")
-                        if totpSecret.isEmpty {
-                            Text("The setup key a website shows when you turn on two-factor authentication.")
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                        } else if let totp = TOTP(totpSecret) {
-                            HStack {
-                                TOTPCodeView(totp: totp)
-                                CopyFeedbackButton(label: "code") { model.copy(totp.code()) }
-                            }
-                        } else {
-                            UnusableSecretLabel()
-                                .font(.callout)
-                        }
-                    }
+                    oneTimeCodeRow
                     Divider()
                     row("Tags") { TagEditor(tags: $draft.tags, newTag: $newTag) }
                     row("Custom fields") { CustomFieldsEditor(fields: $draft.customFields) { model.copy($0) } }
@@ -128,7 +123,103 @@ struct CredentialEditorView: View {
         }
         .onChange(of: draft) { model.session.noteActivity() }
         .onChange(of: newTag) { model.session.noteActivity() }
+        .onChange(of: draft.totpSecret) {
+            // What was offered or went wrong belongs to what was in the field before.
+            if codeImage.state != .reading { codeImage.cancel() }
+        }
+        .onDisappear { codeImage.cancel() }
+        .fileImporter(isPresented: $isChoosingImage, allowedContentTypes: [.image]) { result in
+            switch result {
+            case .success(let url): read { .file(url) }
+            case .failure(let error): errorMessage = ErrorText.message(for: error)
+            }
+        }
+        .alert("Replace the one-time code?", isPresented: Binding(
+            get: { replacement != nil }, set: { if !$0 { replacement = nil } }),
+            presenting: replacement) { code in
+            Button("Replace", role: .destructive) { draft.totpSecret = code.link }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("The old one is lost once you save this login.")
+        }
         .errorAlert($errorMessage)
+    }
+
+    private var oneTimeCodeRow: some View {
+        row("One-time code") {
+            SecretTextField(title: "Secret key or otpauth:// link", text: $draft.totpSecret) { model.copy($0) }
+                onImage: { image in read { image } }
+                .vkField("One-time code secret")
+                .overlay {
+                    if isDropTarget {
+                        RoundedRectangle(cornerRadius: VKRadius.field).strokeBorder(.tint, lineWidth: 1.5)
+                    }
+                }
+            if totpSecret.isEmpty {
+                Text("Type the setup key a website shows for two-factor authentication, or drop or paste an image of its QR code.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if let totp = TOTP(totpSecret) {
+                HStack {
+                    TOTPCodeView(totp: totp)
+                    CopyFeedbackButton(label: "code") { model.copy(totp.code()) }
+                }
+            } else {
+                UnusableSecretLabel()
+                    .font(.callout)
+            }
+            switch codeImage.state {
+            case .idle:
+                chooseImageButton
+            case .reading:
+                HStack(spacing: VKSpace.xs) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Reading the image…")
+                        .foregroundStyle(.secondary)
+                }
+                // As high as the button it stands in for, so that nothing below moves.
+                .frame(minHeight: VKLayout.fieldHeight)
+            case .choosing(let codes):
+                CodeChoices(codes: codes) { code in
+                    codeImage.cancel()
+                    use(code)
+                } cancel: {
+                    codeImage.cancel()
+                }
+            case .failed(let problem):
+                UnusableSecretLabel(text: problem.message)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onAppear { announce(problem.message) }
+                chooseImageButton
+            }
+        }
+        .contentShape(Rectangle())
+        .onDrop(of: [.fileURL, .image], isTargeted: $isDropTarget) { providers in
+            guard let provider = providers.first else { return false }
+            read { try await QRImage(provider) }
+            return true
+        }
+    }
+
+    private var chooseImageButton: some View {
+        Button("Choose QR Image…") { isChoosingImage = true }
+            .buttonStyle(.vkSecondary)
+    }
+
+    private func read(_ image: @escaping @Sendable () async throws -> QRImage) {
+        model.session.noteActivity()
+        codeImage.read(image, found: use)
+    }
+
+    private func use(_ code: CodeSetup) {
+        // Both the field and the saved login: a code cleared from the field is still the one that would be lost.
+        let replaces = [draft.totpSecret, original.totpSecret].contains {
+            CredentialDraft(totpSecret: code.link).isOtherCode(than: $0)
+        }
+        if replaces { replacement = code } else { draft.totpSecret = code.link }
     }
 
     /// A label beside its fields, level with the first one.
@@ -252,6 +343,86 @@ struct CredentialEditorView: View {
         }
     }
 }
+
+#if os(macOS)
+/// The codes of an image that holds more than one.
+struct CodeChoices: View {
+    let codes: [CodeSetup]
+    let choose: (CodeSetup) -> Void
+    let cancel: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: VKSpace.xs) {
+            Text("This image holds several codes. Choose the one for this login.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(spacing: VKSpace.hair) {
+                ForEach(Array(codes.enumerated()), id: \.offset) { index, code in
+                    Button { choose(code) } label: {
+                        VStack(alignment: .leading, spacing: VKSpace.hair) {
+                            Text(code.issuer ?? "Code \(index + 1)")
+                            if let account = code.account {
+                                Text(account)
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .lineLimit(1)
+                        // With the box's own gap, the words start where the field's do.
+                        .padding(.horizontal, VKSpace.xs)
+                        .padding(.vertical, VKSpace.xxs)
+                        .frame(maxWidth: .infinity, minHeight: VKLayout.fieldHeight, alignment: .leading)
+                        .contentShape(Rectangle())
+                        .vkHoverFill(cornerRadius: VKRadius.xs)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(VKSpace.xxs)
+            .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.field))
+            Button("Cancel", action: cancel)
+                .buttonStyle(.vkSecondary)
+        }
+    }
+}
+
+extension CodeImageImport.Problem {
+    var message: String {
+        switch self {
+        case .tooLarge: "This image has more than 50 megapixels, so it was not read. Crop it to the QR code."
+        case .notAnImage: "VaultKeep cannot read this as an image."
+        case .noCode(.notACode): "There is no QR code for a one-time code in this image."
+        case .noCode(.unreadable): "The setup link in this QR code is damaged or incomplete."
+        case .noCode(.unsupported):
+            "This QR code asks for an algorithm or a number of digits that VaultKeep cannot make codes with."
+        case .noCode(.counterBased):
+            "This QR code is for counter-based codes. VaultKeep makes only codes that change with time."
+        case .noCode(.transfer):
+            "This is a transfer code from Google Authenticator. Use the setup QR code from the website instead."
+        }
+    }
+}
+
+extension QRImage {
+    /// What was dropped on the editor: a file, or the picture itself.
+    init(_ provider: NSItemProvider) async throws {
+        if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            self = .file(try await withCheckedThrowingContinuation { continuation in
+                _ = provider.loadObject(ofClass: URL.self) { url, error in
+                    continuation.resume(with: url.map(Result.success) ?? .failure(error ?? Failure.notAnImage))
+                }
+            })
+        } else {
+            self = .data(try await withCheckedThrowingContinuation { continuation in
+                _ = provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, error in
+                    continuation.resume(with: data.map(Result.success) ?? .failure(error ?? Failure.notAnImage))
+                }
+            })
+        }
+    }
+}
+#endif
 
 struct PasswordGeneratorView: View {
     let model: AppModel

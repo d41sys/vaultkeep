@@ -1,16 +1,19 @@
 import SwiftUI
+import VaultPlatform
 
 /// An editable secret shown in clear. On the Mac, Copy and Cut hand the selected text to `onCopy` instead of the
 /// system, which would put it on the clipboard without `ClipboardService`: shared with other devices and never
-/// cleared. On iOS this is an ordinary text field.
+/// cleared. With `onImage`, an image pasted or dropped there goes to it; text is pasted as ever. On iOS this is an
+/// ordinary text field.
 struct SecretTextField: View {
     let title: String
     @Binding var text: String
     let onCopy: (String) -> Bool
+    var onImage: ((QRImage) -> Void)?
 
     var body: some View {
         #if os(macOS)
-        MacSecretTextField(title: title, text: $text, onCopy: onCopy)
+        MacSecretTextField(title: title, text: $text, onCopy: onCopy, onImage: onImage)
         #else
         TextField(title, text: $text)
             .font(.body.monospaced())
@@ -26,6 +29,7 @@ private struct MacSecretTextField: NSViewRepresentable {
     let title: String
     @Binding var text: String
     let onCopy: (String) -> Bool
+    let onImage: ((QRImage) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -41,6 +45,9 @@ private struct MacSecretTextField: NSViewRepresentable {
         cell.isScrollable = true
         cell.usesSingleLineMode = true
         cell.editor.onCopy = { [coordinator = context.coordinator] in coordinator.parent.onCopy($0) }
+        if onImage != nil {
+            cell.editor.onImage = { [coordinator = context.coordinator] in coordinator.parent.onImage?($0) }
+        }
         field.cell = cell
         field.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
         field.placeholderString = title
@@ -83,6 +90,7 @@ private final class SecretFieldCell: NSTextFieldCell {
 
 private final class SecretFieldEditor: NSTextView {
     var onCopy: ((String) -> Bool)?
+    var onImage: ((QRImage) -> Void)?
     /// Its own, because the window's would outlive this editor and keep the secret.
     let undoHistory = UndoManager()
     override var undoManager: UndoManager? { undoHistory }
@@ -95,8 +103,41 @@ private final class SecretFieldEditor: NSTextView {
         switch item.action {
         case #selector(undo(_:)): undoHistory.canUndo
         case #selector(redo(_:)): undoHistory.canRedo
+        // An image alone would leave Paste disabled.
+        case #selector(paste(_:)) where onImage != nil && QRImage.isOffered(on: .general): true
         default: super.validateUserInterfaceItem(item)
         }
+    }
+
+    override func paste(_ sender: Any?) {
+        if let onImage, let image = QRImage(pasteboard: .general) { onImage(image) } else { super.paste(sender) }
+    }
+
+    // Left to the text view, a dropped image file would be typed into the field as its path.
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
+        super.acceptableDragTypes + (onImage == nil ? [] : [.fileURL, .png, .tiff])
+    }
+
+    private func image(of drag: any NSDraggingInfo) -> QRImage? {
+        onImage == nil ? nil : QRImage(pasteboard: drag.draggingPasteboard)
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        image(of: sender) == nil ? super.draggingEntered(sender) : .copy
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        image(of: sender) == nil ? super.draggingUpdated(sender) : .copy
+    }
+
+    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        image(of: sender) != nil || super.prepareForDragOperation(sender)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard let image = image(of: sender) else { return super.performDragOperation(sender) }
+        onImage?(image)
+        return true
     }
 
     convenience init() {
