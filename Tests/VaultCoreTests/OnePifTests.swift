@@ -66,7 +66,8 @@ import Testing
         #expect(login.notes.value == "one\ntwo")
         #expect(login.tags.value == ["work", "home"])
         #expect(login.favorite.value)
-        #expect(login.customFields.value.isEmpty)
+        // It is not one of the websites.
+        #expect(login.customFields.value == [plain("Form address", "https://mail.example/post")])
         #expect(login.passwordHistory.map(\.password) == ["second", "first"])
         #expect(login.passwordHistory.map(\.stamp.millis) == [1_610_000_000_000, 1_600_000_000_000])
     }
@@ -117,7 +118,7 @@ import Testing
     @Test(arguments: [
         ("wallet.financial.CreditCard", "credit card"), ("securenotes.SecureNote", "secure note"),
         ("identities.Identity", "identity"), ("wallet.computer.Router", "wireless router"),
-        ("wallet.government.SsnUS", "social security number"), ("something.New", "1Password item"),
+        ("wallet.government.SsnUS", "social security number"), ("something.New", "something.New"),
     ])
     func everyOtherTypeIsALoginTaggedWithIt(type: String, tag: String) throws {
         let login = try login(item(type, secure: #""notesPlain":"n""#))
@@ -175,7 +176,37 @@ import Testing
         ]
 
         #expect(try preview(lines).added.first?.draft.tags == ["Sub", "General"])
-        #expect(try omitted(lines) == [.init(nil, .outsideItems("Folder “Empty”", key: "colour")), .init(nil, .folder("Empty"))])
+        #expect(try omitted(lines) == [.init(nil, .outsideItems("Folder “Empty”", key: "colour")), .init(nil, .folder("Empty", trashed: false))])
+    }
+
+    @Test func theFormAddressIsTheAddressOfAnItemThatHasNoOther() throws {
+        let login = try login(item(secure: bob + #","htmlAction":"https://form.example/post""#))
+
+        #expect(login.urls.value == ["https://form.example/post"])
+        #expect(login.customFields.value.isEmpty)
+    }
+
+    /// Only an equal value is there already, and a login's own username and password stay where they belong.
+    @Test func aSectionTakesNothingFromWhatStandsBesideIt() throws {
+        let fields = [
+            #"{"k":"monthYear","n":"expiry","t":"expiry","v":201911}"#,
+            #"{"k":"string","n":"username","t":"username","v":"ann"}"#,
+            #"{"k":"concealed","n":"password","t":"password","v":"pw"}"#,
+        ].joined(separator: ",")
+        let secure = #""username":"ann","password":"pw","sections":[{"fields":[\#(fields)]}],"expiry_mm":"12","expiry_yy":"2019""#
+        let login = try login(item("passwords.Password", secure: secure))
+
+        #expect(login.username.value == "ann" && login.password.value == "pw")
+        #expect(login.customFields.value.filter { $0.name.hasPrefix("expiry_") } == [secret("expiry_mm", "12")])
+    }
+
+    @Test func aFolderInTheTrashCountsAsTrash() throws {
+        let lines = [item(secure: bob),
+                     #"{"uuid":"F","typeName":"system.folder.Regular","title":"Old","trashed":true}"#]
+        let preview = try preview(lines)
+
+        #expect(preview.trashed == 1)
+        #expect(preview.notImported(choices: [:]) == [.init(nil, .folder("Old", trashed: true))])
     }
 
     @Test func aDamagedLineIsToldByItsNumberAndTheOthersAreImported() throws {

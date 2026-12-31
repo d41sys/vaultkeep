@@ -46,8 +46,10 @@ public struct Omission: Sendable, Equatable {
         case unknown(String)
         /// What a file holds beside its items, by the place: an unknown key, or with none a vault's description.
         case outsideItems(String, key: String?)
-        /// A folder of the file in which no item is.
-        case folder(String)
+        /// A folder of the file in which no item is, or one in the trash.
+        case folder(String, trashed: Bool)
+        /// Something in a picked folder beside what is read.
+        case besideData(String)
         /// A column of the file that the user left out.
         case column(String)
 
@@ -62,7 +64,7 @@ public struct Omission: Sendable, Equatable {
             case .unreadable: 5
             case .empty: 6
             case .attachment: 7
-            case .unknown, .outsideItems, .folder: 8
+            case .unknown, .outsideItems, .folder, .besideData: 8
             case .trashed: 9
             case .column: 10
             }
@@ -102,6 +104,8 @@ public struct LoginImport: Sendable {
     var unknown: [Omission] = []
     var isFromOnePassword = false
     var onePif: OnePifPick?
+    /// The picked folder holds files besides the one that is read.
+    var leavesFiles = false
 
     public var rowCount: Int { rows.count + unreadable.count + empty.count }
 }
@@ -208,6 +212,8 @@ public struct ImportPreview: Sendable {
     public let isFromOnePassword: Bool
     /// How the file of 1Password 7 was picked; nil if it is another file.
     public let onePif: OnePifPick?
+    /// The picked folder of 1Password 7 holds files besides its data file.
+    public let leavesFiles: Bool
     /// The columns whose values go into secret custom fields, and those that are not imported.
     public let keptColumns: [String], leftOut: [String]
     /// The numbers of the rows with a one-time-code value that goes into a secret custom field.
@@ -326,12 +332,14 @@ extension LoginImport {
     /// Compares with `logins`, the vault's. Takes them rather than the vault, so that it can run off the main actor.
     public func preview(against logins: [Credential]) -> ImportPreview {
         var preview = ImportPreview(sourceName: sourceName, isFromOnePassword: isFromOnePassword,
-                                    onePif: onePif, keptColumns: keptColumns, leftOut: leftOut, unusableCodes: unusableCodes,
+                                    onePif: onePif, leavesFiles: leavesFiles, keptColumns: keptColumns, leftOut: leftOut, unusableCodes: unusableCodes,
                                     empty: empty, unreadable: unreadable, names: names,
                                     usernames: Dictionary(rows.compactMap {
                                         $0.draft.username.isEmpty ? nil : ($0.number, $0.draft.username)
                                     }, uniquingKeysWith: { first, _ in first }),
-                                    trashed: trashed.count,
+                                    trashed: trashed.count + unknown.count {
+                                        if case .folder(_, trashed: true) = $0.what { true } else { false }
+                                    },
                                     attachments: attachments, alwaysOmitted: [])
         var omitted = leftOut.map { Omission(nil, .column($0)) }
         omitted += unreadable.map { .init($0, .unreadable) } + empty.map { .init($0, .empty) }

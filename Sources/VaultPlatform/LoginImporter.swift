@@ -30,10 +30,17 @@ public final class LoginImporter {
         public var names: [Int: String] = [:], usernames: [Int: String] = [:]
         public var alikeItems: Set<Int> = []
         public var isFromOnePassword = false
+        /// How a file of 1Password 7 was picked, and whether its folder holds files that deleting it leaves there.
+        public var onePif: OnePifPick?
+        public var leavesFiles = false
 
         public var skipped: [Int] { numbers(of: .skipped).sorted() }
         public var unreadable: [Int] { numbers(of: .unreadable) }
-        public var trashed: Int { numbers(of: .trashed).count }
+        public var trashed: Int {
+            notImported.count { omission in
+                if case .folder(_, trashed: true) = omission.what { true } else { omission.what == .trashed }
+            }
+        }
         public var attachments: Int {
             notImported.count { if case .attachment = $0.what { true } else { false } }
         }
@@ -215,7 +222,7 @@ public final class LoginImporter {
                     added: done.added.count, completed: done.result.completed, updated: done.result.updated - others,
                     alreadySaved: shown.alreadySaved.count - skippedRepeats, notImported: omitted,
                     names: shown.names, usernames: shown.usernames, alikeItems: shown.alikeItems,
-                    isFromOnePassword: shown.isFromOnePassword))
+                    isFromOnePassword: shown.isFromOnePassword, onePif: shown.onePif, leavesFiles: shown.leavesFiles))
                 (self.contents, table) = (nil, nil)
             } else {
                 try session.reloadFromDisk()
@@ -286,11 +293,13 @@ public final class LoginImporter {
         // What the file is counts, not its name: an export can have been renamed.
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
-        let head = try handle.read(upToCount: 64) ?? Data()
-        let isArchive = !isFolder && head.starts(with: [0x50, 0x4B, 0x03, 0x04])
-        // A line of a `.1pif` file is a JSON object, which no list of column names starts like.
-        let first = head.drop { [0xEF, 0xBB, 0xBF, 0x20, 0x09, 0x0D, 0x0A].contains($0) }.first
-        let isPif = isFolder || !isArchive && (first == UInt8(ascii: "{") || url.pathExtension.lowercased() == "1pif")
+        let head = isFolder ? nil : try handle.read(upToCount: 4)
+        let isArchive = head == Data([0x50, 0x4B, 0x03, 0x04])
+        var isPif = isFolder || !isArchive && url.pathExtension.lowercased() == "1pif"
+        // Under another name, its first line tells a `.1pif` file.
+        if !isArchive, !isPif, values.fileSize ?? 0 <= LoginImport.onePasswordDataLimit {
+            isPif = LoginImport.isOnePif(try Data(contentsOf: url, options: .mappedIfSafe))
+        }
         guard isArchive || isPif || url.pathExtension.lowercased() != "1pux" else {
             throw OnePasswordFileError.damagedArchive
         }
@@ -305,7 +314,8 @@ public final class LoginImporter {
         if isArchive {
             file = .logins(try LoginImport(onePux: data))
         } else if isPif {
-            file = .logins(try LoginImport(onePif: data, attached: isFolder ? try attachedFiles(in: picked) : nil))
+            let found = isFolder ? try folderFiles(picked) : nil
+            file = .logins(try LoginImport(onePif: data, attached: found?.attached, beside: found?.beside ?? []))
         } else {
             let table = try CSVTable(data)
             file = table.source == nil ? .columns(table) : .logins(try LoginImport(table))
@@ -313,25 +323,45 @@ public final class LoginImporter {
         return (file, VaultSession.digest(data), url)
     }
 
-    /// The names of the files in the `attachments` folder of an export, by the folder of the item each is in. No file is
-    /// opened.
-    private nonisolated static func attachedFiles(in folder: URL) throws -> [String: [String]] {
-        func entries(_ url: URL) throws -> [URL] {
-            try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey],
-                                                        options: .skipsHiddenFiles)
-                .sorted { $0.lastPathComponent < $1.lastPathComponent }
+    /// The names of what an export's folder holds besides its data file: the files in `attachments`, by the folder of
+    /// the item each is in, and the rest. No file is opened.
+    private nonisolated static func folderFiles(_ folder: URL) throws
+        -> (attached: [String: [String]], beside: [String]) {
+        /// Without what the system writes on its own: `.DS_Store`, and the `._` file that goes with another one.
+        func entries(_ url: URL) throws -> [(name: String, url: URL, isFolder: Bool)] {
+            let found = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey])
+            let names = Set(found.map(\.lastPathComponent))
+            return try found.filter {
+                let name = $0.lastPathComponent
+                return name != ".DS_Store" && !(name.hasPrefix("._") && names.contains(String(name.dropFirst(2))))
+            }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            .map { ($0.lastPathComponent, $0, try $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true) }
         }
-        var files: [String: [String]] = [:]
-        do {
-            for entry in try entries(folder.appending(path: "attachments", directoryHint: .isDirectory)) {
-                if try entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true {
-                    files[entry.lastPathComponent] = try entries(entry).map(\.lastPathComponent)
+        /// The files of a folder, those of the folders in it by their paths. An empty folder is told as itself.
+        func files(_ url: URL) throws -> [String] {
+            try entries(url).flatMap { entry in
+                guard entry.isFolder else { return [entry.name] }
+                let inside = try files(entry.url).map { "\(entry.name)/\($0)" }
+                return inside.isEmpty ? ["\(entry.name)/"] : inside
+            }
+        }
+        var attached: [String: [String]] = [:], beside: [String] = []
+        for entry in try entries(folder) where entry.name != "data.1pif" {
+            guard entry.name == "attachments", entry.isFolder else {
+                beside.append(entry.isFolder ? "\(entry.name)/" : entry.name)
+                continue
+            }
+            for item in try entries(entry.url) {
+                if item.isFolder {
+                    let names = try files(item.url)
+                    if !names.isEmpty { attached[item.name] = names }
                 } else {
-                    files["", default: []].append(entry.lastPathComponent)
+                    attached["", default: []].append(item.name)
                 }
             }
-        } catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile {}
-        return files
+        }
+        return (attached, beside)
     }
 
     private nonisolated static func build(_ table: CSVTable,

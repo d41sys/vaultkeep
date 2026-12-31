@@ -69,6 +69,35 @@ import VaultPlatform
         #expect(!exists(data) && exists(attached))
     }
 
+    @Test func everyFileInTheFolderIsNamed() async throws {
+        let importer = try await importer()
+        _ = try write(item, "Vault.1pif/data.1pif")
+        for name in ["attachments/A1/.env", "attachments/A1/scan.pdf", "attachments/A1/._scan.pdf",
+                     "attachments/A1/.DS_Store", "attachments/A1/keys/id", "attachments/loose.txt", "notes.txt",
+                     ".hidden", ".DS_Store"] {
+            _ = try write("made up", "Vault.1pif/\(name)")
+        }
+
+        await importer.open(downloads.appending(path: "Vault.1pif", directoryHint: .isDirectory))
+
+        let preview = try preview(importer)
+        #expect(preview.attachments.map(\.file) == [".env", "keys/id", "scan.pdf"])
+        let others = preview.notImported(choices: [:]).filter { $0.number == nil }.map { "\($0.what)" }
+        #expect(others.count == 3)
+        for name in ["loose.txt", "notes.txt", ".hidden"] { #expect(others.contains { $0.contains(name) }, "\(name)") }
+    }
+
+    /// Another program's JSON is not called a `.1pif` file, and keeps the message it had.
+    @Test(arguments: ["export.json", "export.1pux"])
+    func otherJSONIsNotTakenForThisFormat(name: String) async throws {
+        let importer = try await importer()
+
+        await importer.open(try write(#"{"encrypted":false,"items":[]}"#, name))
+
+        guard case .refused(let error) = importer.phase else { return #expect(Bool(false), "not refused") }
+        #expect(error as? OnePasswordFileError != .noItems)
+    }
+
     @Test func aFolderWithoutTheDataFileIsRefused() async throws {
         let importer = try await importer()
         _ = try write("x", "Other/notes.txt")

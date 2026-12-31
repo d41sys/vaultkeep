@@ -408,13 +408,22 @@ struct ImportReportForm: View {
         case .kept, .deleting:
             "“\(fileName)” still holds your passwords in plain text. Anyone who can open it can read them."
         case .deleted:
-            "“\(fileName)” was deleted. Other copies, for example in Time Machine or a synced folder, stay."
+            "“\(fileName)” was deleted. \(filesLeft)Other copies, for example in Time Machine or a synced folder, stay."
         case .gone:
             "“\(fileName)” is no longer where it was. If you moved it, it still holds your passwords in plain text."
         case .changed:
             "“\(fileName)” has changed since it was read, so it was not deleted. It holds passwords in plain text."
         case .notDeleted(let error):
             "“\(fileName)” could not be deleted and still holds your passwords in plain text. \(ErrorText.message(for: error))"
+        }
+    }
+
+    /// What 1Password 7 saved beside the data file, which only that was deleted of.
+    private var filesLeft: String {
+        switch report.onePif {
+        case .folder where report.leavesFiles: "The other files in its folder, such as attached files, are still on disk, unencrypted. "
+        case .file: "Attached files that 1Password saved beside it, if any, are still on disk, unencrypted. "
+        default: ""
         }
     }
 
@@ -477,8 +486,10 @@ private struct OmissionRows: View {
             item = "Column “\(name)”"
         } else if case .outsideItems(let place, _) = omission.what {
             item = place
-        } else if case .folder(let name) = omission.what {
-            item = "Folder “\(name)”"
+        } else if case .folder(let name, _) = omission.what {
+            item = name.isEmpty ? "A folder" : "Folder “\(name)”"
+        } else if case .besideData = omission.what {
+            item = "The .1pif folder"
         } else if case .attachment = omission.what, omission.number == nil {
             item = "Attachments folder"
         } else if let number = omission.number {
@@ -511,7 +522,9 @@ private struct OmissionRows: View {
         case .unknown(let key): "Holds “\(key)”, which VaultKeep does not know"
         case .outsideItems(_, let key?): "Holds “\(key)”, which VaultKeep does not know"
         case .outsideItems(_, nil): "Its description is not imported"
-        case .folder: "Has no items, so its name is not imported"
+        case .folder(_, trashed: false): "Has no items, so its name is not imported"
+        case .folder(_, trashed: true): "In the trash"
+        case .besideData(let name): "Holds “\(name)”, which is not imported"
         case .trashed: "In the trash"
         case .column: "Left out, not imported"
         }

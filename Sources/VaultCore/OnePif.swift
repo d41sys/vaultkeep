@@ -8,22 +8,33 @@ public enum OnePifPick: Sendable { case file, folder }
 ///
 /// - https://github.com/IngmarStein/1pif-to-csv: one object a line and lines of `***` between them, the folder with
 ///   `data.1pif`, `title`, `location`, `URLs`, web form fields, old passwords, sections and their `k`, `n`, `t`, `v`.
-/// - https://github.com/rubenv/1pif-to-kdbx: `typeName`, `trashed`, the values a type has beside its sections.
+/// - https://github.com/rubenv/1pif-to-kdbx: `typeName`, `trashed`, the values a type has beside its sections, and
+///   `htmlAction` as the address of an item that has no other.
 /// - https://github.com/buttercup/buttercup-importer: `folderUuid` and the `system.folder` items.
 /// - https://github.com/joewilliams/1pass2apple: the `attachments` folder, with a folder for each item by its `uuid`.
 /// - https://github.com/martinvehmas/bitwarden-1password: `openContents.tags`.
 ///
 /// Guesses, which no source shows: `faveIndex` marks a favorite; a `TOTP_` name or an `otpauth:` value is a one-time
-/// code (one source shows both at once); `system.Tombstone` is a deleted item; `scope` and the `html…` keys are
-/// 1Password's own; some of the type names; that an address is written as in `.1pux`. No source shows how an archived
-/// item is marked, so that is not read. What is guessed wrong ends up in a field or in the list of what is left out.
+/// code (one source shows both at once); `system.Tombstone` is a deleted item; some of the type names; that an address
+/// is written as in `.1pux`. No source shows how an archived item is marked, so that is not read.
+///
+/// Every value of the file goes into its login or is listed, and a key that is not read is listed by its name. Left
+/// without a word are only: what 1Password keeps for itself (the identifiers, times, hashes and security level of an
+/// item, `scope`, the settings of a field, and `htmlMethod`, `htmlName` and `htmlID` of the web form); the labels of
+/// websites; the label of a field that has no value; and the title of a section whose fields' labels tell them apart.
 extension LoginImport {
     /// `data` is the `data.1pif` of an export. `attached` names the files in the export's folder, by the ID of the item
-    /// each belongs to, with those of no item under an empty ID; nil if the data file itself was picked.
-    public init(onePif data: Data, attached: [String: [String]]? = nil) throws(OnePasswordFileError) {
-        let file = try OnePif.read(data, attached: attached ?? [:])
+    /// each belongs to, with those of no item under an empty ID; nil if the data file itself was picked. `beside` names
+    /// what else the folder holds.
+    public static func isOnePif(_ data: Data) -> Bool { OnePif.startsWithAnItem(data) }
+
+    public init(onePif data: Data, attached: [String: [String]]? = nil,
+                beside: [String] = []) throws(OnePasswordFileError) {
+        var file = try OnePif.read(data, attached: attached ?? [:])
+        file.outside += beside.map { .init(nil, .besideData($0)) }
         self.init(onePassword: file.items, outsideItems: file.outside, lines: file.lines)
         onePif = attached == nil ? .file : .folder
+        leavesFiles = !(attached ?? [:]).isEmpty || !beside.isEmpty
     }
 }
 
@@ -34,6 +45,15 @@ private enum OnePif {
         let title: String
         let parent: String?
         let trashed: Bool
+    }
+
+    /// Whether the first line that is one of an item or a folder of this format.
+    static func startsWithAnItem(_ data: Data) -> Bool {
+        var start = data.starts(with: [0xEF, 0xBB, 0xBF]) ? data.startIndex + 3 : data.startIndex
+        while start < data.endIndex, isSpace(data[start]) || data[start] == 0x0A { start += 1 }
+        let line = data[start..<(data[start...].firstIndex(of: 0x0A) ?? data.endIndex)]
+        let object = try? JSONSerialization.jsonObject(with: line) as? Object
+        return object?["typeName"] is String || object?["secureContents"] != nil
     }
 
     static func read(_ data: Data, attached: [String: [String]]) throws(OnePasswordFileError)
@@ -57,10 +77,13 @@ private enum OnePif {
             if let object, let type, type.hasPrefix("system.folder") {
                 let id = object["uuid"] as? String ?? "line \(line)"
                 let title = object["title"] as? String ?? ""
+                if let value = object["title"], !(value is String), !OnePasswordItem.isEmpty(value) {
+                    outside.append(.init(nil, .outsideItems("Folder on line \(line)", key: "title")))
+                }
                 folders[id] = .init(title: title, parent: object["folderUuid"] as? String, trashed: isTrashed(object))
                 folderOrder.append(id)
                 let place = title.isEmpty ? "Folder on line \(line)" : "Folder “\(title)”"
-                var keys = OnePasswordItem.unknownKeys(of: object, known: itemKeys)
+                var keys = OnePasswordItem.unknownKeys(of: object, known: itemKeys.subtracting(["location"]))
                 for name in ["secureContents", "openContents"] {
                     guard let value = object[name], !OnePasswordItem.isEmpty(value) else { continue }
                     keys += (value as? Object).map { OnePasswordItem.unknownKeys(of: $0, known: ["scope"]) } ?? [name]
@@ -91,8 +114,8 @@ private enum OnePif {
             return item
         }
         for id in folderOrder where !used.contains(id) {
-            if let folder = folders[id], !folder.trashed, !folder.title.isEmpty {
-                outside.append(.init(nil, .folder(folder.title)))
+            if let folder = folders[id], !folder.title.isEmpty || folder.trashed {
+                outside.append(.init(nil, .folder(folder.title, trashed: folder.trashed)))
             }
         }
         outside += unclaimed.sorted { $0.key < $1.key }.flatMap(\.value).map { .init(nil, .attachment($0)) }
@@ -108,12 +131,14 @@ private enum OnePif {
     private static func item(_ object: Object) -> OnePasswordItem {
         var item = OnePasswordItem()
         let type = object["typeName"] as? String ?? ""
-        item.type = type == "webforms.WebForm" || type == "passwords.Password" ? nil : types[type] ?? "1Password item"
+        item.type = type == "webforms.WebForm" || type == "passwords.Password" ? nil
+            : types[type] ?? (type.isEmpty ? "1Password item" : type)
         item.created = (object["createdAt"] as? NSNumber)?.doubleValue ?? 0
         item.trashed = isTrashed(object)
         item.title = item.text(object["title"], "Title")
         guard !item.trashed else { return item }
         item.noteUnknown(in: object, known: itemKeys)
+        if let value = object["typeName"], !(value is String) { item.keep("Type", value) }
         let open = item.dictionary(object["openContents"], "Tags")
         item.noteUnknown(in: open, known: openKeys)
         for tag in OnePasswordItem.list(open["tags"]) {
@@ -125,39 +150,93 @@ private enum OnePif {
         var contents = item.dictionary(object["secureContents"], "Details")
         item.urls = [item.text(object["location"], "Website")]
         for entry in OnePasswordItem.list(contents["URLs"]) {
-            if let url = (entry as? Object)?["url"] as? String { item.urls.append(url) } else { item.keep("Website", entry) }
+            if let entry = entry as? Object, let url = entry["url"] as? String {
+                item.urls.append(url)
+                note(&item, entry, texts: ["url", "label"])
+            } else {
+                item.keep("Website", entry)
+            }
         }
         item.urls.removeAll(where: \.isEmpty)
-
-        // What the sections hold, by the fields' own names: a type has much of it a second time beside them.
-        var inSections: [String: Any] = [:]
-        for section in OnePasswordItem.list(contents["sections"]) {
-            for field in OnePasswordItem.list((section as? Object)?["fields"]) {
-                if let field = field as? Object, let name = field["n"] as? String, let value = field["v"],
-                   !OnePasswordItem.isEmpty(value) {
-                    inSections[name] = value
+        // The address the web form was sent to: the only one there is, or one more thing to keep.
+        if let action = contents["htmlAction"], !OnePasswordItem.isEmpty(action) {
+            if item.urls.isEmpty, let url = action as? String {
+                item.urls = [url]
+            } else if !item.urls.contains(where: { $0 == action as? String }) {
+                if let url = action as? String {
+                    item.add("Form address", url, secret: false)
+                } else {
+                    item.keep("Form address", action)
                 }
             }
         }
-        if let password = contents["password"] as? String, inSections["password"] as? String == password {
-            contents["password"] = nil
+        for field in OnePasswordItem.list(contents["fields"]) {
+            if let field = field as? Object { note(&item, field, texts: ["name", "designation", "id", "type"], others: ["value"]) }
         }
-        item.readContents(contents, webFields: "fields", sectionField: sectionField)
+        for old in OnePasswordItem.list(contents["passwordHistory"]) {
+            if let old = old as? Object { note(&item, old, texts: [], others: ["value", "time"]) }
+        }
+        // What a type other than a login has as its password is one of its values, which a section may hold already.
+        let password = item.type == nil ? nil : contents.removeValue(forKey: "password")
 
-        for key in contents.keys.sorted() where !contentKeys.contains(key) {
-            guard let value = contents[key], !OnePasswordItem.isEmpty(value) else { continue }
-            if let shown = inSections[key], !(shown is String) || shown as? String == value as? String { continue }
-            // A date of a section, as day, month and year.
-            if ["_dd", "_mm", "_yy"].contains(where: { key.hasSuffix($0) && inSections[String(key.dropLast(3))] != nil }) {
-                continue
+        // The values of the section fields as they were imported, by the fields' own names.
+        var imported: [String: [(type: String, value: String)]] = [:]
+        item.readContents(contents, webFields: "fields") { item, raw, section in
+            let count = item.fields.count
+            sectionField(&item, raw, in: section)
+            if let field = raw as? Object, let name = field["n"] as? String, item.fields.count > count {
+                imported[name, default: []].append((field["k"] as? String ?? "", item.fields[count].value))
             }
-            if key == "username", let username = value as? String {
-                if item.type == nil, item.username.isEmpty { item.username = username }
+        }
+        for section in OnePasswordItem.list(contents["sections"]) {
+            guard let section = section as? Object else { continue }
+            note(&item, section, texts: ["name", "title"], others: ["fields"])
+            for field in OnePasswordItem.list(section["fields"]) {
+                if let field = field as? Object { note(&item, field, texts: ["n", "t", "k"], others: ["v", "a"]) }
+            }
+        }
+
+        var beside = contents.filter { !contentKeys.contains($0.key) }
+        beside["password"] = password
+        for key in beside.keys.sorted() {
+            guard let value = beside[key], !OnePasswordItem.isEmpty(value) else { continue }
+            // Only a login or password has a username of its own, which no section takes from it.
+            if item.type == nil, key == "username", let username = value as? String {
+                if item.username.isEmpty { item.username = username }
                 if item.username == username { continue }
             }
-            item.keep(key, value)
+            if holds(imported, key, value) { continue }
+            item.keep(key == "password" ? "Password" : key, value)
         }
         return item
+    }
+
+    /// Whether a section field of the value's name was imported with the same value, so that `value`, which stands
+    /// beside the sections, is there already.
+    private static func holds(_ imported: [String: [(type: String, value: String)]], _ name: String,
+                              _ value: Any) -> Bool {
+        if imported[name]?.contains(where: { field in
+            // As the field's type would import it: a date is a number in the file.
+            var other = OnePasswordItem()
+            if !other.addTyped("", type: field.type, value, in: "") { other.keep("", value) }
+            return other.fields.first?.value == field.value
+        }) == true {
+            return true
+        }
+        // The day, month or year of a date of a section.
+        guard let part = ["_yy", "_mm", "_dd"].firstIndex(where: name.hasSuffix),
+              let number = (value as? NSNumber)?.intValue ?? (value as? String).flatMap({ Int($0) })
+        else { return false }
+        return imported[String(name.dropLast(3))]?.contains { field in
+            let date = field.value.split(separator: "-")
+            return (field.type == "date" || field.type == "monthYear") && part < date.count && Int(date[part]) == number
+        } == true
+    }
+
+    /// Lists the keys of `object` that are not read, and those that should hold text and hold something else.
+    private static func note(_ item: inout OnePasswordItem, _ object: Object, texts: Set<String>,
+                             others: Set<String> = []) {
+        item.noteUnknown(in: object.filter { !($0.value is String && texts.contains($0.key)) }, known: others)
     }
 
     private static func sectionField(_ item: inout OnePasswordItem, _ raw: Any, in section: String) {
