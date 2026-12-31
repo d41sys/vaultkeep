@@ -141,8 +141,8 @@ struct VaultItemRow: View {
     }
 }
 
-/// A title and the account after it. The account takes at most half, and the title gives way before the account does:
-/// it may be all that tells two logins apart.
+/// A title and the account after it. The account may be all that tells two logins apart, so a long title gives way to
+/// it, up to half the row. What a short title leaves free is the account's too.
 private struct TitleAndAccount: Layout {
     /// `.trailing` puts the account at the end of the row, `.leading` right after the title.
     let accountAlignment: Alignment
@@ -155,7 +155,8 @@ private struct TitleAndAccount: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let limit = ProposedViewSize(width: min(subviews[1].sizeThatFits(.unspecified).width, bounds.width / 2),
+        let free = bounds.width - subviews[0].sizeThatFits(.unspecified).width - VKSpace.xs
+        let limit = ProposedViewSize(width: min(subviews[1].sizeThatFits(.unspecified).width, max(bounds.width / 2, free)),
                                      height: bounds.height)
         let account = subviews[1].sizeThatFits(limit).width
         let rest = ProposedViewSize(width: max(bounds.width - account - VKSpace.xs, 0), height: bounds.height)
