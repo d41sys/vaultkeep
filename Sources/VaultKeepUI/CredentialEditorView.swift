@@ -27,11 +27,15 @@ struct CredentialEditorView: View {
 
     private struct Replacement {
         let secret: String
+        /// The code the login had when the question came up. Another may arrive while it is open.
+        let over: String
         /// Asked by Save, which goes on after a yes.
         var isSaving = false
     }
 
     private var savedSecret: String { existingID.flatMap(model.credential)?.totpSecret.value ?? "" }
+    /// Whether the question is about a field the user emptied.
+    private var removesCode: Bool { replacement?.isSaving == true && totpSecret.isEmpty }
     #endif
 
     init(model: AppModel, existing: Credential?, prefill: CredentialDraft = CredentialDraft(),
@@ -145,18 +149,24 @@ struct CredentialEditorView: View {
             case .failure(let error): errorMessage = ErrorText.message(for: error)
             }
         }
-        .alert("Replace the one-time code?", isPresented: Binding(
+        .alert(removesCode ? "Remove the one-time code?" : "Replace the one-time code?", isPresented: Binding(
             get: { replacement != nil }, set: { if !$0 { replacement = nil } }),
             presenting: replacement) { replacement in
-            Button("Replace", role: .destructive) {
+            Button(removesCode ? "Remove" : "Replace", role: .destructive) {
                 draft.totpSecret = replacement.secret
-                agreed = (replacement.secret, savedSecret)
+                agreed = (replacement.secret, replacement.over)
                 if replacement.isSaving { save() }
+            }
+            if replacement.isSaving {
+                Button("Keep the New Code") {
+                    draft.totpSecret = replacement.over
+                    save()
+                }
             }
             Button("Cancel", role: .cancel) {}
         } message: { replacement in
             Text(replacement.isSaving
-                 ? "This login got another one-time code while you were editing it. That one is lost."
+                 ? "This login got a new one-time code while you were editing it. If you go on, the new code is lost."
                  : "The old one is lost once you save this login.")
         }
         .errorAlert($errorMessage)
@@ -237,7 +247,7 @@ struct CredentialEditorView: View {
     private func use(_ code: CodeSetup) {
         if codeImage.wouldReplaceACode(with: code, field: draft.totpSecret, opened: original.totpSecret,
                                        login: existingID) {
-            replacement = Replacement(secret: code.link)
+            replacement = Replacement(secret: code.link, over: savedSecret)
         } else {
             draft.totpSecret = code.link
         }
@@ -361,7 +371,7 @@ struct CredentialEditorView: View {
                 let saved = live.totpSecret.value
                 if !(isAgreed && agreed?.over == saved),
                    merged.losesACode(saved, arrivedAfter: original.totpSecret) {
-                    replacement = Replacement(secret: draft.totpSecret, isSaving: true)
+                    replacement = Replacement(secret: draft.totpSecret, over: saved, isSaving: true)
                     return
                 }
                 #endif
