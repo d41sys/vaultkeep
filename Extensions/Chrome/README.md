@@ -1,7 +1,7 @@
 # VaultKeep for Chrome
 
 Fills and saves logins from the VaultKeep Mac app in Chrome. It can also be registered for Chromium, Brave, Edge,
-Vivaldi and Arc, which are not tested. The extension has no build step and no dependencies; it talks to the app through the native messaging host
+Vivaldi and Arc, which are not tested. It needs Chrome 127 or later. The extension has no build step and no dependencies; it talks to the app through the native messaging host
 `vaultkeep-browser-host`, which relays each message to the running app over a Unix socket.
 
 ## Development setup (unsigned Mac bundle)
@@ -102,12 +102,24 @@ extension ID shown in `chrome://extensions` (`chrome-extension://jnpmkdcgfenmdid
 - The toolbar popup lists the logins saved for the current site. You can search them by words of the title and username,
   with or without accents, copy the username, password or current one-time code, and fill the page. VaultKeep does the
   copying, so a copy is cleared and kept on this Mac like one made in the app; the popup never writes to the clipboard.
+- Command-Shift-L fills the page when exactly one login is saved for it and the page has a login form outside any frame.
+  Otherwise, or when VaultKeep is locked or the browser is not connected, it opens the toolbar popup. The same site
+  rules apply as for any fill, and only your key press starts it, not a page. You can change the key at
+  `chrome://extensions/shortcuts`; the popup shows the one in force once VaultKeep is unlocked. Chrome may leave it unset
+  if another extension already has it, and cannot open the popup in a window without a toolbar. Without another login
+  form on the page, a lone email field (a newsletter box) or a sign-up form with one password field looks like one and
+  is filled.
 - When you submit a form with a password VaultKeep does not have, the app asks whether to save it or update an
   existing login. It asks only after you click or press Enter; a page that submits a form by itself does not count.
+- **Never for this site** in that prompt stops the offers on exactly that scheme, host and port: the `http` page, another
+  port or a subdomain is still offered. Only that address is kept, in the extension's local storage, until you click
+  **Ask to save again** in the popup on the site or remove the extension. Filling and generating go on there. The app
+  offers this answer only to an extension that can keep it, so update both if you do not see it.
 - If a submitted login is not saved (the app is closed or locked, the browser is not connected, another VaultKeep prompt
   is open or the vault cannot be written), the toolbar button shows a count and the popup lists the site, the
   username and why. The password is not kept, and the list is gone
-  when you quit the browser or reload the extension. Choosing **Not now** in the app is not listed.
+  when you quit the browser or reload the extension. Choosing **Not now** or **Never for this site** in the app is not
+  listed, unless Chrome could not store the latter.
 
 Logins fill only on the site they were saved for and its subdomains. A login saved for an `https` address never fills
 on plain `http`. The extension does not fill into frames from another origin.

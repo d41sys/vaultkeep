@@ -12,7 +12,9 @@ test('plain login form: email then password', () => {
     field({ type: 'password', name: 'password' }),
     field({ type: 'checkbox', name: 'remember' }),
   ]);
-  assert.deepEqual(c, { username: 1, passwords: [2], otp: [], newPasswords: [false], isNewPassword: false });
+  assert.deepEqual(c, {
+    username: 1, passwords: [2], otp: [], newPasswords: [false], isNewPassword: false, asksForCurrent: false,
+  });
 });
 
 test('prefers the labelled username over an unrelated text field', () => {
@@ -72,6 +74,13 @@ test('show-password toggle keeps a text field classified as password', () => {
   assert.ok(forms.isPasswordField(field({ type: 'text', autocomplete: 'current-password' })));
 });
 
+test('a form says whether the page calls its password the current one', () => {
+  const password = (props) => forms.classify([field({ type: 'password', ...props })]).asksForCurrent;
+  assert.equal(password({ autocomplete: 'current-password' }), true);
+  assert.equal(password({ name: 'password' }), false);
+  assert.equal(password({ autocomplete: 'new-password' }), false);
+});
+
 test('submitted password picks the new one on change and sign-up forms', () => {
   assert.equal(forms.submittedPassword([]), null);
   assert.equal(forms.submittedPassword([{ value: '', isNew: false }]), null);
@@ -88,4 +97,57 @@ test('a field that was a password field stays one when the page shows its text',
   current.type = 'text';
   assert.equal(typeOf(current), 'password');
   assert.equal(typeOf({ type: 'text' }), 'text');
+});
+
+/** A field group as the content script builds it, with names standing in for the inputs. */
+const group = (props) => ({ username: null, passwords: [], newPasswords: [], otp: [], ...props });
+const shown = () => true;
+const saved = { username: 'alice', password: 'secret' };
+const codeOnly = group({ otp: ['code'] });
+const newAndConfirm = group({ passwords: ['new', 'confirm'], newPasswords: [true, true] });
+const signUp = group({ username: 'email', passwords: ['new', 'confirm'], newPasswords: [true, true] });
+const signIn = group({ username: 'user', passwords: ['password'], newPasswords: [false] });
+
+test('a fill never chooses fields a saved login cannot go into, focused or not', () => {
+  assert.equal(forms.loginGroup([codeOnly], codeOnly, shown), undefined);
+  assert.equal(forms.loginGroup([newAndConfirm], undefined, shown), undefined);
+  assert.equal(forms.loginGroup([newAndConfirm], newAndConfirm, shown), undefined);
+  assert.equal(forms.loginGroup([codeOnly, signIn], codeOnly, shown), signIn);
+  assert.equal(forms.loginGroup([newAndConfirm, signIn], newAndConfirm, shown), signIn);
+  assert.equal(forms.loginGroup([signUp], undefined, shown), undefined);
+  assert.equal(forms.loginGroup([signUp, signIn], signUp, shown), signIn);
+});
+
+test('a form that asks for the current password wins over any other, focused or first on the page', () => {
+  const shortSignUp = group({ username: 'email', passwords: ['new'], newPasswords: [true] });
+  const newsletter = group({ username: 'news' });
+  const other = group({ username: 'other', passwords: ['other password'], newPasswords: [false] });
+  assert.equal(forms.loginGroup([shortSignUp, signIn], undefined, shown), signIn);
+  assert.equal(forms.loginGroup([shortSignUp, signIn], shortSignUp, shown), signIn);
+  assert.equal(forms.loginGroup([newsletter, signIn], newsletter, shown), signIn);
+  assert.equal(forms.loginGroup([signIn, other], other, shown), other);
+  const markedCurrent = { ...other, asksForCurrent: true };
+  assert.equal(forms.loginGroup([signIn, markedCurrent], undefined, shown), markedCurrent);
+  assert.equal(forms.loginGroup([signIn, markedCurrent], signIn, shown), signIn);
+  // Some login forms mark their only password field as new.
+  assert.equal(forms.loginGroup([newsletter, shortSignUp], undefined, shown), shortSignUp);
+  assert.equal(forms.loginGroup([signIn, newsletter], undefined, (field) => field === 'news'), newsletter);
+});
+
+test('a login without a password leaves the password field as it is', () => {
+  assert.deepEqual(forms.loginValues(signIn, { username: 'alice', password: '' }), [['user', 'alice']]);
+  assert.deepEqual(forms.loginValues(signIn, { username: '', password: '' }), []);
+});
+
+test('a lone password field takes the password, even one marked new', () => {
+  const lone = group({ passwords: ['password'], newPasswords: [true] });
+  assert.equal(forms.loginGroup([codeOnly, lone], undefined, shown), lone);
+  assert.deepEqual(forms.loginValues(lone, saved), [['password', 'secret']]);
+});
+
+test('a page with only a username field takes the username, and nothing from a login without one', () => {
+  const first = group({ username: 'user' });
+  assert.equal(forms.loginGroup([first], undefined, shown), first);
+  assert.deepEqual(forms.loginValues(first, saved), [['user', 'alice']]);
+  assert.deepEqual(forms.loginValues(first, { username: '', password: 'secret' }), []);
 });

@@ -1,6 +1,7 @@
 import AuthenticationServices
 import SwiftUI
 import VaultCore
+import VaultPlatform
 #if os(iOS)
 import UIKit
 #else
@@ -56,17 +57,17 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
     // MARK: Credential lists
 
     public override func prepareCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
-        show(.passwords(sites: Self.sites(serviceIdentifiers)))
+        show(.passwords(sites: AutoFillIdentities.pages(of: serviceIdentifiers)))
     }
 
     /// Passkeys are not offered (the extension does not declare `ProvidesPasskeys`), so this is the password list.
     public override func prepareCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier],
                                                requestParameters: ASPasskeyCredentialRequestParameters) {
-        show(.passwords(sites: Self.sites(serviceIdentifiers)))
+        show(.passwords(sites: AutoFillIdentities.pages(of: serviceIdentifiers)))
     }
 
     public override func prepareOneTimeCodeCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
-        show(.oneTimeCodes(sites: Self.sites(serviceIdentifiers)))
+        show(.oneTimeCodes(sites: AutoFillIdentities.pages(of: serviceIdentifiers)))
     }
 
     // MARK: Chosen identity
@@ -144,8 +145,4 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
         model.begin(mode)
     }
 
-    /// Web domains and URLs only; app bundle identifiers cannot match saved website logins.
-    private static func sites(_ identifiers: [ASCredentialServiceIdentifier]) -> [String] {
-        identifiers.filter { $0.type == .domain || $0.type == .URL }.map(\.identifier)
-    }
 }

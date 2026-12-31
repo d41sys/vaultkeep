@@ -22,6 +22,7 @@ test('the popup lists what was not saved, even with the app closed, and Dismiss 
   let entries = [{ id: 'e1', host: 'shop.example', username: 'alice', reason: 'app-not-running' }];
   globalThis.document = { getElementById: (id) => (elements[id] ??= element()), createElement: element };
   globalThis.chrome = {
+    commands: { getAll: async () => [] },
     tabs: { query: async () => [{ id: 7 }] },
     runtime: {
       sendMessage: async (message) => {

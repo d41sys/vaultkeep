@@ -4,6 +4,7 @@
 import {
   HOST_NAME, VaultKeepError, base64ToBytes, bytesToBase64, connectCode, randomToken, signRequest, verifyResponse,
 } from './lib/protocol.js';
+import { neverSave } from './lib/never-save.js';
 import { unsavedLogins } from './lib/unsaved-logins.js';
 
 // The HMAC key and the "connected" flag live in chrome.storage.session: held in memory, never written to disk,
@@ -142,17 +143,27 @@ const unsaved = unsavedLogins({
 });
 unsaved.resume();
 
+const never = neverSave(chrome.storage.local);
+
 /** Logins the app has not answered for yet, so that sending one again does not open or report a second prompt. */
 const saving = new Map();
 
 async function saveLogin(url, username, password) {
+  if (await never.has(url)) return { result: 'never' };
   const host = new URL(url).host;
   // A page can put the password where the username is expected, and the list must never hold it.
   const id = await unsaved.started(host, username === password ? '' : username);
   try {
-    const result = (await isAssociated())
-      ? await call('save-login', { url, username, password })
+    let result = (await isAssociated())
+      ? await call('save-login', { url, username, password, offersNever: true })
       : { result: 'not-associated' };
+    if (result.result === 'never') {
+      try {
+        await never.add(url);
+      } catch {
+        result = { result: 'never-failed' };
+      }
+    }
     await unsaved.finished(id, result.result);
     return result;
   } catch (error) {
@@ -174,30 +185,79 @@ async function login(url, id) {
 /** Asks the tab's top frame to fill `id`; the content script fetches the secret for its own origin. */
 async function fillTab(tabId, id) {
   const message = { type: 'fill-request', id };
+  let response;
   try {
-    await chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
+    response = await chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
   } catch {
     // Page loaded before the extension was installed or reloaded: inject and retry once.
     await chrome.scripting.executeScript({
       target: { tabId, frameIds: [0] }, files: ['lib/forms.js', 'lib/ui-guard.js', 'lib/save-offer.js', 'content.js'],
     });
-    await chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
+    response = await chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
   }
+  if (!response?.ok) throw new VaultKeepError(response?.error ?? 'internal-error');
   return {};
 }
+
+/** The page the shortcut found no login form on, until the popup has said so. */
+let formless;
+
+/** Fills the page's only login. Anything else is for the popup to show, or to settle with a choice. */
+async function fillByShortcut(tab) {
+  let url;
+  try {
+    url = await tabURL(tab.id);
+    const found = await logins(url);
+    if (found.length === 1) {
+      // The answer is for the page the key was pressed on: a tab that has moved on, or gone behind, is left alone.
+      const [active] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
+      if (active?.id !== tab.id || active.url !== url) return;
+      await fillTab(tab.id, found[0].id);
+      return;
+    }
+  } catch (error) {
+    if (error.code === 'no-fields') formless = { tabId: tab.id, url };
+  }
+  try {
+    await chrome.action.openPopup({ windowId: tab.windowId });
+  } catch {
+    // A window without a toolbar has no place for it.
+    formless = undefined;
+  }
+}
+
+// Only Chrome raises a command, from a key the user pressed: no message reaches this.
+chrome.commands.onCommand.addListener((command, tab) => {
+  if (command === 'fill-login' && tab) return fillByShortcut(tab);
+});
 
 const handlers = {
   // From the popup.
   'status': () => status(),
   'popup-list': async (m) => {
     const url = await tabURL(m.tabId);
-    return { url, logins: (await logins(url)).map(summary) };
+    const notice = formless?.tabId === m.tabId && formless.url === url ? 'no-fields' : undefined;
+    formless = undefined;
+    const found = (await logins(url)).map(summary);
+    return { url, logins: found, notice };
   },
   // The app writes the clipboard, so the copy is cleared later and stays on this Mac.
   'popup-copy': async (m) => call('copy', { id: m.id, field: m.field, url: await tabURL(m.tabId) }),
   'popup-fill': (m) => fillTab(m.tabId, m.id),
   'unsaved-list': () => unsaved.list(),
   'unsaved-dismiss': (m) => unsaved.dismiss(m.id),
+  'never-state': async (m) => {
+    const url = await tabURL(m.tabId);
+    return { site: new URL(url).origin, off: await never.has(url) };
+  },
+  'never-remove': async (m) => {
+    const url = await tabURL(m.tabId);
+    try {
+      await never.remove(url);
+    } catch {
+      throw new VaultKeepError('storage-failed');
+    }
+  },
   // From the popup and content scripts. The app stores the password with the page it is for, if that is a web page.
   'generate': async (m, sender) => {
     const url = sender.tab ? sender.url : await tabURL(m.tabId).catch(() => undefined);
@@ -217,7 +277,7 @@ const handlers = {
     const url = frameURL(sender);
     if (typeof m.password !== 'string' || !m.password) throw new VaultKeepError('bad-request');
     const username = typeof m.username === 'string' ? m.username : '';
-    const key = JSON.stringify([new URL(url).host, username, m.password]);
+    const key = JSON.stringify([new URL(url).origin, username, m.password]);
     let answer = saving.get(key);
     if (!answer) {
       answer = saveLogin(url, username, m.password).finally(() => saving.delete(key));
@@ -227,7 +287,8 @@ const handlers = {
   },
 };
 
-const popupOnly = new Set(['status', 'popup-list', 'popup-copy', 'popup-fill', 'unsaved-list', 'unsaved-dismiss']);
+const popupOnly = new Set(['status', 'popup-list', 'popup-copy', 'popup-fill', 'unsaved-list', 'unsaved-dismiss',
+  'never-state', 'never-remove']);
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const handler = handlers[message?.type];

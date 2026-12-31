@@ -218,9 +218,11 @@ struct CredentialPicker: View {
                 .padding([.horizontal, .bottom])
                 .padding(.top, 8)
             if sections.matches.isEmpty && sections.others.isEmpty {
-                ContentUnavailableView(query.isEmpty ? emptyTitle : "No Results",
+                ContentUnavailableView(query.isEmpty ? (sections.leftOut ? "Nothing for This Page" : emptyTitle) : "No Results",
                                        systemImage: kind == .password ? "key" : "number",
-                                       description: Text(query.isEmpty ? emptyDetail : "Nothing matches “\(query)”."))
+                                       description: Text(sections.leftOut
+                                           ? "A login saved for an https site is not offered on an http page."
+                                           : query.isEmpty ? emptyDetail : "Nothing matches “\(query)”."))
             } else {
                 List {
                     if !sections.matches.isEmpty {

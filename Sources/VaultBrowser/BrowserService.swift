@@ -48,6 +48,8 @@ public struct BrowserSaveRequest: Sendable {
     public var draft: CredentialDraft
     /// Existing logins this one would duplicate; offer to update one of them instead.
     public var duplicates: [Credential]
+    /// Whether the browser can keep a `never` answer.
+    public var offersNever = false
 
     /// The login the prompt may offer to update without being asked: the only one it would duplicate, saved for
     /// the page's own host. Any other choice is the user's to make.
@@ -66,6 +68,8 @@ public enum BrowserSaveDecision: Equatable, Sendable {
     /// into this existing credential.
     case update(UUID, username: String, password: String)
     case decline
+    /// The browser is to stop asking on this site. Nothing is saved.
+    case never
 }
 
 /// App-side handler for extension requests. Authenticates every request (known client, HMAC, timestamp within
@@ -264,12 +268,15 @@ public final class BrowserService {
         guard !savePending && !associationPending else { throw .busy }
         savePending = true
         defer { savePending = false }
-        let decision = await confirmSave(BrowserSaveRequest(url: p.url, draft: draft, duplicates: duplicates))
+        let decision = await confirmSave(BrowserSaveRequest(url: p.url, draft: draft, duplicates: duplicates,
+                                                           offersNever: p.offersNever == true))
+        // About the site, not the vault, which may have locked meanwhile.
+        if decision == .never { return .init(result: .never, id: nil) }
         // The user may have locked the vault while the prompt was up.
         guard let vault = provider.vault else { throw .locked }
         let result: BrowserResult.SaveLogin
         switch decision {
-        case .decline:
+        case .never, .decline:
             return .init(result: .declined, id: nil)
         case .save(let edited):
             result = .init(result: .saved, id: vault.add(edited).id)
@@ -278,11 +285,7 @@ public final class BrowserService {
             var updated = CredentialDraft(existing)
             updated.username = username
             updated.password = password
-            let matches = updated.urls.contains { URLMatcher.match(saved: $0, requested: p.url) != nil }
-            // A login with an https address never gains an http one: it would start filling on pages the
-            // network can read and rewrite.
-            let downgrades = !site.isSecure && updated.urls.contains { URLMatcher.site($0)?.isSecure == true }
-            if !matches && !downgrades { updated.urls.append(origin) }
+            updated.remember(origin)
             do { try vault.update(id, to: updated) } catch { throw .notFound }
             result = .init(result: .updated, id: id)
         }
@@ -300,8 +303,7 @@ public final class BrowserService {
     private func fillable(_ id: UUID, on url: String) throws(BrowserErrorCode) -> Credential {
         guard Self.webOrigin(url) != nil else { throw .badRequest }
         guard let vault = provider.vault else { throw .locked }
-        guard let c = vault[id], c.urls.value.contains(where: { URLMatcher.match(saved: $0, requested: url) != nil })
-        else { throw .notFound }
+        guard let c = vault[id], c.fills(on: url) else { throw .notFound }
         return c
     }
 
