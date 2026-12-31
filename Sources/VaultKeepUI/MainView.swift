@@ -51,9 +51,13 @@ struct MainView: View {
             .onChange(of: tool) { model.session.noteActivity() }
             .onChange(of: selection) { model.session.noteActivity() }
             .onChange(of: search) { model.session.noteActivity() }
-            // Chosen here or in the View menu. As with another filter, the first row of the new list is selected.
+            // Chosen here or in the View menu. The first row of the new list is selected by name: by date, a save from
+            // Chrome or a sync moves rows, and Return must not move with them.
             .onChange(of: model.loginOrder) {
-                selection = nil
+                selection = VaultItem.sections(model.credentials, filter: filter, order: model.loginOrder, search: search)
+                    .first?.items.first?.id
+                // Its actions are those of the login that was selected before.
+                if showsActions { closeActions() }
                 model.session.noteActivity()
             }
             .onChange(of: showsActions) { model.session.noteActivity() }
@@ -169,7 +173,7 @@ struct MainView: View {
                             VaultItemRow(item: item, marksFavorite: marksFavorites)
                         } menu: { item in
                             VKActionMenuItems(actions: self.actions(for: item))
-                        })
+                        }, order: model.loginOrder)
                         .frame(width: VKLayout.listWidth)
                         Divider()
                         detail(current, isVaultEmpty: credentials.isEmpty)
