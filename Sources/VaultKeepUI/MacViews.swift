@@ -370,15 +370,14 @@ struct AssociationPrompt: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: VKSpace.md) {
-            HStack(spacing: VKSpace.sm) {
+            VKTitleRow(pictureSize: 48) {
                 VaultShieldEmblem(symbol: "puzzlepiece.extension.fill", size: 48)
-                VStack(alignment: .leading, spacing: VKSpace.hair) {
-                    Text("Connect browser extension?")
-                        .font(.title3.bold())
-                    Text("“\(request.name)” wants to fill and save passwords.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
+            } words: {
+                Text("Connect browser extension?")
+                    .font(.title3.bold())
+                Text("“\(request.name)” wants to fill and save passwords.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             }
 
             Text(verbatim: "\(request.code.prefix(3)) \(request.code.suffix(3))")
@@ -438,19 +437,18 @@ struct SavePrompt: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: VKSpace.md) {
-            HStack(spacing: VKSpace.sm) {
+            VKTitleRow(pictureSize: MonogramAvatar.Size.medium.dimension) {
                 MonogramAvatar(title: draft.title.isEmpty ? request.url : draft.title,
                                seed: draft.avatarSeed(title: draft.title), size: .medium)
-                VStack(alignment: .leading, spacing: VKSpace.hair) {
-                    Text("Save this login?")
-                        .font(.title3.bold())
-                    Text(request.url)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .textSelection(.enabled)
-                }
+            } words: {
+                Text("Save this login?")
+                    .font(.title3.bold())
+                Text(request.url)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
             }
 
             VStack(alignment: .leading, spacing: VKSpace.xs) {
