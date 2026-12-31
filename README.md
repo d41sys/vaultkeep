@@ -152,6 +152,8 @@ The preview build and a build from source keep the vault at `~/Library/Applicati
 
 For a copy that survives this Mac, open Settings, choose Backups and pick a Backup Folder, such as an external disk or a folder in iCloud Drive. Five minutes after your last change, and when it locks or quits, the Mac app copies the vault there: one file per vault, device and day, keeping the newest 30 of its own and touching nothing else. Each copy is read back and opened before it counts; one made at lock or quit is opened at your next unlock. Changes made by AutoFill are copied at the next unlock. If a week passes with changes and no copy, the window says why. The copies are encrypted, but anyone who gets one can try passwords against it for as long as they like.
 
+To see that your master password still opens a backup, a copy in the Backup Folder or any vault file, choose Check a Backup… there. It shows when the vault in the file was last changed and how many logins it holds, and changes nothing.
+
 To bring back a deleted login, open Settings, choose Backups, open a backup and copy the login back. If the vault file is damaged or missing, VaultKeep says so and offers to open a backup. You can also read a backup from the terminal; see [CLI.md](CLI.md#read-a-file-without-the-app).
 
 ## Development

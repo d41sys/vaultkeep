@@ -9,6 +9,9 @@ struct BackupsForm: View {
     @State private var opening: OpenBackup?
     @State private var copiedMessage: String?
     @State private var errorMessage: String?
+    #if os(macOS)
+    @State private var checks = false
+    #endif
 
     private var isUnlocked: Bool { model.session.vault != nil }
 
@@ -45,6 +48,7 @@ struct BackupsForm: View {
     private var form: some View {
         Form {
             #if os(macOS)
+            checkSection
             BackupFolderSection(folder: model.folderBackup, errorMessage: $errorMessage)
             #endif
             section
@@ -63,6 +67,23 @@ struct BackupsForm: View {
             }
             .errorAlert($errorMessage)
     }
+
+    #if os(macOS)
+    private var checkSection: some View {
+        Section {
+            LabeledContent {
+                Button("Check a Backup…") { checks = true }
+            } label: {
+                // What is presented hangs on one view.
+                Text("Make sure your master password opens a backup.")
+                    .sheet(isPresented: $checks) {
+                        BackupCheckView(checker: model.backupChecker, backups: backups)
+                            .privacyCover()
+                    }
+            }
+        }
+    }
+    #endif
 
     private var section: some View {
         Section {
@@ -86,6 +107,14 @@ struct BackupsForm: View {
                         .disabled(!isUnlocked)
                         .accessibilityLabel("Open the backup from \(backup.title)")
                 }
+                #if os(macOS)
+                .contextMenu {
+                    Button("Check…") {
+                        model.backupChecker.source = .file(backup.url)
+                        checks = true
+                    }
+                }
+                #endif
             }
         } header: {
             Text("Backups")
