@@ -156,7 +156,7 @@ import Testing
         source.password.stamp.millis += 1_000_000_000
         let vault = try makeVault()
 
-        let copy = vault.add(copying: source)
+        let copy = try #require(vault.add(copying: [source]).first)
 
         #expect(copy.id != source.id)
         #expect(CredentialDraft(copy) == changed)
@@ -193,7 +193,7 @@ import Testing
         try vault.delete(bare.id)
         #expect(vault.stillHas(backup.credentials).isEmpty)
 
-        vault.add(copying: try #require(backup[bare.id]))
+        vault.add(copying: [try #require(backup[bare.id])])
 
         #expect(vault.stillHas(backup.credentials) == [bare.id])
     }

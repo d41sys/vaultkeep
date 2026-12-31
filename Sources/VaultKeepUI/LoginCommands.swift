@@ -64,6 +64,21 @@ struct LoginCommandRequest: Equatable {
     let number: Int
 }
 
+/// "Sort By" in the View menu.
+public struct LoginOrderCommands: Commands {
+    @Bindable var model: AppModel
+
+    public init(model: AppModel) {
+        self.model = model
+    }
+
+    public var body: some Commands {
+        CommandGroup(before: .toolbar) {
+            LoginOrderPicker(order: $model.loginOrder)
+        }
+    }
+}
+
 /// The Login menu. Its items never change and are never disabled, because SwiftUI does not refresh a closed menu and a
 /// stale disabled item blocks its shortcut. The model ignores commands while the vault is locked, and the main window
 /// decides what a command applies to.
