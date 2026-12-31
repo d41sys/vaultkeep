@@ -460,6 +460,54 @@ final class ConnectAttempt {
         _ = try await save.value
     }
 
+    /// "Never for this site" is its own answer, keeps nothing in the vault, and leaves filling and generating alone.
+    @Test func neverForThisSiteSavesNothingAndFillingAndGeneratingGoOn() async throws {
+        var offered: [Bool] = []
+        let h = try Harness([login("Mail", ["https://mail.com"])]) {
+            offered.append($0.offersNever)
+            return .never
+        }
+        let result = try await h.send(.saveLogin, BrowserPayload.SaveLogin(url: "https://mail.com/in", username: "bob",
+                                                                           password: "new", offersNever: true),
+                                      as: BrowserResult.SaveLogin.self)
+        #expect(result.result == .never && result.id == nil)
+        #expect(offered == [true])
+        #expect(h.provider.saves == 0 && h.provider.vault!.credentials.count == 1)
+
+        let logins = try await h.send(.getLogins, BrowserPayload.Logins(url: "https://mail.com/in"), as: BrowserResult.Logins.self)
+        #expect(logins.logins.map(\.password) == ["secret"])
+        let generated = try await h.send(.generatePassword, BrowserPayload.GeneratePassword(url: "https://mail.com/up"),
+                                         as: BrowserResult.GeneratedPassword.self)
+        #expect(h.provider.generated.map(\.password) == [generated.password])
+    }
+
+    /// An extension from before this answer would not keep it, so its prompt must not offer it.
+    @Test func anExtensionThatCannotRememberNeverIsNotOfferedIt() async throws {
+        var offered: [Bool] = []
+        let h = try Harness {
+            offered.append($0.offersNever)
+            return .decline
+        }
+        let old = try JSONDecoder().decode(BrowserPayload.SaveLogin.self, from: Data(
+            #"{"url":"https://mail.com","username":"alice","password":"new"}"#.utf8))
+        _ = try await h.send(.saveLogin, old, as: BrowserResult.SaveLogin.self)
+        #expect(offered == [false])
+    }
+
+    /// The choice is about the site, so it holds even if the vault locked while the prompt was up.
+    @Test func neverChosenAsTheVaultLocksIsStillNever() async throws {
+        var lock: () -> Void = {}
+        let h = try Harness { _ in
+            lock()
+            return .never
+        }
+        lock = { h.provider.vault = nil }
+        let result = try await h.send(.saveLogin, BrowserPayload.SaveLogin(url: "https://a.com", username: "u", password: "1",
+                                                                           offersNever: true),
+                                      as: BrowserResult.SaveLogin.self)
+        #expect(result.result == .never)
+    }
+
     /// The prompt preselects a login to update only when there is no doubt which one.
     @Test(arguments: [
         ([["https://mail.com/in"]], true),

@@ -116,10 +116,15 @@ extension ID shown in `chrome://extensions` (`chrome-extension://jnpmkdcgfenmdid
   is filled.
 - When you submit a form with a password VaultKeep does not have, the app asks whether to save it or update an
   existing login. It asks only after you click or press Enter; a page that submits a form by itself does not count.
+- **Never for this site** in that prompt stops the offers on exactly that scheme, host and port: the `http` page, another
+  port or a subdomain is still offered. Only that address is kept, in the extension's local storage, until you click
+  **Ask to save again** in the popup on the site or remove the extension. Filling and generating go on there. The app
+  offers this answer only to an extension that can keep it, so update both if you do not see it.
 - If a submitted login is not saved (the app is closed or locked, the browser is not connected, another VaultKeep prompt
   is open or the vault cannot be written), the toolbar button shows a count and the popup lists the site, the
   username and why. The password is not kept, and the list is gone
-  when you quit the browser or reload the extension. Choosing **Not now** in the app is not listed.
+  when you quit the browser or reload the extension. Choosing **Not now** or **Never for this site** in the app is not
+  listed, unless Chrome could not store the latter.
 
 Logins fill only on the site they were saved for and its subdomains. A login saved for an `https` address never fills
 on plain `http`. The extension does not fill into frames from another origin.

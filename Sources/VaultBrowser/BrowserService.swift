@@ -48,6 +48,8 @@ public struct BrowserSaveRequest: Sendable {
     public var draft: CredentialDraft
     /// Existing logins this one would duplicate; offer to update one of them instead.
     public var duplicates: [Credential]
+    /// Whether the browser can keep a `never` answer.
+    public var offersNever = false
 
     /// The login the prompt may offer to update without being asked: the only one it would duplicate, saved for
     /// the page's own host. Any other choice is the user's to make.
@@ -66,6 +68,8 @@ public enum BrowserSaveDecision: Equatable, Sendable {
     /// into this existing credential.
     case update(UUID, username: String, password: String)
     case decline
+    /// The browser is to stop asking on this site. Nothing is saved.
+    case never
 }
 
 /// App-side handler for extension requests. Authenticates every request (known client, HMAC, timestamp within
@@ -283,12 +287,15 @@ public final class BrowserService {
         guard !savePending && !associationPending else { throw .busy }
         savePending = true
         defer { savePending = false }
-        let decision = await confirmSave(BrowserSaveRequest(url: p.url, draft: draft, duplicates: duplicates))
+        let decision = await confirmSave(BrowserSaveRequest(url: p.url, draft: draft, duplicates: duplicates,
+                                                           offersNever: p.offersNever == true))
+        // About the site, not the vault, which may have locked meanwhile.
+        if decision == .never { return .init(result: .never, id: nil) }
         // The user may have locked the vault while the prompt was up.
         guard let vault = provider.vault else { throw .locked }
         let result: BrowserResult.SaveLogin
         switch decision {
-        case .decline:
+        case .never, .decline:
             return .init(result: .declined, id: nil)
         case .save(let edited):
             result = .init(result: .saved, id: vault.add(edited).id)

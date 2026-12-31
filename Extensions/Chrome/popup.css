@@ -28,7 +28,9 @@ button:disabled { opacity: .45; cursor: default; }
 button.primary { background: var(--accent); color: #fff; width: 100%; padding: 7px; }
 button.primary:hover { background: var(--accent-hover); }
 button.primary:focus-visible { outline-offset: 2px; }
-#unsaved { background: var(--fill); border-radius: 8px; padding: 12px; }
+#unsaved, #never { background: var(--fill); border-radius: 8px; padding: 12px; }
+#never p { margin: 0; overflow-wrap: anywhere; }
+#never button { width: 100%; margin-top: 8px; }
 #unsaved h2 { font-size: 13px; margin: 0 0 8px; }
 #unsaved li { display: flex; align-items: center; gap: 8px; }
 #unsaved li > div { flex: 1; min-width: 0; }

@@ -197,8 +197,10 @@ public enum BrowserPayload {
         public var url: String
         public var username: String
         public var password: String
-        public init(url: String, username: String, password: String) {
-            self.url = url; self.username = username; self.password = password
+        /// The extension can remember a `never` answer. Without it the user is not offered that answer.
+        public var offersNever: Bool?
+        public init(url: String, username: String, password: String, offersNever: Bool? = nil) {
+            self.url = url; self.username = username; self.password = password; self.offersNever = offersNever
         }
     }
 
@@ -272,9 +274,9 @@ public enum BrowserResult {
     }
 
     public struct SaveLogin: Codable, Equatable, Sendable {
-        public enum Outcome: String, Codable, Sendable { case saved, updated, unchanged, declined }
+        public enum Outcome: String, Codable, Sendable { case saved, updated, unchanged, declined, never }
         public var result: Outcome
-        /// The saved or updated credential; nil when declined.
+        /// The saved or updated credential; nil when nothing was saved.
         public var id: UUID?
     }
 

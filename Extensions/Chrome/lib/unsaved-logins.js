@@ -3,8 +3,8 @@
 //
 // An entry is { id, host, username, at, reason }. It has no reason while the app has not answered yet.
 
-/** Results after which there is nothing left to tell: it is in the vault, or the user said "Not now". */
-const SETTLED = new Set(['saved', 'updated', 'unchanged', 'declined']);
+/** Results after which there is nothing left to tell: it is in the vault, or the user said no to saving it. */
+const SETTLED = new Set(['saved', 'updated', 'unchanged', 'declined', 'never']);
 const LIMIT = 20;
 /** A page chooses the username, and storage has a quota. */
 const MAX_LENGTH = 200;
