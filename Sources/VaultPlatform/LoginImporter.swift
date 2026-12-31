@@ -114,8 +114,8 @@ public final class LoginImporter {
                 (self.table, assignment) = (table, ColumnAssignment(suggestedFor: table.columns))
                 phase = .assigning(table)
                 return
-            case .logins(let contents, let table):
-                (self.table, self.contents) = (table, contents)
+            case .logins(let contents):
+                self.contents = contents
             }
             await compare()
         } catch {
@@ -260,8 +260,7 @@ public final class LoginImporter {
     private enum File: Sendable {
         /// A CSV file of no known source, whose columns have to be assigned first.
         case columns(CSVTable)
-        /// The table is kept for a CSV file, to go back to its columns.
-        case logins(LoginImport, CSVTable?)
+        case logins(LoginImport)
     }
 
     private nonisolated static func read(_ url: URL) async throws -> (File, Data) {
@@ -271,17 +270,21 @@ public final class LoginImporter {
         let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
         guard values.isRegularFile == true else { throw CocoaError(.fileReadUnknown) }
         // A 1Password export holds the attached files too, which are not read: it is mapped, not copied into memory.
-        let isNamedOnePux = url.pathExtension.lowercased() == "1pux"
-        guard values.fileSize ?? 0 <= (isNamedOnePux ? Int(UInt32.max) : LoginImport.byteLimit) else {
-            throw isNamedOnePux ? OnePasswordFileError.fileTooLarge : ImportError.tooLarge
+        // What the file is counts, not its name: an export can have been renamed.
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let isArchive = try handle.read(upToCount: 4) == Data([0x50, 0x4B, 0x03, 0x04])
+        guard isArchive || url.pathExtension.lowercased() != "1pux" else { throw OnePasswordFileError.damagedArchive }
+        guard values.fileSize ?? 0 <= (isArchive ? Int(UInt32.max) : LoginImport.byteLimit) else {
+            throw isArchive ? OnePasswordFileError.fileTooLarge : ImportError.tooLarge
         }
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
         let file: File
-        if isNamedOnePux || data.starts(with: [0x50, 0x4B, 0x03, 0x04]) {
-            file = .logins(try LoginImport(onePux: data), nil)
+        if isArchive {
+            file = .logins(try LoginImport(onePux: data))
         } else {
             let table = try CSVTable(data)
-            file = table.source == nil ? .columns(table) : .logins(try LoginImport(table), table)
+            file = table.source == nil ? .columns(table) : .logins(try LoginImport(table))
         }
         return (file, VaultSession.digest(data))
     }

@@ -114,7 +114,7 @@ import VaultPlatform
     /// The size is looked at before anything is read: the file of the test is a hole.
     @Test func aFileOverFourGigabytesIsRefusedAsSuch() async throws {
         let importer = LoginImporter(session: try await unlocked())
-        let url = try file(Data())
+        let url = try file(Data("PK\u{3}\u{4}".utf8))
         let handle = try FileHandle(forWritingTo: url)
         try handle.truncate(atOffset: 5 << 30)
         try handle.close()
@@ -126,8 +126,25 @@ import VaultPlatform
         try FileManager.default.removeItem(at: url)
     }
 
+    /// The name does not say what a file is: attached files make an export larger than a CSV file can be.
+    @Test(arguments: ["export.zip", "export"])
+    func aRenamedExportHasTheLimitOfAnExport(name: String) async throws {
+        let importer = LoginImporter(session: try await unlocked())
+        let url = downloads.appending(path: name)
+        try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+        let json = #"{"accounts":[{"vaults":[{"items":[\#(item)]}]}],"filler":"\#(String(repeating: "x", count: LoginImport.byteLimit))"}"#
+        try StoredZip.archive(name: "export.data", Data(json.utf8)).write(to: url)
+
+        await importer.open(url)
+
+        guard case .preview(let preview) = importer.phase else { return #expect(Bool(false), "not read") }
+        #expect(preview.added.count == 1)
+        try FileManager.default.removeItem(at: url)
+    }
+
     @Test(arguments: [
         (Data("PK\u{3}\u{4}cut short".utf8), OnePasswordFileError.damagedArchive),
+        (Data("name,url\n".utf8), OnePasswordFileError.damagedArchive),
         (StoredZip.archive(name: "export.data", Data("{".utf8)), OnePasswordFileError.damagedData),
         (StoredZip.archive(name: "photo.png", Data("x".utf8)), OnePasswordFileError.notAnExport),
     ])

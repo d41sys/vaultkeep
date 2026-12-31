@@ -238,11 +238,13 @@ struct ImportPreviewList: View {
         let choice = choices[match.number] ?? match.defaultChoice
         let number = preview.names.isEmpty ? "row \(match.number)"
             : "“\(name)”" + (preview.alikeMatches.contains(match.number) ? ", item \(match.number) of the file" : "")
-        let second = [account, number].filter { !$0.isEmpty }.joined(separator: " · ")
+        let more = match.rowCount - 1
+        let others = more == 0 ? "" : " and \(more) more " + (preview.names.isEmpty ? "row" : "item") + (more == 1 ? "" : "s")
+        let second = [account, number + others].filter { !$0.isEmpty }.joined(separator: " · ")
         let differs = (match.differences.map(\.title) + (match.addsOldPasswords ? ["old passwords"] : []))
             .formatted(.list(type: .and))
         return LabeledContent {
-            Picker("For \(title), \(number)", selection: Binding(
+            Picker("For \(title), \(number)\(others)", selection: Binding(
                 get: { choice }, set: { choices[match.number] = $0 })) {
                 ForEach(match.choices, id: \.self) {
                     Text($0.title(completes: match.completes)).tag($0)
@@ -472,6 +474,7 @@ private struct OmissionRows: View {
         case .unreadable: names.isEmpty ? "Has more or fewer cells than there are columns" : "Cannot be read"
         case .empty: "Has nothing to import"
         case .attachment(let file): "Attached file \(file)"
+        case .unknown(let key): "Holds “\(key)”, which VaultKeep does not know"
         case .trashed: "In the trash"
         case .column: "Left out, not imported"
         }

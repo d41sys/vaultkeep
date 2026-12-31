@@ -21,6 +21,8 @@ struct OnePasswordItem {
     var title = "", username = "", password = "", notes = ""
     var urls: [String] = [], tags: [String] = [], fields: [Field] = [], history: [OldPassword] = []
     var attachments: [String] = []
+    /// The keys of the item that the format does not describe.
+    var unknown: [String] = []
     /// When the item was made, in seconds since 1970; zero if the file does not say.
     var created = 0.0
     /// The vault's name, if the file has more than one vault.
@@ -37,6 +39,7 @@ extension LoginImport {
     init(onePassword items: [OnePasswordItem?]) {
         var rows: [ImportPreview.Addition] = [], unreadable: [Int] = [], empty: [Int] = [], otherCodes: [Int] = []
         var names: [Int: String] = [:], attachments: [ImportAttachment] = [], trashed: [Int] = []
+        var unknown: [Omission] = []
         let now = UInt64(Date().timeIntervalSince1970 * 1000)
         for (index, item) in items.enumerated() {
             let number = index + 1
@@ -50,6 +53,7 @@ extension LoginImport {
                 names[number] = item.title.isEmpty ? "item \(number)" : item.title
                 continue
             }
+            unknown += item.unknown.map { .init(number, .unknown($0)) }
             var draft = CredentialDraft(title: item.title, urls: Self.unique(item.urls.addresses),
                                         username: item.username, password: item.password, notes: item.notes,
                                         favorite: item.favorite)
@@ -104,7 +108,7 @@ extension LoginImport {
         }
         self.init(sourceName: "1Password", isOwnFile: false, rows: rows, unreadable: unreadable, empty: empty,
                   keptColumns: [], leftOut: [], unusableCodes: otherCodes, names: names, trashed: trashed,
-                  attachments: attachments, isFromOnePassword: true)
+                  attachments: attachments, unknown: unknown, isFromOnePassword: true)
     }
 
     /// The old passwords of `item`, newest first, each stamped with when it was set: when the one before it stopped

@@ -197,6 +197,16 @@ import Testing
         ])
     }
 
+    /// The format may grow. What is new is named, and its value, which may be a secret, is not shown.
+    @Test func anUnknownKeyIsListedByName() throws {
+        let item = File.item(overview: #""subtitle":"bob","ps":100,"new":"hidden","none":null"#,
+                             details: #""other":{"secret":"hidden"},"empty":[]"#)
+        let preview = try preview([item], vault())
+
+        #expect(preview.added.count == 1)
+        #expect(preview.notImported(choices: [:]) == [.init(1, .unknown("new")), .init(1, .unknown("other"))])
+    }
+
     @Test func anItemThatIsNoObjectIsCountedAndTheOthersArrive() throws {
         let preview = try preview(["17", "{}", File.item()], vault())
 
@@ -359,6 +369,68 @@ import Testing
         reversed.apply(try preview([cards[0]], reversed).batch(choices: [:]))
         reversed.apply(try preview([cards[1], cards[0]], reversed).batch(choices: [:]))
         #expect(reversed.credentials.count == 2)
+
+        // Also when both could complete a card that has no number yet.
+        let bare = try self.vault([CredentialDraft(title: "Visa", tags: ["Credit Card"])])
+        bare.apply(try preview(cards, bare).batch(choices: [:]))
+        #expect(bare.credentials.count == 2)
+    }
+
+    /// Items that are one login: the vault gets what each of them has, in one login, whichever comes first.
+    @Test(arguments: [false, true])
+    func everyItemOfOneAccountCompletesItsLogin(reversed: Bool) throws {
+        let login = File.login(username: "bob", password: "pw")
+        let files = [
+            // One of the two is the saved login as it is.
+            [File.item(details: login + "," + Self.passwords), File.item(details: login)],
+            // A password item of the same website, without a username.
+            [File.item(details: login + "," + Self.passwords),
+             File.item(category: "005", title: "Saved password", details: #""password":"pw""#)],
+            // The same item in two vaults.
+            [File.item(overview: #""tags":["Home"]"#, details: login + "," + Self.passwords),
+             File.item(overview: #""tags":["Work"]"#, details: login)],
+        ]
+        for file in files {
+            let items = reversed ? file.reversed() : file
+            let vault = try vault([CredentialDraft(title: "Example", urls: ["https://example.com"], username: "bob",
+                                                   password: "pw")])
+            let first = try preview(items, vault)
+            #expect(first.completions.count == 1 && first.conflicts.isEmpty)
+            vault.apply(first.batch(choices: [:]))
+
+            let saved = try #require(vault.credentials.first { $0.username.value == "bob" })
+            #expect(vault.credentials.count == 1 + first.added.count)
+            #expect(saved.passwordHistory.map(\.password) == ["before"])
+            #expect(saved.customFields.value == [secret("PIN", "1234")])
+            #expect(Set(saved.tags.value) == Set(file == files[2] ? ["Home", "Work"] : []))
+            #expect(try preview(items, vault).alreadySaved == [1, 2])
+        }
+    }
+
+    /// Two items that complete one login are one choice: declined, they are one new login or both left out.
+    @Test func itemsThatCompleteOneLoginAreTreatedAsOne() throws {
+        func item(_ title: String, _ tag: String, _ old: String) -> String {
+            File.item(title: title, overview: #""tags":["\#(tag)"]"#, details: File.login(username: "bob", password: "pw")
+                + #","passwordHistory":[{"value":"\#(old)","time":1500000000}]"#)
+        }
+        let items = [item("Example", "Home", "first"), item("Other", "Work", "second")]
+        for choice in ConflictChoice.allCases {
+            let vault = try vault([CredentialDraft(title: "Example", urls: ["https://example.com"], username: "bob",
+                                                   password: "pw")])
+            let preview = try preview(items, vault)
+            #expect(preview.completions.map(\.rowCount) == [2])
+            #expect(preview.importCount(choices: [1: choice]) == (choice == .skip ? 0 : 1))
+            #expect(preview.notImported(choices: [1: choice])
+                == (choice == .skip ? [.init(1, .skipped), .init(2, .skipped)] : [.init(2, .title("Other"))]))
+            vault.apply(preview.batch(choices: [1: choice]))
+
+            #expect(vault.credentials.count == (choice == .add ? 2 : 1))
+            if choice != .skip {
+                #expect(vault.credentials.contains {
+                    Set($0.tags.value) == ["Home", "Work"] && Set($0.passwordHistory.map(\.password)) == ["first", "second"]
+                })
+            }
+        }
     }
 
     @Test func aRowThatMatchesSeveralLoginsIsAConflict() throws {

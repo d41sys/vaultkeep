@@ -37,7 +37,8 @@ extension LoginImport {
     }
 }
 
-/// Reads the JSON. What is not as described is kept as it is, in a secret field, rather than dropped.
+/// Reads the JSON. A value that is not as described is kept as it is, in a secret field, rather than dropped; a key of
+/// an item that is not described is told by its name.
 private struct OnePux {
     private typealias Object = [String: Any]
 
@@ -95,6 +96,7 @@ private struct OnePux {
         let overview = dictionary(object["overview"], "Overview")
         item.title = text(overview["title"], "Title")
         guard !item.trashed else { return }
+        noteUnknown(in: overview, known: Self.overviewKeys)
 
         item.urls = [text(overview["url"], "Website")]
         for entry in list(overview["urls"]) {
@@ -106,6 +108,7 @@ private struct OnePux {
         }
 
         let details = dictionary(object["details"], "Details")
+        noteUnknown(in: details, known: Self.detailKeys)
         item.notes = text(details["notesPlain"], "Notes")
         for field in list(details["loginFields"]) { loginField(field) }
         let password = text(details["password"], "Password")
@@ -131,6 +134,21 @@ private struct OnePux {
         }
         if let document = details["documentAttributes"] { attach(document, as: "Document") }
         if let file = object["file"] { attach(file, as: "Attached file") }
+    }
+
+    /// Those that are read, and 1Password's own: the line under the title, the strength of the password, icons and which
+    /// warnings are hidden.
+    private static let overviewKeys: Set = ["title", "url", "urls", "tags", "subtitle", "ainfo", "ps", "pbe", "pgrng",
+                                            "icons", "watchtowerExclusions"]
+    private static let detailKeys: Set = ["loginFields", "notesPlain", "sections", "passwordHistory", "password",
+                                          "documentAttributes"]
+
+    private mutating func noteUnknown(in object: Object, known: Set<String>) {
+        item.unknown += object.filter { key, value in
+            let isEmpty = value is NSNull || value as? String == "" || (value as? [Any])?.isEmpty == true
+                || (value as? Object)?.isEmpty == true
+            return !known.contains(key) && !isEmpty
+        }.keys.sorted()
     }
 
     private mutating func attach(_ file: Any, as title: String) {

@@ -103,7 +103,7 @@ For any other CSV file, the first row must name the columns. You need a column f
 1. Unlock VaultKeep and choose File, Import, or Import a 1Password or CSV File in an empty vault.
 2. Choose the file. For a CSV file VaultKeep does not recognise, check what each column holds and click Continue.
 3. VaultKeep shows how many logins it will add, complete and skip, which ones conflict with a saved login and what it cannot read.
-4. A login in the file that only adds to a saved one completes it, unless you choose otherwise. For each conflict, keep the default or choose another: the default adds the file's login as a new one, except where the only news cannot be taken by the saved login (see below), which is skipped. Where it is offered, you can update the saved login instead.
+4. A login in the file that only adds to a saved one completes it, unless you choose otherwise. Several that complete the same login count as one and share one choice. For each conflict, keep the default or choose another: the default adds the file's login as a new one, except where the only news cannot be taken by the saved login (see below), which is skipped. Where it is offered, you can update the saved login instead.
 5. Import. VaultKeep makes a backup first and saves all logins at once, or none.
 6. The file still holds your passwords in plain text. Delete it. VaultKeep offers to do that, and the file does not go to the Trash.
 

@@ -205,7 +205,19 @@ private struct Example: CustomStringConvertible {
         return withUnsafeBytes(of: (high, low)) { UUID(uuid: $0.load(as: uuid_t.self)) }
     }
 
-    private var contents: LoginImport {
+    private var contents: LoginImport { contents(of: file) }
+
+    /// The items as 1Password's CSV file has them: with one address, and without custom fields, old passwords and the
+    /// vault, which the other file gives as a tag.
+    private var asCSV: LoginImport {
+        contents(of: file.map { entry in
+            var entry = entry
+            (entry.urls, entry.tags, entry.fields, entry.old) = (Array(entry.urls.prefix(1)), [], [:], [])
+            return entry
+        })
+    }
+
+    private func contents(of file: [Entry]) -> LoginImport {
         let items = file.map { entry in
             var item = OnePasswordItem()
             (item.title, item.username, item.password, item.notes) = (entry.title, entry.username, entry.password, entry.notes)
@@ -238,6 +250,23 @@ private struct Example: CustomStringConvertible {
                 + "\($0.oldPasswordsLeftOut) \($0.lostTitle ?? "-")"
         }
         return "\(preview.added.map(\.number)) \(preview.alreadySaved) \(matches) \(preview.notImported(choices: [:]))"
+    }
+
+    /// Whether an import with the default choices, which made `after` of `before`, added a login that a saved one is
+    /// already: the only one for its website and username, with its password, and with no other note or code.
+    private func isDoubled(_ before: [Credential], _ after: [Credential]) -> Bool {
+        after.contains { new in
+            guard !before.contains(where: { $0.id == new.id }), !new.urls.value.isEmpty,
+                  !new.username.value.isEmpty || !new.password.value.isEmpty else { return false }
+            let matches = UnlockedVault.duplicates(of: CredentialDraft(new), among: before)
+            guard matches.count == 1, let saved = after.first(where: { $0.id == matches[0].id }) else { return false }
+            func agree(_ field: KeyPath<Credential, Versioned<String>>) -> Bool {
+                let (a, b) = (new[keyPath: field].value, saved[keyPath: field].value)
+                return a.isEmpty || b.isEmpty || a == b
+            }
+            return new.username.value == saved.username.value && new.password.value == saved.password.value
+                && agree(\.notes) && agree(\.totpSecret)
+        }
     }
 
     /// The first promise this breaks, if any.
@@ -305,6 +334,14 @@ private struct Example: CustomStringConvertible {
         }
 
         if choiceSeed == nil, !updates {
+            guard !isDoubled(before, after) else { return "a login is doubled" }
+            for start in [[], before] {
+                let vault = try self.vault(of: start)
+                vault.apply(asCSV.preview(against: start).batch(choices: [:]))
+                let first = vault.credentials
+                vault.apply(contents.preview(against: first).batch(choices: [:]))
+                guard !isDoubled(first, vault.credentials) else { return "the CSV file and then the other double a login" }
+            }
             let second = try self.vault(of: after)
             second.apply(contents.preview(against: after).batch(choices: [:]))
             guard Set(second.credentials.map(\.id)) == Set(after.map(\.id)),

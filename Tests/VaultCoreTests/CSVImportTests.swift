@@ -255,6 +255,30 @@ import Testing
         #expect(try self.preview(Self.header + row + "\n", vault).alreadySaved == [2])
     }
 
+    /// Also when another row of the file is that login as it is.
+    @Test(arguments: [["login", "signup"], ["signup", "login"], ["signup", "settings"]])
+    func everyRowOfOneAccountCompletesItsLogin(pages: [String]) throws {
+        let vault = try vault([github()])
+        let csv = Self.header + pages.map { "GitHub,https://github.com/\($0),alice,old,\n" }.joined()
+        let preview = try importing(csv, into: vault)
+
+        #expect(preview.added.isEmpty && preview.conflicts.isEmpty)
+        #expect(preview.completions.count == 1 && preview.importCount(choices: [:]) == 1)
+        #expect(vault.credentials.count == 1)
+        #expect(Set(vault.credentials[0].urls.value) == Set((pages + ["login"]).map { "https://github.com/\($0)" }))
+        #expect(try self.preview(csv, vault).alreadySaved == [2, 3])
+    }
+
+    /// What the first row adds counts when the second is compared.
+    @Test func aRowThatDiffersFromWhatAnotherAddsIsAConflict() throws {
+        let vault = try vault([github()])
+        let preview = try importing(Self.header + "GitHub,https://github.com/login,alice,old,one\n"
+            + "GitHub,https://github.com/login,alice,old,two\n", into: vault)
+
+        #expect(preview.completions.map(\.number) == [2] && preview.conflicts.map(\.number) == [3])
+        #expect(vault.credentials.map(\.notes.value).sorted() == ["one", "two"])
+    }
+
     @Test func aConflictIsAddedAsANewLoginByDefault() throws {
         let vault = try vault([github()])
         try importing(Self.header + "GitHub,https://github.com/login,alice,new,\n", into: vault)
