@@ -86,7 +86,7 @@ public final class VaultSession {
     public private(set) var autoFillError: (any Error)?
     /// Increments whenever vault contents may have changed (unlock, local edit, merge from disk or sync).
     /// `UnlockedVault` is not observable, so views read this to re-render.
-    public private(set) var revision = 0
+    public private(set) var revision = 0 { didSet { changeHandlers.forEach { $0() } } }
     /// Set while the open vault holds changes that failed to save.
     public private(set) var failedSave: FailedSave?
     /// What automatic locking dropped, until `dismissLostChanges()`. Kept in `defaults`, so it also outlives the app.
@@ -116,6 +116,9 @@ public final class VaultSession {
     @ObservationIgnored var willReplaceVaultFile: (() -> Void)?
     /// Run at every lock, for what was allowed only while the vault was open.
     @ObservationIgnored private var lockHandlers: [() -> Void] = []
+    @ObservationIgnored private var changeHandlers: [() -> Void] = []
+    @ObservationIgnored private var unlockHandlers: [() -> Void] = []
+    @ObservationIgnored private var discardHandlers: [() -> Void] = []
 
     @ObservationIgnored public let store: VaultStore
     @ObservationIgnored public let biometrics: any BiometricKeyStoring
@@ -241,6 +244,21 @@ public final class VaultSession {
         lockHandlers.append(handler)
     }
 
+    /// Run whenever `revision` changes.
+    func onVaultChange(_ handler: @escaping () -> Void) {
+        changeHandlers.append(handler)
+    }
+
+    /// Run after every unlock.
+    func onUnlock(_ handler: @escaping () -> Void) {
+        unlockHandlers.append(handler)
+    }
+
+    /// Run at a lock that drops an open vault, once it has been saved for the last time and while it is still open.
+    func onDiscard(_ handler: @escaping () -> Void) {
+        discardHandlers.append(handler)
+    }
+
     /// Locks whatever happens, for locks nobody can answer a question about (idle, sleep, screen lock). Tries to save
     /// unsaved changes first; if that fails they are lost, which `lostChanges` then says. Also makes an unlock that is
     /// still running end locked.
@@ -279,6 +297,7 @@ public final class VaultSession {
         lockHandlers.forEach { $0() }
         guard case .unlocked = state else { return nil }
         if saving { try? ensureSaved() }
+        discardHandlers.forEach { $0() }
         let failure = failedSave
         failedSave = nil
         // Not simply locked: the file may be one that could not be put right.
@@ -663,6 +682,7 @@ public final class VaultSession {
         isBiometricUnlockEnabled = biometrics.hasKey(for: vault.vaultID)
         noteActivity()
         scheduleAutoLock()
+        unlockHandlers.forEach { $0() }
         return true
     }
 

@@ -157,7 +157,14 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        model?.confirmQuit() == false ? .terminateCancel : .terminateNow
+        guard let model else { return .terminateNow }
+        guard model.confirmQuit() else { return .terminateCancel }
+        guard model.folderBackup.hasWorkBeforeQuit else { return .terminateNow }
+        Task {
+            await model.folderBackup.finishBeforeQuit()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 }
 

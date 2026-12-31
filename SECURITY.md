@@ -19,6 +19,8 @@ Someone who gets the file can try to guess your master password on their own com
 
 Changing the master password does not change the vault key. Anyone who has the old password and an older copy of the file can still open the current vault. Backups and other copies, such as Time Machine, open with the password they were made with. Next to the vault, a `Kept` folder holds vault files you replaced with a backup and damaged ones. VaultKeep never deletes them, also not when it deletes old backups after a password change. Remove them yourself if the old password is known to someone else.
 
+A Backup Folder gets encrypted copies of the vault file. Whoever can read the folder, or a disk or cloud service it is on, can try passwords against a copy for as long as they like. The app treats what is in the folder as untrusted: it changes and removes only files whose name and contents say they are this device's copies of this vault. The one exception is the unfinished file of an interrupted copy, which is recognised by its exact temporary name alone, as it may be incomplete. After a password change it can delete the older copies this device made; copies other devices made, and earlier versions a cloud service keeps, stay.
+
 ## What VaultKeep does not protect against
 
 - **Malware running as your user.** It can do what you can do: imitate the app, read what you type and what a terminal shows, read the clipboard, or replace the app.

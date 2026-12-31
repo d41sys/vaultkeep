@@ -236,23 +236,26 @@ public struct VaultStore: Sendable {
     public func copiesUnderOtherPasswords(than vault: UnlockedVault) throws -> (backups: [URL], kept: [URL]) {
         let current = vault.passwordKey.value
         return (try backups().filter {
-                    Self.isBackup($0, of: vault.vaultID) && Self.wrapping(in: $0).map { $0 != current } == true
+                    Self.isVaultFile($0, of: vault.vaultID) && Self.wrapping(in: $0).map { $0 != current } == true
                 },
                 try vaultFiles(in: keptURL).filter { Self.wrapping(in: $0) != current })
     }
 
     /// Deletes the backups of `vault` that `copiesUnderOtherPasswords` lists. `proof` is a backup the caller opened
     /// with the current master password; throws `passwordChanged`, and deletes nothing, unless it still has the
-    /// wrapping that `vault` and the vault file have.
-    public func deleteBackups(of vault: UnlockedVault, provenBy proof: Backup) throws {
+    /// wrapping that `vault` and the vault file have. Returns how many were deleted.
+    @discardableResult
+    public func deleteBackups(of vault: UnlockedVault, provenBy proof: Backup) throws -> Int {
         try withExclusiveLock {
             let current = vault.passwordKey.value
             guard Self.wrapping(in: proof.url) == current, Self.wrapping(in: vaultURL) == current else {
                 throw VaultError.passwordChanged
             }
-            for url in try copiesUnderOtherPasswords(than: vault).backups {
+            let old = try copiesUnderOtherPasswords(than: vault).backups
+            for url in old {
                 try FileManager.default.removeItem(at: url)
             }
+            return old.count
         }
     }
 
@@ -320,7 +323,7 @@ public struct VaultStore: Sendable {
             $0.lastPathComponent != new && (Self.beforeVersion(of: $0) != nil) == isUpdate
         }
         guard others.count >= limit else { return }
-        var own = others.filter { Self.isBackup($0, of: vaultID) }
+        var own = others.filter { Self.isVaultFile($0, of: vaultID) }
         own = own.filter { $0.lastPathComponent < new } + own.filter { $0.lastPathComponent > new }
         if isUpdate {
             // What goes first: later copies of a version, then the first ones of other versions than the new one's.
@@ -335,7 +338,7 @@ public struct VaultStore: Sendable {
 
     /// Whether the file says it is of the vault `vaultID`. VaultKeep writes the keys sorted, so the id ends the file
     /// and the rest need not be read. A file that ends differently is taken for another vault's, and stays.
-    private static func isBackup(_ url: URL, of vaultID: UUID) -> Bool {
+    static func isVaultFile(_ url: URL, of vaultID: UUID) -> Bool {
         let ending = Data(#""vaultID":"\#(vaultID.uuidString)"}"#.utf8)
         guard let file = try? FileHandle(forReadingFrom: url) else { return false }
         defer { try? file.close() }
@@ -355,7 +358,7 @@ public struct VaultStore: Sendable {
 
     /// The newest backup of the vault that is not dated after `now`. A later copy before a version does not count.
     private func newestBackup(of vaultID: UUID, until now: Date) throws -> (url: URL, date: Date)? {
-        let own = try backups().filter { Self.isBackup($0, of: vaultID) }, firsts = Self.firstOfEachVersion(own)
+        let own = try backups().filter { Self.isVaultFile($0, of: vaultID) }, firsts = Self.firstOfEachVersion(own)
         for url in own where Self.beforeVersion(of: url) == nil || firsts.contains(url) {
             // A name keeps milliseconds only, so the date of a copy made just now can read as a moment later.
             if let date = Self.date(ofBackup: url), date <= now + 0.001 { return (url, date) }

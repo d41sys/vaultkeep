@@ -23,7 +23,7 @@ struct BackupsForm: View {
     var body: some View {
         #if os(macOS)
         // A short list sizes the window like the other tabs; a long one scrolls.
-        let isShort = backups.count <= 6
+        let isShort = backups.count <= 3
         content
             .scrollDisabled(isShort)
             .frame(width: VKLayout.settingsWidth, height: isShort ? nil : VKLayout.settingsListHeight)
@@ -42,7 +42,12 @@ struct BackupsForm: View {
     }
 
     private var form: some View {
-        Form { section }
+        Form {
+            #if os(macOS)
+            BackupFolderSection(folder: model.folderBackup, errorMessage: $errorMessage)
+            #endif
+            section
+        }
             .formStyle(.grouped)
             .task(id: model.session.revision) {
                 reportingErrors(to: $errorMessage) { backups = try model.session.store.datedBackups() }

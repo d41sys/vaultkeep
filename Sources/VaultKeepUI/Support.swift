@@ -53,6 +53,22 @@ enum ErrorText {
             }
         }
         #endif
+        #if os(macOS)
+        if let problem = error as? FolderBackup.Problem {
+            return switch problem {
+            case .folderMissing: "VaultKeep cannot find the folder. Connect its disk, or choose the folder again."
+            case .noPermission: "VaultKeep is not allowed to write to the folder."
+            case .diskFull: "The disk of the folder is full."
+            case .nameTaken: "A file that is not VaultKeep’s copy has the name the next copy needs."
+            case .unreadable: "The copy could not be read back and opened."
+            case .noAnswer: "The folder does not answer."
+            case .vaultFile: "The vault file cannot be opened with your open vault, so it was not copied."
+            case .newerVaultFile(let format): ErrorText.message(for: VaultError.unsupportedFormat(format))
+            case .passwordChanged: ErrorText.message(for: VaultError.passwordChanged)
+            case .other(let message): message
+            }
+        }
+        #endif
         switch error {
         case let error as ImportError:
             let supported = "VaultKeep imports the CSV file exported by \(ImportSource.all.map(\.name).formatted(.list(type: .or))), and other CSV files whose first row names the columns."

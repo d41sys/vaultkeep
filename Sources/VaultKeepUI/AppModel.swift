@@ -64,6 +64,7 @@ public final class AppModel {
     #if os(macOS)
     public let browser: BrowserCoordinator
     public let commands: CommandCoordinator
+    public let folderBackup: FolderBackup
     /// The one-time-code set-up link the user clicked.
     public let codeLinks: CodeLinkRequests
     let csvImport: CSVImporter
@@ -117,7 +118,8 @@ public final class AppModel {
         let session = VaultSession(store: configuration.vaultStore, biometrics: configuration.biometricKeyStore,
                                    defaults: defaults)
         self.session = session
-        let sync = SyncCoordinator(session: session, device: Self.localDevice(defaults: configuration.sharedDefaults),
+        let device = Self.localDevice(defaults: configuration.sharedDefaults)
+        let sync = SyncCoordinator(session: session, device: device,
                                    keychainAccessGroup: configuration.keychainAccessGroup, defaults: defaults)
         self.sync = sync
         #if os(macOS)
@@ -132,6 +134,7 @@ public final class AppModel {
                                    of: UTType(filenameExtension: "vaultkeep") ?? .data)
         }
         windowRequests = MainWindowRequests(session: session)
+        folderBackup = FolderBackup(session: session, deviceID: device.id, defaults: defaults)
         codeLinks = CodeLinkRequests(session: session)
         commands = CommandCoordinator(session: session, socketPath: SocketLocation.serverPath(
             CommandProtocol.socketFileName, override: CommandProtocol.socketPathEnvironmentKey,
@@ -155,6 +158,7 @@ public final class AppModel {
         #if os(macOS)
         browser.start(socketPath: BrowserConfiguration.defaultSocketPath(appGroupID: configuration.appGroup))
         commands.start()
+        folderBackup.resume()
         #endif
     }
 
