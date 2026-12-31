@@ -57,7 +57,12 @@ struct VaultKeepMacApp: App {
                 Button("Import…") {
                     model.requestImport()
                 }
+                Button("Export…") {
+                    model.requestExport()
+                }
             }
+
+            LoginOrderCommands(model: model)
 
             CommandMenu("Vault") {
                 Button("Find Logins") {

@@ -64,6 +64,7 @@ public final class AppModel {
     public let browser: BrowserCoordinator
     public let commands: CommandCoordinator
     let csvImport: CSVImporter
+    let csvExport: CSVExporter
     /// What the menu bar asked of the main window.
     let windowRequests: MainWindowRequests
     private(set) var loginCommandRequest: LoginCommandRequest?
@@ -78,6 +79,10 @@ public final class AppModel {
             session.chooseAutoLockInterval(autoLockInterval)
             defaults.set(autoLockInterval.map { Int($0.components.seconds) } ?? 0, forKey: Self.autoLockKey)
         }
+    }
+    /// The order of the list of logins. Kept in the app's defaults.
+    var loginOrder = LoginOrder.title {
+        didSet { defaults.loginOrder = loginOrder }
     }
     /// A Credential Exchange import the system handed over; reviewed once the vault is unlocked.
     public var pendingImport: NSUserActivity?
@@ -115,6 +120,7 @@ public final class AppModel {
         browser = BrowserCoordinator(session: session, keychainAccessGroup: configuration.keychainAccessGroup,
                                      onChange: { [weak sync] in sync?.vaultDidChange() })
         csvImport = CSVImporter(session: session)
+        csvExport = CSVExporter(session: session, chooseDestination: CSVExportView.chooseDestination)
         windowRequests = MainWindowRequests(session: session)
         commands = CommandCoordinator(session: session, socketPath: SocketLocation.serverPath(
             CommandProtocol.socketFileName, override: CommandProtocol.socketPathEnvironmentKey,
@@ -124,6 +130,7 @@ public final class AppModel {
             autoLockInterval = seconds > 0 ? .seconds(seconds) : nil
         }
         session.autoLockInterval = autoLockInterval
+        loginOrder = defaults.loginOrder
         observeSession()
     }
 
@@ -155,6 +162,8 @@ public final class AppModel {
     public func requestOpenPaste() { windowRequests.make(.paste) }
 
     public func requestImport() { windowRequests.make(.importFile) }
+
+    public func requestExport() { windowRequests.make(.exportFile) }
 
     func request(_ command: LoginCommand) {
         guard session.vault != nil else { return }

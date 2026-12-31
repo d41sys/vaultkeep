@@ -51,6 +51,15 @@ struct MainView: View {
             .onChange(of: tool) { model.session.noteActivity() }
             .onChange(of: selection) { model.session.noteActivity() }
             .onChange(of: search) { model.session.noteActivity() }
+            // Chosen here or in the View menu. The first row of the new list is selected by name: by date, a save from
+            // Chrome or a sync moves rows, and Return must not move with them.
+            .onChange(of: model.loginOrder) {
+                selection = VaultItem.sections(model.credentials, filter: filter, order: model.loginOrder, search: search)
+                    .first?.items.first?.id
+                // Its actions are those of the login that was selected before.
+                if showsActions { closeActions() }
+                model.session.noteActivity()
+            }
             .onChange(of: showsActions) { model.session.noteActivity() }
             .onChange(of: editor?.id) { model.session.noteActivity() }
             // Here, not on the menu: sync can remove a tag while a tool is open. That is not the user's activity.
@@ -80,6 +89,10 @@ struct MainView: View {
             .sheet(isPresented: isImporting, onDismiss: focusSearch) {
                 CSVImportView(importer: model.csvImport, session: model.session)
             }
+            .sheet(isPresented: isExporting, onDismiss: focusSearch) {
+                CSVExportView(exporter: model.csvExport)
+                    .privacyCover()
+            }
             .confirmationDialog("Delete “\(pendingDelete?.displayTitle ?? "")”?",
                                 isPresented: isConfirmingDelete,
                                 titleVisibility: .visible, presenting: pendingDelete) { credential in
@@ -90,12 +103,19 @@ struct MainView: View {
             .errorAlert($errorMessage)
     }
 
-    private var hasOpenSheet: Bool { editor != nil || isPairing || isPickingImport || isImporting.wrappedValue }
+    private var hasOpenSheet: Bool { editor != nil || isPairing || isPickingImport || isImporting.wrappedValue
+        || isExporting.wrappedValue }
 
     private var isImporting: Binding<Bool> {
         Binding(get: {
             if case .idle = model.csvImport.phase { false } else { true }
         }, set: { if !$0 { model.csvImport.close() } })
+    }
+
+    private var isExporting: Binding<Bool> {
+        Binding(get: {
+            if case .idle = model.csvExport.phase { false } else { true }
+        }, set: { if !$0 { model.csvExport.close() } })
     }
 
     /// The menu bar stays usable while a sheet is open: nothing chosen there may close it or take its place.
@@ -125,6 +145,9 @@ struct MainView: View {
         case .importFile:
             showsActions = false
             isPickingImport = true
+        case .exportFile:
+            showsActions = false
+            model.csvExport.start()
         case .paste:
             open(.paste)
         }
@@ -148,7 +171,7 @@ struct MainView: View {
 
     private var searchPage: some View {
         let credentials = model.credentials
-        let sections = VaultItem.sections(credentials, filter: filter, search: search)
+        let sections = VaultItem.sections(credentials, filter: filter, order: model.loginOrder, search: search)
         let items = sections.flatMap(\.items)
         let current = current(in: items)
         let actions = current.map(actions) ?? []
@@ -164,7 +187,7 @@ struct MainView: View {
                             VaultItemRow(item: item, marksFavorite: marksFavorites)
                         } menu: { item in
                             VKActionMenuItems(actions: self.actions(for: item))
-                        })
+                        }, order: model.loginOrder)
                         .frame(width: VKLayout.listWidth)
                         Divider()
                         detail(current, isVaultEmpty: credentials.isEmpty)
@@ -210,7 +233,8 @@ struct MainView: View {
             .focused($searchFocused)
             .onSubmit {
                 // Computed again: the field may keep this closure from before the selection moved.
-                let items = VaultItem.sections(model.credentials, filter: filter, search: search).flatMap(\.items)
+                let items = VaultItem.sections(model.credentials, filter: filter, order: model.loginOrder, search: search)
+                    .flatMap(\.items)
                 if let current = self.current(in: items) { self.actions(for: current).first?.perform() }
             }
             .vkMovesSelection(from: current?.id, in: items.map(\.id)) { selection = $0 }
@@ -254,6 +278,9 @@ struct MainView: View {
                 }
                 .pickerStyle(.inline)
             }
+            Divider()
+            LoginOrderPicker(order: Bindable(model).loginOrder)
+                .pickerStyle(.inline)
         } label: {
             HStack(spacing: VKSpace.xxs) {
                 Text(filter.title)
@@ -266,8 +293,8 @@ struct MainView: View {
         .menuIndicator(.hidden)
         .buttonStyle(VKBarButtonStyle())
         .fixedSize()
-        .help("Choose which logins to show")
-        .accessibilityLabel("Showing \(filter.title)")
+        .help("Choose which logins to show and how to sort them")
+        .accessibilityLabel("Showing \(filter.title), sorted by \(model.loginOrder.title)")
     }
 
     private var appMenu: some View {
@@ -279,6 +306,7 @@ struct MainView: View {
             }
             Divider()
             Button("Import…", systemImage: "square.and.arrow.down", action: model.requestImport)
+            Button("Export…", systemImage: "square.and.arrow.up", action: model.requestExport)
             Button("Settings…", systemImage: "gearshape") { openSettings() }
             Button("Lock Vault", systemImage: "lock", action: model.lockVault)
         } label: {

@@ -27,7 +27,7 @@ extension VaultSession {
     public func copyIntoVault(_ logins: [Credential]) throws {
         guard let vault else { throw SessionError.locked }
         noteActivity()
-        for login in logins { vault.add(copying: login) }
+        vault.add(copying: logins)
         try save()
     }
 }

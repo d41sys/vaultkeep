@@ -393,19 +393,27 @@ public final class UnlockedVault {
 
     @discardableResult
     public func add(_ draft: CredentialDraft) -> Credential {
-        let c = Credential(id: UUID(), draft: draft, stamp: clock.now())
+        add(draft, stamp: clock.now())
+    }
+
+    private func add(_ draft: CredentialDraft, stamp: Stamp) -> Credential {
+        let c = Credential(id: UUID(), draft: draft, stamp: stamp)
         store(c)
         return c
     }
 
-    /// Adds a login taken from another copy of a vault, e.g. a backup, as a new one with its password history.
+    /// Adds logins taken from another copy of a vault, e.g. a backup, as new ones with their password histories. All
+    /// count as added at the same time.
     @discardableResult
-    public func add(copying source: Credential) -> Credential {
-        // The password keeps the time it was set, which the history shows once it is replaced.
-        clock.observe(source.password.stamp)
-        let c = Credential(id: UUID(), copying: source, stamp: clock.now())
-        store(c)
-        return c
+    public func add(copying sources: [Credential]) -> [Credential] {
+        // A password keeps the time it was set, which the history shows once it is replaced.
+        for source in sources { clock.observe(source.password.stamp) }
+        let stamp = clock.now()
+        return sources.map { source in
+            let c = Credential(id: UUID(), copying: source, stamp: stamp)
+            store(c)
+            return c
+        }
     }
 
     /// Stamps only the fields whose value changed, so concurrent edits to different fields both survive a merge.
@@ -433,18 +441,20 @@ public final class UnlockedVault {
 
     /// Makes all the changes in `batch`, and returns the logins that were added. A login is updated once: a second
     /// update of it, or one of a login that is gone, is added as a new one, so that no value is lost. `VaultSession`
-    /// runs it on a copy of the vault, which it throws away if the copy cannot be saved.
+    /// runs it on a copy of the vault, which it throws away if the copy cannot be saved. All its changes have the same
+    /// date, so that the logins of one import are listed by title.
     @discardableResult
     public func apply(_ batch: LoginBatch) -> [Credential] {
         var updated: Set<UUID> = [], others: [Credential] = []
+        let stamp = clock.now()
         for update in batch.updated {
             if var login = self[update.id], updated.insert(update.id).inserted {
-                if login.apply(update.draft.applied(to: login), stamp: clock.now()) { store(login) }
+                if login.apply(update.draft.applied(to: login), stamp: stamp) { store(login) }
             } else {
-                others.append(add(update.draft))
+                others.append(add(update.draft, stamp: stamp))
             }
         }
-        return batch.added.map { add($0) } + others
+        return batch.added.map { add($0, stamp: stamp) } + others
     }
 
     /// The logins changed after `sequence`, with their change numbers, for `adopt`.

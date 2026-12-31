@@ -34,6 +34,10 @@ _Avoid_: Password history (that is the earlier passwords of one **Login**)
 An earlier encrypted copy of the **Vault** that the app keeps automatically, among others before a new version of it first changes the Vault. It opens with the **Master Password** in force when it was made.
 _Avoid_: Snapshot, export
 
+**CSV Export**:
+A plain-text file of **Logins** for use in another program, which VaultKeep can also import. Anyone who opens it can read every password. It is not a **Backup**: it has no password history and no **Generated Passwords**.
+_Avoid_: Backup file, encrypted export
+
 ### Access from other programs
 
 **Browser Client**:

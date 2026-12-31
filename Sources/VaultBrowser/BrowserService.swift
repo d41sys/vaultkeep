@@ -227,12 +227,31 @@ public final class BrowserService {
         guard provider.vault != nil else { throw .locked }
         let length = min(max(p.length ?? Self.defaultPasswordLength, Self.passwordLengthRange.lowerBound),
                          Self.passwordLengthRange.upperBound)
+        let (options, ignored) = Self.passwordOptions(length: length, page: p.rules)
         let password: String
-        do { password = try PasswordGenerator.password(PasswordOptions(length: length)) } catch { throw .badRequest }
+        do { password = try PasswordGenerator.password(options) } catch { throw .badRequest }
         do { try provider.keepGeneratedPassword(password, site: site) } catch { throw .saveFailed }
-        guard p.copy == true else { return .init(password: password) }
+        var result = BrowserResult.GeneratedPassword(password: password, rulesIgnored: ignored)
+        if options.length != length { result.length = options.length }
+        guard p.copy == true else { return result }
         guard provider.copy(password) else { throw .copyFailed }
-        return .init(password: nil)
+        result.password = nil
+        return result
+    }
+
+    /// The options for a new password, and whether the page's rules were left out; nil if it stated none.
+    /// Rules known for a site would be chosen here, ahead of the page's.
+    private static func passwordOptions(length: Int, page: BrowserPayload.PageRules?) -> (PasswordOptions, ignored: Bool?) {
+        let usual = PasswordOptions(length: length)
+        guard let page else { return (usual, nil) }
+        var text = page.passwordRules ?? ""
+        let tooLong = page.tooLong == true || text.utf16.count > BrowserPayload.PageRules.maxTextLength
+        if tooLong { text = "" }
+        var rules = PasswordRules(parsing: text)
+        if let n = page.minLength { rules.minLength = max(rules.minLength ?? n, n) }
+        if let n = page.maxLength { rules.maxLength = min(rules.maxLength ?? n, n) }
+        guard let page = rules.pageOptions(preferredLength: length) else { return (usual, true) }
+        return (page.options, tooLong || page.setsIgnored)
     }
 
     private func copy(_ p: BrowserPayload.Copy) throws(BrowserErrorCode) -> BrowserResult.Copied {

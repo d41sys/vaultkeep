@@ -253,6 +253,44 @@ extension Credential {
     func titleStarts(with query: SearchQuery) -> Bool { query.begins(displayTitle) }
 }
 
+extension LoginOrder {
+    var title: String {
+        switch self {
+        case .title: "Title"
+        case .dateChanged: "Date Changed"
+        // Imported and restored logins count from then, not from when they were first saved elsewhere.
+        case .dateAdded: "Date Added to VaultKeep"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .title: "textformat"
+        case .dateChanged: "pencil"
+        case .dateAdded: "calendar.badge.plus"
+        }
+    }
+}
+
+extension UserDefaults {
+    /// The order of the list of logins.
+    var loginOrder: LoginOrder {
+        get { string(forKey: "VaultKeepLoginOrder").flatMap(LoginOrder.init) ?? .title }
+        set { set(newValue.rawValue, forKey: "VaultKeepLoginOrder") }
+    }
+}
+
+/// "Sort By" with its choices, for a menu.
+struct LoginOrderPicker: View {
+    @Binding var order: LoginOrder
+
+    var body: some View {
+        Picker("Sort By", selection: $order) {
+            ForEach(LoginOrder.allCases, id: \.self) { Label($0.title, systemImage: $0.systemImage).tag($0) }
+        }
+    }
+}
+
 extension [Credential] {
     /// The logins that match, those whose title starts with the query first.
     func matching(_ query: SearchQuery) -> [Credential] {
