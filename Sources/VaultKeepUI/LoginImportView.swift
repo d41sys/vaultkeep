@@ -188,7 +188,8 @@ struct ImportPreviewList: View {
                     if !preview.attachments.isEmpty {
                         explanation("Save the attached files from 1Password before you leave it. Each login keeps their names.")
                     }
-                    OmissionRows(omitted: omitted, names: preview.names, usernames: preview.usernames)
+                    OmissionRows(omitted: omitted, names: preview.names, usernames: preview.usernames,
+                                 alike: preview.alikeItems)
                 }
             }
         }
@@ -207,32 +208,21 @@ struct ImportPreviewList: View {
     @ViewBuilder
     private func matches(_ matches: [ImportPreview.Match], all: String) -> some View {
         let forAll = forAll(matches)
+        let isMixed = forAll.wrappedValue == nil
         Picker(all, selection: forAll) {
-            if forAll.wrappedValue == nil { Text("Mixed").tag(ConflictChoice?.none) }
+            if isMixed { Text("Mixed").tag(ConflictChoice?.none) }
             ForEach(ConflictChoice.allCases, id: \.self) {
                 Text($0.title(completes: matches.first?.completes == true)).tag(ConflictChoice?.some($0))
             }
         }
-        // How many rows read each way: rows that read the same are told apart by the number of their item.
-        let read = preview.names.isEmpty
-            ? [:] : Dictionary((preview.completions + preview.conflicts).map { (reading($0), 1) }, uniquingKeysWith: +)
-        ForEach(matches) { match in
-            row(match, isAlone: read[reading(match), default: 0] < 2)
-        }
-    }
-
-    /// What a row of this match says about which login and item it is.
-    private func reading(_ match: ImportPreview.Match) -> [String] {
-        let host = match.draft.urls.lazy.compactMap { URLMatcher.site($0)?.host }.first
-        let account = [match.draft.username, host ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
-        return [match.existing.displayTitle, account, preview.names[match.number] ?? ""]
+        ForEach(matches) { row($0) }
     }
 
     /// Nil while the rows have different choices.
     private func forAll(_ matches: [ImportPreview.Match]) -> Binding<ConflictChoice?> {
         Binding(get: {
-            let all = Set(matches.map { choices[$0.number] ?? $0.defaultChoice })
-            return all.count == 1 ? all.first : nil
+            let first = matches.first.map { choices[$0.number] ?? $0.defaultChoice }
+            return matches.allSatisfy { (choices[$0.number] ?? $0.defaultChoice) == first } ? first : nil
         }, set: { choice in
             guard let choice else { return }
             var new = choices
@@ -241,12 +231,13 @@ struct ImportPreviewList: View {
         })
     }
 
-    private func row(_ match: ImportPreview.Match, isAlone: Bool) -> some View {
-        let reading = reading(match)
-        let (title, account, name) = (reading[0], reading[1], reading[2])
+    private func row(_ match: ImportPreview.Match) -> some View {
+        let title = match.existing.displayTitle
+        let account = [match.draft.username, match.host].filter { !$0.isEmpty }.joined(separator: " · ")
+        let name = preview.names[match.number] ?? ""
         let choice = choices[match.number] ?? match.defaultChoice
         let number = preview.names.isEmpty ? "row \(match.number)"
-            : "“\(name)”" + (isAlone ? "" : ", item \(match.number) of the file")
+            : "“\(name)”" + (preview.alikeMatches.contains(match.number) ? ", item \(match.number) of the file" : "")
         let second = [account, number].filter { !$0.isEmpty }.joined(separator: " · ")
         let differs = (match.differences.map(\.title) + (match.addsOldPasswords ? ["old passwords"] : []))
             .formatted(.list(type: .and))
@@ -318,6 +309,7 @@ private struct PasskeyNotice: View {
             Image(systemName: "person.badge.key")
                 .foregroundStyle(.orange)
         }
+        .listRowSeparator(.hidden)
     }
 }
 
@@ -355,17 +347,22 @@ struct ImportReportForm: View {
                 }
             }
             Section {
-                file
-                if canStillDelete, !report.notImported.isEmpty {
-                    Label("Not everything in the file is in your vault: see the list below. Delete the file only once you no longer need what is in it.",
-                          systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(VKTextColor.warning)
-                        .fixedSize(horizontal: false, vertical: true)
+                Group {
+                    file
+                    if canStillDelete, !report.notImported.isEmpty {
+                        Label("Not everything in the file is in your vault: see the list below. Delete the file only once you no longer need what is in it.",
+                              systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(VKTextColor.warning)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
+                // One matter: what is said of the file, and its button.
+                .listRowSeparator(.hidden)
             }
             if !report.notImported.isEmpty {
                 Section("Not in your vault") {
-                    OmissionRows(omitted: report.notImported, names: report.names, usernames: report.usernames)
+                    OmissionRows(omitted: report.notImported, names: report.names, usernames: report.usernames,
+                                 alike: report.alikeItems)
                 }
             }
         }
@@ -433,14 +430,13 @@ private struct OmissionRows: View {
     let omitted: [Omission]
     let names: [Int: String]
     let usernames: [Int: String]
+    /// Items of the file that would read the same are told apart by their numbers, also if only one is left out.
+    let alike: Set<Int>
 
     var body: some View {
-        // Items of the file that would read the same are told apart by their numbers, also if only one is left out.
-        var alike: [[String]: Int] = [:]
-        for number in names.keys { alike[reading(number), default: 0] += 1 }
         // Not the indices as they are: a list takes rows with equal ids for one, and the matches have numbers as theirs.
         return ForEach(omitted.indices, id: \.omissionID) { index in
-            row(omitted[index], isAlone: omitted[index].number.map { alike[reading($0)] ?? 1 < 2 } ?? true)
+            row(omitted[index], isAlone: omitted[index].number.map { !alike.contains($0) } ?? true)
         }
     }
 

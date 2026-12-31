@@ -334,12 +334,13 @@ import Testing
     }
 
     /// Both are cards without username and password, told apart by a custom field alone.
-    @Test func twoCardsThatDifferOnlyInCustomFieldsAreBothKept() throws {
-        func card(_ number: String) -> String {
+    @Test(arguments: ["number", "verification"])
+    func twoCardsThatDifferOnlyInCustomFieldsAreBothKept(secondField: String) throws {
+        func card(_ field: String, _ number: String) -> String {
             File.item(category: "002", title: "Visa", url: "",
-                      details: #""sections":[\#(File.section("", [("number", #"{"creditCardNumber":"\#(number)"}"#)]))]"#)
+                      details: #""sections":[\#(File.section("", [(field, #"{"creditCardNumber":"\#(number)"}"#)]))]"#)
         }
-        let cards = [card("4111"), card("4222")]
+        let cards = [card("number", "4111"), card(secondField, "4222")]
         let vault = try vault()
         vault.apply(try preview(cards, vault).batch(choices: [:]))
         #expect(vault.credentials.count == 2)
@@ -352,6 +353,12 @@ import Testing
         #expect(second.completions.isEmpty)
         other.apply(second.batch(choices: [:]))
         #expect(other.credentials.count == 2)
+
+        // Whichever of the two the file gives first.
+        let reversed = try self.vault()
+        reversed.apply(try preview([cards[0]], reversed).batch(choices: [:]))
+        reversed.apply(try preview([cards[1], cards[0]], reversed).batch(choices: [:]))
+        #expect(reversed.credentials.count == 2)
     }
 
     @Test func aRowThatMatchesSeveralLoginsIsAConflict() throws {
@@ -557,6 +564,16 @@ import Testing
 
         #expect(preview.notImported(choices: [:]).map(\.what)
             == [.address("http://example.com"), .title("NAS")])
+    }
+
+    @Test func aLoginWithoutATitleTakesTheOneOfTheRowThatCompletesIt() throws {
+        let vault = try vault([CredentialDraft(urls: ["https://example.com"], username: "bob", password: "pw")])
+        let preview = try preview([File.item(title: "Mail", overview: #""tags":["t"]"#,
+                                             details: File.login(username: "bob", password: "pw"))], vault)
+        #expect(preview.completions.map(\.lostTitle) == [nil])
+        vault.apply(preview.batch(choices: [:]))
+
+        #expect(vault.credentials.map(\.title.value) == ["Mail"])
     }
 
     @Test func aRowTheVaultHasIsNotSkippedWithARowOfTheSameTitle() throws {

@@ -133,7 +133,9 @@ public struct ImportPreview: Sendable {
         /// The title the file gives the row, if it gives one.
         let ownTitle: String?
         /// The row's title, if completing or updating leaves the login another.
-        public var lostTitle: String? { ownTitle == existing.title.value ? nil : ownTitle }
+        public var lostTitle: String? {
+            existing.title.value.isEmpty || ownTitle == existing.title.value ? nil : ownTitle
+        }
         /// All that the row has and the login lacks is what the login cannot take, so nothing is done unless the user
         /// asks for a new login.
         public let isBlocked: Bool
@@ -146,6 +148,8 @@ public struct ImportPreview: Sendable {
         /// only be added or skipped.
         public fileprivate(set) var canUpdate = true
         public var id: Int { number }
+        /// The host of the row's first website, or nothing.
+        public var host: String { draft.urls.lazy.compactMap { URLMatcher.site($0)?.host }.first ?? "" }
         /// The values of the login that an update moves to secret custom fields.
         public var replaced: [ImportField] {
             var fields: [ImportField] = []
@@ -197,6 +201,10 @@ public struct ImportPreview: Sendable {
     public let attachments: [ImportAttachment]
     /// What the vault does not get whatever the user chooses.
     fileprivate var alwaysOmitted: [Omission]
+    /// The items whose name and username another item of the file has too, and the matches that read like another: a
+    /// list tells those apart by their numbers. Both are empty where rows have no names. Found once, not while drawing.
+    public private(set) var alikeItems: Set<Int> = []
+    public private(set) var alikeMatches: Set<Int> = []
 
     fileprivate struct LostTitle: Equatable, Sendable {
         let title: String, login: UUID
@@ -217,6 +225,12 @@ public struct ImportPreview: Sendable {
         var given: [UUID: Set<String>] = [:]
         var titles = lostTitles
         for match in completions + conflicts {
+            let choice = match.allowed(choices[match.number] ?? match.defaultChoice)
+            // Nearly every match leaves nothing behind, and there can be thousands.
+            if choice == .add || choice == .update && match.barred.isEmpty && match.oldPasswordsLeftOut == 0
+                && repeats[match.number] == nil && match.lostTitle == nil && !match.existing.title.value.isEmpty {
+                continue
+            }
             let parts = [Part(number: match.number, urls: match.draft.urls, oldPasswords: match.history.count,
                               title: match.ownTitle)] + (repeats[match.number] ?? []).compactMap { repeated[$0] }
             /// What the login does not take of the match's row, and of the rows that say the same or less.
@@ -230,7 +244,6 @@ public struct ImportPreview: Sendable {
                     }
                 }
             }
-            let choice = match.allowed(choices[match.number] ?? match.defaultChoice)
             if choice == .update, match.existing.title.value.isEmpty, !match.draft.title.isEmpty {
                 given[match.existing.id, default: []].insert(match.draft.title)
             }
@@ -246,6 +259,19 @@ public struct ImportPreview: Sendable {
             list.append(.init(number, .title(lost.title)))
         }
         return list.sorted { ($0.what.rank, $0.number ?? 0) < ($1.what.rank, $1.number ?? 0) }
+    }
+
+    fileprivate mutating func findAlike() {
+        guard !names.isEmpty else { return }
+        func shared(_ readings: [(number: Int, reading: [String])]) -> Set<Int> {
+            var counts: [[String]: Int] = [:]
+            for entry in readings { counts[entry.reading, default: 0] += 1 }
+            return Set(readings.filter { counts[$0.reading, default: 0] > 1 }.map(\.number))
+        }
+        alikeItems = shared(names.map { ($0.key, [$0.value, usernames[$0.key] ?? ""]) })
+        alikeMatches = shared((completions + conflicts).map {
+            ($0.number, [$0.existing.displayTitle, $0.draft.username, $0.host, names[$0.number] ?? ""])
+        })
     }
 
     /// How many logins importing with `choices` adds or changes.
@@ -321,12 +347,16 @@ extension LoginImport {
         var holding: [Int: (id: UUID, title: String)] = [:]
         // A password that a row of the file has is not outdated.
         let inFile = Set(rows.map(\.draft.password))
-        for row in rows {
-            if let (holder, saved) = held.holder(of: row) {
+        // Looked up before any row is matched: a login the file has as it is stands for that item, also for the rows
+        // before it, and no other item completes it.
+        let holders = rows.map { held.holder(of: $0) }
+        for case (.login(let id), _)? in holders { kept.insert(id) }
+        for (row, savedHolder) in zip(rows, holders) {
+            // A login that has everything goes before the rows read so far.
+            if let (holder, saved) = savedHolder ?? held.holder(of: row) {
                 preview.alreadySaved.append(row.number)
                 switch holder {
                 case .login(let id):
-                    kept.insert(id)
                     holding[row.number] = (id, saved.title)
                     // A later row can say the same as this one, on this import as on the next.
                     if !isOwnFile { held.insert(row.draft, history: row.history, as: .row(row.number)) }
@@ -378,7 +408,7 @@ extension LoginImport {
             matched.insert(row.number)
             let saved = CredentialDraft(comparing: existing), history = existing.passwordHistory
             // A login is completed by one row. Which of several logins a row means, only the user can say.
-            let completes = !isBlocked && duplicates.count == 1
+            let completes = !isBlocked && duplicates.count == 1 && !kept.contains(existing.id)
                 && saved.isCompleted(by: row, history: history) && completed.insert(existing.id).inserted
             let replaces = !row.draft.password.isEmpty && !saved.password.isEmpty
                 && !row.draft.password.hasSameBytes(as: saved.password)
@@ -404,6 +434,7 @@ extension LoginImport {
                 && !completed.contains(conflict.existing.id) && kept.insert(conflict.existing.id).inserted
         }
         preview.alwaysOmitted = omitted
+        preview.findAlike()
         return preview
     }
 }

@@ -242,6 +242,13 @@ extension [Credential] {
 }
 
 extension Credential {
+    /// The title, or what stands for one where there is none.
+    public var displayTitle: String {
+        if !title.value.isEmpty { return title.value }
+        if let host = urls.value.lazy.compactMap({ URLMatcher.site($0)?.host }).first { return host }
+        return username.value.isEmpty ? "Untitled" : username.value
+    }
+
     /// By title, then username. The identifier settles the rest, or two processes could list the same logins in
     /// different orders.
     func precedes(_ other: Credential) -> Bool {

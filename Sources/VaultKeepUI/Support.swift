@@ -301,12 +301,6 @@ struct UnusableSecretLabel: View {
 }
 
 extension Credential {
-    var displayTitle: String {
-        if !title.value.isEmpty { return title.value }
-        if let host = urls.value.lazy.compactMap({ URLMatcher.site($0)?.host }).first { return host }
-        return username.value.isEmpty ? "Untitled" : username.value
-    }
-
     var totp: TOTP? { totpSecret.value.isEmpty ? nil : TOTP(totpSecret.value) }
 
     func titleStarts(with query: SearchQuery) -> Bool { query.begins(displayTitle) }
