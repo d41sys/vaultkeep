@@ -158,19 +158,21 @@ final class AutoFillModel {
 
     // MARK: Lists
 
-    /// `UnlockedVault.logins(offeredOn:)`, both parts filtered by `query` and `include`.
+    /// `UnlockedVault.logins(offeredOn:)`, filtered by `query` and `include`. `leftOut` says whether a login that passes
+    /// both is missing because the page is plain http.
     func sections(sites: [String], query: String,
-                  include: (Credential) -> Bool = { _ in true }) -> (matches: [Credential], others: [Credential]) {
-        guard let vault = session.vault else { return ([], []) }
+                  include: (Credential) -> Bool = { _ in true })
+        -> (matches: [Credential], others: [Credential], leftOut: Bool) {
+        guard let vault = session.vault else { return ([], [], false) }
         let offered = vault.logins(offeredOn: sites)
         let matches = offered.matching.filter(include), others = offered.others.filter(include)
         let needle = query.trimmingCharacters(in: .whitespaces)
-        guard !needle.isEmpty else { return (matches, others) }
+        guard !needle.isEmpty else { return (matches, others, offered.leftOut.contains(where: include)) }
         let found = { (c: Credential) in
             c.title.value.localizedStandardContains(needle) || c.username.value.localizedStandardContains(needle)
                 || c.urls.value.contains { $0.localizedStandardContains(needle) }
         }
-        return (matches.filter(found), others.filter(found))
+        return (matches.filter(found), others.filter(found), offered.leftOut.contains { include($0) && found($0) })
     }
 
     // MARK: Completing requests

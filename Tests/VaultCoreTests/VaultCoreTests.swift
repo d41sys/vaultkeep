@@ -260,6 +260,17 @@ func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations: 1, para
         #expect(URLMatcher.site("https://nas.lan:5001/x")?.origin == "https://nas.lan:5001")
     }
 
+    @Test func wwwIsKeptWhereNoSiteWouldRemain() {
+        #expect(URLMatcher.match(saved: "https://www.com", requested: "https://evil.com") == nil)
+        #expect(URLMatcher.match(saved: "www.co.uk", requested: "https://evil.co.uk") == nil)
+        #expect(URLMatcher.match(saved: "www.com", requested: "https://www.www.com") == .exact)
+        #expect(URLMatcher.match(saved: "www.shop.co.uk", requested: "https://shop.co.uk") == .exact)
+        for address in ["www.com", "www.co.uk", "www.www.com", "www.www.co.uk", "www.www.example.com"] {
+            let site = URLMatcher.site(address)
+            #expect(site.flatMap { URLMatcher.site($0.origin) } == site, "\(address)")
+        }
+    }
+
     @Test func rememberingASiteNeverAddsAPlainHTTPAddressToAnHTTPSLogin() throws {
         let v = try UnlockedVault.create(password: "p", kdf: fastKDF())
         let bank = v.add(CredentialDraft(title: "Bank", urls: ["https://bank.example"], username: "me", password: "a"))
@@ -305,6 +316,10 @@ func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations: 1, para
         #expect(lists(["http://shop.example"]) == ([], [router.id, app.id]))
         #expect(lists(["http://printer.lan"]) == ([both.id], [router.id, app.id]))
         #expect(lists([]) == ([], all))
+
+        // Only a plain http page leaves logins out.
+        #expect(Set(v.logins(offeredOn: ["http://shop.example"]).leftOut.map(\.id)) == [shop.id, nas.id, both.id])
+        #expect(v.logins(offeredOn: ["https://shop.example:8443"]).leftOut.isEmpty)
     }
 
     @Test func aSuggestionIsAnsweredOnlyWhileItsLoginHasThatAddress() throws {

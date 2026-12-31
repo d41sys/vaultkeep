@@ -25,9 +25,26 @@ public enum URLMatcher {
               let scheme = comps.scheme?.lowercased(), scheme == "https" || scheme == "http"
         else { return nil }
         if host.hasSuffix(".") { host.removeLast() }
-        if host.hasPrefix("www.") { host.removeFirst(4) }
+        host = withoutWWW(host)
         let isSecure = scheme == "https"
         return Site(host: host, isSecure: isSecure, port: comps.port == (isSecure ? 443 : 80) ? nil : comps.port)
+    }
+
+    /// Names under which a country's sites are registered, as in "co.uk".
+    static let secondLevelNames: Set<Substring> = ["co", "com", "net", "org", "gov", "edu", "ac"]
+
+    /// `host` without "www." in front, as far as what remains is still a site of its own: "com" and "co.uk" are not,
+    /// and a login saved for one would fill on every site under it.
+    static func withoutWWW(_ host: String) -> String {
+        var rest = Substring(host)
+        while rest.hasPrefix("www.") {
+            let shorter = rest.dropFirst(4), labels = shorter.split(separator: ".")
+            guard labels.count > 1,
+                  !(labels.count == 2 && labels[1].count == 2 && secondLevelNames.contains(labels[0]))
+            else { break }
+            rest = shorter
+        }
+        return String(rest)
     }
 
     public enum Match: Int, Comparable, Sendable {
@@ -88,12 +105,16 @@ extension UnlockedVault {
     }
 
     /// The list for a request from `pages`: the logins saved for them, in the order of the pages, then those the user
-    /// may still pick by hand.
-    public func logins(offeredOn pages: [String]) -> (matching: [Credential], others: [Credential]) {
+    /// may still pick by hand. `leftOut` are those a plain http page is not offered.
+    public func logins(offeredOn pages: [String]) -> (matching: [Credential], others: [Credential], leftOut: [Credential]) {
         var seen = Set<UUID>()
         let offered = { (login: Credential) in pages.allSatisfy { login.mayBePicked(on: $0) } }
         let matching = pages.flatMap { credentials(matching: $0) }.filter { offered($0) && seen.insert($0.id).inserted }
-        return (matching, credentials.filter { !seen.contains($0.id) && offered($0) })
+        var others: [Credential] = [], leftOut: [Credential] = []
+        for login in credentials where !seen.contains(login.id) {
+            if offered(login) { others.append(login) } else { leftOut.append(login) }
+        }
+        return (matching, others, leftOut)
     }
 
     /// Logins to offer for `url`, exact host matches first, then favorites, then by title.
@@ -205,8 +226,8 @@ extension UnlockedVault {
         }
         let name = draft.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !name.isEmpty else { return false }
-        // `hosts` have no "www." either.
-        let host = name.hasPrefix("www.") ? String(name.dropFirst(4)) : name
+        // `hosts` lost their "www." the same way.
+        let host = URLMatcher.withoutWWW(name)
         return name == title.lowercased()
             || hosts.contains { $0 == host || $0.split(separator: ".").dropLast().contains { $0 == name } }
     }

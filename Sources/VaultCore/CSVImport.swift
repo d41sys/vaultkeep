@@ -362,7 +362,7 @@ private struct DuplicateIndex {
         if hosts.isEmpty {
             let title = draft.title.lowercased()
             let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
-            for key in [title, name, name.hasPrefix("www.") ? String(name.dropFirst(4)) : name] {
+            for key in [title, name, URLMatcher.withoutWWW(name)] {
                 for login in byName["\(user)\n\(key)"] ?? [] { found[login.id] = login }
             }
         }
