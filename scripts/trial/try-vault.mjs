@@ -168,7 +168,7 @@ await trial.run(async () => {
 
   await step('A link waits for a locked vault', async () => {
     await app.menu('Lock Vault');
-    await app.find('Master password', { role: 'AXTextField' });
+    await app.find('Master password', { role: 'AXTextField', window: 'VaultKeep' });
     await app.closeWindow('VaultKeep');
     await closed('VaultKeep');
     await app.link(codeLink('Harbor', 'maitran'));
