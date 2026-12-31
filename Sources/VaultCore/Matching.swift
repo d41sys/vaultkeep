@@ -25,9 +25,26 @@ public enum URLMatcher {
               let scheme = comps.scheme?.lowercased(), scheme == "https" || scheme == "http"
         else { return nil }
         if host.hasSuffix(".") { host.removeLast() }
-        if host.hasPrefix("www.") { host.removeFirst(4) }
+        host = withoutWWW(host)
         let isSecure = scheme == "https"
         return Site(host: host, isSecure: isSecure, port: comps.port == (isSecure ? 443 : 80) ? nil : comps.port)
+    }
+
+    /// Names under which a country's sites are registered, as in "co.uk".
+    static let secondLevelNames: Set<Substring> = ["co", "com", "net", "org", "gov", "edu", "ac"]
+
+    /// `host` without "www." in front, as far as what remains is still a site of its own: "com" and "co.uk" are not,
+    /// and a login saved for one would fill on every site under it.
+    static func withoutWWW(_ host: String) -> String {
+        var rest = Substring(host)
+        while rest.hasPrefix("www.") {
+            let shorter = rest.dropFirst(4), labels = shorter.split(separator: ".")
+            guard labels.count > 1,
+                  !(labels.count == 2 && labels[1].count == 2 && secondLevelNames.contains(labels[0]))
+            else { break }
+            rest = shorter
+        }
+        return String(rest)
     }
 
     public enum Match: Int, Comparable, Sendable {
@@ -45,11 +62,65 @@ public enum URLMatcher {
     }
 }
 
+// Where a login may be offered and filled. The browser and system AutoFill both ask here.
+
+extension Credential {
+    /// The closest way a saved address covers the page at `url`; nil where none does.
+    fileprivate func match(for url: String) -> URLMatcher.Match? {
+        urls.value.compactMap { URLMatcher.match(saved: $0, requested: url) }.max()
+    }
+
+    /// Whether this login is for the page at `url`: it may be suggested and filled there.
+    public func fills(on url: String) -> Bool { match(for: url) != nil }
+
+    /// Whether the user may pick this login by hand for the page at `url`, also one it is not saved for. A login with
+    /// an https address is never offered on a plain http page that no address of it covers: the network can read and
+    /// rewrite such a page.
+    func mayBePicked(on url: String) -> Bool {
+        guard URLMatcher.site(url)?.isSecure == false else { return true }
+        return fills(on: url) || !urls.value.contains { URLMatcher.site($0)?.isSecure == true }
+    }
+}
+
+extension CredentialDraft {
+    /// Adds `address`, the site of a page the user used this login on, unless a saved address covers it already. A login
+    /// with an https address never gains an http one: it would start filling on pages the network can read and rewrite.
+    public mutating func remember(_ address: String) {
+        guard let site = URLMatcher.site(address),
+              !urls.contains(where: { URLMatcher.match(saved: $0, requested: address) != nil }),
+              site.isSecure || !urls.contains(where: { URLMatcher.site($0)?.isSecure == true })
+        else { return }
+        urls.append(address)
+    }
+}
+
 extension UnlockedVault {
+    /// The login of a suggestion the system was given for `address`, if it still exists and still has that address.
+    /// The system does not say which page asked, so this is all that can be checked.
+    public func login(_ id: UUID, suggestedFor address: String) -> Credential? {
+        guard let site = URLMatcher.site(address), let login = self[id],
+              login.urls.value.contains(where: { URLMatcher.site($0) == site })
+        else { return nil }
+        return login
+    }
+
+    /// The list for a request from `pages`: the logins saved for them, in the order of the pages, then those the user
+    /// may still pick by hand. `leftOut` are those a plain http page is not offered.
+    public func logins(offeredOn pages: [String]) -> (matching: [Credential], others: [Credential], leftOut: [Credential]) {
+        var seen = Set<UUID>()
+        let offered = { (login: Credential) in pages.allSatisfy { login.mayBePicked(on: $0) } }
+        let matching = pages.flatMap { credentials(matching: $0) }.filter { offered($0) && seen.insert($0.id).inserted }
+        var others: [Credential] = [], leftOut: [Credential] = []
+        for login in credentials where !seen.contains(login.id) {
+            if offered(login) { others.append(login) } else { leftOut.append(login) }
+        }
+        return (matching, others, leftOut)
+    }
+
     /// Logins to offer for `url`, exact host matches first, then favorites, then by title.
     public func credentials(matching url: String) -> [Credential] {
         credentials.compactMap { c -> (Credential, URLMatcher.Match)? in
-            c.urls.value.compactMap { URLMatcher.match(saved: $0, requested: url) }.max().map { (c, $0) }
+            c.match(for: url).map { (c, $0) }
         }
         .sorted { a, b in
             if a.1 != b.1 { return a.1 > b.1 }
@@ -155,19 +226,20 @@ extension UnlockedVault {
         }
         let name = draft.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !name.isEmpty else { return false }
-        // `hosts` have no "www." either.
-        let host = name.hasPrefix("www.") ? String(name.dropFirst(4)) : name
+        // `hosts` lost their "www." the same way.
+        let host = URLMatcher.withoutWWW(name)
         return name == title.lowercased()
             || hosts.contains { $0 == host || $0.split(separator: ".").dropLast().contains { $0 == name } }
     }
 
-    /// Remembers that the user picked this login for `url` (self-learning AutoFill). No-op if it already matches.
+    /// Remembers that the user picked this login for `url` (self-learning AutoFill), where `CredentialDraft.remember`
+    /// allows it.
     public func learn(url: String, for id: UUID) throws {
         guard let c = self[id] else { throw VaultError.unknownRecord(id) }
         guard let site = URLMatcher.site(url) else { return }
-        guard !c.urls.value.contains(where: { URLMatcher.match(saved: $0, requested: url) != nil }) else { return }
         var draft = CredentialDraft(c)
-        draft.urls.append(site.origin)
+        draft.remember(site.origin)
+        guard draft.urls != c.urls.value else { return }
         try update(id, to: draft)
     }
 }
