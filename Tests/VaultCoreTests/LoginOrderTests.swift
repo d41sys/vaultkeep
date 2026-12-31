@@ -85,10 +85,10 @@ import Testing
         })
         let logins = vault.credentials
         var ordered: [Credential] = []
-        let time = ContinuousClock().measure {
-            for order in LoginOrder.allCases { ordered = logins.ordered(by: order) }
-        }
-        #expect(time < .seconds(1))
+        // Processor time: on a busy Mac the time on the clock says nothing about this code.
+        let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        for order in LoginOrder.allCases { ordered = logins.ordered(by: order) }
+        #expect(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start < 1_000_000_000)
         #expect(ordered.count == 5000)
         #expect(ordered.first?.title.value == "Login 4990")
     }
