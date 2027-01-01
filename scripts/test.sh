@@ -13,7 +13,7 @@ run() {
 if [ $# -gt 0 ]; then
   run "$@"
 else
-  # The KeePass tests keep every core busy. On a slow Mac, tests with a time limit run out of time beside them.
-  run --skip KeePass
-  run --filter KeePass
+  # The tests of VaultCore keep every core busy. On a slow Mac, tests that wait for something run out of time beside them.
+  run --filter '^VaultCoreTests\.'
+  run --skip '^VaultCoreTests\.'
 fi
