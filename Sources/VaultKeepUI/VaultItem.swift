@@ -37,7 +37,7 @@ enum VaultTool: CaseIterable, Identifiable {
         case .codes: "Every one-time code on one page, running. Type to find one and press Return to copy it."
         case .paste: "Turn notes, messages or exports into logins. Everything is read on this Mac."
         case .generated: "Passwords generated in Chrome or in the app, also when no login was saved."
-        case .check: "Find weak and reused passwords, and ask whether any is in a known breach."
+        case .check: "Find weak and reused passwords, unsafe websites and missing one-time codes, and ask whether a password is in a known breach."
         case .doubles: "Find accounts that are saved twice, compare them and make them one."
         case .devices: "Sync directly between your own devices. Nothing passes through a server."
         case .deleted: "Put back what you deleted in the last \(Credential.daysInTrash) days."

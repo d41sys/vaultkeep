@@ -35,10 +35,12 @@ targets:
     sources:
       - path: Apps/iOS
         excludes: ["Info.plist", "*.entitlements"]
-      # The licences of the lists of site rules and common passwords that are built into the app.
+      # The licences of the lists of site rules, common passwords and sites with one-time codes that are built into the app.
       - path: Sources/VaultCore/PasswordRulesList-LICENSE.txt
         buildPhase: resources
       - path: Sources/VaultCore/CommonPasswordsList-LICENSE.txt
+        buildPhase: resources
+      - path: Sources/VaultCore/TwoFactorSitesList-LICENSE.txt
         buildPhase: resources
     settings:
       base:
@@ -79,6 +81,8 @@ targets:
       - path: Sources/VaultCore/PasswordRulesList-LICENSE.txt
         buildPhase: resources
       - path: Sources/VaultCore/CommonPasswordsList-LICENSE.txt
+        buildPhase: resources
+      - path: Sources/VaultCore/TwoFactorSitesList-LICENSE.txt
         buildPhase: resources
     settings:
       base:
