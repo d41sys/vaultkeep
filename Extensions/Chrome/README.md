@@ -109,6 +109,10 @@ extension ID shown in `chrome://extensions` (`chrome-extension://jnpmkdcgfenmdid
   characters, the usual kinds are used, or the page's if it names any, with the same limits as above. The menu says when
   one of these was ignored. **Generate password** in the toolbar popup follows the list too, but knows no form and no
   page's rules.
+- The arrow beside **Generate password** sets the length, whether there are symbols and look-alike characters, or a number
+  of words instead. The extension keeps these choices, never a password, and only the popup uses them. The listed rules
+  of a site win over them, and the popup says so when they changed the result. An app that is older than the extension
+  knows only the length; the popup then says to update it.
 - To stop a page from
   tricking you into clicking a hidden menu, the menu only accepts a mouse click made at least 0.3 s after it
   appeared, while the page has not covered, faded, clipped or moved it. If the page changes the menu, it closes
@@ -116,6 +120,13 @@ extension ID shown in `chrome://extensions` (`chrome-extension://jnpmkdcgfenmdid
 - The toolbar popup lists the logins saved for the current site. You can search them by words of the title and username,
   with or without accents, copy the username, password or current one-time code, and fill the page. VaultKeep does the
   copying, so a copy is cleared and kept on this Mac like one made in the app; the popup never writes to the clipboard.
+- On a site without a login, the toolbar popup warns when the address only looks like one a login is saved for: a letter
+  changed, added, missing or swapped (`paypa1.com`), a letter of another script, or the saved name inside another one
+  (`paypal.com.login.example`, `paypal-login.example`). The app compares on this Mac and answers with the saved domain and
+  nothing else. **This is a site I trust** ends the warning in the popup for that scheme, host and port, until you click **Warn again**.
+  Saved names under five letters give one only for letters that look the same or for the whole saved domain inside the
+  address. The same name with another ending, such as `google.de`, gives no warning, and neither does a name that a
+  service gives its customers, such as `paypal-team.slack.com`. No warning does not mean that a site is genuine.
 - **Add this site to a login**, a button in the popup on a site without a login and otherwise under its **⋯** button,
   adds the page's scheme, host and port to a login you choose in the app. The app gets only that address and answers with
   the chosen login's title and username, never its password. An `http` page is not added to a login with an `https`

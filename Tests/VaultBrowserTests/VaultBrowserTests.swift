@@ -973,6 +973,19 @@ final class ConnectAttempt {
         #expect(filled.logins.map(\.title) == ["Mail"])
     }
 
+    @Test func aSiteThatOnlyLooksLikeASavedOneIsNamedAndNothingElseOfTheLogin() async throws {
+        let (h, asked) = try choosing(nil, [login("Mail", ["https://webmail.example/in"])])
+        let r = try h.request(.checkSite, BrowserPayload.CheckSite(url: "https://webmai1.example/in?user=alice"))
+        #expect(await h.service.handle(r).payload == #"{"original":"webmail.example"}"#)
+        let own = try h.request(.checkSite, BrowserPayload.CheckSite(url: "https://webmail.example"))
+        #expect(await h.service.handle(own).payload == "{}")
+        _ = try await add(h, "https://webmai1.example/")
+        #expect(asked() == [BrowserAddSiteRequest(url: "https://webmai1.example", original: "webmail.example")])
+        let (locked, _) = try choosing(nil, [login("Mail", ["https://webmail.example"])], locked: true)
+        let refused = try locked.request(.checkSite, BrowserPayload.CheckSite(url: "https://webmai1.example"))
+        #expect(await locked.service.handle(refused).error == .locked)
+    }
+
     @Test func choosingNothingSaysNothingAboutTheVault() async throws {
         let (h, _) = try choosing(nil, [login("Mail", ["https://mail.com"])])
         let r = try h.request(.addSite, BrowserPayload.AddSite(url: "https://webmail.example"))

@@ -76,6 +76,8 @@ public enum BrowserSaveDecision: Equatable, Sendable {
 public struct BrowserAddSiteRequest: Equatable, Sendable {
     /// Origin of the page, which is what gets added.
     public var url: String
+    /// The saved domain that the page's only looks like.
+    public var original: String?
 }
 
 /// What the app shows before a page gets a card.
@@ -102,6 +104,7 @@ public final class BrowserService {
 
     public static let passwordLengthRange = 8...PasswordGenerator.maxLength
     public static let defaultPasswordLength = 20
+    public static let passwordWordsRange = 3...12
 
     private let provider: any BrowserVaultProvider
     private let approveAssociation: @MainActor (BrowserAssociationRequest) async -> Bool
@@ -211,6 +214,9 @@ public final class BrowserService {
             case .addSite:
                 return .success(try await addSite(try decode(BrowserPayload.AddSite.self, request.payload), for: request.clientID),
                                 nonce: request.nonce, key: key)
+            case .checkSite:
+                return .success(try checkSite(try decode(BrowserPayload.CheckSite.self, request.payload)),
+                                nonce: request.nonce, key: key)
             case .getCards:
                 return .success(try cards(try decode(BrowserPayload.Cards.self, request.payload)), nonce: request.nonce, key: key)
             case .fillCard:
@@ -276,12 +282,27 @@ public final class BrowserService {
         guard provider.vault != nil else { throw .locked }
         let length = min(max(p.length ?? Self.defaultPasswordLength, Self.passwordLengthRange.lowerBound),
                          Self.passwordLengthRange.upperBound)
-        let (options, ignored) = Self.passwordOptions(length: length, url: p.url, page: p.rules)
+        var (options, ignored) = Self.passwordOptions(length: length, url: p.url, page: p.rules)
+        var result = BrowserResult.GeneratedPassword(rulesIgnored: ignored)
         let password: String
-        do { password = try PasswordGenerator.password(options) } catch { throw .badRequest }
+        do {
+            if let words = p.choices?.words, p.rules == nil, p.url.flatMap({ PasswordRules.listed(for: $0) }) == nil {
+                let count = min(max(words, Self.passwordWordsRange.lowerBound), Self.passwordWordsRange.upperBound)
+                // As the app makes them unless told otherwise: many sites want a capital letter and a digit.
+                password = try PasswordGenerator.passphrase(.init(wordCount: count, capitalize: true, includeDigit: true))
+                result.choicesKept = true
+            } else {
+                if let choices = p.choices {
+                    let chosen = options.choosing(symbols: choices.symbols ?? true, lookAlikes: choices.lookAlikes ?? true)
+                    options = chosen.options
+                    result.choicesKept = chosen.isKept && choices.words == nil
+                }
+                password = try PasswordGenerator.password(options)
+                if options.length != length { result.length = options.length }
+            }
+        } catch { throw .badRequest }
         do { try provider.keepGeneratedPassword(password, site: site) } catch { throw .saveFailed }
-        var result = BrowserResult.GeneratedPassword(password: password, rulesIgnored: ignored)
-        if options.length != length { result.length = options.length }
+        result.password = password
         guard p.copy == true else { return result }
         guard provider.copy(password) else { throw .copyFailed }
         result.password = nil
@@ -375,13 +396,19 @@ public final class BrowserService {
         return result
     }
 
+    private func checkSite(_ p: BrowserPayload.CheckSite) throws(BrowserErrorCode) -> BrowserResult.CheckSite {
+        guard Self.webOrigin(p.url) != nil else { throw .badRequest }
+        guard let vault = provider.vault else { throw .locked }
+        return .init(original: vault.savedSite(lookingLike: p.url))
+    }
+
     private func addSite(_ p: BrowserPayload.AddSite, for clientID: String) async throws(BrowserErrorCode) -> BrowserResult.AddSite {
         guard let origin = Self.webOrigin(p.url), URLMatcher.site(origin) != nil else { throw .badRequest }
-        guard provider.vault != nil else { throw .locked }
+        let original = try checkSite(.init(url: origin)).original
         try requireNoPrompt()
         itemPromptPending = true
         defer { itemPromptPending = false }
-        let chosen = await chooseLogin(BrowserAddSiteRequest(url: origin))
+        let chosen = await chooseLogin(BrowserAddSiteRequest(url: origin, original: original))
         try requireClient(clientID)
         // The user may have locked the vault while the window was up.
         guard let vault = provider.vault else { throw .locked }

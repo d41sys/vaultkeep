@@ -4,7 +4,8 @@
 import {
   HOST_NAME, VaultKeepError, base64ToBytes, bytesToBase64, connectCode, randomToken, signRequest, verifyResponse,
 } from './lib/protocol.js';
-import { neverSave } from './lib/never-save.js';
+import { choicesRequest, storedChoices } from './lib/password-choices.js';
+import { siteList } from './lib/site-list.js';
 import { unsavedLogins } from './lib/unsaved-logins.js';
 
 // The HMAC key and the "connected" flag live in chrome.storage.session: held in memory, never written to disk,
@@ -150,7 +151,9 @@ const unsaved = unsavedLogins({
 });
 unsaved.resume();
 
-const never = neverSave(chrome.storage.local);
+const never = siteList(chrome.storage.local, 'neverSave');
+const trusted = siteList(chrome.storage.local, 'trustedSites');
+const choices = storedChoices(chrome.storage.local);
 
 /** Logins the app has not answered for yet, so that sending one again does not open or report a second prompt. */
 const saving = new Map();
@@ -354,6 +357,17 @@ const handlers = {
   // The app writes the clipboard, so the copy is cleared later and stays on this Mac.
   'popup-copy': async (m) => call('copy', { id: m.id, field: m.field, url: await tabURL(m.tabId) }),
   'popup-fill': (m) => (m.field ? fillField(m.tabId, m.field, m.id) : fillTab(m.tabId, m.id)),
+  // The saved site that this one only looks like, or the user's word that it is no imitation.
+  'lookalike': async (m) => {
+    const url = await tabURL(m.tabId), site = new URL(url).origin;
+    return await trusted.has(url) ? { site, trusted: true } : { site, ...await call('check-site', { url }) };
+  },
+  // `m.site` is what the popup showed. The tab may have gone elsewhere since.
+  'trust-site': async (m) => {
+    if (new URL(await tabURL(m.tabId)).origin !== m.site) throw new VaultKeepError('page-changed');
+    await trusted.add(m.site);
+  },
+  'trust-remove': (m) => trusted.remove(m.site),
   'add-site': async (m) => addSite(await tabURL(m.tabId)),
   'add-site-answer': async (m) => addSiteAnswer(await tabURL(m.tabId)),
   'unsaved-list': () => unsaved.list(),
@@ -377,8 +391,13 @@ const handlers = {
     if (m.copy && sender.tab) throw new VaultKeepError('bad-request');
     // The page's rules go to the app as the content script bounded them; the popup has no field to read any from.
     const rules = sender.tab ? m.rules : undefined;
-    return call('generate-password', { length: m.length, url: url && isWebURL(url) ? url : undefined, copy: m.copy, rules });
+    const wanted = m.copy ? choicesRequest(await choices.load()) : { length: m.length };
+    const result = await call('generate-password', { ...wanted, url: url && isWebURL(url) ? url : undefined, copy: m.copy, rules });
+    // An app from before the choices says nothing about them.
+    return wanted.choices && result.choicesKept === undefined ? { ...result, outdated: true } : result;
   },
+  /** What the popup's passwords are like, after changing it to `m.choices` if there are any. */
+  'password-choices': (m) => (m.choices ? choices.save(m.choices) : choices.load()),
 
   // From content scripts; the URL is the sender's frame.
   'list': async (_m, sender) => ({ logins: (await logins(frameURL(sender))).map(summary) }),
@@ -414,7 +433,8 @@ const handlers = {
 };
 
 const popupOnly = new Set(['status', 'popup-list', 'popup-copy', 'popup-fill', 'unsaved-list', 'unsaved-dismiss',
-  'never-state', 'never-remove', 'add-site', 'add-site-answer']);
+  'never-state', 'never-remove', 'add-site', 'add-site-answer', 'password-choices',
+  'lookalike', 'trust-site', 'trust-remove']);
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const handler = handlers[message?.type];

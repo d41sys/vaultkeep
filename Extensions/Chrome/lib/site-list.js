@@ -1,16 +1,14 @@
-// The sites where the user chose "Never for this site". chrome.storage.local keeps their origins (scheme, host and
-// port) across browser restarts, and nothing else.
+// The sites for which the user gave one answer for good, such as "Never for this site". chrome.storage.local keeps
+// their origins (scheme, host and port) under `key` across browser restarts, and nothing else.
 
-const KEY = 'neverSave';
-
-export function neverSave(storage) {
+export function siteList(storage, key) {
   let queue = Promise.resolve();
 
-  const sites = async () => (await storage.get(KEY))[KEY] ?? [];
+  const sites = async () => (await storage.get(key))[key] ?? [];
 
   /** One change at a time. Rejects when it could not be stored. */
   function change(edit) {
-    const done = queue.then(async () => storage.set({ [KEY]: edit(await sites()) }));
+    const done = queue.then(async () => storage.set({ [key]: edit(await sites()) }));
     queue = done.catch(() => {});
     return done;
   }

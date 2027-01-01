@@ -275,6 +275,68 @@ private struct Checker {
         }
     }
 
+    @Test func theRulesOfASiteWinOverChoices() throws {
+        let list = [
+            "ten.example": "minlength: 6; maxlength: 10; required: lower; required: upper; required: digit;",
+            "symbol.example": "minlength: 8; required: lower; required: [!#$];",
+            "either.example": "minlength: 8; required: lower; required: [!#$], digit; allowed: ascii-printable;",
+            // Signs that the app does not use by itself, as on chase.com and apple.com.
+            "slash.example": "minlength: 8; required: lower; required: [!#$%+/=@~];",
+            "printable.example": "minlength: 8; required: lower; required: digit; allowed: ascii-printable;",
+        ].mapValues { PasswordRules(parsing: $0) }
+        func chosen(_ name: String, symbols: Bool = true, lookAlikes: Bool = true) throws -> (Set<Character>, isKept: Bool) {
+            let rules = try #require(list[name])
+            let (options, isKept) = rules.listedOptions(preferredLength: 20, page: PasswordRules()).options
+                .choosing(symbols: symbols, lookAlikes: lookAlikes)
+            return (Set(options.required.joined() + options.allowed), isKept)
+        }
+        let special = Set(PasswordCharacters.asciiPrintable.filter { !$0.isLetter && !$0.isNumber })
+        #expect(try chosen("ten.example").isKept == false)
+        #expect(try chosen("ten.example", symbols: false).isKept)
+        let required = try chosen("symbol.example", symbols: false)
+        #expect(!required.isKept && !required.0.isDisjoint(with: special))
+        let either = try chosen("either.example", symbols: false)
+        #expect(either.isKept && either.0.isDisjoint(with: special))
+        let slash = try chosen("slash.example", symbols: false)
+        #expect(!slash.isKept && slash.0.isSuperset(of: "!#$%+/=@~"))
+        let printable = try chosen("printable.example", symbols: false)
+        #expect(printable.isKept && printable.0.isDisjoint(with: special))
+        #expect(try chosen("either.example", lookAlikes: false).0.isDisjoint(with: PasswordCharacters.ambiguous))
+    }
+
+    @Test func choicesShapeThePasswordWhereNoRulesAreListed() async throws {
+        typealias Choices = BrowserPayload.GeneratePassword.Choices
+        let h = try Harness()
+        func made(_ choices: Choices?, length: Int? = nil, url: String = "https://shop.example/") async throws -> BrowserResult.GeneratedPassword {
+            try await h.send(.generatePassword, BrowserPayload.GeneratePassword(length: length, url: url, choices: choices),
+                             as: BrowserResult.GeneratedPassword.self)
+        }
+        for _ in 0..<50 {
+            let plain = try await made(Choices(symbols: false, lookAlikes: false), length: 12)
+            let password = try #require(plain.password)
+            #expect(password.count == 12 && password.allSatisfy { $0.isLetter || $0.isNumber })
+            #expect(Set(password).isDisjoint(with: PasswordCharacters.ambiguous))
+            #expect(plain.choicesKept == true && plain.length == nil)
+        }
+        // A page that only limits the length says nothing about symbols.
+        let short = try await h.send(.generatePassword, BrowserPayload.GeneratePassword(
+            url: "https://shop.example/", rules: .init(maxLength: 12), choices: Choices(symbols: false)),
+                                     as: BrowserResult.GeneratedPassword.self)
+        #expect(short.choicesKept == true && short.password?.count == 12)
+        #expect(short.password?.allSatisfy { $0.isLetter || $0.isNumber } == true)
+        for (asked, count) in [(4, 4), (1, 3), (500, 12)] {
+            let words = try #require(try await made(Choices(words: asked)).password)
+            // One of the words has a hyphen itself.
+            #expect(words.replacing("Yo-yo", with: "Yoyo").split(separator: "-").count == count, "\(words)")
+            #expect(h.provider.generated.last?.password == words)
+        }
+        #expect(try await made(nil).choicesKept == nil)
+        // Words would break the rules of a listed site.
+        let domain = try #require(ListedPasswordRules.bundled.first { $0.value.rules.contains("maxlength: 10;") }?.key)
+        let listed = try await made(Choices(words: 4), url: "https://\(domain)/")
+        #expect(listed.choicesKept == false && listed.length == 10 && listed.password?.count == 10)
+    }
+
     private func generate(length: Int, _ url: String) async throws -> BrowserResult.GeneratedPassword {
         try await Harness().send(.generatePassword, BrowserPayload.GeneratePassword(length: length, url: url),
                                  as: BrowserResult.GeneratedPassword.self)
