@@ -19,6 +19,7 @@ For VaultKeep 0.2 on macOS 15 or later. See the [README](README.md#command-line)
 | `run -- <command>` | Starts a command with values from the vault as environment variables | yes | yes |
 | `add` | Saves a new login, secure note or card | yes | no |
 | `edit <item>` | Changes a login, secure note or card | yes | no |
+| `git-credential <operation>` | Gives git the username and password of a website | yes | no |
 | `generate` | Prints a new password or passphrase | needs neither | needs neither |
 | `lock` | Locks the vault | yes, no approval | no |
 
@@ -269,6 +270,21 @@ Secret values are left out unless you use `--reveal`. A secret custom field that
 ```sh
 vaultkeep list --json | jq -r '.logins[].title'
 ```
+
+## git-credential
+
+Git asks this command for the password or access token of a website, so that no token has to be in a file. Set it for one host, here GitHub:
+
+```sh
+git config --global --add credential.https://github.com.helper ""
+git config --global --add credential.https://github.com.helper "$(command -v vaultkeep) git-credential"
+```
+
+The first line switches off the helpers git would ask before, such as the macOS keychain, for that host only. Without it, the keychain answers first if it has a password, and git also saves there what VaultKeep gives. To undo both lines, run `git config --global --unset-all credential.https://github.com.helper`. If the path of `vaultkeep` has a space in it, write `!` in front of the path and put the path in quotes.
+
+The login must fit the website by the rules for filling in Chrome, and only `https` is answered. A custom field named `token` goes before the password. If two logins fit, none is given and their usernames are on standard error: put the one you want in the address, as in `https://ada@github.com/ada/app.git`. Then only a login with exactly that username fits.
+
+If no login fits, the vault is locked or you refuse, git asks you as usual. Git also tells its helpers to store or erase a password; this command does nothing then, so git never changes the vault. Like `run`, it hands the secret to another program: git, and whatever git passes it on to.
 
 ## Exit codes
 
