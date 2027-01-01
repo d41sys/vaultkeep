@@ -60,12 +60,20 @@ enum VaultItem: Identifiable {
         }
     }
 
-    /// What to select once `id` leaves the list: the saved item after it, or else the one before it. Never a tool,
-    /// which the next Return would open.
-    static func selection(afterRemoving id: ID, from items: [VaultItem]) -> ID? {
-        guard let index = items.firstIndex(where: { $0.id == id }) else { return nil }
-        func isSaved(_ item: VaultItem) -> Bool { if case .login = item { true } else { false } }
-        return (items[(index + 1)...].first(where: isSaved) ?? items[..<index].last(where: isSaved))?.id
+    /// What the next key works on. The first row until the user moves, so that Return always has a target. A selected item
+    /// stays when a change takes it out of the list, and once it is gone nothing is selected: the next key must not work
+    /// on another one.
+    static func current(_ selection: ID?, in items: [VaultItem], saved: (UUID) -> Credential?) -> VaultItem? {
+        guard let selection else { return items.first }
+        if let item = items.first(where: { $0.id == selection }) { return item }
+        if case .login(let id) = selection { return saved(id).map(VaultItem.login) }
+        return nil
+    }
+
+    /// What to select once `id` leaves the list: the saved item beside it. Never a tool, which the next Return would
+    /// open: without such an item `id` stays, and nothing is selected.
+    static func selection(afterRemoving id: ID, from items: [VaultItem]) -> ID {
+        items.filter { if case .login = $0 { true } else { false } }.map(\.id).neighbor(of: id) ?? id
     }
 
     /// Favorites, other items and tools; while searching, one list of items with the best matches first.

@@ -63,13 +63,37 @@ import VaultPlatform
         #expect(try VaultFilter.archive.showing(item("Router")) == .all)
     }
 
-    /// Return works on what is selected next, so that is never a tool.
-    @Test func afterADeleteTheNextSavedItemIsSelected() {
+    /// What Return works on after `removed` was deleted while it was selected.
+    private func current(afterDeleting removed: VaultItem, from items: [VaultItem]) -> VaultItem.ID? {
+        let selection = VaultItem.selection(afterRemoving: removed.id, from: items)
+        return VaultItem.current(selection, in: items.filter { $0.id != removed.id }, saved: { _ in nil })?.id
+    }
+
+    @Test func afterADeleteTheSavedItemBesideItIsSelected() {
         let items = VaultItem.sections(vault.items, filter: .all, order: .title, search: "").flatMap(\.items)
-        #expect(VaultItem.selection(afterRemoving: items[0].id, from: items) == items[1].id)
-        #expect(VaultItem.selection(afterRemoving: items[2].id, from: items) == items[1].id)
-        #expect(VaultItem.selection(afterRemoving: items[0].id, from: [items[0]] + items[3...]) == nil)
-        #expect(VaultItem.selection(afterRemoving: items[0].id, from: Array(items[1...])) == nil)
+        #expect(current(afterDeleting: items[0], from: items) == items[1].id)
+        #expect(current(afterDeleting: items[2], from: items) == items[1].id)
+    }
+
+    /// Or Return would open a tool.
+    @Test func afterTheOnlyItemIsDeletedNothingIsSelected() {
+        let items = VaultItem.sections(vault.items, filter: .all, order: .title, search: "").flatMap(\.items)
+        let withTools = [items[0]] + items[3...]
+        #expect(withTools.count > 1)
+        #expect(current(afterDeleting: items[0], from: withTools) == nil)
+    }
+
+    /// Or Return would copy from the first item of the list.
+    @Test func afterAnArchivedItemThatStayedSelectedIsDeletedNothingIsSelected() throws {
+        let archived = VaultItem.login(try item("Old Card"))
+        let items = VaultItem.sections(vault.items, filter: .all, order: .title, search: "").flatMap(\.items)
+        #expect(VaultItem.current(archived.id, in: items, saved: { vault[$0] })?.id == archived.id)
+        #expect(current(afterDeleting: archived, from: items) == nil)
+    }
+
+    @Test func theFirstRowIsSelectedUntilTheUserMoves() {
+        let items = VaultItem.sections(vault.items, filter: .all, order: .title, search: "").flatMap(\.items)
+        #expect(VaultItem.current(nil, in: items, saved: { _ in nil })?.id == items[0].id)
     }
 
     // MARK: Rows
@@ -77,6 +101,8 @@ import VaultPlatform
     @Test func aRowTellsTheKindAndNoSecret() throws {
         #expect(try item("Mail").subtitle.text == "linh")
         #expect(try item("Router").subtitle.text == "Secure Note")
+        vault.add(try CredentialDraft(notes: "correct horse battery", kind: .note).cleaned())
+        #expect(vault.items.allSatisfy { !($0.displayTitle + $0.subtitle.text).contains("horse") })
         #expect(try item("Thẻ du lịch").subtitle == ("Visa •••• 1111", "Visa, ending in 1111"))
     }
 

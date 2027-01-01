@@ -48,6 +48,8 @@ enum VKLayout {
 
     /// The text of a secure note in the editor, while it is short.
     static let noteMinHeight: CGFloat = 160
+    /// Three lines of the notes beside other values.
+    static let notesMinHeight: CGFloat = 48
 
     static let editorWidth: CGFloat = 580
     /// Low enough to stay inside a window of `MacWindowSize.initial`.

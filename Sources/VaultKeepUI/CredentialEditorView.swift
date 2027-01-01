@@ -104,11 +104,7 @@ struct CredentialEditorView: View {
                     case .card: cardRows
                     case .note:
                         row("Text") {
-                            SecretTextArea(text: $draft.notes, minHeight: VKLayout.noteMinHeight) { model.copy($0) }
-                                // With the field's own, the space that centers a line in a field of one line, so the
-                                // first line stands beside the label.
-                                .padding(.vertical, VKSpace.hair)
-                                .vkField("Text")
+                            notesField("Text", minHeight: VKLayout.noteMinHeight)
                         }
                     }
                     Divider()
@@ -116,9 +112,7 @@ struct CredentialEditorView: View {
                     row("Custom fields") { CustomFieldsEditor(fields: $draft.customFields) { model.copy($0) } }
                     if kind != .note {
                         row("Notes") {
-                            TextField("Notes", text: $draft.notes, axis: .vertical)
-                                .lineLimit(3...10)
-                                .vkField("Notes")
+                            notesField("Notes", minHeight: VKLayout.notesMinHeight)
                         }
                     }
                 }
@@ -316,6 +310,14 @@ struct CredentialEditorView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
+
+    private func notesField(_ name: String, minHeight: CGFloat) -> some View {
+        SecretTextArea(name, text: $draft.notes, minHeight: minHeight) { model.copy($0) }
+            // With the field's own, the space that centers a line in a field of one line, so the first line stands beside
+            // the label.
+            .padding(.vertical, VKSpace.hair)
+            .vkField(name)
+    }
     #endif
 
     // MARK: Cards and notes
@@ -348,7 +350,7 @@ struct CredentialEditorView: View {
         kind == .note && draft.title.allSatisfy(\.isWhitespace) && !draft.notes.allSatisfy(\.isWhitespace)
     }
 
-    private static let noteTitleHint = "Without a title, lists show the first line of the text."
+    private static let noteTitleHint = "Without a title, lists show it as “\(CredentialDraft.untitledNote)”."
 
     private var iosBody: some View {
         NavigationStack {

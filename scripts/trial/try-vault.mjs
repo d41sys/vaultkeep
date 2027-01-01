@@ -149,9 +149,9 @@ await trial.run(async () => {
     await app.menu('Delete Item');
     await gone(forum);
     await search('Recently Deleted\r');
-    await app.find('Login, 30 days left');
+    await until(async () => (await app.read()).some((e) => e.label.includes('30 days left')), 'the days left are not shown');
     await look('recently-deleted');
-    await app.click('Put back');
+    await app.click('Put Back');
     await app.find('Nothing deleted');
     await app.click('Back');
     await search('Old Forum');

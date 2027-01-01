@@ -7,6 +7,11 @@ struct RecentlyDeletedView: View {
     #if os(macOS)
     let status: VKStatus
     let onBack: () -> Void
+    /// Whether a sheet is over the page. The menu bar then changes nothing here.
+    let isCovered: Bool
+    @State private var selection: UUID?
+    @FocusState private var isListFocused: Bool
+    @Environment(\.controlActiveState) private var controlActiveState
     #else
     @State private var status = VKStatus()
     #endif
@@ -15,7 +20,7 @@ struct RecentlyDeletedView: View {
     @State private var removal: RemovalQuestion?
     @State private var errorMessage: String?
 
-    private static let note = "Items are kept for \(Credential.daysInTrash) days. Backups and encrypted copies can hold them for longer."
+    private static let note = "Kept for \(Credential.daysInTrash) days, longer in backups"
 
     var body: some View {
         let items = model.recentlyDeleted
@@ -26,26 +31,78 @@ struct RecentlyDeletedView: View {
 
     #if os(macOS)
     private func content(_ items: [Credential]) -> some View {
-        VStack(spacing: 0) {
+        let current = current(in: items)
+        return VStack(spacing: 0) {
             VKPageHeader(title: VaultTool.deleted.title, onBack: onBack) {}
             Group {
                 if items.isEmpty {
                     RecentlyDeletedMessage()
                 } else {
-                    RecentlyDeletedList(items: items, putBack: putBack) { removal = .one($0) }
+                    RecentlyDeletedList(items: items, selection: current?.id, actions: { actions(for: $0) }) { select($0.id) }
+                        .focusable(interactions: .edit)
+                        .focusEffectDisabled()
+                        .focused($isListFocused)
+                        .focusedOnAppear($isListFocused)
+                        .vkMovesSelection(from: current?.id, in: items.map(\.id), select: select)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .vkBelowHeader()
-            VKActionBar(actions: items.isEmpty ? [] : [
+            VKActionBar(actions: items.isEmpty ? [] : (current.map { actions(for: $0, isSelection: true) } ?? []) + [
                 VKAction(title: "Empty…", systemImage: "trash", shortcut: .init(.delete, modifiers: [.shift, .command]),
-                         isDestructive: true) { removal = .all(items) },
+                         isDestructive: true) { removal = .all(model.recentlyDeleted) },
             ]) {
                 VKStatusSwitcher(status: status) {
                     VKBarTitle(title: Self.note, systemImage: VaultTool.deleted.systemImage)
                 }
             }
         }
+        .onChange(of: model.loginCommandRequest) { _, request in
+            guard let request, controlActiveState == .key, !isCovered, removal == nil else { return }
+            switch (request.command, current) {
+            case (.putBack, let item?): putBack(item)
+            case (.delete, let item?): removal = .one(item)
+            default: NSSound.beep()
+            }
+        }
+    }
+
+    /// The first until the user moves. Once the selected one is gone nothing is, so that the next key does not work on
+    /// another.
+    private func current(in items: [Credential]) -> Credential? {
+        guard let selection else { return items.first }
+        return items.first { $0.id == selection }
+    }
+
+    private func select(_ id: UUID) {
+        model.session.noteActivity()
+        selection = id
+        isListFocused = true
+    }
+
+    /// Those of the selection look up what is selected when they run: a keyboard shortcut can keep the action it had for
+    /// the item before.
+    private func actions(for item: Credential, isSelection: Bool = false) -> [VKAction] {
+        let target = { isSelection ? current(in: model.recentlyDeleted) : item }
+        return [
+            VKAction(title: LoginCommand.putBack.title(for: item), systemImage: LoginCommand.putBack.systemImage,
+                     shortcut: .init(.return, modifiers: [])) {
+                // Holding Return must not empty the list.
+                if let event = NSApp.currentEvent, event.type == .keyDown, event.isARepeat { return }
+                if let item = target() { putBack(item) }
+            },
+            VKAction(title: LoginCommand.delete.title(for: item), systemImage: LoginCommand.delete.systemImage,
+                     shortcut: LoginCommand.delete.shortcut, group: 1, isDestructive: true) {
+                if let item = target() { removal = .one(item) }
+            },
+        ]
+    }
+
+    /// Selects the item beside the selected one if that is about to go.
+    private func moveSelection(from ids: [UUID]) {
+        let items = model.recentlyDeleted
+        guard let current = current(in: items)?.id, ids.contains(current) else { return }
+        selection = ids.count == 1 ? items.map(\.id).neighbor(of: current) : nil
     }
     #else
     private func content(_ items: [Credential]) -> some View {
@@ -88,6 +145,9 @@ struct RecentlyDeletedView: View {
     #endif
 
     private func putBack(_ item: Credential) {
+        #if os(macOS)
+        moveSelection(from: [item.id])
+        #endif
         reportingErrors(to: $errorMessage) {
             try model.session.restore(item.id)
             status.show("Put back “\(item.displayTitle)”")
@@ -95,6 +155,9 @@ struct RecentlyDeletedView: View {
     }
 
     private func remove(_ ids: [UUID]) {
+        #if os(macOS)
+        moveSelection(from: ids)
+        #endif
         reportingErrors(to: $errorMessage) {
             try model.session.remove(ids)
             status.show(ids.count == 1 ? "Deleted for good" : "Deleted \(ids.count) items for good")
@@ -161,47 +224,38 @@ extension Credential {
 /// The list itself, apart from the model, so that it only shows what it is given.
 struct RecentlyDeletedList: View {
     let items: [Credential]
-    let putBack: (Credential) -> Void
-    let delete: (Credential) -> Void
+    let selection: UUID?
+    let actions: (Credential) -> [VKAction]
+    let onSelect: (Credential) -> Void
 
     var body: some View {
-        VKPageScroll {
-            LazyVStack(spacing: 0) {
-                ForEach(items) { item in
-                    RecentlyDeletedRow(item: item, putBack: { putBack(item) }, delete: { delete(item) })
-                }
-            }
-            .padding(VKSpace.inset)
-            .vkPageWidth()
-        }
+        VKSelectableList(rows: VKSelectableRows(sections: [VKRowSection(items: items)], selection: selection,
+                                                onSelect: onSelect) { item, _ in
+            RecentlyDeletedRow(item: item, actions: actions(item))
+        } menu: { item in
+            VKActionMenuItems(actions: actions(item))
+        }, isPage: true)
     }
 }
 
 private struct RecentlyDeletedRow: View {
     let item: Credential
-    let putBack: () -> Void
-    let delete: () -> Void
+    let actions: [VKAction]
 
     var body: some View {
         let daysLeft = item.daysLeftText()
         LoginRow(credential: item, accountAlignment: .leading) {} trailing: {
             Text(daysLeft)
                 .monospacedDigit()
+                .fontWeight(.regular)
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("\(item.kind.title), \(daysLeft)")
             HStack(spacing: 0) {
-                VKIconButton(title: "Put back", systemImage: "arrow.uturn.backward", action: putBack)
-                VKIconButton(title: "Delete now…", systemImage: "trash", action: delete)
+                ForEach(actions) { action in
+                    VKIconButton(title: action.title, systemImage: action.systemImage, action: action.perform)
+                }
             }
             .padding(.trailing, VKLayout.rowEndPadding(for: VKLayout.iconButton))
-        }
-        .padding(.horizontal, VKSpace.inset)
-        .frame(height: VKLayout.rowHeight)
-        .vkHoverFill(cornerRadius: VKRadius.md)
-        .contextMenu {
-            Button("Put Back", systemImage: "arrow.uturn.backward", action: putBack)
-            Divider()
-            Button("Delete Now…", systemImage: "trash", role: .destructive, action: delete)
         }
     }
 }

@@ -115,7 +115,7 @@ enum ErrorText {
             case .unsupportedKDF: return "The vault file is damaged: its key settings are out of range."
             case .unsupportedFormat(let format):
                 return "This vault was written by a newer version of VaultKeep (format \(format)). Update the app."
-            case .unknownRecord: return "That login no longer exists. It may have been deleted on another device."
+            case .unknownRecord: return "That item no longer exists. It may have been deleted on another device."
             }
         case let error as VaultSession.SessionError:
             switch error {

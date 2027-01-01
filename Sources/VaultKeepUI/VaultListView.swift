@@ -62,7 +62,7 @@ struct VaultListView: View {
     var body: some View {
         NavigationSplitView {
             list
-                .searchable(text: $search, prompt: "Title, username, website or tag")
+                .searchable(text: $search, prompt: "Search items")
                 .navigationTitle(filter.title)
                 .toolbar { toolbar }
         } detail: {

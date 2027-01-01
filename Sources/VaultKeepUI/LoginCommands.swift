@@ -4,8 +4,8 @@ import VaultCore
 
 /// What the menu bar, the action panel and the action bar can do with the item selected in the main window.
 enum LoginCommand: String, CaseIterable {
-    case copyMain, copyName, copyCode, copyExpiry, copyPIN, openWebsite, edit, toggleFavorite, toggleArchive, delete,
-         showActions
+    case copyMain, copyName, copyCode, copyExpiry, copyPIN, openWebsite, edit, toggleFavorite, toggleArchive,
+         putBack, delete, showActions
 
     /// In the menu bar, where one title serves every kind of item.
     var title: String {
@@ -19,6 +19,7 @@ enum LoginCommand: String, CaseIterable {
         case .edit: "Edit Item…"
         case .toggleFavorite: "Add to or Remove from Favorites"
         case .toggleArchive: "Archive or Unarchive"
+        case .putBack: "Put Back Deleted Item"
         case .delete: "Delete Item"
         case .showActions: "Show Actions"
         }
@@ -37,6 +38,8 @@ enum LoginCommand: String, CaseIterable {
         case (.edit, let kind): "Edit \(kind.title)…"
         case (.toggleFavorite, _): item.favorite.value ? "Remove from Favorites" : "Add to Favorites"
         case (.toggleArchive, _): item.archived.value ? "Unarchive" : "Archive"
+        case (.putBack, _): "Put Back"
+        case (.delete, _) where item.isInTrash: "Delete Now…"
         case (.delete, let kind): "Delete \(kind.title)"
         case (.copyExpiry, _), (.copyPIN, _), (.openWebsite, _), (.showActions, _): title
         }
@@ -53,6 +56,7 @@ enum LoginCommand: String, CaseIterable {
         case .edit: "pencil"
         case .toggleFavorite: "star"
         case .toggleArchive: "archivebox"
+        case .putBack: "arrow.uturn.backward"
         case .delete: "trash"
         case .showActions: "command"
         }
@@ -66,10 +70,10 @@ enum LoginCommand: String, CaseIterable {
         }
     }
 
-    /// None for the first: Return copies it from the search field, and in the menu bar would swallow every Return.
+    /// None where Return does it in the window: in the menu bar it would swallow every Return.
     var shortcut: KeyboardShortcut? {
         switch self {
-        case .copyMain: nil
+        case .copyMain, .putBack: nil
         case .copyName: .init(.return, modifiers: .command)
         case .copyCode: .init("c", modifiers: [.option, .command])
         case .copyExpiry: .init("e", modifiers: [.option, .command])
@@ -88,7 +92,7 @@ enum LoginCommand: String, CaseIterable {
         switch self {
         case .copyMain, .copyName, .copyCode, .copyExpiry, .copyPIN, .openWebsite: 0
         case .edit, .toggleFavorite, .toggleArchive: 1
-        case .delete, .showActions: 2
+        case .putBack, .delete, .showActions: 2
         }
     }
 
@@ -100,7 +104,7 @@ enum LoginCommand: String, CaseIterable {
         case .copyCode: .code
         case .copyExpiry: .expiry
         case .copyPIN: .pin
-        case .openWebsite, .edit, .toggleFavorite, .toggleArchive, .delete, .showActions: nil
+        case .openWebsite, .edit, .toggleFavorite, .toggleArchive, .putBack, .delete, .showActions: nil
         }
     }
 
@@ -159,7 +163,7 @@ public struct LoginCommands: Commands {
     public var body: some Commands {
         CommandMenu("Item") {
             ForEach(LoginCommand.allCases, id: \.self) { command in
-                if [.edit, .delete, .showActions].contains(command) { Divider() }
+                if [.edit, .putBack, .showActions].contains(command) { Divider() }
                 Button(command.title, systemImage: command.systemImage) { model.request(command) }
                     .keyboardShortcut(command.shortcut)
             }

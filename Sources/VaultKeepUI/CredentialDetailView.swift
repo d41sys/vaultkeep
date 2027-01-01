@@ -84,9 +84,11 @@ struct CredentialDetailView: View {
                 .lineLimit(2)
                 .accessibilityAddTraits(.isHeader)
             let subtitle = c.kind == .login ? (text: c.primaryHost ?? "", spoken: c.primaryHost ?? "") : c.subtitle
-            if !subtitle.text.isEmpty || c.archived.value {
+            // An untitled note is called what the subtitle says.
+            let showsSubtitle = !subtitle.text.isEmpty && subtitle.text != c.displayTitle
+            if showsSubtitle || c.archived.value {
                 HStack(spacing: VKSpace.xs) {
-                    if !subtitle.text.isEmpty {
+                    if showsSubtitle {
                         Text(subtitle.text)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -267,9 +269,13 @@ struct CredentialDetailView: View {
                 } accessory: {
                     copyButton(label.lowercased(), c.notes.value)
                 }
+                // Not selectable: the system's Copy would share the text with other devices and never clear it.
                 Text(c.notes.value)
-                    .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .contextMenu {
+                        Button("Copy \(label)", systemImage: "doc.on.doc") { _ = copy(c.notes.value, label.lowercased()) }
+                    }
                     .padding(.horizontal, VKSpace.sm)
                     .padding(.bottom, VKSpace.xs)
             }

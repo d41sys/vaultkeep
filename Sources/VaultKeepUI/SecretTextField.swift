@@ -30,6 +30,7 @@ import AppKit
 struct SecretTextArea: View {
     let text: String
     var edit: ((String) -> Void)?
+    var placeholder = ""
     var minHeight: CGFloat = 0
     let onCopy: (String) -> Bool
 
@@ -38,7 +39,8 @@ struct SecretTextArea: View {
         self.onCopy = onCopy
     }
 
-    init(text: Binding<String>, minHeight: CGFloat, onCopy: @escaping (String) -> Bool) {
+    init(_ placeholder: String, text: Binding<String>, minHeight: CGFloat, onCopy: @escaping (String) -> Bool) {
+        self.placeholder = placeholder
         self.text = text.wrappedValue
         edit = { text.wrappedValue = $0 }
         self.minHeight = minHeight
@@ -47,6 +49,13 @@ struct SecretTextArea: View {
 
     var body: some View {
         MacSecretTextArea(text: text, edit: edit, minHeight: minHeight, onCopy: onCopy)
+            .background(alignment: .topLeading) {
+                if text.isEmpty {
+                    Text(placeholder)
+                        .foregroundStyle(Color(nsColor: .placeholderTextColor))
+                        .accessibilityHidden(true)
+                }
+            }
             // The first line stands where that of a `Text` would.
             .alignmentGuide(.firstTextBaseline) { _ in MacSecretTextArea.font.ascender.rounded() }
     }
@@ -265,6 +274,8 @@ private final class SecretFieldEditor: NSTextView {
         isContinuousSpellCheckingEnabled = false
         smartInsertDeleteEnabled = false
         inlinePredictionType = .no
+        isAutomaticTextCompletionEnabled = false
+        writingToolsBehavior = .none
         mathExpressionCompletionType = .no
         for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(undoHistoryDidChange), name: name,

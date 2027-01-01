@@ -119,7 +119,7 @@ struct MainView: View {
             case .paste: PasteChatView(model: model, conversation: pasteConversation, onBack: goBack)
             case .generated: GeneratedPasswordsView(model: model, onBack: goBack, onSave: { editor = .generated($0) })
             case .devices: DevicesView(model: model, onBack: goBack, isPairing: $isPairing)
-            case .deleted: RecentlyDeletedView(model: model, status: status, onBack: goBack)
+            case .deleted: RecentlyDeletedView(model: model, status: status, onBack: goBack, isCovered: hasOpenSheet)
             }
         }
         // `initial`: a menu command chosen with no window open waits for this view.
@@ -188,9 +188,9 @@ struct MainView: View {
         return VStack(spacing: 0) {
             searchHeader(items: items, current: current)
             Group {
-                if let current {
+                if current != nil || !items.isEmpty {
                     HStack(spacing: 0) {
-                        VKSelectableList(rows: VKSelectableRows(sections: sections, selection: current.id, onSelect: select,
+                        VKSelectableList(rows: VKSelectableRows(sections: sections, selection: current?.id, onSelect: select,
                                                                 onOpen: { self.actions(for: $0).first?.perform() }) { item, _ in
                             VaultItemRow(item: item, marksFavorite: marksFavorites)
                         } menu: { item in
@@ -198,7 +198,16 @@ struct MainView: View {
                         }, order: model.loginOrder)
                         .frame(width: VKLayout.listWidth)
                         Divider()
-                        detail(current, isVaultEmpty: model.items.isEmpty)
+                        Group {
+                            if let current {
+                                detail(current, isVaultEmpty: model.items.isEmpty)
+                            } else {
+                                VKMessage(title: "Nothing selected",
+                                          message: model.items.isEmpty ? "Add an item with ⌘N, or choose a tool with ↓."
+                                              : "Choose an item with ↓, or search for one.",
+                                          systemImage: "square.stack")
+                            }
+                        }
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 } else {
@@ -213,6 +222,8 @@ struct MainView: View {
         }
         .overlay(alignment: .bottomTrailing) { actionPanel(title: current?.title ?? "", actions: actions) }
         .focusedOnAppear($searchFocused)
+        // Sync can take away the item whose actions are open.
+        .onChange(of: current == nil) { if current == nil, showsActions { closeActions() } }
         .onChange(of: model.loginCommandRequest) { _, request in
             // Every window sees the request; it is meant for the one in front, and not while a sheet covers it.
             guard let request, controlActiveState == .key, !hasOpenSheet else { return }
@@ -220,12 +231,8 @@ struct MainView: View {
         }
     }
 
-    /// The first match until the user moves, so that Return always has a target. A selected item stays when a change
-    /// takes it out of the list, so that the next key does not work on another one.
     private func current(in items: [VaultItem]) -> VaultItem? {
-        if let selected = items.first(where: { $0.id == selection }) { return selected }
-        if case .login(let id) = selection, let credential = model.credential(id) { return .login(credential) }
-        return items.first
+        VaultItem.current(selection, in: items, saved: model.credential)
     }
 
     private func searchHeader(items: [VaultItem], current: VaultItem?) -> some View {
@@ -443,7 +450,7 @@ struct MainView: View {
             perform = { make(.setArchived(credential.id, !credential.archived.value)) }
         case .delete:
             perform = { make(.delete(credential.id)) }
-        case .showActions:
+        case .putBack, .showActions:
             return nil
         }
         return VKAction(title: command.title(for: credential), systemImage: command.systemImage(for: credential),

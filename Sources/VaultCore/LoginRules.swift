@@ -7,6 +7,10 @@ public enum DraftError: Error {
 }
 
 extension CredentialDraft {
+    /// The title of a secure note saved without one. Never words of its text: titles are in every list, and the text may
+    /// be a recovery phrase.
+    public static let untitledNote = "Secure Note"
+
     /// Trimmed (the password and notes are kept as they are), empty websites, tags and fields dropped, title
     /// defaulted from the website; throws if nothing to save or the one-time-code secret cannot be computed.
     /// `savedSecret` is the one the login being edited already has: an older version may have saved one that is refused
@@ -31,7 +35,7 @@ extension CredentialDraft {
             guard !d.title.isEmpty || !d.username.isEmpty || !d.password.isEmpty else { throw .empty }
         case .note:
             d.card = CardDetails()
-            if d.title.isEmpty, let line = d.notes.lines.lazy.map(trim).first(where: { !$0.isEmpty }) { d.title = String(line.prefix(60)) }
+            if d.title.isEmpty, !trim(d.notes).isEmpty { d.title = Self.untitledNote }
             guard !d.title.isEmpty else { throw .empty }
         case .card:
             d.card = CardDetails(holder: trim(d.card.holder), number: trim(d.card.number), expiry: trim(d.card.expiry),

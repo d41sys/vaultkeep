@@ -244,7 +244,8 @@ struct ImportPreviewList: View {
             : "“\(name)”" + (preview.alikeMatches.contains(match.number) ? ", item \(match.number) of the file" : "")
         let more = match.rowCount - 1
         let others = more == 0 ? "" : " and \(more) more " + (preview.names.isEmpty ? "row" : "item") + (more == 1 ? "" : "s")
-        let second = [account, number + others].filter { !$0.isEmpty }.joined(separator: " · ")
+        let place = match.existing.archived.value ? "in the archive" : ""
+        let second = [account, place, number + others].filter { !$0.isEmpty }.joined(separator: " · ")
         let differs = (match.differences.map(\.title) + (match.addsOldPasswords ? ["old passwords"] : []))
             .formatted(.list(type: .and))
         return LabeledContent {
