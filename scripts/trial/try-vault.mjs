@@ -190,7 +190,8 @@ await trial.run(async () => {
   });
 
   await step('Screenshots leave the app out until that is turned off', async () => {
-    const hide = 'Hide VaultKeep in screenshots and shared screens';
+    // The only switch on that page of a Mac without Touch ID.
+    const flip = (from) => app.click(from, { role: 'AXCheckBox', window: 'General' });
     await app.menu('Settings…');
     await app.click('General');
     await app.find('Lock vault automatically');
@@ -215,10 +216,10 @@ await trial.run(async () => {
     }
     try {
       await isLeftOut('Settings');
-      await app.pick(hide);
+      await flip('1');
       const shown = await missing();
       if (shown > 0.1) throw new Error(`Settings is not in a screenshot after turning that off (${shown.toFixed(3)})`);
-      await app.pick(hide);
+      await flip('0');
       await isLeftOut('Settings, after turning it on again,');
       // A sheet is a window of its own.
       await app.letHide(false);
