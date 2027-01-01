@@ -115,6 +115,8 @@ A login can make the codes a website asks for in two-factor authentication. When
 
 Any web page can send such a link, so add the code only if you asked the website for it. Another app on your Mac may also open `otpauth:` links, and then macOS decides which app gets them.
 
+To see every code at once, type One-Time Codes in the search of the Mac app and press Return. Favorites come first. Type to find a login, press Return or click to copy its code, and press Command-Return to open the login. In its last 5 seconds a code turns red, with the next one beside it. Logins in the archive are not listed.
+
 ## Import your logins
 
 VaultKeep imports the `.1pux` file of 1Password 8, the `.1pif` file of 1Password 7, the `.json` file of Bitwarden, the `.kdbx` file of KeePass apps and CSV files. A CSV file is UTF-8 text with commas between the values. It recognises its own export and a Chrome export by their column names, not by their file names.

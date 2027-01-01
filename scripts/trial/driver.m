@@ -60,7 +60,7 @@ static void collect(id element, NSWindow *window, int depth, NSMutableArray *ele
         NSString *value = string([element accessibilityValue]);
         NSRect frame = [element accessibilityFrame];
         if ((label.length || value.length) && frame.size.width > 0) {
-            [elements addObject:@[element, window]];
+            [elements addObject:@[element, window, [NSValue valueWithRect:frame]]];
             [list addObject:@{@"window": window.title ?: @"", @"role": string([element accessibilityRole]), @"label": label,
                               @"value": value, @"enabled": @([element isAccessibilityEnabled])}];
         }
@@ -89,10 +89,12 @@ static NSArray *readWindows(void) {
     return list;
 }
 
-static void click(NSInteger index) {
+/// NO, without a click, if the element is no longer where it was read: the click would hit something else.
+static BOOL click(NSInteger index) {
     id element = lastElements[index][0];
     NSWindow *window = lastElements[index][1];
     NSRect frame = [element accessibilityFrame];
+    if (!NSEqualRects(frame, [lastElements[index][2] rectValue])) return NO;
     NSPoint point = [window convertPointFromScreen:NSMakePoint(NSMidX(frame), NSMidY(frame))];
     [NSApp activateIgnoringOtherApps:YES];
     [window makeKeyAndOrderFront:nil];
@@ -103,6 +105,7 @@ static void click(NSInteger index) {
                                             pressure:type.unsignedIntegerValue == NSEventTypeLeftMouseDown];
         [NSApp postEvent:event atStart:NO];
     }
+    return YES;
 }
 
 /// Puts the pointer on an element, the real one: what the app shows under it depends on where that is.
@@ -272,7 +275,7 @@ static NSWindow *windowTitled(NSString *title) {
 
 static id perform(NSString *command, id argument) {
     if ([command isEqual:@"read"]) return readWindows();
-    if ([command isEqual:@"click"]) { click([argument integerValue]); return @YES; }
+    if ([command isEqual:@"click"]) return @(click([argument integerValue]));
     if ([command isEqual:@"hover"]) { hover([argument integerValue]); return @YES; }
     if ([command isEqual:@"type"]) { type(argument); return @YES; }
     if ([command isEqual:@"menu"]) return @(choose(NSApp.mainMenu, argument));

@@ -4,12 +4,13 @@ import VaultCore
 
 /// A page of the main window besides the search, listed there like a login.
 enum VaultTool: CaseIterable, Identifiable {
-    case paste, generated, check, devices, deleted
+    case codes, paste, generated, check, devices, deleted
 
     var id: Self { self }
 
     var title: String {
         switch self {
+        case .codes: "One-Time Codes"
         case .paste: "Paste & Parse"
         case .generated: "Generated Passwords"
         case .check: "Password Check"
@@ -20,6 +21,7 @@ enum VaultTool: CaseIterable, Identifiable {
 
     var systemImage: String {
         switch self {
+        case .codes: "clock"
         case .paste: "text.bubble"
         case .generated: "wand.and.stars"
         case .check: "checkmark.shield"
@@ -30,6 +32,7 @@ enum VaultTool: CaseIterable, Identifiable {
 
     var summary: String {
         switch self {
+        case .codes: "Every one-time code on one page, running. Type to find one and press Return to copy it."
         case .paste: "Turn notes, messages or exports into logins. Everything is read on this Mac."
         case .generated: "Passwords generated in Chrome, also when the login was never saved."
         case .check: "Find weak and reused passwords, and ask whether any is in a known breach."

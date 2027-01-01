@@ -71,11 +71,7 @@ export class App {
 
   /** Clicks a button once it can be clicked. */
   async click(text, wanted = {}) {
-    const button = await until(async () => {
-      const found = await this.find(text, { role: 'AXButton', ...wanted });
-      return found.enabled && found;
-    }, `"${text}" cannot be clicked in the app`);
-    await this.#ask('click', button.index);
+    await this.pick(text, { role: 'AXButton', ...wanted });
   }
 
   /** Puts the pointer on something. */
@@ -111,7 +107,12 @@ export class App {
   }
 
   /** Clicks what has this text, whatever it is. */
-  async pick(text, wanted) { await this.#ask('click', (await this.find(text, wanted)).index); }
+  async pick(text, wanted) {
+    await until(async () => {
+      const found = await this.find(text, wanted);
+      return found.enabled && this.#ask('click', found.index);
+    }, `"${text}" cannot be clicked in the app`);
+  }
 
   /** The menu commands with a tick, each as "Menu > Command". */
   async tickedMenus() { return this.#ask('tickedMenus'); }

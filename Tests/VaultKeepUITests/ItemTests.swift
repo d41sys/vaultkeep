@@ -34,6 +34,25 @@ import VaultPlatform
         }
     }
 
+    // MARK: One-time codes
+
+    private func codes(_ search: String = "") -> [[String]] {
+        LoginCode.sections(vault.items, search: search).map { $0.items.map(\.login.title.value) }
+    }
+
+    @Test func theCodesPageHasFavoritesFirstAndUnusableSecretsLast() throws {
+        let code = "JBSWY3DPEHPK3PXP"
+        vault.add(CredentialDraft(title: "Zoo", username: "a", password: "p", totpSecret: code, favorite: true))
+        vault.add(CredentialDraft(title: "Bank", username: "linh", password: "p", totpSecret: code))
+        vault.add(CredentialDraft(title: "Attic", username: "a", password: "p", totpSecret: code, archived: true))
+        vault.add(CredentialDraft(title: "Alarm", username: "a", password: "p", totpSecret: "not a secret!"))
+
+        #expect(codes() == [["Zoo"], ["Bank", "Mail"], ["Alarm"]])
+        #expect(codes("linh") == [["Bank", "Mail"]])
+        #expect(codes("zoo") == [["Zoo"]])
+        #expect(codes("attic").isEmpty && codes("router").isEmpty)
+    }
+
     // MARK: Filter and search
 
     @Test func eachFilterShowsItsItemsAndOnlyTheArchiveShowsArchivedOnes() {

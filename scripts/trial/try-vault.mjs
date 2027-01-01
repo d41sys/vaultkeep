@@ -145,7 +145,9 @@ await trial.run(async () => {
   await step('Another code over a saved one is asked about first', async () => {
     await app.click('Search items and tools', { role: 'AXTextField' });
     await app.type('Northwind');
+    await app.find('Results');
     await app.click('Edit login');
+    await app.find('Save Login');
     const before = await codeField();
     await pasteQR(codeLink('Northwind', 'mai.tran@example.com'));
     await app.find('Replace the one-time code?');
@@ -188,6 +190,23 @@ await trial.run(async () => {
     await app.click('Back');
     await search('Old Forum');
     await app.find(forum);
+  });
+
+  await step('All one-time codes are on one page, and Return copies one', async () => {
+    await search('One-Time Codes\r');
+    await app.find('Search one-time codes', { role: 'AXTextField' });
+    await app.find('Harbor Code');
+    await look('codes');
+    await app.type('Northwind');
+    await gone('Harbor Code');
+    await app.type('\r');
+    await app.find('Copied code of “Northwind Mail”');
+    await until(async () => /^[0-9]{6}$/.test(await app.clipboard()), 'no code was copied');
+    // Esc empties the search, then leaves the page.
+    await app.type('\u001b');
+    await app.find('Harbor Code');
+    await app.type('\u001b');
+    await app.find('Search items and tools', { role: 'AXTextField' });
   });
 
   await step('An archived login leaves the list until that is undone', async () => {

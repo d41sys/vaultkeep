@@ -175,8 +175,7 @@ struct ExportForm: View {
         } footer: {
             Group {
                 if isExporting {
-                    ProgressView("Exporting…")
-                        .controlSize(.small)
+                    VKProgressLine(title: "Exporting…")
                 } else if let problem {
                     Label(problem, systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(VKTextColor.danger)

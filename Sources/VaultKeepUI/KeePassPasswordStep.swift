@@ -73,11 +73,8 @@ struct KeePassPasswordStep: View {
     @ViewBuilder
     private var status: some View {
         if isOpening {
-            HStack(spacing: VKSpace.xs) {
-                ProgressView().controlSize(.small)
-                Text("Opening… The file decides how long this takes, often a second.")
-                    .foregroundStyle(.secondary)
-            }
+            VKProgressLine(title: "Opening… The file decides how long this takes, often a second.")
+                .foregroundStyle(.secondary)
             .font(.callout)
         } else if let errorMessage {
             Label(errorMessage, systemImage: "exclamationmark.triangle.fill")

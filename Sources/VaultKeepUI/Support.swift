@@ -718,41 +718,61 @@ struct CustomFieldsEditor: View {
 struct TOTPCodeView: View {
     let totp: TOTP
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.vkAccent) private var accent
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
+        TimelineView(TOTP.clock) { context in
             let code = totp.code(at: context.date)
             let remaining = totp.remaining(at: context.date)
-            let progress = max(0, min(1, Double(remaining) / Double(max(totp.period, 1))))
-            let isEnding = remaining <= 5
 
             HStack(spacing: VKSpace.xs) {
                 Text(groupedCode(code))
                     .font(.title3.monospaced().weight(.semibold))
                     .contentTransition(.numericText())
                     .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: code)
-                HStack(spacing: VKSpace.xxs) {
-                    ZStack {
-                        Circle()
-                            .stroke(VKSurface.hover, lineWidth: 2.5)
-                        Circle()
-                            .trim(from: 0, to: progress)
-                            .stroke(isEnding ? .red : accent.swatchColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                            .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: remaining)
-                    }
-                    .frame(width: 14, height: 14)
-                    Text("\(remaining)s")
-                        .font(.callout.monospacedDigit())
-                        .contentTransition(.numericText(countsDown: true))
-                        .foregroundStyle(isEnding ? VKTextColor.danger : Color.secondary)
-                        // Two digits' room, so that the code does not move at nine seconds.
-                        .frame(minWidth: VKSpace.xl, alignment: .trailing)
-                }
-                .accessibilityElement()
-                .accessibilityLabel("\(remaining) seconds left")
+                TOTPCountdown(remaining: remaining, period: totp.period)
             }
         }
+    }
+}
+
+/// The time a code still has: a ring that empties, and the seconds.
+struct TOTPCountdown: View {
+    let remaining: Int
+    let period: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.vkAccent) private var accent
+
+    var body: some View {
+        let isEnding = remaining <= TOTP.endingSeconds
+        HStack(spacing: VKSpace.xxs) {
+            ZStack {
+                Circle()
+                    .stroke(VKSurface.hover, lineWidth: 2.5)
+                Circle()
+                    .trim(from: 0, to: max(0, min(1, Double(remaining) / Double(period))))
+                    .stroke(isEnding ? .red : accent.swatchColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: remaining)
+            }
+            .frame(width: 14, height: 14)
+            Text("\(remaining)s")
+                .font(.callout.monospacedDigit())
+                .contentTransition(.numericText(countsDown: true))
+                .foregroundStyle(isEnding ? VKTextColor.danger : Color.secondary)
+                // Two digits' room, so that the code does not move at nine seconds.
+                .frame(minWidth: VKSpace.xl, alignment: .trailing)
+        }
+        .accessibilityElement()
+        .accessibilityLabel("\(remaining) seconds left")
+    }
+}
+
+extension TOTP {
+    /// A code is about to change when it has no more than this left.
+    static let endingSeconds = 5
+
+    /// Ticks as each second begins, which is when a code changes.
+    static var clock: PeriodicTimelineSchedule {
+        .init(from: Date(timeIntervalSince1970: Date.now.timeIntervalSince1970.rounded(.down)), by: 1)
     }
 }

@@ -133,6 +133,8 @@ struct MainView: View {
         Group {
             switch tool {
             case nil: searchPage
+            case .codes: CodesView(model: model, status: status, onBack: goBack, onShow: show, action: action,
+                                   isCovered: hasOpenSheet)
             case .paste: PasteChatView(model: model, conversation: pasteConversation, onBack: goBack)
             case .generated: GeneratedPasswordsView(model: model, onBack: goBack, onSave: { editor = .generated($0) })
             case .check: PasswordCheckView(model: model, status: status, onBack: goBack, onShow: show, action: action,
