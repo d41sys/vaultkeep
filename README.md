@@ -268,7 +268,7 @@ For a copy that survives this Mac, open Settings, choose Backups and pick a Back
 
 To see that your master password still opens a backup, a copy in the Backup Folder or any vault file, choose Check a Backup… there. It shows when the vault in the file was last changed and how many items it holds, and changes nothing.
 
-To bring back something you deleted, look in [Recently Deleted](#what-you-can-save) first. If it is no longer there, open Settings, choose Backups, open a backup and copy it back. Every backup, encrypted copy and copy in a Backup Folder also holds, whole, what was in Recently Deleted when it was made. If the vault file is damaged or missing, VaultKeep says so and offers to open a backup. You can also read a backup from the terminal; see [CLI.md](CLI.md#read-a-file-without-the-app).
+To bring back something you deleted, look in [Recently Deleted](#what-you-can-save) first. If it is no longer there, open Settings, choose Backups, open a backup and copy it back. An item you overwrote by mistake is marked "Changed since" there. In the Mac app, click Compare to see it then and now, and put back all of its old values or only some. Every backup, encrypted copy and copy in a Backup Folder also holds, whole, what was in Recently Deleted when it was made. If the vault file is damaged or missing, VaultKeep says so and offers to open a backup. You can also read a backup from the terminal; see [CLI.md](CLI.md#read-a-file-without-the-app).
 
 ## Development
 

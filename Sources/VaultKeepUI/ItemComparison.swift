@@ -3,26 +3,32 @@ import SwiftUI
 import VaultCore
 
 /// A value that items do not all have alike, as they have it, in their order.
-struct ComparedValue: Identifiable, Equatable {
+struct ComparedValue: Identifiable {
     let id: Int
     let label: String
     let isSecret: Bool
     let values: [String]
+    /// Gives the second item the value of the first.
+    let copy: (CredentialDraft, inout CredentialDraft) -> Void
 
     /// The values in which `items` differ. Two fields of an item with one name are compared in their order.
     static func differences(between items: [CredentialDraft]) -> [ComparedValue] {
         var rows: [ComparedValue] = []
-        func add(_ label: String, isSecret: Bool = false, _ value: (CredentialDraft) -> String) {
+        func add(_ label: String, isSecret: Bool = false, _ value: (CredentialDraft) -> String,
+                 copy: @escaping (CredentialDraft, inout CredentialDraft) -> Void) {
             let values = items.map(value)
             if !values.dropFirst().allSatisfy({ $0.hasSameBytes(as: values[0]) }) {
-                rows.append(ComparedValue(id: rows.count, label: label, isSecret: isSecret, values: values))
+                rows.append(ComparedValue(id: rows.count, label: label, isSecret: isSecret, values: values, copy: copy))
             }
+        }
+        func add(_ label: String, isSecret: Bool = false, _ path: WritableKeyPath<CredentialDraft, String>) {
+            add(label, isSecret: isSecret) { $0[keyPath: path] } copy: { $1[keyPath: path] = $0[keyPath: path] }
         }
         func yes(_ value: Bool) -> String { value ? "Yes" : "No" }
         add("Title", \.title)
         add("Username", \.username)
         add("Password", isSecret: true, \.password)
-        add("Websites") { $0.urls.joined(separator: "\n") }
+        add("Websites") { $0.urls.joined(separator: "\n") } copy: { $1.urls = $0.urls }
         add("Name on card", \.card.holder)
         add("Card number", isSecret: true, \.card.number)
         add("Expiry date", \.card.expiry)
@@ -33,16 +39,35 @@ struct ComparedValue: Identifiable, Equatable {
         add(items.first?.kind == .note ? "Text" : "Notes", isSecret: true, \.notes)
         for (name, count) in fields(of: items) {
             for index in 0..<count {
-                func field(_ item: CredentialDraft) -> CustomField? {
-                    item.customFields.filter { $0.name == name }.dropFirst(index).first
+                func place(_ item: CredentialDraft) -> Int? {
+                    item.customFields.indices.filter { item.customFields[$0].name == name }.dropFirst(index).first
                 }
-                add(name.isEmpty ? "Field" : name, isSecret: items.contains { field($0)?.isSecret == true }) { field($0)?.value ?? "" }
+                func field(_ item: CredentialDraft) -> CustomField? { place(item).map { item.customFields[$0] } }
+                add(name.isEmpty ? "Field" : name, isSecret: items.contains { field($0)?.isSecret == true }) {
+                    field($0)?.value ?? ""
+                } copy: { source, item in
+                    switch (place(source), place(item)) {
+                    case (let from?, let to?): item.customFields[to] = source.customFields[from]
+                    case (let from?, nil):
+                        item.customFields.insert(source.customFields[from], at: min(from, item.customFields.count))
+                    case (nil, let to?): item.customFields.remove(at: to)
+                    case (nil, nil): break
+                    }
+                }
             }
         }
-        add("Tags") { $0.tags.joined(separator: ", ") }
-        add("Favorite") { yes($0.favorite) }
-        add("In the archive") { yes($0.archived) }
+        add("Tags") { $0.tags.joined(separator: ", ") } copy: { $1.tags = $0.tags }
+        add("Favorite") { yes($0.favorite) } copy: { $1.favorite = $0.favorite }
+        add("In the archive") { yes($0.archived) } copy: { $1.archived = $0.archived }
         return rows
+    }
+
+    /// `item` with the values that `source` has in `rows`. From the last to the first: a field that goes moves those
+    /// after it.
+    static func copy(_ rows: [ComparedValue], from source: CredentialDraft, to item: CredentialDraft) -> CredentialDraft {
+        var item = item
+        for row in rows.reversed() { row.copy(source, &item) }
+        return item
     }
 
     /// The names of the custom fields in the order they come, and how many of one item have each.

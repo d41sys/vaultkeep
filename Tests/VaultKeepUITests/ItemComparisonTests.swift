@@ -32,4 +32,40 @@ import VaultCore
         add()
         #expect(shown() == 1)
     }
+
+    @Test func valuesAreCopiedOneByOne() {
+        var old = CredentialDraft(title: "Shop", urls: ["https://a.example"], username: "ada", password: "1", tags: ["x"])
+        old.customFields = ["A", "B", "C"].map { CustomField(name: $0, value: $0) }
+        var now = CredentialDraft(title: "Shop", urls: [], username: "bob", password: "2", notes: "new")
+        now.customFields = [CustomField(name: "N", value: "1"), CustomField(name: "N", value: "2"), CustomField(name: "B", value: "b")]
+        now.favorite = true
+        let rows = ComparedValue.differences(between: [old, now])
+        #expect(ComparedValue.copy(rows, from: old, to: now) == old)
+        var some = now
+        some.username = "ada"
+        #expect(ComparedValue.copy(rows.filter { $0.label == "Username" }, from: old, to: now) == some)
+    }
+
+    @Test func aBackupTellsWhichItemsChangedSinceIfItIsOfThisVault() throws {
+        let kdf = KDFParams(memoryKiB: 8, iterations: 1, parallelism: 1, salt: Data(repeating: 1, count: 16))
+        let vault = try UnlockedVault.create(password: "pw", kdf: kdf)
+        let ids = ["Same", "Note changed", "Lost", "Changed and back"].map { vault.add(CredentialDraft(title: $0, username: $0, password: "1")).id }
+        let backup = try UnlockedVault.open(vault.serialized(), password: "pw")
+        func set(_ index: Int, notes: String) throws {
+            var draft = CredentialDraft(try #require(vault[ids[index]]))
+            draft.notes = notes
+            try vault.update(ids[index], to: draft)
+        }
+        try set(1, notes: "n"); try set(3, notes: "n"); try set(3, notes: "")
+        try vault.delete(ids[2])
+        var contents = BackupContents(backup, comparedTo: vault)
+        #expect(contents.changed == [ids[1]])
+        #expect(contents.items.prefix(2).map(\.id) == [ids[2], ids[1]])
+        try set(1, notes: "")
+        contents.compare(to: vault)
+        #expect(contents.changed.isEmpty)
+
+        let other = try UnlockedVault.create(password: "pw", kdf: kdf)
+        #expect(BackupContents(backup, comparedTo: other).changed.isEmpty)
+    }
 }
