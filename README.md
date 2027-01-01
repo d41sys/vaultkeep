@@ -75,6 +75,8 @@ Screenshots and shared screens leave VaultKeep out, so that a password is not sh
 
 Each can have custom fields, tags and a favorite mark.
 
+**A username of its own.** Click Generate beside the username of a login to get random words with a number, your own address with a tag, such as `ada+k3v9xq@example.com`, or a new name at a domain of yours. No two websites then have the same one, and an unwanted mail shows which of them passed it on. A tag only works if your mail provider supports it. VaultKeep offers the address that most of your logins use.
+
 **Archive.** Put an item there that you no longer use but want to keep. It is not listed with the others, filled in or suggested, until you take it out again.
 
 **Recently Deleted.** A deleted item stays there whole for 30 days. To get it back, open Recently Deleted and click Put Back. After 30 days, or when you choose Delete Now or Empty, it is removed from the vault for good. Until then it is also whole in every backup, encrypted copy and Backup Folder copy you or VaultKeep make. Removing it does not reach copies made earlier: they still hold it.
