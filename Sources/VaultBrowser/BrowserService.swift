@@ -356,7 +356,7 @@ public final class BrowserService {
         // The user may have locked the vault while the window was up.
         guard let vault = provider.vault else { throw .locked }
         guard let id = chosen else { return .init(result: .declined, login: nil) }
-        guard let existing = vault[id] else { throw .notFound }
+        guard let existing = vault[id], existing.isLoginInUse else { throw .notFound }
         var updated = CredentialDraft(existing)
         // The window says why and does not offer it; the login may have changed under it.
         guard !updated.mustNotRemember(origin) else { return .init(result: .declined, login: nil) }

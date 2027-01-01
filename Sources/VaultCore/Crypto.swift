@@ -141,6 +141,8 @@ public struct SealedRecord: Codable, Equatable, Sendable {
             let credential = try JSONDecoder().decode(Credential.self, from: plain)
             guard credential.id == id else { throw VaultError.wrongPasswordOrCorrupted }
             return credential
+        } catch VaultError.unsupportedFormat(let format) {
+            throw VaultError.unsupportedFormat(format)
         } catch {
             throw VaultError.wrongPasswordOrCorrupted
         }

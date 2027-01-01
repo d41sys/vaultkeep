@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 @testable import VaultCore
@@ -46,6 +47,23 @@ private func makeVault() throws -> UnlockedVault { try .create(password: "pw", k
         #expect(!vault.hasUnsavedChanges)
     }
 
+    /// Calling it damaged would get it replaced with a backup.
+    @Test func aKindThisVersionDoesNotKnowIsOfANewerVersion() throws {
+        let vault = try makeVault()
+        let login = vault.add(CredentialDraft(title: "Mail"))
+        var file = try JSONDecoder().decode(VaultFile.self, from: vault.serialized())
+        var record = try #require(JSONSerialization.jsonObject(with: JSONEncoder.canonical.encode(login)) as? [String: Any])
+        record["kind"] = "passkey"
+        let key = SymmetricKey(data: vault.vaultKeyData)
+        file.records[0].box = try #require(AES.GCM.seal(
+            JSONSerialization.data(withJSONObject: record), using: key,
+            authenticating: SealedRecord.aad(vaultID: vault.vaultID, recordID: login.id)).combined)
+        let data = try JSONEncoder.canonical.encode(file)
+
+        #expect(throws: VaultError.unsupportedFormat(3)) { try UnlockedVault.open(data, password: "pw") }
+        #expect(throws: VaultError.unsupportedFormat(3)) { try vault.absorb(data) }
+    }
+
     @Test func everyKindSurvivesSavingAndEditing() throws {
         let vault = try makeVault()
         let note = vault.add(CredentialDraft(title: "Recovery", notes: "secret text", kind: .note))
@@ -85,6 +103,10 @@ private func makeVault() throws -> UnlockedVault { try .create(password: "pw", k
         // It still counts when a login is saved, or it would be there twice.
         #expect(vault.duplicates(of: CredentialDraft(urls: [url], username: "mai", password: "new")).map(\.id) == [login.id])
         #expect(vault.newLogins(among: [CredentialDraft(urls: [url], username: "mai", password: "new")]).isEmpty)
+        // An update goes to the first one, which must be one in use.
+        let used = vault.add(CredentialDraft(title: "Z shop", urls: [url], username: "mai", password: "p"))
+        #expect(vault.duplicates(of: CredentialDraft(urls: [url], username: "mai")).map(\.id) == [used.id, login.id])
+        try vault.delete(used.id)
 
         try vault.delete(login.id)
         #expect(vault.duplicates(of: CredentialDraft(urls: [url], username: "mai", password: "new")).isEmpty)
@@ -183,6 +205,40 @@ private func makeVault() throws -> UnlockedVault { try .create(password: "pw", k
         #expect(b.recentlyDeleted.map(\.id) == [id] && b.recentlyDeleted[0].password.value == "two")
     }
 
+    /// The edit was made on a device that had not heard of the deletion. Nobody decided to lose it, so it must be there
+    /// whoever that device meets first, also once the item is put back.
+    @Test(arguments: [false, true])
+    func anEditTheRemovalNeverSawIsNotLost(meetsTheRemovalFirst: Bool) throws {
+        let (a, b, id) = try pair()
+        let c = UnlockedVault.join(a.identity)
+        c.merge(a.changes(since: 0))
+        try a.delete(id)
+        sync(a, b)
+        try edit(c, id) { $0.password = "two" }
+        try b.restore(id)
+        #expect(a.removeExpired(at: later))
+
+        for other in meetsTheRemovalFirst ? [a, b] : [b, a] { sync(c, other) }
+        sync(a, b)
+
+        for device in [a, b, c] {
+            #expect(device[id]?.password.value == "two")
+            #expect(device[id]?.passwordHistory.map(\.password) == ["one"])
+        }
+        #expect(a[id] == b[id] && b[id] == c[id])
+    }
+
+    /// The same without anyone putting it back: it comes back to where it can be seen.
+    @Test func anItemEditedElsewhereComesBackAfterItsTimeWasUp() throws {
+        let (a, b, id) = try pair()
+        try a.delete(id)
+        try edit(b, id) { $0.notes = "new" }
+        #expect(a.removeExpired(at: later))
+        sync(a, b)
+        #expect(a[id] == b[id] && a[id]?.notes.value == "new" && a[id]?.password.value == "one")
+        #expect(a.merge(b.changes(since: 0)).isEmpty && b.merge(a.changes(since: 0)).isEmpty)
+    }
+
     @Test func removingForGoodWinsOverWhatWasBeforeIt() throws {
         let (a, b, id) = try pair()
         try a.delete(id)
@@ -200,11 +256,10 @@ private func makeVault() throws -> UnlockedVault { try .create(password: "pw", k
         #expect(a[kept.id] != nil)
     }
 
-    /// Three devices make random changes and syncs; once everyone has met everyone, all hold the same, and no password
-    /// that an item in the vault ever had is lost.
+    /// Three devices make random changes and syncs; once everyone has met everyone, all hold the same.
     @Test func devicesAgreeInWhateverOrderTheyMeet() throws {
         var random = SeededGenerator(seed: 20_270_101)
-        for _ in 0..<150 {
+        for _ in 0..<300 {
             let a = try makeVault()
             let devices = [a, UnlockedVault.join(a.identity), UnlockedVault.join(a.identity)]
             let id = a.add(CredentialDraft(title: "T", password: "0").asCard(CardDetails(number: "0"))).id

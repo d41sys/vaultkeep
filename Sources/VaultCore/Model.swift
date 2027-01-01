@@ -119,7 +119,7 @@ public struct Card: Codable, Equatable, Sendable {
     private static let fields: [WritableKeyPath<Card, Versioned<String>> & Sendable] =
         [\.holder, \.number, \.expiry, \.code, \.pin]
 
-    var lastModified: Stamp { Self.fields.map { self[keyPath: $0].stamp }.max()! }
+    var stamps: [Stamp] { Self.fields.map { self[keyPath: $0].stamp } }
 
     func merged(with other: Card) -> Card {
         var m = self
@@ -186,7 +186,10 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
-        kind = try c.decodeIfPresent(ItemKind.self, forKey: .kind) ?? .login
+        let kindName = try c.decodeIfPresent(String.self, forKey: .kind) ?? ItemKind.login.rawValue
+        // Not damage, which would get the file replaced.
+        guard let kind = ItemKind(rawValue: kindName) else { throw VaultError.unsupportedFormat(VaultFile.currentFormat + 1) }
+        self.kind = kind
         title = try c.decode(Versioned<String>.self, forKey: .title)
         urls = try c.decode(Versioned<[String]>.self, forKey: .urls)
         username = try c.decode(Versioned<String>.self, forKey: .username)
@@ -212,14 +215,28 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
         passwordHistory = source.passwordHistory
     }
 
-    public var lastModified: Stamp {
+    public var lastModified: Stamp { (valueStamps + [trashed.stamp, deleted.stamp]).max()! }
+
+    /// Of everything a user can edit, always in the same order.
+    private var valueStamps: [Stamp] {
         [title.stamp, urls.stamp, username.stamp, password.stamp, notes.stamp, totpSecret.stamp,
-         customFields.stamp, tags.stamp, favorite.stamp, archived.stamp, trashed.stamp, deleted.stamp,
-         card?.lastModified ?? deleted.stamp].max()!
+         customFields.stamp, tags.stamp, favorite.stamp, archived.stamp] + (card?.stamps ?? [])
     }
 
     /// Removed for good. Putting an item back counts more than a removal from before that.
     var isRemoved: Bool { deleted.value && deleted.stamp >= trashed.stamp }
+
+    /// Removed because its time in Recently Deleted was up, which `UnlockedVault.removeExpired` dates back to when it got
+    /// there, and not because the user said so.
+    private var isExpired: Bool { isRemoved && trashed.value && deleted.stamp == trashed.stamp }
+
+    /// Whether this record, which has its values, takes the place of `removed`, which lost them: it was put back later,
+    /// or it holds an edit from a device that had not heard of the deletion, which nobody decided to lose. What is
+    /// left of a removed record still has the stamps of the values it had.
+    private func outlives(_ removed: Credential) -> Bool {
+        trashed.stamp > removed.deleted.stamp
+            || removed.isExpired && zip(valueStamps, removed.valueStamps).contains { $0 > $1 }
+    }
 
     public var isInTrash: Bool { trashed.value && !isRemoved }
 
@@ -309,10 +326,13 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
         passwordHistory = Self.normalizedHistory(passwordHistory + [PasswordHistoryEntry(password: old.value, stamp: old.stamp)])
     }
 
-    /// Field-wise last-writer-wins, history as a set union. Commutative, associative and idempotent,
-    /// so devices converge regardless of sync order or repeated syncs.
+    /// Field-wise last-writer-wins, history as a set union. Commutative and idempotent, and associative except for a
+    /// removed record, so devices converge regardless of sync order or repeated syncs.
     public func merged(with other: Credential) -> Credential {
         precondition(id == other.id, "merging different records")
+        // Only one side has the values then, and the emptied ones must not count as edits.
+        if other.isRemoved, !isRemoved, outlives(other) { return self }
+        if isRemoved, !other.isRemoved, other.outlives(self) { return other }
         var m = self
         m.title = title.merged(with: other.title)
         m.urls = urls.merged(with: other.urls)
@@ -331,9 +351,6 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
             m.wipe()
             return m
         }
-        // Put back after the removal: only the other side has the values, and the emptied ones must not count as edits.
-        if isRemoved { return other }
-        if other.isRemoved { return self }
         // The password that lost a concurrent edit is kept, never silently dropped.
         var history = passwordHistory + other.passwordHistory
         for candidate in [password, other.password] where candidate != m.password && !candidate.value.isEmpty {
