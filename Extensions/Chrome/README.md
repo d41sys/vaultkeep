@@ -123,7 +123,7 @@ extension ID shown in `chrome://extensions` (`chrome-extension://jnpmkdcgfenmdid
 - On a site without a login, the toolbar popup warns when the address only looks like one a login is saved for: a letter
   changed, added, missing or swapped (`paypa1.com`), a letter of another script, or the saved name inside another one
   (`paypal.com.login.example`, `paypal-login.example`). The app compares on this Mac and answers with the saved domain and
-  nothing else. **This is a site I trust** ends the warning in the popup for that scheme, host and port. Names under five
+  nothing else. **This is a site I trust** ends the warning in the popup for that scheme, host and port, until you click **Warn again**. Names under five
   letters give one only for letters that look the same, and the same name with another ending, such as
   `google.de`, gives no warning. No warning does not mean that a site is genuine.
 - **Add this site to a login**, a button in the popup on a site without a login and otherwise under its **⋯** button,

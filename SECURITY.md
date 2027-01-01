@@ -56,7 +56,7 @@ Reading a file with `--vault` does not use the app or an approval. It needs the 
 
 ## Chrome
 
-The extension asks only for logins saved for the site of the page, so a web page cannot ask for another site's logins. The app cannot see the page: it trusts an approved browser to say which site that is. A tampered extension, or a program that got hold of its key, could ask for one site after another. Before you approve a browser, compare the six digits in the browser and in VaultKeep. A preview build keeps the approval only until VaultKeep quits.
+The extension asks only for logins saved for the site of the page, so a web page cannot ask for another site's logins. The app cannot see the page: it trusts an approved browser to say which site that is. A tampered extension, or a program that got hold of its key, could ask for one site after another. Where no login is saved, the extension also learns whether the address only looks like one that is, and then the domain of that login and nothing else of it. Before you approve a browser, compare the six digits in the browser and in VaultKeep. A preview build keeps the approval only until VaultKeep quits.
 
 The VaultKeep item in Chrome's right-click menu needs the permission `contextMenus`, which lets the extension add to that menu and see which field's page you chose it on. Chrome shows no warning for it. It fills only the field you clicked, by the same rules.
 

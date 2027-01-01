@@ -39,8 +39,10 @@ async function openPopup(app) {
             app.answer = null;
             return ok(answer);
           }
-          case 'lookalike': return app.original ? ok({ original: app.original }) : { ok: false, error: 'bad-request' };
-          case 'trust-site': return ok(undefined);
+          case 'lookalike': return app.original ? ok({ site: 'https://paypa1.example', ...(app.trusted ? { trusted: true } : { original: app.original }) })
+            : { ok: false, error: 'bad-request' };
+          case 'trust-site': app.trusted = true; return ok(undefined);
+          case 'trust-remove': app.trusted = false; return ok(undefined);
           default: return { ok: false, error: 'internal-error' };
         }
       },
@@ -116,5 +118,10 @@ test('a site that only looks like a saved one is warned about, unless it has a l
   assert.equal(elements['lookalike-title'].textContent, 'This is not paypal.com, where you have a login.');
   await click('trust');
   assert.equal(elements.lookalike.hidden, true);
-  assert.deepEqual(sent.at(-1), { type: 'trust-site', tabId: 7 });
+  assert.deepEqual(sent.at(-1), { type: 'trust-site', tabId: 7, site: 'https://paypa1.example' });
+  assert.equal(elements.trusted.hidden, false);
+  assert.match(elements['trusted-text'].textContent, /^You trust https:\/\/paypa1\.example/);
+  await click('warn-again');
+  assert.equal(elements.trusted.hidden, true);
+  assert.equal(elements.lookalike.hidden, false);
 });

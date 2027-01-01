@@ -33,10 +33,11 @@ public struct PasswordOptions: Equatable, Sendable {
     /// The same without symbols or without look-alikes. Rules come first: a set they require stays as it is where
     /// nothing else of it would be left. `isKept` tells whether symbols are in or out as asked.
     public func choosing(symbols: Bool, lookAlikes: Bool) -> (options: PasswordOptions, isKept: Bool) {
-        let special = Set(PasswordCharacters.special)
+        // Not only those that the app uses itself: a site's rules can bring others, such as a slash.
+        let isSymbol = { (character: Character) in !character.isLetter && !character.isNumber }
         var result = self
         if !symbols {
-            let without = { (set: [Character]) in set.filter { !special.contains($0) } }
+            let without = { (set: [Character]) in set.filter { !isSymbol($0) } }
             let required = result.required.compactMap { set in
                 let rest = without(set)
                 return rest.isEmpty ? (hasUsualSets ? nil : set) : rest
@@ -48,7 +49,7 @@ public struct PasswordOptions: Equatable, Sendable {
             result.required = result.required.map(PasswordCharacters.unambiguous)
             result.allowed = PasswordCharacters.unambiguous(result.allowed)
         }
-        let hasSymbols = (result.required.joined() + result.allowed).contains(where: special.contains)
+        let hasSymbols = (result.required.joined() + result.allowed).contains(where: isSymbol)
         return (result, hasSymbols == symbols)
     }
 }

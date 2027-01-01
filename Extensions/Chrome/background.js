@@ -357,12 +357,17 @@ const handlers = {
   // The app writes the clipboard, so the copy is cleared later and stays on this Mac.
   'popup-copy': async (m) => call('copy', { id: m.id, field: m.field, url: await tabURL(m.tabId) }),
   'popup-fill': (m) => (m.field ? fillField(m.tabId, m.field, m.id) : fillTab(m.tabId, m.id)),
-  // The saved site that this one only looks like, unless the user said that it is no imitation.
+  // The saved site that this one only looks like, or the user's word that it is no imitation.
   'lookalike': async (m) => {
-    const url = await tabURL(m.tabId);
-    return await trusted.has(url) ? {} : call('check-site', { url });
+    const url = await tabURL(m.tabId), site = new URL(url).origin;
+    return await trusted.has(url) ? { site, trusted: true } : { site, ...await call('check-site', { url }) };
   },
-  'trust-site': async (m) => trusted.add(await tabURL(m.tabId)),
+  // `m.site` is what the popup showed. The tab may have gone elsewhere since.
+  'trust-site': async (m) => {
+    if (new URL(await tabURL(m.tabId)).origin !== m.site) throw new VaultKeepError('page-changed');
+    await trusted.add(m.site);
+  },
+  'trust-remove': (m) => trusted.remove(m.site),
   'add-site': async (m) => addSite(await tabURL(m.tabId)),
   'add-site-answer': async (m) => addSiteAnswer(await tabURL(m.tabId)),
   'unsaved-list': () => unsaved.list(),
@@ -426,7 +431,7 @@ const handlers = {
 
 const popupOnly = new Set(['status', 'popup-list', 'popup-copy', 'popup-fill', 'unsaved-list', 'unsaved-dismiss',
   'never-state', 'never-remove', 'add-site', 'add-site-answer', 'password-choices',
-  'lookalike', 'trust-site']);
+  'lookalike', 'trust-site', 'trust-remove']);
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const handler = handlers[message?.type];

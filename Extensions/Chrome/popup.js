@@ -21,6 +21,7 @@ const MESSAGES = {
   'copy-failed': 'VaultKeep could not put it on the clipboard. Copy it in the app.',
   'not-found': 'That login is no longer saved for this site.',
   'storage-failed': 'Chrome could not change this setting. Saving is still off for this site.',
+  'page-changed': 'Nothing was changed: the tab shows another site now. Open this window again.',
 };
 
 const UNSAVED_REASONS = {
@@ -215,17 +216,30 @@ async function list() {
   $('add').hidden = logins.length > 0;
   $('more').hidden = !logins.length;
   // Not waited for: the popup is there as fast as without this. An app from before it does not know the question.
-  $('lookalike').hidden = true;
+  $('lookalike').hidden = $('trusted').hidden = true;
   if (!logins.length) warnOfLookalike().catch(() => {});
   return result;
 }
 
+/** The site that the warning, or the word that there is none, is about. */
+let comparedSite;
+
 /** Says why there is nothing to fill where the address only looks like that of a saved site. */
 async function warnOfLookalike() {
-  const { original } = await ask({ type: 'lookalike', tabId });
-  if (!original || logins.length) return;
+  const { site, original, trusted } = await ask({ type: 'lookalike', tabId });
+  if (logins.length) return;
+  comparedSite = site;
+  if (trusted) return showTrusted();
+  $('trusted').hidden = true;
+  if (!original) return;
   $('lookalike-title').textContent = `This is not ${original}, where you have a login.`;
   $('lookalike').hidden = false;
+}
+
+function showTrusted() {
+  $('lookalike').hidden = true;
+  $('trusted-text').textContent = `You trust ${comparedSite}, so its address is not compared with your saved sites.`;
+  $('trusted').hidden = false;
 }
 
 async function addSite() {
@@ -292,8 +306,16 @@ $('connect').addEventListener('click', async () => {
 
 $('trust').addEventListener('click', async () => {
   try {
-    await ask({ type: 'trust-site', tabId });
-    $('lookalike').hidden = true;
+    await ask({ type: 'trust-site', tabId, site: comparedSite });
+    showTrusted();
+  } catch (e) {
+    say(e.message);
+  }
+});
+$('warn-again').addEventListener('click', async () => {
+  try {
+    await ask({ type: 'trust-remove', site: comparedSite });
+    await warnOfLookalike();
   } catch (e) {
     say(e.message);
   }

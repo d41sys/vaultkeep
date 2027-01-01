@@ -4,25 +4,30 @@ import Foundation
 /// password does. This is for a warning: `URLMatcher` alone decides what is filled where.
 struct LookalikeSites {
     private let saved: [Name]
+    /// Sites that only end a warning.
+    private let quiet: [Name]
 
-    init(addresses: some Sequence<String>) {
-        var known = Set<String>()
-        saved = addresses.compactMap(Name.init).filter { known.insert($0.domain).inserted }
+    /// No site of `known` is named in a warning, and there is none about it.
+    init(addresses: some Sequence<String>, known: some Sequence<String> = []) {
+        var domains = Set<String>()
+        saved = addresses.compactMap(Name.init).filter { domains.insert($0.domain).inserted }
+        quiet = known.compactMap(Name.init).filter { domains.insert($0.domain).inserted }
     }
 
     /// The saved domain that the site at `address` looks like, and is not. Nil also where a login is saved for that
     /// domain, whatever the scheme and port, and for the same name in another country: google.de is no lookalike of
     /// google.com.
     func original(of address: String) -> String? {
-        guard let page = Name(address), !saved.contains(where: { $0.domain == page.domain || $0.label == page.label })
-        else { return nil }
+        guard let page = Name(address) else { return nil }
+        let isKnown = { (name: Name) in name.domain == page.domain || name.label == page.label }
+        guard !saved.contains(where: isKnown), !quiet.contains(where: isKnown) else { return nil }
         let found = saved.first { page.hasShape(of: $0) } ?? saved.first { page.contains($0) }
             ?? saved.first { page.isOneLetter(from: $0) }
         return found?.domain
     }
 
     private struct Name {
-        /// What somebody registered: "example.co.uk" of "www.example.co.uk".
+        /// What somebody registered: "example.co.uk" of "www.example.co.uk", "shop.github.io" of "www.shop.github.io".
         let domain: String
         /// The first part of it, in the letters a person sees.
         let label: String
@@ -30,6 +35,8 @@ struct LookalikeSites {
         let shape: [Character]
         /// The same of all that stands before the ending of the address, its parts between dots.
         let wholeShape: String
+        /// The same of each of these parts that has a hyphen.
+        let hyphenated: [String]
         /// The same of `domain`.
         let domainShape: String
 
@@ -38,13 +45,14 @@ struct LookalikeSites {
             let parts = host.split(separator: ".").map(String.init)
             // "localhost", and the number of a computer in place of a name.
             guard parts.count > 1, let last = parts.last, !last.allSatisfy(\.isNumber) else { return nil }
-            let isCountryName = parts.count > 2 && last.count == 2
-                && URLMatcher.secondLevelNames.contains(parts[parts.count - 2][...])
-            let ending = isCountryName ? 2 : 1
+            let isShared = parts.count > 2 && (Self.sharedEndings.contains(parts.suffix(2).joined(separator: "."))
+                || last.count == 2 && URLMatcher.secondLevelNames.contains(parts[parts.count - 2][...]))
+            let ending = isShared ? 2 : 1
             domain = parts.suffix(ending + 1).joined(separator: ".")
             label = Self.readable(parts[parts.count - ending - 1])
             shape = Array(Self.shape(label))
             wholeShape = Self.parted(parts.dropLast(ending))
+            hyphenated = parts.dropLast(ending).filter { $0.contains("-") }.map { Self.parted([$0]) }
             domainShape = Self.parted(parts.suffix(ending + 1)[...])
         }
 
@@ -56,7 +64,8 @@ struct LookalikeSites {
         func contains(_ other: Name) -> Bool {
             guard other.shape.count >= 5 else { return false }
             if wholeShape.contains(other.domainShape) { return true }
-            return label.contains("-") && Self.parted([label]).contains(Self.parted([other.label]))
+            let name = Self.parted([other.label])
+            return hyphenated.contains { $0.contains(name) }
         }
 
         /// One letter is another one, too many, missing or has changed places with the next.
@@ -96,6 +105,20 @@ struct LookalikeSites {
             if shape.contains("vv") { shape = shape.replacing("vv", with: "w") }
             return shape
         }
+
+        /// Endings under which each name has an owner of its own, besides those like "co.uk": what hosts give to everybody,
+        /// and some of countries. There are thousands. One that is missing here counts as one owner.
+        private static let sharedEndings: Set<String> = [
+            "amplifyapp.com", "appspot.com", "azurewebsites.net", "blogspot.com", "cloudfront.net", "duckdns.org",
+            "firebaseapp.com", "fly.dev", "framer.app", "framer.website", "github.io", "gitlab.io", "glitch.me", "herokuapp.com",
+            "lovable.app", "myshopify.com", "netlify.app", "ngrok-free.app", "ngrok.app", "ngrok.io", "onrender.com", "pages.dev",
+            "r2.dev", "replit.app", "surge.sh", "trycloudflare.com", "vercel.app", "web.app", "webflow.io", "weebly.com",
+            "wixsite.com", "wordpress.com", "workers.dev",
+            "go.id", "my.id", "or.id", "sch.id", "web.id", "firm.in", "gen.in", "ind.in", "ad.jp", "ed.jp", "go.jp", "gr.jp",
+            "lg.jp", "ne.jp", "or.jp", "go.ke", "ne.ke", "or.ke", "go.kr", "ne.kr", "or.kr", "pe.kr", "re.kr", "gob.ar", "gob.cl",
+            "gob.es", "gob.mx", "gob.pe", "nom.es", "gouv.fr", "govt.nz", "school.nz", "go.th", "in.th", "or.th", "bel.tr", "gen.tr",
+            "web.tr", "idv.tw", "ltd.uk", "me.uk", "nhs.uk", "plc.uk", "sch.uk", "id.vn", "info.vn", "name.vn", "pro.vn", "web.za",
+        ]
 
         /// Digits, and Cyrillic, Greek and other letters that look like one of a to z.
         private static let same: [Character: Character] = [
@@ -167,8 +190,9 @@ enum Punycode {
 }
 
 extension UnlockedVault {
-    /// The domain of a saved login that the site at `url` only looks like. Nil where a login is saved for that site.
+    /// The domain of a login in use that the site at `url` only looks like. Nil where an item is saved for that site, also
+    /// one in the archive.
     public func savedSite(lookingLike url: String) -> String? {
-        LookalikeSites(addresses: items.lazy.flatMap(\.urls.value)).original(of: url)
+        LookalikeSites(addresses: credentials.lazy.flatMap(\.urls.value), known: items.lazy.flatMap(\.urls.value)).original(of: url)
     }
 }

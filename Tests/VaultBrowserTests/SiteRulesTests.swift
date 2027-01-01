@@ -280,6 +280,9 @@ private struct Checker {
             "ten.example": "minlength: 6; maxlength: 10; required: lower; required: upper; required: digit;",
             "symbol.example": "minlength: 8; required: lower; required: [!#$];",
             "either.example": "minlength: 8; required: lower; required: [!#$], digit; allowed: ascii-printable;",
+            // Signs that the app does not use by itself, as on chase.com and apple.com.
+            "slash.example": "minlength: 8; required: lower; required: [!#$%+/=@~];",
+            "printable.example": "minlength: 8; required: lower; required: digit; allowed: ascii-printable;",
         ].mapValues { PasswordRules(parsing: $0) }
         func chosen(_ name: String, symbols: Bool = true, lookAlikes: Bool = true) throws -> (Set<Character>, isKept: Bool) {
             let rules = try #require(list[name])
@@ -287,13 +290,17 @@ private struct Checker {
                 .choosing(symbols: symbols, lookAlikes: lookAlikes)
             return (Set(options.required.joined() + options.allowed), isKept)
         }
-        let special = Set(PasswordCharacters.special)
+        let special = Set(PasswordCharacters.asciiPrintable.filter { !$0.isLetter && !$0.isNumber })
         #expect(try chosen("ten.example").isKept == false)
         #expect(try chosen("ten.example", symbols: false).isKept)
         let required = try chosen("symbol.example", symbols: false)
         #expect(!required.isKept && !required.0.isDisjoint(with: special))
         let either = try chosen("either.example", symbols: false)
         #expect(either.isKept && either.0.isDisjoint(with: special))
+        let slash = try chosen("slash.example", symbols: false)
+        #expect(!slash.isKept && slash.0.isSuperset(of: "!#$%+/=@~"))
+        let printable = try chosen("printable.example", symbols: false)
+        #expect(printable.isKept && printable.0.isDisjoint(with: special))
         #expect(try chosen("either.example", lookAlikes: false).0.isDisjoint(with: PasswordCharacters.ambiguous))
     }
 

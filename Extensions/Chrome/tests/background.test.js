@@ -380,15 +380,24 @@ test('a site is checked against the saved ones until the user trusts it', async 
   assert.equal(app.seen.at(-1), 'check-site');
   assert.deepEqual(app.payloads.at(-1), { url });
   const asked = app.seen.length;
-  await send({ type: 'trust-site', tabId: 1 });
-  assert.deepEqual(await send({ type: 'lookalike', tabId: 1 }), { ok: true, result: {} });
+  const site = 'https://paypa1.example';
+  // The tab went elsewhere after the warning.
+  url = 'https://other.example/';
+  assert.deepEqual(await send({ type: 'trust-site', tabId: 1, site }), { ok: false, error: 'page-changed' });
+  url = 'https://paypa1.example/next';
+  await send({ type: 'trust-site', tabId: 1, site });
+  assert.deepEqual(await send({ type: 'lookalike', tabId: 1 }), { ok: true, result: { site, trusted: true } });
   assert.equal(app.seen.length, asked);
   // That answer is for this address only.
   url = 'https://paypa1.example:8443/login';
   await send({ type: 'lookalike', tabId: 1 });
   assert.equal(app.seen.length, asked + 1);
+  await send({ type: 'trust-remove', site });
+  url = 'https://paypa1.example/login';
+  await send({ type: 'lookalike', tabId: 1 });
+  assert.equal(app.seen.length, asked + 2);
   const page = { id: 'ext', tab: { id: 1, url }, frameId: 0, url };
-  for (const type of ['lookalike', 'trust-site']) assert.equal(chrome.listener({ type, tabId: 1 }, page, () => {}), false);
+  for (const type of ['lookalike', 'trust-site', 'trust-remove']) assert.equal(chrome.listener({ type, tabId: 1 }, page, () => {}), false);
 });
 
 test('a page cannot make the app copy', async () => {

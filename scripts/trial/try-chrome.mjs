@@ -488,8 +488,10 @@ async function steps() {
     await popup.close();
     popup = await chrome.popup();
     await popup.sees('No saved logins for this site.');
-    await pause(1);
-    expect(/This is not/.test(await popup.eval('document.body.innerText')), false, 'the warning');
+    await popup.sees('You trust https://n0rthwind.example, so its address is not compared with your saved sites.');
+    await look('lookalike-trusted');
+    await popup.clickButton('Warn again');
+    await popup.sees('This is not northwind.example, where you have a login.');
     await popup.close();
   });
 

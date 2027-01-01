@@ -37,9 +37,9 @@ button.primary:focus-visible { outline-offset: 2px; }
 #menu button:active { transform: none; }
 #added { overflow-wrap: anywhere; }
 #added p { margin: 0; }
-#unsaved, #never, #added { background: var(--fill); border-radius: 8px; padding: 12px; }
-#never p { margin: 0; overflow-wrap: anywhere; }
-#never button, #lookalike button { width: 100%; margin-top: 8px; }
+#unsaved, #never, #added, #trusted { background: var(--fill); border-radius: 8px; padding: 12px; }
+#never p, #trusted p { margin: 0; overflow-wrap: anywhere; }
+#never button, #lookalike button, #trusted button { width: 100%; margin-top: 8px; }
 #lookalike { background: var(--warning); border-radius: 8px; padding: 12px; overflow-wrap: anywhere; }
 #lookalike h2 { font-size: 13px; margin: 0 0 4px; }
 #lookalike p { margin: 0; }
