@@ -33,7 +33,9 @@ enum ItemChange: Equatable {
     @MainActor
     func undo(in session: VaultSession) throws {
         switch self {
-        case .delete(let id): try session.restore(id)
+        case .delete(let id):
+            // A synced edit from another device may have brought it back already.
+            if session.vault?[id] == nil { try session.restore(id) }
         case .setArchived(let id, let isArchived): try Self.setArchived(id, !isArchived, in: session)
         }
     }

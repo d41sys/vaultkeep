@@ -234,6 +234,17 @@ import VaultPlatform
         }
     }
 
+    /// An edit on another device keeps an item out of Recently Deleted, and can arrive before the undo.
+    @Test func undoingADeleteOfAnItemThatIsBackAlreadyIsNoError() async throws {
+        try await withSession { session, id in
+            let change = ItemChange.delete(id)
+            try change.make(in: session)
+            try session.restore(id)
+            try change.undo(in: session)
+            #expect(session.vault?[id] != nil)
+        }
+    }
+
     @Test func undoingAnArchiveKeepsWhatChangedSince() async throws {
         try await withSession { session, id in
             let change = ItemChange.setArchived(id, true)
