@@ -134,7 +134,7 @@ Open Password Check from the search. It lists:
 
 Weak and reused passwords are found on your Mac. Exposed ones are looked up only when you press the button. VaultKeep then sends the first 5 characters of each password's SHA-1 hash to `api.pwnedpasswords.com`, and compares the answers on your Mac. It does not send the password, or which login it is for. If a check stops early, VaultKeep says how many passwords were checked. The results are gone when VaultKeep locks or quits.
 
-A password that is in none of the lists can still be known to someone. The check covers the current password of each login, not old or generated ones.
+A password that is in none of the lists can still be known to someone. The check covers the current password of each login. It leaves out the archive, Recently Deleted, and old or generated passwords.
 
 ## Export your logins
 
