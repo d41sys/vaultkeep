@@ -5,6 +5,8 @@
 #
 #   sh scripts/trial.sh [number of logins]      default: 10; 0 starts without a vault
 #
+# The vault also has a secure note, a card and an archived login, unless LOGINS_ONLY is set.
+#
 # Everything is in .build/trial-<number>, which stands in for ~/Library/Application Support:
 #   VaultKeep.app               opening it again always opens this vault, not yours
 #   VaultKeep/                  the vault, its backups and the sockets

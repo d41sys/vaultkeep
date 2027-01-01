@@ -27,8 +27,8 @@ const exitCodes = {
   10: 'the app is not running, or access is off',
   11: 'the vault is locked, or there is none',
   12: 'not approved',
-  13: 'no such login or field',
-  14: 'more than one login or field matches',
+  13: 'no such item or field',
+  14: 'more than one item or field matches',
   16: 'wrong master password, or a damaged file',
   64: 'wrong usage',
 };
@@ -50,19 +50,29 @@ const [bank, mail, deployBot, code] = [
   row('Harbor Code', 'harbor-deploy-bot', 'https://code.harbor.example'),
   row('Harbor Code', 'maitran', 'https://code.harbor.example'),
 ];
+// A card has the last digits of its number where a login has the username.
+const [card, note, archived] = [
+  row('Everyday Card', '4444', '', 'card'),
+  row('Recovery Codes', '', '', 'note'),
+  row('Closed Shop', 'mai', 'https://closed-shop.example'),
+];
+const noteText = 'Made-up 1111-2222\nMade-up 3333-4444';
 const everything = [
   row('Cloud Kitchen', 'mai.tran@example.com', 'https://cloudkitchen.example'),
   row('Đặt vé Tàu Nhanh', 'mai.tran@example.com', 'https://tau-nhanh.example'),
   row('Department of Extraordinarily Long Service Names, Online Portal for Residents',
     'a.really.long.address.that.does.not.fit@residents.department.example',
     'https://residents.a-very-long-subdomain-name.department.example/account/sign-in'),
+  card,
   deployBot, code,
   row('Home Wi-Fi', '', ''),
   bank, mail,
   row('Old Forum', 'mai', 'http://forum.test'),
   row('Paper Lantern Books', 'mai.tran@example.com', 'https://paperlantern.example'),
+  note,
 ].join('');
 
+const noSuchItem = 'No item matches. Name one by its full title or its identifier.\n';
 const done = (output = '', errors = '') => ({ output, errors, code: 0 });
 const fails = (exitCode, errors) => ({ output: '', errors, code: exitCode });
 
@@ -72,22 +82,39 @@ const reads = [
   ['list "SONG hong"', done(bank)],
   ['list --url https://code.harbor.example/login', done(deployBot + code)],
   ['list "nothing like this"', done()],
-  ['list forum --json', done('{"logins":[{"id":"<id>","tags":[],"title":"Old Forum","urls":["http://forum.test"],"username":"mai"}]}\n')],
+  ['list forum --json', done('{"cards":[],"logins":[{"archived":false,"id":"<id>","kind":"login","tags":[],'
+    + '"title":"Old Forum","urls":["http://forum.test"],"username":"mai"}],"notes":[]}\n')],
+  ['list --kind note', done(note)],
+  ['list --kind card --json', done('{"cards":[{"archived":false,"id":"<id>","kind":"card","last-digits":"4444","tags":[],'
+    + '"title":"Everyday Card","urls":[],"username":""}],"logins":[],"notes":[]}\n')],
+  ['list --archived', done(archived)],
+  ['list "closed shop"', done()],
   ['get "ngân hàng sông hồng"', done('id: <id>\ntitle: Ngân hàng Sông Hồng\nusername: 0900000000\nurls: https://nganhang.example\n'
     + 'tags: tài chính\npassword: (hidden)\ncustom:Số tài khoản: 0000 1234 5678\ncustom:PIN: (hidden)\n'
     + 'notes:\nGọi tổng đài nếu quên mã PIN.\n')],
   ['get "Northwind Mail" --reveal', done('id: <id>\ntitle: Northwind Mail\nusername: mai.tran@example.com\n'
     + `urls: https://mail.northwind.example\ntags: personal\npassword: ${invented(0)}-2\ntotp: <code>\ntotp-secret: JBSWY3DPEHPK3PXP\n`)],
-  ['get "Old Forum" --json', done('{"custom":[],"hidden":["password"],"id":"<id>","notes":"","tags":[],"title":"Old Forum",'
+  ['get "Old Forum" --json', done('{"archived":false,"custom":[],"hidden":["password"],"id":"<id>","kind":"login","notes":"",'
+    + '"tags":[],"title":"Old Forum",'
     + '"urls":["http://forum.test"],"username":"mai"}\n')],
+  ['get "Recovery Codes"', done('id: <id>\nkind: note\ntitle: Recovery Codes\ntags: work\nnotes: (hidden)\n')],
+  ['get "Recovery Codes" --field notes', done(`${noteText}\n`)],
+  ['get "Everyday Card"', done('id: <id>\nkind: card\ntitle: Everyday Card\nholder: MAI TRAN\nnumber: (hidden)\nexpiry: 08/29\n'
+    + 'code: (hidden)\npin: (hidden)\n')],
+  ['get "Everyday Card" --reveal', done('id: <id>\nkind: card\ntitle: Everyday Card\nholder: MAI TRAN\nnumber: 5555 5555 5555 4444\n'
+    + 'expiry: 08/29\ncode: 123\npin: 2468\n')],
+  ['get "Closed Shop" --archived', done('id: <id>\narchived: yes\ntitle: Closed Shop\nusername: mai\n'
+    + 'urls: https://closed-shop.example\npassword: (hidden)\n')],
+  ['get "Closed Shop"', fails(13, noSuchItem)],
+  ['get "Everyday Card" --kind note', fails(13, noSuchItem)],
   ['get "Northwind Mail" --field password', done(`${invented(0)}-2\n`)],
   ['get "Ngân hàng Sông Hồng" --field custom:PIN', done('240816\n')],
   ['get "Harbor Code" --username maitran --field urls', done('https://code.harbor.example\nhttps://harbor-code.test/login\n')],
   ['totp "Northwind Mail"', done('<code>\n', 'Seconds left: <n>\n')],
   ['totp "Northwind Mail" --json', done('{"code":"<code>","id":"<id>","remaining":<n>}\n')],
-  ['get "Northwind"', fails(13, 'No login matches. Name one by its full title or its identifier.\n')],
-  ['get "Old Forum" --field notes', fails(13, 'The login has no such field, or it is empty.\n')],
-  ['totp "Old Forum"', fails(13, 'The login has no such field, or it is empty.\n')],
+  ['get "Northwind"', fails(13, noSuchItem)],
+  ['get "Old Forum" --field notes', fails(13, 'There is no such field, or it is empty.\n')],
+  ['totp "Old Forum"', fails(13, 'There is no such field, or it is empty.\n')],
   ['get "Harbor Code"', fails(14, 'More than one login matches. Name one by its identifier:\n'
     + row('<id>', 'Harbor Code', 'harbor-deploy-bot') + row('<id>', 'Harbor Code', 'maitran'))],
 ];
@@ -220,7 +247,7 @@ async function withoutTheApp() {
     await checkUsage('vaultkeep unlock', 'Unexpected argument');
     await checkUsage('vaultkeep generate --length 7', '--length must be 8 to 128.');
     await checkUsage('vaultkeep get', 'Missing expected argument');
-    await checkUsage('vaultkeep get "$NOT_SET"', '<login> is empty.');
+    await checkUsage('vaultkeep get "$NOT_SET"', '<item> is empty.');
     await checkUsage('vaultkeep get Mail --json --field password', '--json cannot be combined with --field.');
   });
 }
@@ -254,17 +281,18 @@ async function approving() {
     await app.unlock();
     await check(mine, 'vaultkeep status', done('Vault: unlocked\nTerminal approved: no\n'));
     await check(mine, 'vaultkeep list', done(everything, waiting), async () => {
-      expect(await prompt(), { Action: 'List your logins', 'Asked by': shell, 'In the app': terminalApp(directory) }, 'the prompt');
+      expect(await prompt(), { Action: 'List your items', 'Asked by': shell, 'In the app': terminalApp(directory) }, 'the prompt');
       await until(() => mine.errors === waiting, 'the terminal does not say that it is waiting');
       await trial.look('prompt');
       // No button is the default, so that a key pressed as the window comes up allows nothing.
       await app.type('\r');
-      expect((await prompt()).Action, 'List your logins', 'the prompt after Return');
+      expect((await prompt()).Action, 'List your items', 'the prompt after Return');
       expect(await app.asked(), [], 'what the system was asked to confirm before Allow');
       await app.click('Allow…');
     });
     await promptCloses();
-    expect(await app.asked(), ['let this terminal session read and change your logins'], 'what the system was asked to confirm');
+    expect(await app.asked(), ['let this terminal session read your items, including notes and cards, and change your logins'],
+      'what the system was asked to confirm');
     await check(mine, 'vaultkeep status', done('Vault: unlocked\nTerminal approved: yes\n'));
     await settings();
     await app.find(terminalApp(directory), { window: 'Command Line' });
@@ -303,8 +331,14 @@ async function using() {
     expect(await app.clipboard(), `${invented(0)}-2`, 'the clipboard');
     await check(mine, 'vaultkeep copy "Harbor Code" --username maitran --field urls', copied);
     expect(await app.clipboard(), 'https://code.harbor.example\nhttps://harbor-code.test/login', 'the clipboard');
-    await check(mine, 'vaultkeep copy "Old Forum" --field notes', fails(13, 'The login has no such field, or it is empty.\n'));
-    expect(await app.clipboard(), 'https://code.harbor.example\nhttps://harbor-code.test/login', 'the clipboard after a failure');
+    await check(mine, 'vaultkeep copy "Everyday Card"', copied);
+    expect(await app.clipboard(), '5555 5555 5555 4444', 'the number of the card');
+    await check(mine, 'vaultkeep copy "Recovery Codes"', copied);
+    expect(await app.clipboard(), noteText, 'the text of the secure note');
+    await check(mine, 'vaultkeep copy "Closed Shop" --archived', copied);
+    expect(await app.clipboard(), 'Made-up-closed', 'the password of the archived login');
+    await check(mine, 'vaultkeep copy "Old Forum" --field notes', fails(13, 'There is no such field, or it is empty.\n'));
+    expect(await app.clipboard(), 'Made-up-closed', 'the clipboard after a failure');
   });
 }
 
@@ -323,6 +357,21 @@ async function refusing() {
     await app.find('Approval prompts are paused');
     await trial.look('paused');
     await endPause();
+  });
+
+  await step('The question says which value of a card is asked for, and that the archive is (12)', async () => {
+    await app.unlock();
+    for (const [command, action] of [
+      ['get "Everyday Card" --kind card --field code', 'Read the security code of the card “Everyday Card”'],
+      ['list --archived', 'List the items in your archive'],
+    ]) {
+      await check(other, `vaultkeep ${command}`, fails(12, waiting + refused), async () => {
+        expect((await prompt()).Action, action, 'the prompt');
+        await refuse();
+      });
+      await promptCloses();
+      await endPause();
+    }
   });
 
   await step('The question comes up also while the app is hidden (12)', async () => {
@@ -369,10 +418,10 @@ async function refusing() {
     const opened = start('/usr/bin/open', ['-n', '-g', '-W', '--env', `VAULTKEEP_TRIAL_DIRECTORY=${directory}`, '--stdout', output,
       terminalApp(directory), '--args', '/bin/sh', '-c', '"$0" list forum; echo "code $?"; "$0" list; echo "code $?"',
       `${directory}/VaultKeep.app/Contents/Helpers/vaultkeep`], { stdio: ['ignore', 'ignore', 'ignore'] });
-    expect((await prompt('Allow this command?')).Action, 'List your logins matching “forum”', 'the prompt');
+    expect((await prompt('Allow this command?')).Action, 'List your items matching “forum”', 'the prompt');
     await trial.look('one-command');
     await app.click('Allow…');
-    await until(async () => (await app.read()).some((e) => e.value === 'List your logins'), 'the second command did not ask');
+    await until(async () => (await app.read()).some((e) => e.value === 'List your items'), 'the second command did not ask');
     await app.click('Don’t Allow');
     await opened.closed;
     expect(readFileSync(output, 'utf8'), `${row('Old Forum', 'mai', 'http://forum.test')}code 0\ncode 12\n`, 'what the program printed');
