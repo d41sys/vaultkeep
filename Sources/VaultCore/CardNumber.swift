@@ -62,8 +62,9 @@ public struct CardNumber: Equatable, Sendable {
         return sum.isMultiple(of: 10)
     }
 
-    /// The last four, for telling cards apart without showing the number; empty for what is too short to hide any.
-    public var lastDigits: String { digits.count >= 8 ? String(digits.suffix(4)) : "" }
+    /// The last four, for telling cards apart without showing the number. Empty for what is too short to hide any, and for
+    /// other text: that may end in anything.
+    public var lastDigits: String { isNumeric && digits.count >= 8 ? String(digits.suffix(4)) : "" }
 
     /// In the groups printed on the card: 4-6-5 for 15 digits, otherwise fours.
     public var grouped: String {

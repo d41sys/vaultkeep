@@ -4,7 +4,7 @@ import VaultCore
 
 /// A page of the main window besides the search, listed there like a login.
 enum VaultTool: CaseIterable, Identifiable {
-    case paste, generated, check, devices
+    case paste, generated, check, devices, deleted
 
     var id: Self { self }
 
@@ -14,6 +14,7 @@ enum VaultTool: CaseIterable, Identifiable {
         case .generated: "Generated Passwords"
         case .check: "Password Check"
         case .devices: "Devices & Sync"
+        case .deleted: "Recently Deleted"
         }
     }
 
@@ -23,6 +24,7 @@ enum VaultTool: CaseIterable, Identifiable {
         case .generated: "wand.and.stars"
         case .check: "checkmark.shield"
         case .devices: "laptopcomputer.and.iphone"
+        case .deleted: "trash"
         }
     }
 
@@ -32,28 +34,7 @@ enum VaultTool: CaseIterable, Identifiable {
         case .generated: "Passwords generated in Chrome, also when the login was never saved."
         case .check: "Find weak and reused passwords, and ask whether any is in a known breach."
         case .devices: "Sync directly between your own devices. Nothing passes through a server."
-        }
-    }
-}
-
-/// Which logins the search looks through.
-enum VaultFilter: Hashable {
-    case all, favorites
-    case tag(String)
-
-    var title: String {
-        switch self {
-        case .all: "All Logins"
-        case .favorites: "Favorites"
-        case .tag(let tag): tag
-        }
-    }
-
-    func includes(_ credential: Credential) -> Bool {
-        switch self {
-        case .all: true
-        case .favorites: credential.favorite.value
-        case .tag(let tag): credential.tags.value.contains(tag)
+        case .deleted: "Put back what you deleted in the last \(Credential.daysInTrash) days."
         }
     }
 }
@@ -82,7 +63,23 @@ enum VaultItem: Identifiable {
         }
     }
 
-    /// Favorites, other logins and tools; while searching, one list of logins with the best matches first.
+    /// What the next key works on. The first row until the user moves, so that Return always has a target. A selected item
+    /// stays when a change takes it out of the list, and once it is gone nothing is selected: the next key must not work
+    /// on another one.
+    static func current(_ selection: ID?, in items: [VaultItem], saved: (UUID) -> Credential?) -> VaultItem? {
+        guard let selection else { return items.first }
+        if let item = items.first(where: { $0.id == selection }) { return item }
+        if case .login(let id) = selection { return saved(id).map(VaultItem.login) }
+        return nil
+    }
+
+    /// What to select once `id` leaves the list: the saved item beside it. Never a tool, which the next Return would
+    /// open: without such an item `id` stays, and nothing is selected.
+    static func selection(afterRemoving id: ID, from items: [VaultItem]) -> ID {
+        items.filter { if case .login = $0 { true } else { false } }.map(\.id).neighbor(of: id) ?? id
+    }
+
+    /// Favorites, other items and tools; while searching, one list of items with the best matches first.
     static func sections(_ credentials: [Credential], filter: VaultFilter, order: LoginOrder,
                          search: String) -> [VKRowSection<VaultItem>] {
         let query = SearchQuery(search)
@@ -94,7 +91,7 @@ enum VaultItem: Identifiable {
         }
         if filter == .all, query.isEmpty {
             add("Favorites", logins.filter(\.favorite.value).map(VaultItem.login))
-            add("Logins", logins.filter { !$0.favorite.value }.map(VaultItem.login))
+            add("Items", logins.filter { !$0.favorite.value }.map(VaultItem.login))
         } else {
             add(query.isEmpty ? filter.title : "Results", logins.map(VaultItem.login))
         }
@@ -170,7 +167,7 @@ private struct TitleAndAccount: Layout {
     }
 }
 
-/// A login on one line: monogram, title with its marks, the account, and what the caller adds at the end.
+/// An item on one line: its picture, title with its marks, what tells it apart, and what the caller adds at the end.
 struct LoginRow<Marks: View, Trailing: View>: View {
     let credential: Credential
     /// At the trailing edge the accounts of a list end in one line. Beside the title they stay where they are when
@@ -180,16 +177,17 @@ struct LoginRow<Marks: View, Trailing: View>: View {
     @ViewBuilder let trailing: Trailing
 
     var body: some View {
-        let account = credential.username.value.isEmpty ? credential.primaryHost ?? "" : credential.username.value
+        let account = credential.subtitle
         HStack(spacing: VKSpace.xs) {
-            MonogramAvatar(title: credential.displayTitle, seed: credential.avatarSeed, size: .small)
+            MonogramAvatar(credential, size: .small)
             Group {
-                if account.isEmpty || account == credential.displayTitle {
+                if account.text.isEmpty {
                     title(spoken: credential.displayTitle)
                 } else {
                     TitleAndAccount(accountAlignment: accountAlignment) {
                         title(spoken: credential.displayTitle)
-                        Text(account)
+                        Text(account.text)
+                            .accessibilityLabel(account.spoken)
                             .fontWeight(.regular)
                             .foregroundStyle(.secondary)
                             .truncationMode(.middle)

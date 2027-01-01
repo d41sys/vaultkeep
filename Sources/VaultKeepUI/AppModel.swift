@@ -97,7 +97,7 @@ public final class AppModel {
             defaults.set(autoLockInterval.map { Int($0.components.seconds) } ?? 0, forKey: Self.autoLockKey)
         }
     }
-    /// The order of the list of logins. Kept in the app's defaults.
+    /// The order of the list of items. Kept in the app's defaults.
     var loginOrder = LoginOrder.title {
         didSet { defaults.loginOrder = loginOrder }
     }
@@ -198,9 +198,15 @@ public final class AppModel {
     }
 
     #if os(macOS)
-    public func requestNewLogin() { windowRequests.make(.newLogin) }
+    public func requestNew(_ kind: ItemKind) {
+        switch kind {
+        case .login: windowRequests.make(.newLogin)
+        case .note: windowRequests.make(.newNote)
+        case .card: windowRequests.make(.newCard)
+        }
+    }
 
-    public func requestFocusSearch() { windowRequests.make(.findLogins) }
+    public func requestFocusSearch() { windowRequests.make(.findItems) }
 
     public func requestOpenPaste() { windowRequests.make(.paste) }
 

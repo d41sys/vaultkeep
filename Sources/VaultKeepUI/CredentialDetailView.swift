@@ -2,12 +2,16 @@ import SwiftUI
 import VaultCore
 import VaultPlatform
 
-/// Everything about one login, as lines of a label and its value.
+/// Everything about one item, as lines of a label and its value.
 struct CredentialDetailView: View {
     let model: AppModel
     let id: UUID
     let onEdit: () -> Void
     let onToggleFavorite: () -> Void
+    let onToggleArchive: () -> Void
+    #if os(iOS)
+    let onDelete: () -> Void
+    #endif
     /// Receives the name of what was copied, or nil when copying failed.
     var onCopy: (String?) -> Void = { _ in }
 
@@ -15,6 +19,7 @@ struct CredentialDetailView: View {
     @Environment(\.vkAccent) private var accent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var revealPassword = false
+    @State private var revealedCardValues: Set<String> = []
     @State private var revealedFields: Set<Int> = []
     @State private var revealedHistory: Set<PasswordHistoryEntry> = []
     @State private var historyExpanded = false
@@ -33,10 +38,16 @@ struct CredentialDetailView: View {
                         Button("Edit", action: onEdit)
                             .keyboardShortcut("e", modifiers: .command)
                     }
+                    ToolbarItem(placement: .secondaryAction) {
+                        Button(archiveTitle(credential), systemImage: archiveSymbol(credential), action: onToggleArchive)
+                    }
+                    ToolbarItem(placement: .secondaryAction) {
+                        Button("Delete", systemImage: "trash", role: .destructive, action: onDelete)
+                    }
                 }
                 #endif
         } else {
-            ContentUnavailableView("Login deleted", systemImage: "trash")
+            ContentUnavailableView("Item deleted", systemImage: "trash")
         }
     }
 
@@ -44,10 +55,14 @@ struct CredentialDetailView: View {
         VKPageScroll {
             VStack(alignment: .leading, spacing: 0) {
                 header(c)
-                account(c)
+                switch c.kind {
+                case .login: account(c)
+                case .card: card(c.card?.details ?? CardDetails())
+                case .note: notes(c)
+                }
                 websites(c)
                 customFields(c)
-                notes(c)
+                if c.kind != .note { notes(c) }
                 VKRowDivider()
                 history(c)
                 VKMetadataRow(label: "Last updated") {
@@ -62,17 +77,25 @@ struct CredentialDetailView: View {
 
     private func header(_ c: Credential) -> some View {
         VKTitleRow(pictureSize: MonogramAvatar.Size.large.dimension) {
-            MonogramAvatar(title: c.displayTitle, seed: c.avatarSeed, size: .large)
+            MonogramAvatar(c, size: .large)
         } words: {
             Text(c.displayTitle)
                 .font(.title2.weight(.semibold))
                 .lineLimit(2)
                 .accessibilityAddTraits(.isHeader)
-            if let host = c.primaryHost {
-                Text(host)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+            let subtitle = c.kind == .login ? (text: c.primaryHost ?? "", spoken: c.primaryHost ?? "") : c.subtitle
+            let showsSubtitle = !subtitle.text.isEmpty
+            if showsSubtitle || c.archived.value {
+                HStack(spacing: VKSpace.xs) {
+                    if showsSubtitle {
+                        Text(subtitle.text)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .accessibilityLabel(subtitle.spoken)
+                    }
+                    if c.archived.value { TagPill(text: "Archived", systemImage: "archivebox.fill") }
+                }
             }
         } buttons: {
             #if os(macOS)
@@ -80,7 +103,10 @@ struct CredentialDetailView: View {
                 VKIconButton(title: favoriteTitle(c), systemImage: c.favorite.value ? "star.fill" : "star",
                              tint: c.favorite.value ? .yellow : .secondary,
                              shortcut: LoginCommand.toggleFavorite.shortcut, action: onToggleFavorite)
-                VKIconButton(title: "Edit login", systemImage: "pencil", shortcut: LoginCommand.edit.shortcut, action: onEdit)
+                VKIconButton(title: archiveTitle(c), systemImage: archiveSymbol(c),
+                             shortcut: LoginCommand.toggleArchive.shortcut, action: onToggleArchive)
+                VKIconButton(title: "Edit \(c.kind.name)", systemImage: "pencil", shortcut: LoginCommand.edit.shortcut,
+                             action: onEdit)
             }
             #endif
         }
@@ -92,6 +118,10 @@ struct CredentialDetailView: View {
     private func favoriteTitle(_ c: Credential) -> String {
         c.favorite.value ? "Remove from favorites" : "Add to favorites"
     }
+
+    private func archiveTitle(_ c: Credential) -> String { c.archived.value ? "Unarchive" : "Archive" }
+
+    private func archiveSymbol(_ c: Credential) -> String { c.archived.value ? "tray.and.arrow.up" : "archivebox" }
 
     // MARK: Rows
 
@@ -126,6 +156,41 @@ struct CredentialDetailView: View {
         } else if !c.totpSecret.value.isEmpty {
             VKMetadataRow(label: "One-time code") {
                 UnusableSecretLabel(text: "VaultKeep cannot make codes from the saved secret. Edit the login to fix it.")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func card(_ card: CardDetails) -> some View {
+        if card != CardDetails() { VKRowDivider() }
+        if !card.holder.isEmpty {
+            VKMetadataRow(label: "Name on card") {
+                Text(card.holder).textSelection(.enabled)
+            } accessory: {
+                copyButton("name on card", card.holder)
+            }
+        }
+        cardSecret("Number", name: "number", value: CardNumberText.plain(card.number),
+                   shown: CardNumberText.grouped(card.number))
+        if !card.expiry.isEmpty {
+            VKMetadataRow(label: "Expiry date") {
+                Text(card.expiry).textSelection(.enabled)
+            } accessory: {
+                copyButton("expiry date", card.expiry)
+            }
+        }
+        cardSecret("Security code", name: "security code", value: card.code)
+        cardSecret("PIN", name: "PIN", value: card.pin)
+    }
+
+    @ViewBuilder
+    private func cardSecret(_ label: String, name: String, value: String, shown: String? = nil) -> some View {
+        if !value.isEmpty {
+            VKMetadataRow(label: label) {
+                SecretText(value: shown ?? value, revealed: revealedCardValues.contains(name))
+            } accessory: {
+                RevealButton(label: name, isRevealed: revealing(membership(of: name, in: $revealedCardValues)))
+                copyButton(name, value)
             }
         }
     }
@@ -187,23 +252,29 @@ struct CredentialDetailView: View {
     @ViewBuilder
     private func notes(_ c: Credential) -> some View {
         if !c.notes.value.isEmpty {
+            // The text of a secure note is what the other kinds have notes beside.
+            let label = c.kind == .note ? "Text" : "Notes"
             VKRowDivider()
             #if os(macOS)
-            VKMetadataRow(label: "Notes") {
-                Text(c.notes.value).textSelection(.enabled)
+            VKMetadataRow(label: label) {
+                SecretTextArea(text: c.notes.value) { copy($0, "selected text") }
             } accessory: {
-                copyButton("notes", c.notes.value)
+                copyButton(label.lowercased(), c.notes.value)
             }
             #else
             VStack(alignment: .leading, spacing: 0) {
-                VKMetadataRow(label: "Notes") {
+                VKMetadataRow(label: label) {
                     Color.clear.frame(height: 0)
                 } accessory: {
-                    copyButton("notes", c.notes.value)
+                    copyButton(label.lowercased(), c.notes.value)
                 }
+                // Not selectable: the system's Copy would share the text with other devices and never clear it.
                 Text(c.notes.value)
-                    .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .contextMenu {
+                        Button("Copy \(label)", systemImage: "doc.on.doc") { _ = copy(c.notes.value, label.lowercased()) }
+                    }
                     .padding(.horizontal, VKSpace.sm)
                     .padding(.bottom, VKSpace.xs)
             }

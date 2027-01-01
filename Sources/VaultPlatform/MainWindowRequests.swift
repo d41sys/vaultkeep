@@ -2,7 +2,7 @@ import Observation
 
 /// A menu command that the main window carries out.
 public enum MainWindowRequest: Sendable, CaseIterable {
-    case newLogin, findLogins, paste, importFile, exportFile, saveCopy
+    case newLogin, newNote, newCard, findItems, paste, importFile, exportFile, saveCopy
 }
 
 /// Holds a menu command until the main window takes it, because that window may have to be opened first. The last

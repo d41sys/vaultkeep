@@ -35,7 +35,7 @@ extension CredentialDraft {
             guard !d.title.isEmpty || !d.username.isEmpty || !d.password.isEmpty else { throw .empty }
         case .note:
             d.card = CardDetails()
-            if d.title.isEmpty, let line = d.notes.lines.lazy.map(trim).first(where: { !$0.isEmpty }) { d.title = String(line.prefix(60)) }
+            if d.title.isEmpty, !trim(d.notes).isEmpty { d.title = Self.untitledNote }
             guard !d.title.isEmpty else { throw .empty }
         case .card:
             d.card = CardDetails(holder: trim(d.card.holder), number: trim(d.card.number), expiry: trim(d.card.expiry),

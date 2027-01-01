@@ -21,19 +21,20 @@ The Mac app follows a launcher: one window, one search field that keeps the keyb
 | File | Purpose |
 |---|---|
 | `WindowChrome.swift` | Mac: `.vkWindowChrome()` (one frosted surface under a hidden title bar), `.vkBelowHeader()` for everything that scrolls, `VKHeader`, `VKPageHeader` (back button, Esc). In full screen the window has no toolbar and the header starts at the edge. The app ignores the system's saved windows and never opens in full screen, where the title bar would stay over the header |
-| `SelectableRows.swift` | Mac: `VKSelectableRows`, `VKSelectableList`, `.vkMovesSelection` (arrow keys while a text field has the keyboard) |
+| `SelectableRows.swift` | Mac: `VKSelectableRows`, `VKSelectableList` (with `isPage` as wide as the other pages), `.vkMovesSelection` (arrow keys while a text field has the keyboard) |
 | `VKAction.swift` | `VKAction`: one value that feeds the action bar, the action panel and the context menu |
-| `ActionBar.swift` | Mac: `VKActionBar` along the bottom of every page and custom sheet, `VKStatusSwitcher` for “Copied password” and, with `isFailure`, “Could not copy” |
-| `ActionPanel.swift` | Mac: `VKActionPanel`, every action for the selected login, opened with `⌘K` |
+| `ActionBar.swift` | Mac: `VKActionBar` along the bottom of every page and custom sheet |
+| `Status.swift` | `VKStatus`: “Copied password”, with `isFailure` “Could not copy”, and with an undo “Moved to Recently Deleted” beside an Undo button. Mac: `VKStatusSwitcher` in the action bar. iPhone and iPad: `.vkStatusBanner` at the bottom |
+| `ActionPanel.swift` | Mac: `VKActionPanel`, every action for the selected item, opened with `⌘K` |
 | `KeyCaps.swift` | `KeyCaps`: a shortcut drawn as one cap per key |
 | `MetadataRow.swift` | `VKMetadataRow`, `VKRowDivider`: on the Mac a column of labels, a column of values, and the buttons at the trailing edge; `VKPageScroll` for every page that scrolls; `.vkPageWidth()` keeps a page of them readable in a wide window |
 | `Field.swift` | `.vkField("Name")`: filled text field, with an optional button inside its trailing edge; VoiceOver says the name, and it scrolls into view when it gets the keyboard |
-| `Buttons.swift` | `.vkPrimary`, `.vkSecondary`, `VKButtonRow` (side by side, or stacked where the words do not fit), `VKBarButtonStyle`, `VKIconButton`, `RevealButton` |
-| `Components.swift` | `VKMessage` (empty states), `VKNotice`, `VKTitleRow` (a picture beside a name of any length: the picture does not move when the name takes a second line), `MonogramAvatar`, `VaultShieldEmblem`, `TagPill`, `ExperimentalPill`, `CopyFeedbackButton`, `.vkCard()`, `.vkHoverFill()`, `.vkFooter()` (on the content of every form footer in `VaultKeepUI`, which otherwise looks different from one macOS SDK to the next) |
+| `Buttons.swift` | `.vkPrimary`, `.vkSecondary`, `VKButtonRow` (side by side, or stacked where the words do not fit), `VKBarButtonStyle`, `VKIconButton`, `VKIconMenu` (the same button with a menu), `RevealButton` |
+| `Components.swift` | `VKMessage` (empty states), `VKNotice`, `VKTitleRow` (a picture beside a name of any length: the picture does not move when the name takes a second line), `MonogramAvatar` (the first letter of a login, the symbol of a secure note or a card), `VaultShieldEmblem`, `TagPill`, `ExperimentalPill`, `CopyFeedbackButton`, `.vkCard()`, `.vkHoverFill()`, `.vkFooter()` (on the content of every form footer in `VaultKeepUI`, which otherwise looks different from one macOS SDK to the next) |
 
 ## Rules
 
-1. **One Window, No Sidebar (Mac):** The root is the search. Paste & Parse, Generated Passwords, Password Check and Devices & Sync are tools: they are listed below the logins, open as a page over the whole window, and Esc goes back. Settings, and sheets that are a plain form, stay native (`Settings` `TabView`, `.formStyle(.grouped)`).
+1. **One Window, No Sidebar (Mac):** The root is the search. Paste & Parse, Generated Passwords, Password Check, Devices & Sync and Recently Deleted are tools: they are listed below the items, open as a page over the whole window, and Esc goes back. Settings, and sheets that are a plain form, stay native (`Settings` `TabView`, `.formStyle(.grouped)`).
 2. **Adaptive Color & Accent:** Default accent is `system` (follows macOS System Settings). Custom colors declare 4 states (Light, Dark, High-Contrast Light, High-Contrast Dark) via `Color.vkDynamic`. Accent-colored text uses `accent.accentTextColor`; glyphs on accent fills use `accent.onAccentColor` (never fixed white). Status words use `VKTextColor`, because the system green, orange, yellow and red are too light to read on a light window; symbols keep the system colors. Light and Dark mode always follow the system.
 3. **Typography:** Use macOS system text styles (Body 13 pt, Headline bold 13 pt, Callout 12 pt, Caption 10 pt minimum). Monospace only for passwords, TOTP codes, browser connect codes, client IDs and extension IDs. Use `.contentTransition(.numericText())` on live numbers (TOTP code and countdown).
 4. **Equal Gaps:** A box inside another is equally far from every edge it is near. In bars, rows and panels that distance is `VKSpace.inset`; a smaller box centered in a row takes the same gap at the end of the row.
@@ -42,27 +43,35 @@ The Mac app follows a launcher: one window, one search field that keeps the keyb
 6. **Few Borders:** Separate with space, a quiet fill, or one line. Only a floating panel and a card of fields have an outline. The search field never gets a ring; other fields do while edited.
 7. **Hover & Selection:** One highlight slides to the row under the pointer. The selected row keeps only its text weight meanwhile, and gets the highlight back when the pointer leaves. Hover never moves the selection or lowers contrast.
 8. **Motion:** Route every animation through `VKMotion`. Buttons that stand alone sink when pressed; rows, menus and disclosures do not. Never animate search filtering or initial layout.
-9. **Keyboard:** Everything works without the mouse. A screen that asks for one thing has the keyboard in that field as soon as it appears (`.focusedOnAppear`). Every action on a login has a shortcut, shown as key caps where the action is offered; tools open from the search with Return. A bare Return is never a menu bar shortcut, because it would swallow every Return typed in the window.
-10. **Menu Bar:** Every action on a login also lives in `.commands`. While an editor or the pairing sheet is open, nothing in the menu bar may close or replace it. The Login menu sends a `LoginCommand` to the main window and keeps the same items for every login.
+9. **Keyboard:** Everything works without the mouse. A screen that asks for one thing has the keyboard in that field as soon as it appears (`.focusedOnAppear`). Every action on an item has a shortcut, shown as key caps where the action is offered; tools open from the search with Return. A bare Return is never a menu bar shortcut, because it would swallow every Return typed in the window.
+10. **Menu Bar:** Every action on an item also lives in `.commands`. While an editor or the pairing sheet is open, nothing in the menu bar may close or replace it. The Item menu sends a `LoginCommand` to the main window and keeps the same commands for every item, under names that fit all kinds. The action bar, the action panel and the context menu name the command for the selected item: Copy Number, not Copy Password, on a card.
 11. **Accessibility:** Every icon-only button has a title, a `.help("Verb phrase (Shortcut)")` and at least a `28 × 28 pt` hit area on macOS (`44 × 44 pt` on iOS); `VKIconButton` does this. The placeholder of a text field is not its name for VoiceOver: `.vkField("Name")` gives it one, a field outside a form needs `.accessibilityLabel`. The header of a form section that is not a plain `Text` needs `.accessibilityAddTraits(.isHeader)`.
-12. **Lasting Warnings:** A problem that stays true (unsaved changes, lost changes) is a `VKNotice` with one action, shown until it is resolved or dismissed, never an alert. An offer the user can turn down has a second button for that; the two stack where they do not fit. Ask with an alert only before the user does something that loses data. A wrong master password is said next to its field.
-13. **MenuBarExtra Popover:** Never use an unbounded `ScrollView.frame(maxHeight:)` inside `MenuBarExtra(.window)` — render `≤ 6` rows in a direct `VStack` and `> 6` in a `ScrollView` with explicit `.frame(height: VKLayout.menuBarScrollHeight)`.
+12. **Lasting Warnings:** A problem that stays true (unsaved changes, lost changes) is a `VKNotice` with one action, shown until it is resolved or dismissed, never an alert. An offer the user can turn down has a second button for that; the two stack where they do not fit. Ask with an alert only before the user does something that loses data. What can be taken back is done without asking, and the status says so with Undo: deleting moves to Recently Deleted, so only Delete Now and Empty there ask. A wrong master password is said next to its field.
+13. **Kinds of Item:** The symbol and the subtitle of a row tell the kind: the user name of a login, “Secure Note”, or the brand and last four digits of a card. The text of a note is never in a list, because it may be a recovery phrase: a note without a title is called “Secure Note”, and the number, security code and PIN of a card are hidden until revealed, as passwords are. Brands are written, never drawn.
+14. **MenuBarExtra Popover:** Never use an unbounded `ScrollView.frame(maxHeight:)` inside `MenuBarExtra(.window)` — render `≤ 6` rows in a direct `VStack` and `> 6` in a `ScrollView` with explicit `.frame(height: VKLayout.menuBarScrollHeight)`.
 
 ## Shortcuts (Mac)
 
 | Keys | Action |
 |---|---|
 | `↑` `↓` | Move through the list |
-| `↵` | Copy Password, or open the selected tool |
-| `⌘↵` | Copy Username |
-| `⌥⌘C` | Copy One-Time Code |
+| `↵` | Copy Password, Number (card) or Text (secure note), or open the selected tool. In Recently Deleted: Put Back |
+| `⌘↵` | Copy Username, or Name on Card |
+| `⌥⌘C` | Copy One-Time Code, or Security Code (card) |
+| `⌥⌘E` | Copy Expiry Date (card) |
+| `⌥⌘P` | Copy PIN (card) |
 | `⌘O` | Open Website |
-| `⌘E` | Edit Login |
+| `⌘E` | Edit Item |
 | `⇧⌘F` | Add to or Remove from Favorites |
-| `⌃X` | Delete Login |
+| `⌃⌘A` | Archive or Unarchive |
+| `⌃X` | Delete Item, or Delete Now in Recently Deleted |
+| `⌘Z` | Undo the delete or the change of the archive, while the status offers it |
+| `⇧⌘⌫` | Empty Recently Deleted, on its page |
 | `⌘K` | Show Actions |
 | `⌘N` | New Login |
-| `⌘F` | Find Logins |
+| `⇧⌘N` | New Secure Note |
+| `⌥⌘N` | New Card |
+| `⌘F` | Find Items |
 | `⇧⌘P` | Paste & Parse |
 | `⌃⌘L` | Lock Vault |
 | `⌘R` | In Password Check: look for exposed passwords |

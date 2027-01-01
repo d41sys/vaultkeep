@@ -115,7 +115,7 @@ enum ErrorText {
             case .unsupportedKDF: return "The vault file is damaged: its key settings are out of range."
             case .unsupportedFormat(let format):
                 return "This vault was written by a newer version of VaultKeep (format \(format)). Update the app."
-            case .unknownRecord: return "That login no longer exists. It may have been deleted on another device."
+            case .unknownRecord: return "That item no longer exists. It may have been deleted on another device."
             }
         case let error as VaultSession.SessionError:
             switch error {
@@ -371,7 +371,8 @@ extension CredentialDraft {
         func take<V: Equatable>(_ field: WritableKeyPath<CredentialDraft, V>) { take(field, isSame: ==) }
         take(\.title); take(\.urls); take(\.notes)
         take(\.username) { $0.hasSameBytes(as: $1) }; take(\.password) { $0.hasSameBytes(as: $1) }
-        take(\.totpSecret); take(\.customFields); take(\.tags); take(\.favorite)
+        take(\.totpSecret); take(\.customFields); take(\.tags); take(\.favorite); take(\.archived)
+        take(\.card.holder); take(\.card.number); take(\.card.expiry); take(\.card.code); take(\.card.pin)
         return result
     }
 }
@@ -522,18 +523,23 @@ struct SecretText: View {
 struct RevealableField: View {
     let title: String
     @Binding var text: String
+    /// The text as it is written while it can be seen, where that differs: a card number in groups.
+    var shown: Binding<String>?
     let onCopy: (String) -> Bool
     @State private var revealed = false
+
+    /// Within a sentence. A name such as PIN stays as it is.
+    private var name: String { title == title.uppercased() ? title : title.lowercased() }
 
     var body: some View {
         Group {
             if revealed {
-                SecretTextField(title: title, text: $text, onCopy: onCopy)
+                SecretTextField(title: title, text: shown ?? $text, onCopy: onCopy)
             } else {
                 SecureField(title, text: $text).plainTextEntry()
             }
         }
-        .vkField(title) { RevealButton(label: title.lowercased(), isRevealed: $revealed) }
+        .vkField(title) { RevealButton(label: name, isRevealed: $revealed) }
     }
 }
 

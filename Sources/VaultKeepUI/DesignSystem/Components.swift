@@ -163,6 +163,8 @@ struct MonogramAvatar: View {
 
     let title: String
     var seed: String?
+    /// Stands in for the first letter of the title.
+    var systemImage: String?
     var size: Size = .medium
 
     private var initial: String {
@@ -172,19 +174,21 @@ struct MonogramAvatar: View {
     }
 
     var body: some View {
-        Text(initial)
-            .font(.system(size: size.fontSize, weight: .semibold, design: .rounded))
-            .foregroundStyle(.white)
-            .frame(width: size.dimension, height: size.dimension)
-            .background(
-                VKPalette.badgeGradient(for: seed ?? title),
-                in: RoundedRectangle(cornerRadius: size.cornerRadius)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: size.cornerRadius)
-                    .strokeBorder(.white.opacity(0.18), lineWidth: 0.75)
-            }
-            .accessibilityHidden(true)
+        Group {
+            if let systemImage { Image(systemName: systemImage) } else { Text(initial) }
+        }
+        .font(.system(size: size.fontSize, weight: .semibold, design: .rounded))
+        .foregroundStyle(.white)
+        .frame(width: size.dimension, height: size.dimension)
+        .background(
+            VKPalette.badgeGradient(for: seed ?? title),
+            in: RoundedRectangle(cornerRadius: size.cornerRadius)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: size.cornerRadius)
+                .strokeBorder(.white.opacity(0.18), lineWidth: 0.75)
+        }
+        .accessibilityHidden(true)
     }
 }
 

@@ -122,11 +122,20 @@ private func makeVault() throws -> UnlockedVault { try .create(password: "pw", k
         #expect(vault.duplicates(of: CredentialDraft(title: "Visa").asCard(CardDetails(number: "4012888888881881"))).isEmpty)
     }
 
+    /// All of them have the same title, which must not make an import take one for the other.
+    @Test func untitledNotesAreToldApartByTheirText() throws {
+        let vault = try makeVault()
+        let note = vault.add(try CredentialDraft(notes: "one", kind: .note).cleaned())
+        #expect(vault.duplicates(of: CredentialDraft(notes: "one", tags: ["bank"], kind: .note)).map(\.id) == [note.id])
+        #expect(vault.duplicates(of: CredentialDraft(notes: "two", kind: .note)).isEmpty)
+        #expect(vault.newLogins(among: ["one", "two", "three", "two"].map { CredentialDraft(notes: $0, kind: .note) }) == [1, 2])
+    }
+
     @Test func aNoteOrCardKeepsWhatOnlyALoginShowsAsFields() throws {
         let draft = CredentialDraft(urls: ["https://a.example"], username: "mai", password: "p", notes: "\n  First line \nmore",
                                     totpSecret: "JBSWY3DPEHPK3PXP", kind: .note)
         let note = try draft.cleaned()
-        #expect(note.title == "First line" && note.urls.isEmpty && note.password.isEmpty)
+        #expect(note.title == "Secure Note" && note.urls.isEmpty && note.password.isEmpty)
         #expect(note.customFields.map(\.value) == ["mai", "https://a.example", "p", "JBSWY3DPEHPK3PXP"])
         #expect(note.customFields.map(\.isSecret) == [false, false, true, true])
         #expect(try CredentialDraft().asCard(CardDetails(number: " 4111111111111111 ")).cleaned().title == "Visa")
@@ -388,6 +397,7 @@ private func makeVault() throws -> UnlockedVault { try .create(password: "pw", k
         #expect(CardNumber("378282246310005").grouped == "3782 822463 10005")
         #expect(CardNumber("4111-1111 11111111").grouped == "4111 1111 1111 1111")
         #expect(CardNumber("4111111111111111").lastDigits == "1111" && CardNumber("12345").lastDigits.isEmpty)
+        #expect(CardNumber("in the safe, PIN 4321").lastDigits.isEmpty)
     }
 }
 

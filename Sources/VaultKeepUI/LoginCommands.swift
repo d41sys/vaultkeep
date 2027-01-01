@@ -2,60 +2,113 @@
 import SwiftUI
 import VaultCore
 
-/// What the menu bar, the action panel and the action bar can do with the login selected in the main window.
+/// What the menu bar, the action panel and the action bar can do with the item selected in the main window.
 enum LoginCommand: String, CaseIterable {
-    case copyPassword, copyUsername, copyCode, openWebsite, edit, toggleFavorite, delete, showActions
+    case copyMain, copyName, copyCode, copyExpiry, copyPIN, openWebsite, edit, toggleFavorite, toggleArchive,
+         putBack, delete, showActions
 
+    /// In the menu bar, where one title serves every kind of item.
     var title: String {
         switch self {
-        case .copyPassword: "Copy Password"
-        case .copyUsername: "Copy Username"
-        case .copyCode: "Copy One-Time Code"
+        case .copyMain: "Copy Password, Number or Text"
+        case .copyName: "Copy Username or Name on Card"
+        case .copyCode: "Copy One-Time or Security Code"
+        case .copyExpiry: "Copy Expiry Date"
+        case .copyPIN: "Copy PIN"
         case .openWebsite: "Open Website"
-        case .edit: "Edit Login…"
+        case .edit: "Edit Item…"
         case .toggleFavorite: "Add to or Remove from Favorites"
-        case .delete: "Delete Login…"
+        case .toggleArchive: "Archive or Unarchive"
+        case .putBack: "Put Back Deleted Item"
+        case .delete: "Delete Item"
         case .showActions: "Show Actions"
+        }
+    }
+
+    /// For one item, with the name of what the command works on there.
+    func title(for item: Credential) -> String {
+        switch (self, item.kind) {
+        case (.copyMain, .login): "Copy Password"
+        case (.copyMain, .note): "Copy Text"
+        case (.copyMain, .card): "Copy Number"
+        case (.copyName, .card): "Copy Name on Card"
+        case (.copyName, _): "Copy Username"
+        case (.copyCode, .card): "Copy Security Code"
+        case (.copyCode, _): "Copy One-Time Code"
+        case (.edit, let kind): "Edit \(kind.title)…"
+        case (.toggleFavorite, _): item.favorite.value ? "Remove from Favorites" : "Add to Favorites"
+        case (.toggleArchive, _): item.archived.value ? "Unarchive" : "Archive"
+        case (.putBack, _): "Put Back"
+        case (.delete, _) where item.isInTrash: "Delete Now…"
+        case (.delete, let kind): "Delete \(kind.title)"
+        case (.copyExpiry, _), (.copyPIN, _), (.openWebsite, _), (.showActions, _): title
         }
     }
 
     var systemImage: String {
         switch self {
-        case .copyPassword: "key"
-        case .copyUsername: "person"
+        case .copyMain: "key"
+        case .copyName: "person"
         case .copyCode: "clock"
+        case .copyExpiry: "calendar"
+        case .copyPIN: "circle.grid.3x3"
         case .openWebsite: "globe"
         case .edit: "pencil"
         case .toggleFavorite: "star"
+        case .toggleArchive: "archivebox"
+        case .putBack: "arrow.uturn.backward"
         case .delete: "trash"
         case .showActions: "command"
         }
     }
 
-    /// None for the password: Return copies it from the search field, and in the menu bar would swallow every Return.
+    func systemImage(for item: Credential) -> String {
+        switch self {
+        case .toggleFavorite: item.favorite.value ? "star.slash" : "star"
+        case .toggleArchive: item.archived.value ? "tray.and.arrow.up" : "archivebox"
+        default: copies?.systemImage(for: item.kind) ?? systemImage
+        }
+    }
+
+    /// None where Return does it in the window: in the menu bar it would swallow every Return.
     var shortcut: KeyboardShortcut? {
         switch self {
-        case .copyPassword: nil
-        case .copyUsername: .init(.return, modifiers: .command)
+        case .copyMain, .putBack: nil
+        case .copyName: .init(.return, modifiers: .command)
         case .copyCode: .init("c", modifiers: [.option, .command])
+        case .copyExpiry: .init("e", modifiers: [.option, .command])
+        case .copyPIN: .init("p", modifiers: [.option, .command])
         case .openWebsite: .init("o", modifiers: .command)
         case .edit: .init("e", modifiers: .command)
         case .toggleFavorite: .init("f", modifiers: [.shift, .command])
+        case .toggleArchive: .init("a", modifiers: [.control, .command])
         case .delete: .init("x", modifiers: .control)
         case .showActions: .init("k", modifiers: .command)
         }
     }
 
-    /// What a copy command copies: its name, and the value, made when it is copied because a code expires. Nil when the
-    /// login has none.
-    func source(in credential: Credential) -> (name: String, value: () -> String)? {
+    /// The group of the action panel it stands in.
+    var group: Int {
         switch self {
-        case .copyPassword where !credential.password.value.isEmpty: ("password", { credential.password.value })
-        case .copyUsername where !credential.username.value.isEmpty: ("username", { credential.username.value })
-        case .copyCode: credential.totp.map { totp in ("one-time code", { totp.code() }) }
-        default: nil
+        case .copyMain, .copyName, .copyCode, .copyExpiry, .copyPIN, .openWebsite: 0
+        case .edit, .toggleFavorite, .toggleArchive: 1
+        case .putBack, .delete, .showActions: 2
         }
     }
+
+    /// What a copy command copies. Nil for the other commands.
+    var copies: ItemCopy? {
+        switch self {
+        case .copyMain: .main
+        case .copyName: .name
+        case .copyCode: .code
+        case .copyExpiry: .expiry
+        case .copyPIN: .pin
+        case .openWebsite, .edit, .toggleFavorite, .toggleArchive, .putBack, .delete, .showActions: nil
+        }
+    }
+
+    func source(in item: Credential) -> (name: String, value: () -> String)? { copies?.source(in: item) }
 }
 
 /// A command chosen in the menu bar. The number tells two of the same kind apart.
@@ -79,7 +132,25 @@ public struct LoginOrderCommands: Commands {
     }
 }
 
-/// The Login menu. Its items never change and are never disabled, because SwiftUI does not refresh a closed menu and a
+/// The items to add, for the File menu and the + of the main window. Only the menu bar binds the shortcuts.
+public struct NewItemButtons: View {
+    let model: AppModel
+    let bindsShortcuts: Bool
+
+    public init(model: AppModel, bindsShortcuts: Bool) {
+        self.model = model
+        self.bindsShortcuts = bindsShortcuts
+    }
+
+    public var body: some View {
+        ForEach(ItemKind.allCases, id: \.self) { kind in
+            Button("New \(kind.title)", systemImage: kind.systemImage) { model.requestNew(kind) }
+                .keyboardShortcut(bindsShortcuts ? kind.newShortcut : nil)
+        }
+    }
+}
+
+/// The Item menu. Its items never change and are never disabled, because SwiftUI does not refresh a closed menu and a
 /// stale disabled item blocks its shortcut. The model ignores commands while the vault is locked, and the main window
 /// decides what a command applies to.
 public struct LoginCommands: Commands {
@@ -90,9 +161,9 @@ public struct LoginCommands: Commands {
     }
 
     public var body: some Commands {
-        CommandMenu("Login") {
+        CommandMenu("Item") {
             ForEach(LoginCommand.allCases, id: \.self) { command in
-                if [.edit, .delete, .showActions].contains(command) { Divider() }
+                if [.edit, .putBack, .showActions].contains(command) { Divider() }
                 Button(command.title, systemImage: command.systemImage) { model.request(command) }
                     .keyboardShortcut(command.shortcut)
             }

@@ -488,7 +488,7 @@ async function ending() {
     await check(mine, 'vaultkeep lock', done());
     await app.unlock();
     const labels = (await app.read()).map((e) => e.label);
-    expect(labels.indexOf('Logins') < labels.indexOf('Ngân hàng Sông Hồng, 0900000000'), true, 'whether the change was kept');
+    expect(labels.indexOf('Items') < labels.indexOf('Ngân hàng Sông Hồng, 0900000000'), true, 'whether the change was kept');
   });
 
   await step('Locking the vault takes an open question back (11)', async () => {

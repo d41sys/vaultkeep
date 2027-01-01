@@ -42,10 +42,7 @@ struct VaultKeepMacApp: App {
             // None of these is disabled while the vault is locked: SwiftUI does not refresh a closed menu, so the
             // shortcut would stay blocked after unlocking. The model ignores them until then.
             CommandGroup(replacing: .newItem) {
-                Button("New Login") {
-                    model.requestNewLogin()
-                }
-                .keyboardShortcut("n", modifiers: .command)
+                NewItemButtons(model: model, bindsShortcuts: true)
             }
 
             // In place of the system's item, which only says that there is no help.
@@ -69,7 +66,7 @@ struct VaultKeepMacApp: App {
             LoginOrderCommands(model: model)
 
             CommandMenu("Vault") {
-                Button("Find Logins") {
+                Button("Find Items") {
                     model.requestFocusSearch()
                 }
                 .keyboardShortcut("f", modifiers: .command)

@@ -58,7 +58,7 @@ enum UnsavedText {
     }
 
     static func lost(_ lost: VaultSession.LostChanges) -> String {
-        "The vault locked before \(lost.since.map { "changes since \(time($0))" } ?? "its logins") could be saved. "
+        "The vault locked before \(lost.since.map { "changes since \(time($0))" } ?? "its items") could be saved. "
             + "They were lost at \(time(lost.until))."
     }
 
@@ -66,10 +66,10 @@ enum UnsavedText {
         "\(ErrorText.message(for: failure.error)) \(atRisk(failure.savedUntil)) are lost if you \(action) now."
     }
 
-    static let batch = "New logins are still being saved. If you quit now, they may not be added."
+    static let batch = "New items are still being saved. If you quit now, they may not be added."
 
     private static func atRisk(_ since: Date?) -> String {
-        since.map { "Changes since \(time($0))" } ?? "All logins in this vault"
+        since.map { "Changes since \(time($0))" } ?? "All items in this vault"
     }
 
     private static func time(_ date: Date) -> String {
@@ -99,7 +99,7 @@ extension AppModel {
     }
 
     #if os(macOS)
-    /// Saves what is not on disk. If that fails, or new logins are still being saved, asks the user, and returns false
+    /// Saves what is not on disk. If that fails, or new items are still being saved, asks the user, and returns false
     /// if the app should stay open.
     public func confirmQuit() -> Bool {
         do {
