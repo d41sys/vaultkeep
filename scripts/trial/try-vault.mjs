@@ -172,7 +172,7 @@ await trial.run(async () => {
   await step('A link waits for a locked vault', async () => {
     await app.menu('Lock Vault');
     await app.find('Master password', { role: 'AXTextField', window: 'VaultKeep' });
-    // Right after locking, the window can miss the first click on its button.
+    // Right after locking, the window sometimes ignores the first `performClose:` of the driver.
     await until(async () => {
       if (!(await windows()).includes('VaultKeep')) return true;
       await app.closeWindow('VaultKeep');
@@ -200,23 +200,40 @@ await trial.run(async () => {
       execFileSync('/usr/sbin/screencapture', ['-x', '-m', `${files}/screen.png`]);
       return app.missingFromScreenshot(`${files}/screen.png`);
     };
+    const isLeftOut = async (what) => {
+      await app.letHide(true);
+      const difference = await missing();
+      if (difference < 0.2) throw new Error(`${what} is in a screenshot (${difference.toFixed(3)})`);
+    };
     await app.rememberWindow();
-    if (await missing() > 0.1) {
-      console.log('      not tried: whatever runs this may not record the screen');
+    const difference = await missing();
+    if (difference > 0.1) {
+      const problem = `a screenshot does not show the window (${difference.toFixed(3)}): may whatever runs this record the screen?`;
+      if (process.env.CI) throw new Error(problem);
+      console.log(`      not tried: ${problem}`);
       return;
     }
-    await app.letHide(true);
-    // The app looks at its windows after an event.
-    await app.menu('Settings…');
-    const hidden = await missing();
-    await app.pick(hide);
-    const shown = await missing();
-    await app.pick(hide);
-    const again = await missing();
-    await app.letHide(false);
-    console.log(`      difference from the window: hidden ${hidden.toFixed(3)}, shown ${shown.toFixed(3)}, hidden again ${again.toFixed(3)}`);
-    if (shown > 0.1) throw new Error('the window is not in a screenshot after turning that off');
-    if (Math.min(hidden, again) < 0.2) throw new Error('the window is in a screenshot');
+    try {
+      await isLeftOut('Settings');
+      await app.pick(hide);
+      const shown = await missing();
+      if (shown > 0.1) throw new Error(`Settings is not in a screenshot after turning that off (${shown.toFixed(3)})`);
+      await app.pick(hide);
+      await isLeftOut('Settings, after turning it on again,');
+      // A sheet is a window of its own.
+      await app.letHide(false);
+      await app.closeWindow('General');
+      await app.menu('New Login');
+      await app.find('One-time code secret', { role: 'AXTextField' });
+      await pause(1);
+      await app.rememberWindow();
+      const sheet = await missing();
+      if (sheet > 0.1) throw new Error(`a screenshot does not show the sheet (${sheet.toFixed(3)})`);
+      await isLeftOut('The sheet');
+    } finally {
+      await app.letHide(false);
+    }
+    await app.click('Cancel');
   });
 
   await step('A backup folder gets a copy at once', async () => {

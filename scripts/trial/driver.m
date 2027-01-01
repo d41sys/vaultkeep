@@ -192,8 +192,10 @@ static void (*setSharing)(id, SEL, NSWindowSharingType);
 
 static void letHide(BOOL may) {
     mayHide = may;
-    // The app sets its own again after the next event.
     for (NSWindow *window in NSApp.windows) setSharing(window, @selector(setSharingType:), NSWindowSharingReadOnly);
+    // The app sets its own after the next event.
+    [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0
+                                       timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:NO];
 }
 
 /// Pictures of the app's own windows, front to back.

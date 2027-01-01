@@ -1,6 +1,7 @@
 #!/bin/sh
 # Tries what a user does with the vault in the app, and prints PASS or FAIL for every step: sorting, exporting, one-time
-# codes from an image and from a link, encrypted copies, the backup folder, checking a backup, and starting from a file.
+# codes from an image and from a link, screenshots that leave the app out, encrypted copies, the backup folder, checking a
+# backup, and starting from a file.
 # Takes about a minute after the build. The app's windows come to the front while it runs.
 #
 #   sh scripts/try-vault.sh                  exit code 1 if a step failed
@@ -9,9 +10,9 @@
 # Only one run at a time in a checkout. Stopping it (Ctrl-C, kill) ends the app and removes the vault.
 #
 # Real: the debug app with an invented vault (see scripts/trial.sh), and the files it writes. It touches nothing of yours,
-# not even the clipboard.
+# not even the clipboard. It takes pictures of the main screen, which are deleted at the end.
 # Not real: the clipboard, the panels to open and save files, and the system's "Touch ID or password" dialog, which nobody
-# could answer.
+# could answer. The app is in pictures outside the step about screenshots.
 #
 # Needs Node 22 or later.
 set -eu
