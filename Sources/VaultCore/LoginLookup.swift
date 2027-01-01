@@ -122,10 +122,10 @@ public struct CardChanges: Codable, Equatable, Sendable {
         self.holder = holder; self.number = number; self.expiry = expiry; self.code = code; self.pin = pin
     }
 
-    static let fields: [(new: KeyPath<CardChanges, String?>, saved: WritableKeyPath<CardDetails, String>, name: LoginField)] = [
-        (\.holder, \.holder, .holder), (\.number, \.number, .number), (\.expiry, \.expiry, .expiry),
-        (\.code, \.code, .code), (\.pin, \.pin, .pin),
-    ]
+    static var fields: [(new: KeyPath<CardChanges, String?>, saved: WritableKeyPath<CardDetails, String>, name: LoginField)] {
+        [(\.holder, \.holder, .holder), (\.number, \.number, .number), (\.expiry, \.expiry, .expiry),
+         (\.code, \.code, .code), (\.pin, \.pin, .pin)]
+    }
 }
 
 /// The values a command gives an item. A nil one is left as it is, and empty in a new item.
