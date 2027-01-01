@@ -48,7 +48,7 @@ struct RecentlyDeletedView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .vkBelowHeader()
-            VKActionBar(actions: items.isEmpty ? [] : (current.map { actions(for: $0, isSelection: true) } ?? []) + [
+            VKActionBar(actions: items.isEmpty ? [] : (current.map { actions(for: $0) } ?? []) + [
                 VKAction(title: "Empty…", systemImage: "trash", shortcut: .init(.delete, modifiers: [.shift, .command]),
                          isDestructive: true) { removal = .all(model.recentlyDeleted) },
             ]) {
@@ -80,20 +80,17 @@ struct RecentlyDeletedView: View {
         isListFocused = true
     }
 
-    /// Those of the selection look up what is selected when they run: a keyboard shortcut can keep the action it had for
-    /// the item before.
-    private func actions(for item: Credential, isSelection: Bool = false) -> [VKAction] {
-        let target = { isSelection ? current(in: model.recentlyDeleted) : item }
-        return [
+    private func actions(for item: Credential) -> [VKAction] {
+        [
             VKAction(title: LoginCommand.putBack.title(for: item), systemImage: LoginCommand.putBack.systemImage,
                      shortcut: .init(.return, modifiers: [])) {
                 // Holding Return must not empty the list.
                 if NSEvent.isHeldKey { return }
-                if let item = target() { putBack(item) }
+                putBack(item)
             },
             VKAction(title: LoginCommand.delete.title(for: item), systemImage: LoginCommand.delete.systemImage,
                      shortcut: LoginCommand.delete.shortcut, group: 1, isDestructive: true) {
-                if let item = target() { removal = .one(item) }
+                removal = .one(item)
             },
         ]
     }
