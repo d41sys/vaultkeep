@@ -75,6 +75,8 @@ Screenshots and shared screens leave VaultKeep out, so that a password is not sh
 
 Each can have custom fields, tags and a favorite mark.
 
+**Large letters.** To type a password on a TV or another computer, or to answer a bank that asks for "the 3rd and 7th character", click the button with the two letters beside it, or press Option-Command-L. Each character stands in a box with its number. Spaces and characters that cannot be seen are marked.
+
 **Archive.** Put an item there that you no longer use but want to keep. It is not listed with the others, filled in or suggested, until you take it out again.
 
 **Recently Deleted.** A deleted item stays there whole for 30 days. To get it back, open Recently Deleted and click Put Back. After 30 days, or when you choose Delete Now or Empty, it is removed from the vault for good. Until then it is also whole in every backup, encrypted copy and Backup Folder copy you or VaultKeep make. Removing it does not reach copies made earlier: they still hold it.

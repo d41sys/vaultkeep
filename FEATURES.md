@@ -42,6 +42,7 @@ Priority: **P0** first release · **P1** next · **P2** later · **Skip** does n
 | Set up a code from an image of its QR code, or from an `otpauth` link clicked in a browser | Apple, 1Password | P1 |
 | Passkeys: create, store, sign in | all modern | P1 |
 | Secure notes (plain text) and cards | Dashlane, Secrets, Strongbox | P1 |
+| A password or other secret in large, numbered characters | 1Password | P1 |
 | Markdown in secure notes, identities, bank accounts | Dashlane, Secrets, Strongbox | P2 |
 | Wi-Fi item shown as a QR code | Dashlane, Apple | P1 |
 | Expiry dates, reminder at unlock | KeePassXC | P1 |

@@ -9,6 +9,7 @@ struct CredentialDetailView: View {
     let onEdit: () -> Void
     let onToggleFavorite: () -> Void
     let onToggleArchive: () -> Void
+    let onShowLarge: (LargeSecret) -> Void
     #if os(iOS)
     let onDelete: () -> Void
     #endif
@@ -140,6 +141,7 @@ struct CredentialDetailView: View {
                 SecretText(value: c.password.value, revealed: revealPassword)
             } accessory: {
                 RevealButton(isRevealed: revealing($revealPassword))
+                largeButton("Password", name: "password", c.password.value)
                 copyButton("password", c.password.value)
             }
             if revealPassword {
@@ -190,6 +192,7 @@ struct CredentialDetailView: View {
                 SecretText(value: shown ?? value, revealed: revealedCardValues.contains(name))
             } accessory: {
                 RevealButton(label: name, isRevealed: revealing(membership(of: name, in: $revealedCardValues)))
+                largeButton(label, name: name, value)
                 copyButton(name, value)
             }
         }
@@ -243,6 +246,7 @@ struct CredentialDetailView: View {
             } accessory: {
                 if field.isSecret {
                     RevealButton(label: label, isRevealed: revealing(membership(of: index, in: $revealedFields)))
+                    largeButton(label, name: label, field.value)
                 }
                 copyButton(label, field.value)
             }
@@ -316,6 +320,7 @@ struct CredentialDetailView: View {
                         } accessory: {
                             RevealButton(label: "old password",
                                          isRevealed: revealing(membership(of: entry, in: $revealedHistory)))
+                            largeButton("Old password", name: "old password", entry.password)
                             copyButton("old password", entry.password)
                         }
                     }
@@ -327,6 +332,12 @@ struct CredentialDetailView: View {
     }
 
     // MARK: Actions
+
+    private func largeButton(_ label: String, name: String, _ value: String) -> some View {
+        VKIconButton(title: "Show \(name) in large letters", systemImage: "textformat.size") {
+            onShowLarge(LargeSecret(label: label, item: model.credential(id)?.displayTitle ?? "", value: value))
+        }
+    }
 
     private func copyButton(_ name: String, _ value: String) -> some View {
         CopyFeedbackButton(label: name) { copy(value, name) }

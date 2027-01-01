@@ -30,6 +30,7 @@ struct MainView: View {
     @State private var search = ""
     @State private var selection: VaultItem.ID?
     @State private var editor: EditorTarget?
+    @State private var large: LargeSecret?
     @State private var isPairing = false
     @State private var isPickingImport = false
     @State private var showsActions = false
@@ -60,6 +61,7 @@ struct MainView: View {
             }
             .onChange(of: showsActions) { model.session.noteActivity() }
             .onChange(of: editor?.id) { model.session.noteActivity() }
+            .onChange(of: large?.id) { model.session.noteActivity() }
             // Here, not on the menu: sync can remove a tag while a tool is open. That is not the user's activity.
             .onChange(of: tags) {
                 if case .tag(let tag) = filter, !tags.contains(tag) { filter = .all }
@@ -77,6 +79,10 @@ struct MainView: View {
                     }
                 }
                 .privacyCover()
+            }
+            .sheet(item: $large, onDismiss: focusSearch) { secret in
+                LargeSecretView(secret: secret, isLocked: model.session.vault == nil)
+                    .privacyCover()
             }
             .modifier(ImportPicker(isPresented: $isPickingImport, onPick: openImport))
             .sheet(isPresented: isImporting, onDismiss: focusSearch) {
@@ -99,7 +105,7 @@ struct MainView: View {
         }
     }
 
-    private var hasOpenSheet: Bool { editor != nil || isPairing || isPickingImport || isImporting.wrappedValue
+    private var hasOpenSheet: Bool { editor != nil || large != nil || isPairing || isPickingImport || isImporting.wrappedValue
         || isExporting.wrappedValue || model.copySaver.isChoosing }
 
     private var isImporting: Binding<Bool> {
@@ -346,7 +352,7 @@ struct MainView: View {
             CredentialDetailView(model: model, id: credential.id, onEdit: { editor = .edit(credential) },
                                  onToggleFavorite: { setFavorite(!credential.favorite.value, for: credential.id) },
                                  onToggleArchive: { make(.setArchived(credential.id, !credential.archived.value)) },
-                                 onCopy: confirmCopy)
+                                 onShowLarge: { large = $0 }, onCopy: confirmCopy)
                 .id(credential.id)
         case .tool(let tool):
             VStack(spacing: VKSpace.xs) {
@@ -441,6 +447,9 @@ struct MainView: View {
         case .copyMain, .copyName, .copyCode, .copyExpiry, .copyPIN:
             guard command.source(in: credential) != nil else { return nil }
             perform = { if let source = command.source(in: $0) { copy(source.value(), source.name) } }
+        case .showLarge:
+            guard LargeSecret(mainOf: credential) != nil else { return nil }
+            perform = { large = LargeSecret(mainOf: $0) }
         case .openWebsite:
             func url(_ item: Credential) -> URL? { item.urls.value.lazy.compactMap(openableURL).first }
             guard credential.kind == .login, url(credential) != nil else { return nil }

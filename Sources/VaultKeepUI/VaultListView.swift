@@ -49,6 +49,7 @@ struct VaultListView: View {
     @State private var filter = VaultFilter.all
     @State private var selection: UUID?
     @State private var editor: EditorTarget?
+    @State private var large: LargeSecret?
     @State private var errorMessage: String?
     @State private var status = VKStatus()
 
@@ -73,7 +74,7 @@ struct VaultListView: View {
                     if let credential = model.credential(selection) { toggleFavorite(credential) }
                 }, onToggleArchive: {
                     if let credential = model.credential(selection) { toggleArchive(credential) }
-                }, onDelete: {
+                }, onShowLarge: { large = $0 }, onDelete: {
                     make(.delete(selection))
                 })
                 .id(selection)
@@ -90,6 +91,11 @@ struct VaultListView: View {
             if case .tag(let tag) = filter, !tags.contains(tag) { filter = .all }
         }
         .onChange(of: filter) { model.session.noteActivity() }
+        .onChange(of: large?.id) { model.session.noteActivity() }
+        .sheet(item: $large) { secret in
+            LargeSecretView(secret: secret, isLocked: model.session.vault == nil)
+                .privacyCover()
+        }
         .sheet(item: $editor) { target in
             Group {
                 switch target {

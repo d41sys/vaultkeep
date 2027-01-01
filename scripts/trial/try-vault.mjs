@@ -220,6 +220,19 @@ await trial.run(async () => {
     await until(async () => await app.clipboard() === '4111111111111111', 'the number was not copied');
   });
 
+  await step('The number is shown in large letters, until that is closed or the vault locks', async () => {
+    await search('Travel Card');
+    for (const close of [() => app.click('Close'), () => app.menu('Lock Vault')]) {
+      await app.menu('Show Password or Number in Large Letters');
+      await app.find('1, 4');
+      await app.find('16, 1');
+      await look('large-letters');
+      await close();
+      await gone('16, 1');
+    }
+    await app.unlock();
+  });
+
   await step('An encrypted copy is saved', async () => {
     await app.picks(files);
     await app.menu('Save an Encrypted Copy…');

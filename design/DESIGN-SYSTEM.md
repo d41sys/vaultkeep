@@ -11,7 +11,7 @@ The Mac app follows a launcher: one window, one search field that keeps the keyb
 |---|---|
 | `Theme.swift` | `VKAccent` (default `system`, plus 7 curated accents), `VKThemeStore`, `.vkThemed(_:)`, `VKPalette`, and 4-state `Color.vkDynamic(...)` |
 | `Grid.swift` | `VKSpace` on a 4 pt grid: `xxs` (4), `xs` (8), `sm` (12), `md` (16), `lg` (20), `xl` (24), `xxl` (32), plus `hair` (2) between a line and its subtitle and `inset` (6) from a control to the edge of what holds it |
-| `Surfaces.swift` | `VKSurface` adaptive 4-state fills: `window`, `card`, `subtle`, `hover`, `hairline`, `shadow`, `warningFill`, `warningBorder`; and `VKTextColor` for status words: `success`, `caution`, `warning`, `danger` |
+| `Surfaces.swift` | `VKSurface` adaptive 4-state fills: `window`, `card`, `subtle`, `hover`, `hairline`, `shadow`, `warningFill`, `warningBorder`; `VKTextColor` for status words: `success`, `caution`, `warning`, `danger`; and `VKCharacterColor` for the digits and signs of a secret shown large |
 | `Radius.swift` | `VKRadius` scale (`keyCap` 4, `xs` 6, `sm` 8, `field` 10, `md` 12, `lg` 18, `xl` 22) |
 | `Layout.swift` | `VKLayout` window, row, field, sheet and hit-area dimensions (`rowHeight` 36, `metadataRowHeight` 40, `headerHeight` 52, `macControlHitArea` 28) |
 | `Motion.swift` | `VKMotion` (`hover`, `quick`, `ui`, `numberRoll`) honoring `@Environment(\.accessibilityReduceMotion)` |
@@ -60,6 +60,7 @@ The Mac app follows a launcher: one window, one search field that keeps the keyb
 | `⌥⌘C` | Copy One-Time Code, or Security Code (card) |
 | `⌥⌘E` | Copy Expiry Date (card) |
 | `⌥⌘P` | Copy PIN (card) |
+| `⌥⌘L` | Show Password or Number in Large Letters |
 | `⌘O` | Open Website |
 | `⌘E` | Edit Item |
 | `⇧⌘F` | Add to or Remove from Favorites |
