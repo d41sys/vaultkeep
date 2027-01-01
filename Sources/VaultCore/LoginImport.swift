@@ -51,6 +51,8 @@ public struct Omission: Sendable, Equatable {
         case oldReference
         /// A field of this name had another value before the one that is imported.
         case repeated(String)
+        /// A value with a sign written as in HTML, such as "&amp;", which the program may have made of another.
+        case htmlEscape
         /// A date the item expires on, which cannot be read.
         case expiry
         /// Something a program does with the item, by what the program calls it.
@@ -71,7 +73,7 @@ public struct Omission: Sendable, Equatable {
         public var rank: Int {
             switch self {
             case .passkey: 0
-            case .reference, .oldReference, .repeated, .expiry: 1
+            case .reference, .oldReference, .repeated, .htmlEscape, .expiry: 1
             case .address: 2
             case .oldPasswords: 3
             case .fields: 4

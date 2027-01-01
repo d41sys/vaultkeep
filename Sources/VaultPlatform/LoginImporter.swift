@@ -32,6 +32,7 @@ public final class LoginImporter {
         public let notImported: [Omission]
         public var names: [Int: String] = [:], usernames: [Int: String] = [:]
         public var alikeItems: Set<Int> = []
+        public var sourceName: String?
         public var itemSource: ItemSource?
         public var isFromOnePassword: Bool { itemSource == .onePassword }
         /// How a file of 1Password 7 was picked, and whether its folder holds files that deleting it leaves there.
@@ -354,7 +355,7 @@ public final class LoginImporter {
                     added: done.added.count, completed: done.result.completed, updated: done.result.updated - others,
                     alreadySaved: shown.alreadySaved.count - skippedRepeats, notImported: omitted,
                     names: shown.names, usernames: shown.usernames, alikeItems: shown.alikeItems,
-                    itemSource: shown.itemSource, onePif: shown.onePif, leavesFiles: shown.leavesFiles))
+                    sourceName: shown.sourceName, itemSource: shown.itemSource, onePif: shown.onePif, leavesFiles: shown.leavesFiles))
                 (self.contents, table) = (nil, nil)
             } else {
                 try session.reloadFromDisk()

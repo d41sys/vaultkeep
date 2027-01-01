@@ -186,14 +186,9 @@ struct ImportPreviewList: View {
                     .foregroundStyle(VKTextColor.danger)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if preview.isFromOnePassword {
-                PasskeyNotice()
-            }
+            MissingNotice(itemSource: preview.itemSource, sourceName: preview.sourceName)
             if let picked = preview.onePif {
                 OnePifNotice(picked: picked)
-            }
-            if preview.itemSource == .bitwarden {
-                BitwardenNotice()
             }
             Section {
                 LabeledContent("To add", value: preview.added.count, format: .number)
@@ -368,10 +363,27 @@ private struct ImportNotice: View {
     }
 }
 
-/// Said before and after an import from 1Password, whose file does not show which logins had a passkey.
-private struct PasskeyNotice: View {
+/// Said before and after an import from a program whose file leaves something out without a sign of it.
+private struct MissingNotice: View {
+    let itemSource: ItemSource?
+    let sourceName: String?
+
     var body: some View {
-        ImportNotice(text: "Passkeys are not in this file. On each site where you use one, create a new passkey elsewhere or set a password before you leave 1Password.",
+        if itemSource == .onePassword {
+            passkeys("1Password")
+        } else if itemSource == .bitwarden {
+            ImportNotice(text: "Attached files are not in this file. Save them from Bitwarden before you leave it.",
+                         systemImage: "paperclip", color: .orange)
+        } else if sourceName == ImportSource.apple.name {
+            passkeys(ImportSource.apple.name)
+        } else if sourceName == ImportSource.lastPass.name {
+            ImportNotice(text: "LastPass leaves one-time codes and attached files out of this file. Set the codes up again and save the files before you leave LastPass.",
+                         systemImage: "exclamationmark.triangle", color: .orange)
+        }
+    }
+
+    private func passkeys(_ program: String) -> some View {
+        ImportNotice(text: "Passkeys are not in this file. On each site where you use one, create a new passkey elsewhere or set a password before you leave \(program).",
                      systemImage: "person.badge.key", color: .orange)
     }
 }
@@ -406,14 +418,6 @@ private struct OnePifNotice: View {
     }
 }
 
-/// Said before and after an import from Bitwarden, whose file does not show which items had attached files.
-private struct BitwardenNotice: View {
-    var body: some View {
-        ImportNotice(text: "Attached files are not in this file. Save them from Bitwarden before you leave it.",
-                     systemImage: "paperclip", color: .orange)
-    }
-}
-
 /// What was imported, and what to do with the file.
 struct ImportReportForm: View {
     let report: LoginImporter.Report
@@ -424,12 +428,7 @@ struct ImportReportForm: View {
     var body: some View {
         // A list, not a form: everything that was left behind has a row, and there can be thousands.
         List {
-            if report.isFromOnePassword {
-                PasskeyNotice()
-            }
-            if report.itemSource == .bitwarden {
-                BitwardenNotice()
-            }
+            MissingNotice(itemSource: report.itemSource, sourceName: report.sourceName)
             Section {
                 LabeledContent("Added", value: report.added, format: .number)
                 if report.completed > 0 {
@@ -610,6 +609,7 @@ private struct OmissionRows: View {
         case .oldReference: "An old password refers to another entry, so it is not kept"
         case .reference(let field): "“\(field)” refers to another entry. VaultKeep keeps the reference as text, not what it stands for"
         case .repeated(let field): "“\(field)” is in the entry more than once. VaultKeep imports only the last"
+        case .htmlEscape: "Imported as it is, with a sign like “&amp;” that may stand for “&”: compare it with \(ImportSource.lastPass.name)"
         case .expiry: "Its expiry date cannot be read, so it is not imported"
         case .setting(let name): "\(name) settings are not imported"
         case .unknown(let key): "Holds “\(key)”, which VaultKeep does not know"

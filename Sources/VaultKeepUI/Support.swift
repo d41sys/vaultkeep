@@ -77,7 +77,7 @@ enum ErrorText {
             case .noItems: return "No item in this .1pif file can be read. \(again)"
             case .noDataFile: return "This folder has no data.1pif file in it. Pick the .1pif file or folder 1Password 7 exported."
             case .encrypted: return "This file is encrypted. VaultKeep imports the .1pux file as 1Password exports it, without a password."
-            case .notAnExport: return "This ZIP file has no 1Password data in it. Pick the .1pux file 1Password exported. From Bitwarden, export a .json file."
+            case .notAnExport: return "This ZIP file has no 1Password data in it. Pick the .1pux file 1Password exported. From Bitwarden, export a .json file. From Safari, open the ZIP file and pick Passwords.csv in it."
             case .damagedData: return "The data in this file is damaged. \(again)"
             case .tooLarge:
                 return "This file is too large. The limit is \(LoginImport.onePasswordDataLimit / 1_048_576) MB of data, not counting attached files."
