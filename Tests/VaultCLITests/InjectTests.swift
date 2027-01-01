@@ -75,7 +75,7 @@ private final class Folder {
         let result = try await run(app, ["-i", input, "-o", folder.path("out")])
 
         #expect(result.exitCode == 0)
-        #expect(result.output.isEmpty && result.errorText.isEmpty)
+        #expect(result.output.isEmpty && result.errorText == "Waiting for approval in VaultKeep…\n")
         #expect(try folder.read("out") == file("ann", "hunter2-secret", "pin-secret"))
         #expect(try FileManager.default.attributesOfItem(atPath: folder.path("out"))[.posixPermissions] as? Int == 0o600)
         #expect(app.asked.count == 1)

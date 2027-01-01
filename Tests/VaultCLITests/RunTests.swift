@@ -127,7 +127,7 @@ private final class EnvFile {
             """, in: app)
         let note = "<hidden by VaultKeep>"
         #expect(result.text == "a \(note) b \(note)\(note)\n\(note)\nhunter2-sec")
-        #expect(result.errorText == "error \(note)\n")
+        #expect(result.errorText == "Waiting for approval in VaultKeep…\nerror \(note)\n")
         #expect(result.exitCode == 0)
     }
 

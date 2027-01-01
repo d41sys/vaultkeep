@@ -44,7 +44,7 @@ private func app(with drafts: [CredentialDraft]) async throws -> RunningApp {
 
 private let flawed = [
     CredentialDraft(title: "Bank", urls: ["https://bank.test"], username: "ann", password: strong),
-    CredentialDraft(title: "Mail", urls: ["http://mail.test"], username: "ann", password: strong),
+    CredentialDraft(title: "Mail", urls: ["http://mail.example"], username: "ann", password: strong),
     CredentialDraft(title: "Forum", urls: ["https://forum.test"], username: "bob", password: "password"),
     CredentialDraft(title: "Code", urls: ["https://github.com"], username: "ada", password: "mK4-Walrus-violet-83-Pylon"),
     CredentialDraft(title: "Empty", username: "eve"),
@@ -60,7 +60,7 @@ private let flawed = [
         #expect(result.exitCode == 17)
         #expect(lines(result) == [
             "reused 1\tBank\tann", "reused 1\tMail\tann", "weak\tForum\tbob\ta common password",
-            "websites\tMail\tann\thttp://mail.test", "codes\tCode\tada\tgithub.com takes one-time codes",
+            "websites\tMail\tann\thttp://mail.example", "codes\tCode\tada\tgithub.com takes one-time codes",
         ])
         #expect(result.errorText.contains("Checked 4 logins with a password."))
         #expect(BreachStub.asked.withLock { $0.isEmpty })
