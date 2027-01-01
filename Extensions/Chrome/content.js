@@ -147,6 +147,7 @@
     root.addEventListener('submit', onSubmit, true);
     root.addEventListener('click', onClick, true);
     root.addEventListener('keydown', onEnter, true);
+    root.addEventListener('pointerdown', onRightPress, true);
     root.addEventListener('contextmenu', onRightClick, true);
     new MutationObserver(scheduleScan).observe(root, {
       childList: true, subtree: true, attributes: true, attributeFilter: ['type', 'autocomplete', 'style', 'class', 'hidden'],
@@ -613,6 +614,12 @@
     // The listener inside a closed shadow root comes last, and is the one that sees the field.
     if (e.isTrusted) clicked = eventTarget(e);
   }
+
+  /** A page can keep `contextmenu` from us, and the field of an earlier right click must not be filled then. */
+  function onRightPress(e) {
+    if (e.button === 2 || e.ctrlKey) onRightClick(e);
+  }
+  addEventListener('pointerdown', onRightPress, true);
 
   function takesText(el) {
     return el.isConnected && PICKABLE_TYPES.has(el.type) && !el.disabled && !el.readOnly;
