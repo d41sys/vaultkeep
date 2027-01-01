@@ -110,7 +110,25 @@ extension UnlockedVault {
     }
 }
 
-/// The values a command gives a login. A nil one is left as it is, and empty in a new login.
+/// The values a command gives a card. A nil one is left as it is.
+public struct CardChanges: Codable, Equatable, Sendable {
+    public var holder: String?
+    public var number: String?
+    public var expiry: String?
+    public var code: String?
+    public var pin: String?
+
+    public init(holder: String? = nil, number: String? = nil, expiry: String? = nil, code: String? = nil, pin: String? = nil) {
+        self.holder = holder; self.number = number; self.expiry = expiry; self.code = code; self.pin = pin
+    }
+
+    static let fields: [(new: KeyPath<CardChanges, String?>, saved: WritableKeyPath<CardDetails, String>, name: LoginField)] = [
+        (\.holder, \.holder, .holder), (\.number, \.number, .number), (\.expiry, \.expiry, .expiry),
+        (\.code, \.code, .code), (\.pin, \.pin, .pin),
+    ]
+}
+
+/// The values a command gives an item. A nil one is left as it is, and empty in a new item.
 public struct LoginChanges: Codable, Equatable, Sendable {
     public var title: String?
     public var username: String?
@@ -119,11 +137,34 @@ public struct LoginChanges: Codable, Equatable, Sendable {
     public var password: String?
     public var notes: String?
     public var totpSecret: String?
+    public var card: CardChanges?
 
     public init(title: String? = nil, username: String? = nil, urls: [String]? = nil, tags: [String]? = nil,
-                password: String? = nil, notes: String? = nil, totpSecret: String? = nil) {
+                password: String? = nil, notes: String? = nil, totpSecret: String? = nil, card: CardChanges? = nil) {
         self.title = title; self.username = username; self.urls = urls; self.tags = tags
         self.password = password; self.notes = notes; self.totpSecret = totpSecret
+        self.card = card
+    }
+
+    /// The fields that are given, in the order they are named to the user.
+    public var fields: [LoginField] {
+        let given: [LoginField?] = [
+            title.map { _ in .title }, username.map { _ in .username }, password.map { _ in .password },
+            urls.map { _ in .urls }, tags.map { _ in .tags },
+        ] + CardChanges.fields.map { field in card?[keyPath: field.new].map { _ in field.name } } + [
+            notes.map { _ in .notes }, totpSecret.map { _ in .totpSecret },
+        ]
+        return given.compactMap(\.self)
+    }
+
+    /// Whether an item of `kind` has every field that is given.
+    public func fit(_ kind: ItemKind) -> Bool {
+        fields.allSatisfy { field in
+            switch field {
+            case .title, .tags, .notes: true
+            default: kind == (field.isOfCard ? .card : .login)
+            }
+        }
     }
 
     /// `saved` with the given values, cleaned as the app's editor does it. The other values stay exactly as they are.
@@ -136,6 +177,9 @@ public struct LoginChanges: Codable, Equatable, Sendable {
         if let password { changed.password = password }
         if let notes { changed.notes = notes }
         if let totpSecret { changed.totpSecret = totpSecret }
+        for field in CardChanges.fields {
+            if let value = card?[keyPath: field.new] { changed.card[keyPath: field.saved] = value }
+        }
         let clean: CredentialDraft
         do {
             clean = try changed.cleaned(savedSecret: saved.totpSecret)
@@ -150,6 +194,9 @@ public struct LoginChanges: Codable, Equatable, Sendable {
         if urls != nil { changed.urls = clean.urls }
         if tags != nil { changed.tags = clean.tags }
         if totpSecret != nil { changed.totpSecret = clean.totpSecret }
+        for field in CardChanges.fields where card?[keyPath: field.new] != nil {
+            changed.card[keyPath: field.saved] = clean.card[keyPath: field.saved]
+        }
         // The check above can pass on a title taken from a website, which is not taken over unless one was given.
         // Only clearing the username can leave a login with none of the three.
         if username != nil, changed.title.isEmpty, changed.username.isEmpty, changed.password.isEmpty {

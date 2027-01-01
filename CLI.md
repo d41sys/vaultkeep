@@ -17,14 +17,14 @@ For VaultKeep 0.2 on macOS 15 or later. See the [README](README.md#command-line)
 | `totp <login>` | Prints the current one-time code | yes | yes |
 | `copy <item>` | Copies a field to the clipboard | yes | no |
 | `run -- <command>` | Starts a command with values from the vault as environment variables | yes | yes |
-| `add` | Saves a new login | yes | no |
-| `edit <login>` | Changes a login | yes | no |
+| `add` | Saves a new login, secure note or card | yes | no |
+| `edit <item>` | Changes a login, secure note or card | yes | no |
 | `generate` | Prints a new password or passphrase | needs neither | needs neither |
 | `lock` | Locks the vault | yes, no approval | no |
 
 `vaultkeep --version` prints the version. `vaultkeep --help` and `vaultkeep help <command>` print help. `vaultkeep` without a command is wrong usage.
 
-There is no command that deletes an item, unlocks the vault or changes custom fields. Secure notes and cards can be read and copied. To add or change one, use the app.
+There is no command that deletes an item, unlocks the vault or changes custom fields.
 
 What is in Recently Deleted is never listed or found.
 
@@ -36,7 +36,7 @@ The command and the app of version 0.1 do not work with those of 0.2: the comman
 
 `run` takes secure notes only by their identifier, and a card by its title only for a field that just a card has.
 
-With `get` and `copy`, a login goes before a secure note or card of the same title, so a script that reads a login keeps getting that login. Use `--kind note` or `--kind card` for the other one. `copy` and `get --field` always need `--kind` to take a secure note or card by its title: if the login a script means is gone, they fail with code 13 and do not take another secret. An identifier needs no `--kind`. Items in the archive are found only with `--archived`. `totp` and `edit` find only logins that are not in the archive.
+With `get` and `copy`, a login goes before a secure note or card of the same title, so a script that reads a login keeps getting that login. Use `--kind note` or `--kind card` for the other one. `copy` and `get --field` always need `--kind` to take a secure note or card by its title: if the login a script means is gone, they fail with code 13 and do not take another secret. An identifier needs no `--kind`. Items in the archive are found only with `--archived`. `totp` and `edit` find only logins that are not in the archive; `edit` takes a secure note or card with `--kind`.
 
 ## Output
 
@@ -164,13 +164,16 @@ All values are read before the command starts, and you approve them once. If one
 ```sh
 vaultkeep add --title "Example" --username ada@example.com --url https://example.com --generate
 printf '%s\n' "$NEW_PASSWORD" | vaultkeep add --title "Other" --password-stdin
+pbpaste | vaultkeep add --kind note --title "Router" --notes-stdin
+vaultkeep add --kind card --title "Blue card" --name-on-card "ADA LOVELACE" --expiry 08/2027
 ```
 
-Prints only the identifier of the new login. No option takes a secret as an argument. Without `--password-stdin` or `--generate`, it asks for the password twice without showing it. Where there is no terminal to ask on, such as in a scheduled job, it exits with 64, so give one of the two options.
+Prints only the identifier of the new item. No option takes a secret as an argument. Without `--password-stdin` or `--generate`, it asks for the password twice without showing it. Where there is no terminal to ask on, such as in a scheduled job, it exits with 64, so give one of the two options.
 
 | Option | Meaning |
 |---|---|
 | `--title <title>` | Required |
+| `--kind <kind>` | `login`, `note` or `card`. Without it, a login |
 | `--username <username>` | |
 | `--url <url>` | A website. Can be repeated |
 | `--tag <tag>` | Can be repeated |
@@ -178,9 +181,22 @@ Prints only the identifier of the new login. No option takes a secret as an argu
 | `--generate` | Make a password. Takes the options of `generate` |
 | `--totp-stdin` | Read a one-time-code secret or `otpauth://` link from standard input |
 | `--notes-stdin` | Read notes from standard input, up to 1 MiB |
-| `--allow-duplicate` | Save it even if the login is already saved |
+| `--name-on-card <name>` | Of a card |
+| `--expiry <date>` | Of a card, as `08/2027` or `08/27` |
+| `--card-stdin` | Read the secret values of a card from standard input |
+| `--allow-duplicate` | Save it even if it is already saved |
 
-Only one of `--password-stdin`, `--totp-stdin` and `--notes-stdin` can be used at a time. One newline at the end of standard input is removed. Empty input is wrong usage and nothing changes. A login that is already saved fails with code 15 and lists the existing ones on standard error.
+**A secure note** takes its text from `--notes-stdin`, which it needs. Lines and characters stay exactly as they are, except for one newline at the end.
+
+**A card** has its number, security code and PIN asked for without showing them; press Return to leave one out. A script gives them with `--card-stdin` as JSON, of which one value is enough:
+
+```json
+{"number": "4111 1111 1111 1111", "code": "123", "pin": "0000"}
+```
+
+If the number does not look like one of a card, the command says so and saves it as it is. A secure note or card takes none of the options for a username, website, password or one-time code.
+
+Only one of `--password-stdin`, `--totp-stdin`, `--notes-stdin` and `--card-stdin` can be used at a time. One newline at the end of standard input is removed. Empty input is wrong usage and nothing changes. An item that is already saved fails with code 15 and lists the existing ones on standard error.
 
 When VaultKeep asks you to approve `add` or `edit`, the prompt names every website you give. If there are too many to show, the command exits with 64 and nothing changes. Set them in the app instead.
 
@@ -190,13 +206,15 @@ When VaultKeep asks you to approve `add` or `edit`, the prompt names every websi
 vaultkeep edit "Example" --new-username ada@example.org
 vaultkeep edit "Example" --generate
 printf '%s\n' "$NOTES" | vaultkeep edit "Example" --notes-stdin
+vaultkeep edit "Blue card" --kind card --expiry 08/2031 --card-prompt
 ```
 
-Changes only the fields you give and prints the identifier. A replaced password stays in the login's history. An edit whose values are already saved succeeds and says that nothing changed. `edit` without any change option is wrong usage (code 64).
+Changes only the fields you give and prints the identifier. A replaced password stays in the login's history. Earlier texts of a secure note and values of a card are only in backups. Without `--kind`, only a login is found, so a script never changes a secure note or card that has the title of a login that is gone. An edit whose values are already saved succeeds and says that nothing changed. `edit` without any change option is wrong usage (code 64).
 
 | Option | Meaning |
 |---|---|
 | `--username <username>` | Only the login with this username |
+| `--kind <kind>` | `login`, `note` or `card`. Without it, a login |
 | `--new-title <title>` | A title cannot be cleared |
 | `--new-username <username>` | An empty value clears it |
 | `--url <url>` | Replaces all websites. Can be repeated. One empty value clears them |
@@ -206,7 +224,9 @@ Changes only the fields you give and prints the identifier. A replaced password 
 | `--generate` | Make a password. Takes the options of `generate` |
 | `--totp-stdin` | Set the one-time-code secret from standard input. It replaces the saved one, which is not kept |
 | `--notes-stdin` | Set the notes from standard input |
-| `--clear-notes` | Remove the notes |
+| `--name-on-card <name>`, `--expiry <date>`, `--card-stdin` | Of a card, as for `add`. An empty value clears it |
+| `--card-prompt` | Ask for the number, security code and PIN of a card. Return alone leaves one as it is |
+| `--clear-notes` | Remove the notes, except the text of a secure note |
 | `--clear-totp` | Remove the one-time-code secret |
 
 ## generate

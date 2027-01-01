@@ -41,6 +41,89 @@ private func object(_ result: CLIResult) throws -> [String: Any] {
     try #require(try JSONSerialization.jsonObject(with: result.output) as? [String: Any])
 }
 
+@Suite(.timeLimit(.minutes(1))) @MainActor struct ItemWriteTests {
+    private func run(_ app: RunningApp, _ arguments: String..., input: String = "") async throws -> CLIResult {
+        try await app.vaultkeep(arguments, input: Data(input.utf8))
+    }
+
+    private func item(_ title: String, in app: RunningApp) throws -> Credential {
+        try #require(app.session.vault?.items.first { $0.title.value == title })
+    }
+
+    @Test func aNoteOfSeveralLinesComesBackByteForByte() async throws {
+        let app = try await appWithItems(), text = "  mật khẩu\te\u{301}\r\n\n\"two\"  \n\n"
+        let added = try await run(app, "add", "--kind", "note", "--title", "Router", "--tag", "home", "--notes-stdin", input: text + "\n")
+        #expect(added.exitCode == 0)
+        #expect(added.text == "\(try id(of: "Router", in: app))\n")
+        #expect(app.asked.last?.action == "Add the secure note “Router”")
+        let note = try item("Router", in: app)
+        #expect(note.kind == .note && note.tags.value == ["home"] && note.notes.value.hasSameBytes(as: text))
+        let got = try await run(app, "get", "Router", "--kind", "note", "--field", "notes")
+        #expect(got.output == Data((text + "\n").utf8))
+        // Not an argument, and not in what is said.
+        #expect(!added.errorText.contains("khẩu"))
+
+        let again = try await run(app, "add", "--kind", "note", "--title", "router", "--notes-stdin", input: "x")
+        #expect(again.exitCode == 15)
+    }
+
+    @Test func aCardIsSavedFromStandardInputAndAWrongCheckDigitIsSaid() async throws {
+        let app = try await appWithItems()
+        let added = try await run(app, "add", "--kind", "card", "--title", "Blue", "--name-on-card", "ADA", "--expiry", "8/2027",
+                                  "--card-stdin", input: #"{"number": "4111 1111 1111 1112", "code": "007"}"#)
+        #expect(added.exitCode == 0)
+        #expect(added.errorText.contains("does not look like a card number") && !added.errorText.contains("1112"))
+        #expect(try item("Blue", in: app).card?.details
+                == CardDetails(holder: "ADA", number: "4111 1111 1111 1112", expiry: "08/2027", code: "007", pin: ""))
+
+        let edited = try await run(app, "edit", "Blue", "--kind", "card", "--card-stdin", input: #"{"number":"4111111111111111","code":""}"#)
+        #expect(edited.exitCode == 0 && !edited.errorText.contains("look like"))
+        // The first approval lets the session in for both.
+        #expect(app.asked.last?.action == "Add the card “Blue”")
+        #expect(try item("Blue", in: app).card?.details == CardDetails(holder: "ADA", number: "4111111111111111", expiry: "08/2027", code: "", pin: ""))
+    }
+
+    @Test func anEditOfAnotherKindNeverChangesALoginOfTheSameTitle() async throws {
+        let app = try await appWithItems(), login = try item("Bank", in: app)
+        let edited = try await run(app, "edit", "Bank", "--kind", "note", "--notes-stdin", input: "new")
+        #expect(edited.exitCode == 0)
+        #expect(try item("bank", in: app).notes.value == "new")
+        #expect(try item("Bank", in: app) == login)
+        // And the other way round.
+        #expect(try await run(app, "edit", "Alarm", "--new-title", "x").exitCode == 13)
+        #expect(try await run(app, "edit", "Visa", "--kind", "note", "--new-title", "x").exitCode != 0)
+        #expect(try item("Visa", in: app).kind == .card)
+    }
+
+    @Test(arguments: [
+        ["add", "--kind", "note", "--title", "N"],
+        ["add", "--kind", "note", "--title", "N", "--notes-stdin", "--username", "u"],
+        ["add", "--kind", "card", "--title", "N", "--card-stdin", "--generate"],
+        ["add", "--kind", "card", "--title", "N", "--card-stdin", "--notes-stdin"],
+        ["add", "--kind", "card", "--title", "N", "--card-stdin", "--expiry", "13/2027"],
+        ["add", "--title", "N", "--card-stdin"],
+        ["edit", "Visa", "--kind", "card"],
+        ["edit", "Visa", "--kind", "card", "--url", "a.test"],
+        ["edit", "Alarm", "--kind", "note", "--clear-notes"],
+        ["edit", "Bank", "--expiry", "08/27"],
+        ["add", "--kind", "card", "--title", "N", "--number", "4111111111111111"],
+    ])
+    func whatDoesNotBelongTogetherIsRefused(arguments: [String]) async throws {
+        let app = try await appWithItems(), before = app.session.vault?.items
+        let result = try await app.vaultkeep(arguments, input: Data(#"{"number":"4111111111111111"}"#.utf8))
+        #expect(result.exitCode == 64 && result.text.isEmpty)
+        #expect(app.session.vault?.items == before)
+    }
+
+    @Test(arguments: ["", "4111", "[]", "{}", #"{"number":4111}"#, #"{"cvv":"1"}"#])
+    func standardInputThatIsNoCardIsRefusedWithoutSayingIt(input: String) async throws {
+        let app = try await appWithItems(), before = app.session.vault?.items
+        let result = try await run(app, "add", "--kind", "card", "--title", "N", "--card-stdin", input: input)
+        #expect(result.exitCode == 64 && !result.errorText.contains("4111") && !result.errorText.contains("cvv"))
+        #expect(app.session.vault?.items == before)
+    }
+}
+
 @Suite(.timeLimit(.minutes(1))) @MainActor struct ItemTests {
     @Test func listShowsEveryKindAndNothingOfTheArchiveOrRecentlyDeleted() async throws {
         let app = try await appWithItems()

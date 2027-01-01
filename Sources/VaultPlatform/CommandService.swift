@@ -62,7 +62,7 @@ public struct ApprovalRequest: Equatable, Sendable {
     }
 
     static func adding(_ draft: CredentialDraft) throws(CommandError) -> String {
-        var action = "Add the login \(quoted(draft.title))"
+        var action = "Add the \(word(draft.kind)) \(quoted(draft.title))"
         if !draft.username.isEmpty { action += " with the username \(quoted(draft.username))" }
         // Where Chrome will offer the login.
         if !draft.urls.isEmpty { action += ", for the websites \(try websites(draft.urls))" }
@@ -70,13 +70,7 @@ public struct ApprovalRequest: Equatable, Sendable {
     }
 
     static func editing(_ changes: LoginChanges, of name: LoginName) throws(CommandError) -> String {
-        let given: [LoginField?] = [
-            changes.title.map { _ in .title }, changes.username.map { _ in .username },
-            changes.password.map { _ in .password }, changes.urls.map { _ in .urls },
-            changes.tags.map { _ in .tags }, changes.notes.map { _ in .notes },
-            changes.totpSecret.map { _ in .totpSecret },
-        ]
-        let fields = given.compactMap { $0 }.map { words($0) }.formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))
+        let fields = changes.fields.map { words($0, of: name.kind) }.formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))
         var action = "Change the \(fields) of \(naming(name))"
         // Where Chrome will offer the login from now on.
         let urls = (changes.urls ?? []).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -103,13 +97,16 @@ public struct ApprovalRequest: Equatable, Sendable {
         }
     }
 
-    private static func naming(_ name: LoginName) -> String {
-        let kind = switch name.kind ?? .login {
+    private static func word(_ kind: ItemKind) -> String {
+        switch kind {
         case .login: "login"
         case .note: "secure note"
         case .card: "card"
         }
-        var words = "the \(kind) \(quoted(name.login))"
+    }
+
+    private static func naming(_ name: LoginName) -> String {
+        var words = "the \(word(name.kind ?? .login)) \(quoted(name.login))"
         if let username = name.username { words += " with the username \(quoted(username))" }
         return words
     }
@@ -495,13 +492,16 @@ public final class CommandService {
             case .copy(let name, let field):
                 try await authorize(ApprovalRequest.copying(field, of: titled(name, forValue: true)), from: peer)
                 return try copy(field, of: name)
-            case .add(let changes, let allowDuplicate):
+            case .add(let changes, let kind, let allowDuplicate):
+                guard changes.fit(kind) else { throw CommandError.badRequest }
                 // Before the user is asked: it needs nothing from the vault.
-                let draft = try changes.applied(to: CredentialDraft())
+                let draft = try changes.applied(to: CredentialDraft(kind: kind))
                 try await authorize(ApprovalRequest.adding(draft), from: peer)
                 return try add(draft, allowDuplicate: allowDuplicate)
             case .edit(let name, let changes):
-                try await authorize(ApprovalRequest.editing(changes, of: titled(name, onlyLogins: true)), from: peer)
+                guard changes.fit(name.kind ?? .login) else { throw CommandError.badRequest }
+                let shown = titled(name, onlyLogins: name.kind ?? .login == .login)
+                try await authorize(ApprovalRequest.editing(changes, of: shown), from: peer)
                 return try edit(name, changes)
             }
         } catch let error as CommandError {
@@ -562,7 +562,7 @@ public final class CommandService {
     private func edit(_ name: LoginName, _ changes: LoginChanges) throws(CommandError) -> CommandResponse {
         guard let vault = session.vault else { throw .vaultLocked }
         // Looked up only now: meanwhile it may have been changed or deleted.
-        let login = try vault.credentials.login(name)
+        let login = if let kind = name.kind, kind != .login { try vault.item(name) } else { try vault.credentials.login(name) }
         let saved = CredentialDraft(login)
         let draft = try changes.applied(to: saved)
         let changed = draft.differs(from: saved)

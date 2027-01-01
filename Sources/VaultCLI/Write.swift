@@ -19,6 +19,9 @@ struct SecretOptions: ParsableArguments {
     @Flag(help: "Read the notes from standard input.")
     var notesStdin = false
 
+    /// What only a login has.
+    var isForLogin: Bool { passwordStdin || generate || totpStdin }
+
     func validate() throws {
         if generate, passwordStdin { throw ValidationError("--generate cannot be combined with --password-stdin.") }
         if !generate, generator.isGiven {
@@ -56,11 +59,66 @@ struct SecretOptions: ParsableArguments {
     }
 }
 
+/// The options of `add` and `edit` for a card. Its number, security code and PIN are never arguments: other programs can
+/// read those.
+struct CardOptions: ParsableArguments {
+    @Option(help: "The name on the card. An empty one clears it.")
+    var nameOnCard: String?
+
+    @Option(help: "When the card expires, as 08/2027 or 08/27. An empty one clears it.")
+    var expiry: String?
+
+    @Flag(help: "Read the number, security code and PIN from standard input, as JSON: {\"number\": \"…\", \"code\": \"…\", \"pin\": \"…\"}.")
+    var cardStdin = false
+
+    var isGiven: Bool { nameOnCard != nil || expiry != nil || cardStdin }
+
+    func validate() throws {
+        if let expiry, !isBlank(expiry), date == nil {
+            throw ValidationError("--expiry is not a month and year, such as 08/2027.")
+        }
+    }
+
+    private var date: String? { expiry.flatMap { CardDetails.expiry($0.filter { !$0.isWhitespace }) } }
+
+    /// The values that were asked for. With `asks` and nothing on standard input, the secret ones are typed.
+    func read(asks: Bool) throws -> CardChanges {
+        var changes = CardChanges(holder: nameOnCard, expiry: expiry.map { _ in date ?? "" })
+        if cardStdin {
+            let wrong = "Standard input is not a JSON object with the texts number, code and pin, of which one is enough."
+            let text = try SecretInput.standardInput("card")
+            guard let values = try? JSONDecoder().decode([String: String].self, from: Data(text.utf8)), !values.isEmpty
+            else { throw ValidationError(wrong) }
+            for (name, value) in values {
+                switch name {
+                case "number": changes.number = value
+                case "code": changes.code = value
+                case "pin": changes.pin = value
+                default: throw ValidationError(wrong)
+                }
+            }
+        } else if asks {
+            changes.number = try SecretInput.cardValue("Card number: ", what: "card number")
+            changes.code = try SecretInput.cardValue("Security code: ", what: "security code")
+            changes.pin = try SecretInput.cardValue("PIN: ", what: "PIN")
+        }
+        return changes
+    }
+}
+
+/// Refuses options that do not belong to an item of `kind`.
+private func check(_ kind: ItemKind, hasLoginOptions: Bool, hasCardOptions: Bool) throws {
+    if kind != .login, hasLoginOptions {
+        throw ValidationError("A \(kind == .note ? "secure note" : "card") has no username, website, password or one-time code.")
+    }
+    if kind != .card, hasCardOptions { throw ValidationError("The options of a card need --kind card.") }
+}
+
 /// Whether saving would trim `text` to nothing.
 private func isBlank(_ text: String) -> Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-/// Says which login was written, without anything secret.
-private func report(_ response: CommandResponse) throws {
+/// Says which item was written, without anything secret.
+private func report(_ response: CommandResponse, of kind: ItemKind, _ changes: LoginChanges) throws {
     guard case .saved(let id, let changed) = response else { throw AppConnection.unexpectedAnswer() }
     // A reader that left must not end the program before it says that the login is saved.
     signal(SIGPIPE, SIG_IGN)
@@ -68,26 +126,38 @@ private func report(_ response: CommandResponse) throws {
         try Output.write(id.uuidString)
     } catch {
         // Exit code 1 alone would read as "not saved".
-        throw AppConnection.fail("The login is saved, but its identifier could not be written: \(id.uuidString)", code: 1)
+        throw AppConnection.fail("The \(kind == .login ? "login" : "item") is saved, but its identifier could not be written: \(id.uuidString)", code: 1)
+    }
+    let main = switch kind {
+    case .login: "password"
+    case .note: "text"
+    case .card: "number"
     }
     // Without standard error there is nobody to tell.
-    try? Output.write(changed ? "Saved. To copy the password: vaultkeep copy \(id.uuidString)"
-                          : "Nothing was changed: the login already has these values.",
+    try? Output.write(changed ? "Saved. To copy the \(main): vaultkeep copy \(id.uuidString)"
+                          : "Nothing was changed: the \(kind == .login ? "login" : "item") already has these values.",
                       to: .standardError)
+    if let number = changes.card?.number.map(CardNumber.init), !number.digits.isEmpty, !number.isPlausible {
+        try? Output.write("This does not look like a card number. Check it for a typo. It was saved as it is.", to: .standardError)
+    }
 }
 
 private let writeDiscussion = """
-    Only the identifier of the login is printed. No option takes a secret. Needs VaultKeep running and unlocked, with \
+    Only the identifier of the item is printed. No option takes a secret. Needs VaultKeep running and unlocked, with \
     command-line access turned on, and your approval of the terminal.
     """
 
 struct Add: ParsableCommand {
     static let configuration = CommandConfiguration(
-        abstract: "Save a new login.",
-        discussion: "The password is asked for twice, unless --password-stdin or --generate is given. "
-            + writeDiscussion)
+        abstract: "Save a new login, secure note or card.",
+        discussion: "The password of a login is asked for twice, unless --password-stdin or --generate is given. The text of "
+            + "a secure note comes from --notes-stdin. The number, security code and PIN of a card are asked for, unless "
+            + "--card-stdin is given. " + writeDiscussion)
 
-    @Option(help: "The title of the login.")
+    @Option(help: "What to save: login, note or card.")
+    var kind = ItemKind.login
+
+    @Option(help: "The title of the item.")
     var title: String
 
     @Option(help: "The username.")
@@ -101,27 +171,38 @@ struct Add: ParsableCommand {
 
     @OptionGroup var secrets: SecretOptions
 
-    @Flag(help: "Save it even if the login is already saved.")
+    @OptionGroup var card: CardOptions
+
+    @Flag(help: "Save it even if it is already saved.")
     var allowDuplicate = false
 
     func validate() throws {
         if isBlank(title) { throw ValidationError("--title is empty.") }
+        try check(kind, hasLoginOptions: username != nil || !url.isEmpty || secrets.isForLogin, hasCardOptions: card.isGiven)
+        if kind == .note, !secrets.notesStdin { throw ValidationError("A secure note needs --notes-stdin.") }
+        if card.cardStdin, secrets.notesStdin {
+            throw ValidationError("Only one of --card-stdin and --notes-stdin can be given.")
+        }
     }
 
     func run() throws {
-        var changes = LoginChanges(title: title, username: username, urls: url, tags: tag)
-        try secrets.read(into: &changes, askPassword: true)
-        try report(try AppConnection.send(.add(changes, allowDuplicate: allowDuplicate)))
+        var changes = LoginChanges(title: title, username: username, urls: url.isEmpty ? nil : url, tags: tag)
+        try secrets.read(into: &changes, askPassword: kind == .login)
+        if kind == .card { changes.card = try card.read(asks: true) }
+        try report(try AppConnection.send(.add(changes, kind: kind, allowDuplicate: allowDuplicate)), of: kind, changes)
     }
 }
 
 struct Edit: ParsableCommand {
     static let configuration = CommandConfiguration(
-        abstract: "Change fields of a login.",
+        abstract: "Change fields of a login, secure note or card.",
         discussion: "Only the given fields change, and a replaced password stays in the login's history. "
             + writeDiscussion)
 
     @OptionGroup var target: LoginArguments
+
+    @Option(help: "What it is: login, note or card. Without it only a login is found.")
+    var kind = ItemKind.login
 
     @Option(help: "A new title.")
     var newTitle: String?
@@ -139,6 +220,11 @@ struct Edit: ParsableCommand {
     var passwordPrompt = false
 
     @OptionGroup var secrets: SecretOptions
+
+    @OptionGroup var card: CardOptions
+
+    @Flag(help: "Type a new number, security code and PIN of a card, which are not shown. Return alone leaves one as it is.")
+    var cardPrompt = false
 
     @Flag(help: "Remove the notes.")
     var clearNotes = false
@@ -160,8 +246,14 @@ struct Edit: ParsableCommand {
             throw ValidationError("--clear-totp cannot be combined with --totp-stdin.")
         }
         if newTitle == nil, newUsername == nil, url.isEmpty, tag.isEmpty, !passwordPrompt, !secrets.passwordStdin,
-           !secrets.generate, !secrets.totpStdin, !secrets.notesStdin, !clearNotes, !clearTotp {
+           !secrets.generate, !secrets.totpStdin, !secrets.notesStdin, !clearNotes, !clearTotp, !card.isGiven, !cardPrompt {
             throw ValidationError("Nothing to change.")
+        }
+        try check(kind, hasLoginOptions: target.username != nil || newUsername != nil || !url.isEmpty || passwordPrompt
+                  || clearTotp || secrets.isForLogin, hasCardOptions: card.isGiven || cardPrompt)
+        if kind == .note, clearNotes { throw ValidationError("The text of a secure note cannot be cleared.") }
+        if card.cardStdin, secrets.notesStdin || cardPrompt {
+            throw ValidationError("Only one of --card-stdin, --card-prompt and --notes-stdin can be given.")
         }
     }
 
@@ -170,6 +262,12 @@ struct Edit: ParsableCommand {
             title: newTitle, username: newUsername, urls: url.isEmpty ? nil : url, tags: tag.isEmpty ? nil : tag,
             notes: clearNotes ? "" : nil, totpSecret: clearTotp ? "" : nil)
         try secrets.read(into: &changes, askPassword: passwordPrompt)
-        try report(try AppConnection.send(.edit(target.name, changes)))
+        if kind == .card {
+            changes.card = try card.read(asks: cardPrompt)
+            guard !changes.fields.isEmpty else { throw ValidationError("Nothing was typed. Nothing was changed.") }
+        }
+        var name = target.name
+        name.kind = kind
+        try report(try AppConnection.send(.edit(name, changes)), of: kind, changes)
     }
 }

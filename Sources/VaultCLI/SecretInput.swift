@@ -47,6 +47,12 @@ enum SecretInput {
         }
     }
 
+    /// A value of a card, asked for on the terminal. Nil if only Return was pressed.
+    static func cardValue(_ prompt: String, what: String) throws -> String? {
+        let value = try ask(prompt, what: what, noTerminal: "Pass the values of the card with --card-stdin.")
+        return value.isEmpty ? nil : value
+    }
+
     /// Asked for on the terminal, which does not show it. The system restores the terminal also when a signal ends or
     /// stops the program at the prompt.
     private static func ask(_ prompt: String, what: String, noTerminal: String) throws -> String {

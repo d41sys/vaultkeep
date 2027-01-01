@@ -5,8 +5,9 @@ import Foundation
 public enum CommandProtocol {
     public static let name = "vaultkeep-cli"
     /// 2 added secure notes, cards and the archive. An app that knows only 1 would leave out what it was asked to filter
-    /// by, and answer with other logins than were meant.
-    public static let version = 2
+    /// by, and answer with other logins than were meant. 3 added new secure notes and cards: an app that knows only 2
+    /// would save them as logins.
+    public static let version = 3
     /// The tool's socket, next to the browser's.
     public static let socketFileName = "cli.sock"
     /// Overrides the socket path for the tool and the app, in debug builds only.
@@ -52,8 +53,9 @@ public enum CommandRequest: Codable, Equatable, Sendable {
     /// The app puts the field on the clipboard and does not send it back. Without a field it is the one that matters most
     /// in an item of its kind.
     case copy(LoginName, LoginField?)
-    /// A new login, which `changes` must name. `allowDuplicate` saves it also if it is already saved.
-    case add(LoginChanges, allowDuplicate: Bool)
+    /// A new item of this kind, which `changes` must name. `allowDuplicate` saves it also if it is already saved.
+    case add(LoginChanges, kind: ItemKind, allowDuplicate: Bool)
+    /// A login, unless the name has another kind.
     case edit(LoginName, LoginChanges)
 }
 

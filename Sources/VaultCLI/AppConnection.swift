@@ -98,10 +98,10 @@ enum AppConnection {
             fail("VaultKeep could not save the vault. Changes are held in the app, but are not on disk yet. "
                  + "See the app.", code: 1)
         case .duplicate(let logins) where logins.allSatisfy(\.archived):
-            fail("This login is already saved, in the archive. Take it out of the archive in VaultKeep, or add another with "
+            fail("This \(word(logins)) is already saved, in the archive. Take it out of the archive in VaultKeep, or add another with "
                  + "--allow-duplicate:", candidates: logins, code: 15)
         case .duplicate(let logins):
-            fail("This login is already saved. Change it with vaultkeep edit, or add another with --allow-duplicate:",
+            fail("This \(word(logins)) is already saved. Change it with vaultkeep edit, or add another with --allow-duplicate:",
                  candidates: logins, code: 15)
         case .invalidTOTP:
             fail("The one-time-code secret cannot be used. Nothing was changed.", code: 64)
@@ -117,6 +117,15 @@ enum AppConnection {
         case .severalLogins(let logins):
             fail("More than one \(logins.allSatisfy { $0.kind == .login } ? "login" : "item") matches. Name one by its identifier:",
                  candidates: logins, code: 14)
+        }
+    }
+
+    /// What the matches of a new item are called.
+    private static func word(_ items: [CommandLogin]) -> String {
+        switch items.first?.kind {
+        case .note: "secure note"
+        case .card: "card"
+        case .login, nil: "login"
         }
     }
 
