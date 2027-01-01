@@ -82,16 +82,31 @@ struct StreamCipher {
         precondition(key.count == 32 && nonce.count == (algorithm == .chaCha20 ? 12 : 8))
         func words(_ bytes: [UInt8]) -> [UInt32] {
             stride(from: 0, to: bytes.count, by: 4).map { start in
-                (0..<4).reduce(0) { $0 | UInt32(bytes[start + $1]) << (8 * UInt32($1)) }
+                var word: UInt32 = 0
+                for byte in bytes[start..<(start + 4)].reversed() { word = word << 8 | UInt32(byte) }
+                return word
             }
         }
         let constants = words(Array("expand 32-byte k".utf8)), key = words(key), nonce = words(nonce)
         self.algorithm = algorithm
-        initial = switch algorithm {
-        case .chaCha20: constants + key + [0] + nonce
+        // Appended part by part: older compilers give up on one long sum.
+        var start: [UInt32] = []
+        switch algorithm {
+        case .chaCha20:
+            start += constants
+            start += key
+            start.append(0)
+            start += nonce
         case .salsa20:
-            [constants[0]] + key[0..<4] + [constants[1]] + nonce + [0, 0, constants[2]] + key[4..<8] + [constants[3]]
+            start.append(constants[0])
+            start += key[0..<4]
+            start.append(constants[1])
+            start += nonce
+            start += [0, 0, constants[2]]
+            start += key[4..<8]
+            start.append(constants[3])
         }
+        initial = start
     }
 
     /// Encrypts or decrypts, which is the same.

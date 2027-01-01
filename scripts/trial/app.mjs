@@ -78,6 +78,9 @@ export class App {
     await this.#ask('click', button.index);
   }
 
+  /** Puts the pointer on something. */
+  async hover(text, wanted) { await this.#ask('hover', (await this.find(text, wanted)).index); }
+
   async type(text) { await this.#ask('type', text); }
 
   /** Whether something on screen has this text, right now. */

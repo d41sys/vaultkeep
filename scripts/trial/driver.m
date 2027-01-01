@@ -105,6 +105,14 @@ static void click(NSInteger index) {
     }
 }
 
+/// Puts the pointer on an element, the real one: what the app shows under it depends on where that is.
+static void hover(NSInteger index) {
+    NSRect frame = [lastElements[index][0] accessibilityFrame];
+    CGFloat height = NSMaxY(NSScreen.screens.firstObject.frame);
+    for (int step = 3; step >= 0; step--)
+        CGWarpMouseCursorPosition(CGPointMake(NSMidX(frame) + step, height - NSMidY(frame)));
+}
+
 static void press(NSString *characters, unsigned short keyCode) {
     NSWindow *window = NSApp.keyWindow ?: NSApp.orderedWindows.firstObject;
     for (NSNumber *type in @[@(NSEventTypeKeyDown), @(NSEventTypeKeyUp)]) {
@@ -259,6 +267,7 @@ static NSWindow *windowTitled(NSString *title) {
 static id perform(NSString *command, id argument) {
     if ([command isEqual:@"read"]) return readWindows();
     if ([command isEqual:@"click"]) { click([argument integerValue]); return @YES; }
+    if ([command isEqual:@"hover"]) { hover([argument integerValue]); return @YES; }
     if ([command isEqual:@"type"]) { type(argument); return @YES; }
     if ([command isEqual:@"menu"]) return @(choose(NSApp.mainMenu, argument));
     if ([command isEqual:@"tickedMenus"]) { NSMutableArray *found = [NSMutableArray new]; ticks(NSApp.mainMenu, found); return found; }
