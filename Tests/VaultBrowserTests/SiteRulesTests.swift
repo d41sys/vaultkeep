@@ -311,6 +311,12 @@ private struct Checker {
             #expect(Set(password).isDisjoint(with: PasswordCharacters.ambiguous))
             #expect(plain.choicesKept == true && plain.length == nil)
         }
+        // A page that only limits the length says nothing about symbols.
+        let short = try await h.send(.generatePassword, BrowserPayload.GeneratePassword(
+            url: "https://shop.example/", rules: .init(maxLength: 12), choices: Choices(symbols: false)),
+                                     as: BrowserResult.GeneratedPassword.self)
+        #expect(short.choicesKept == true && short.password?.count == 12)
+        #expect(short.password?.allSatisfy { $0.isLetter || $0.isNumber } == true)
         for (asked, count) in [(4, 4), (1, 3), (500, 12)] {
             let words = try #require(try await made(Choices(words: asked)).password)
             // One of the words has a hyphen itself.

@@ -8,6 +8,8 @@ public struct PasswordOptions: Equatable, Sendable {
     public var allowed: [Character]
     /// Longest run of one repeated character, as in Apple's `max-consecutive`.
     public var maxConsecutive: Int?
+    /// The sets are the usual ones and no rule of a site, so `choosing` may leave one out.
+    private var hasUsualSets = false
 
     public init(length: Int, required: [[Character]], allowed: [Character] = [], maxConsecutive: Int? = nil) {
         self.length = length
@@ -25,6 +27,7 @@ public struct PasswordOptions: Equatable, Sendable {
         ]
         let required = classes.filter(\.0).map { excludeAmbiguous ? PasswordCharacters.unambiguous($0.1) : $0.1 }
         self.init(length: length, required: required)
+        hasUsualSets = true
     }
 
     /// The same without symbols or without look-alikes. Rules come first: a set they require stays as it is where
@@ -34,9 +37,9 @@ public struct PasswordOptions: Equatable, Sendable {
         var result = self
         if !symbols {
             let without = { (set: [Character]) in set.filter { !special.contains($0) } }
-            let required = result.required.map { set in
+            let required = result.required.compactMap { set in
                 let rest = without(set)
-                return rest.isEmpty ? set : rest
+                return rest.isEmpty ? (hasUsualSets ? nil : set) : rest
             }
             let allowed = without(result.allowed)
             if !(required.isEmpty && allowed.isEmpty) { (result.required, result.allowed) = (required, allowed) }
