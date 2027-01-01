@@ -269,6 +269,8 @@
         .sub { color: #6e6e73; font-size: 12px; }
         .note, .reminder { padding: 6px 8px; }
         .note { color: #6e6e73; }
+        /* There is nothing to press for more, so it is read here as a whole. */
+        .reminder .title, .reminder .sub { white-space: normal; overflow-wrap: anywhere; }
         @media (prefers-color-scheme: dark) {
           .menu { background: #2c2c2e; color: #f5f5f7; border-color: #3a3a3c; }
           .item:hover, .item:focus { background: #3a3a5c; }

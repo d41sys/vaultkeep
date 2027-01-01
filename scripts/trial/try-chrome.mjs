@@ -30,7 +30,8 @@ let site;
 let page;
 
 trial.pictureMore = async (path, dark) => {
-  if (page?.isOpen) { await page.dark(dark); await page.picture(`${path}-chrome.png`); }
+  // While Chrome asks for a password it has drawn nothing yet, and hangs when told to take a picture of that.
+  if (page?.isOpen && await page.eval('location.href') !== 'about:blank') { await page.dark(dark); await page.picture(`${path}-chrome.png`); }
 };
 
 /** Opens `url` in the tab this step uses. */
@@ -118,6 +119,14 @@ async function typeAndSubmit(login, button = 'Sign in') {
 
 async function promptCloses() {
   await until(async () => !(await app.read()).some((e) => e.window === 'Browser Request'), 'the app\'s prompt did not close');
+}
+
+/** Answers the app's prompt. A button misses a click in the moment its window comes up. No person is as fast. */
+async function answer(button) {
+  await app.find(button, { role: 'AXButton' });
+  await pause(0.5);
+  await app.click(button);
+  await promptCloses();
 }
 
 /**
@@ -366,8 +375,7 @@ async function steps() {
     await visit(`${shop.url}/pay`);
     await page.openMenu('number');
     await page.pick(card.title);
-    await app.click('Not now');
-    await promptCloses();
+    await answer('Not now');
     await pause(0.5);
     expect(await page.value('number'), '', 'the number');
     await page.openMenu('holder');
@@ -563,16 +571,14 @@ async function steps() {
     await until(async () => (await app.text()).includes('not encrypted'), 'the app does not warn of http');
     await look('sign-in');
     expect(site.signIns(), [''], 'what the site was told before the answer');
-    await app.click('Sign in');
-    await promptCloses();
+    await answer('Sign in');
     await page.sees('Signed in');
     expect(site.signIns(), [signedInAs(forum)], 'what the site was told');
 
     // A saved login that the site refuses: then it is Chrome's turn, and the app is not asked again.
     site.letIn('someone:else');
     await start(mail.url);
-    await app.click('Sign in');
-    await promptCloses();
+    await answer('Sign in');
     await noPrompt();
     expect(site.signIns(), ['', signedInAs(mail)], 'what the site was told of a wrong login');
 
