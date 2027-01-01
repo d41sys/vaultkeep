@@ -516,6 +516,16 @@ public final class VaultSession {
         return done?.result ?? ItemEdits(edits.change, of: [])
     }
 
+    /// Gives one login what others of the same account have, and moves these to Recently Deleted, all in one save. Nil if one
+    /// of them is gone meanwhile, or if they have several one-time codes, unless the user agreed to that: `joiningCodes`.
+    public func join(_ others: [UUID], into kept: UUID, joiningCodes: Bool) async throws -> LoginJoin? {
+        try await apply(backingUp: false) { $0.join(others, into: kept, joiningCodes: joiningCodes) }?.result
+    }
+
+    public func undo(_ join: LoginJoin) async throws {
+        try await apply(backingUp: false) { ($0.undo(join), ()) }
+    }
+
     private struct BatchOutcome<Result: Sendable>: Sendable {
         let result: Result
         let added: [Credential]

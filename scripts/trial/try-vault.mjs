@@ -254,6 +254,31 @@ await trial.run(async () => {
     await look('search-tag');
   });
 
+  await step('Two logins of one account become one, and two again', async () => {
+    await search('Old Forum');
+    await app.find(forum);
+    await app.menu('Duplicate Item…');
+    await app.click('Save Login');
+    await gone('Save Login');
+    await search('Double Logins');
+    await app.type('\r');
+    await app.find('1 account is saved more than once');
+    await look('doubles');
+    await app.type('\r');
+    await app.find('Which login stays?');
+    await look('doubles-compare');
+    await app.click('Make One Login');
+    await app.find('Made 2 logins one');
+    await app.find('No double logins');
+    await app.click('Undo');
+    await app.find('1 account is saved more than once');
+    await app.click('Back');
+    await search('Old Forum copy');
+    await app.find('Old Forum copy, mai');
+    await app.menu('Delete Item');
+    await gone('Old Forum copy, mai');
+  });
+
   await step('A PIN from the generator is listed once it is copied', async () => {
     await app.menu('Password Generator…');
     await app.find('What you copy is listed in Generated Passwords.');

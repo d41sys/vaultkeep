@@ -79,6 +79,8 @@ Each can have custom fields, tags and a favorite mark.
 
 **A password for something else.** Choose Vault, Password Generator, or open it from the menu bar icon, for a Wi-Fi network, a PIN or someone else. The choices are kept for the next time, and what you copy is listed in Generated Passwords. It also works while the vault is locked; then nothing is listed.
 
+**One account saved twice.** Type "double" in the Mac app to open Double Logins. It lists logins with the same username on the same website, shows what differs, and makes them one: the login you keep gets the websites, tags, notes and fields of the others, and their passwords as old passwords. The others move to Recently Deleted, and Undo takes it back. If it is two accounts after all, choose Not a Double.
+
 **Search.** Words find items by title, username, website and tag, whatever the case and accents. To be more exact, type a name and a colon: `tag:work`, `site:github`, `user:ada`, `title:bank`, `kind:card`, `is:favorite`, `has:code` or `has:note`. A minus in front leaves items out, as in `tag:work -site:github`, and quotes keep words together. The ? beside the search lists these. They also work in the menu bar window and in `vaultkeep list`, but not in the Chrome popup.
 
 **Several items at once.** In the Mac app, hold ⌘ and click items in the list, or hold ⇧ and click or press ↑ and ↓ for a range. ⌘A selects every item the list shows. You can then archive, delete, favorite or tag all of them in one step, and Undo takes that step back for all of them.
