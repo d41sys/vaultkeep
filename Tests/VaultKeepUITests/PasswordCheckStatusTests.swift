@@ -1,0 +1,62 @@
+#if os(macOS)
+import Foundation
+import Testing
+@testable import VaultCore
+@testable import VaultKeepUI
+@testable import VaultPlatform
+
+/// What Password Check says: never more than was checked.
+@Suite struct PasswordCheckStatusTests {
+    private func login(_ password: String) -> Credential {
+        Credential(id: UUID(), draft: CredentialDraft(title: "Example", password: password),
+                   stamp: Stamp(millis: 0, counter: 0, node: UUID()))
+    }
+
+    private func status(_ passwords: [String], answers: [String: Int] = [:], progress: PasswordChecker.Progress? = nil,
+                        problem: PasswordChecker.Problem? = nil) -> PasswordCheckStatus {
+        let findings = PasswordCheck(passwords.map(login),
+                                     answers: Dictionary(uniqueKeysWithValues: answers.map { (Data($0.utf8), $1) }))
+        return PasswordCheckStatus(findings: findings, progress: progress, problem: problem, lastChecked: .now)
+    }
+
+    private let good = ["k7#Qv-9pLw2x", "n3w-R4ndom-value"]
+
+    @Test func allIsWellOnlyOnceEveryPasswordWasChecked() {
+        #expect(status(good).nothingFound?.title == "No weak or reused passwords")
+        #expect(status(good, answers: [good[0]: 0]).nothingFound?.title == "No weak or reused passwords")
+        #expect(status(good, answers: [good[0]: 0], problem: .offline).nothingFound?.title == "No weak or reused passwords")
+        #expect(status(good, answers: [good[0]: 0, good[1]: 0], progress: .init(total: 2)).nothingFound?.title
+            == "No weak or reused passwords")
+        #expect(status(good, answers: [good[0]: 0, good[1]: 0]).nothingFound?.title == "No problems found")
+        #expect(status(good, answers: [good[0]: 0, good[1]: 4]).nothingFound == nil)
+        #expect(status(["abc"], answers: ["abc": 0]).nothingFound == nil)
+    }
+
+    @Test func anIncompleteCheckSaysHowManyAreMissing() {
+        let partial = status(good + ["abc"], answers: [good[0]: 0], problem: .serverProblem)
+        #expect(partial.kind == .incomplete)
+        #expect(partial.title == "Checked only 1 of 3 passwords")
+        #expect(partial.message.hasSuffix("2 passwords are not checked and may be exposed."))
+        #expect(partial.buttonTitle == "Check 2 Passwords")
+
+        let offline = status(good, problem: .offline)
+        #expect(offline.title == "No password was checked")
+        #expect(offline.message == "This Mac is not connected to the internet. 2 passwords are not checked and may be exposed.")
+
+        // A password changed since.
+        let changed = status(good, answers: [good[0]: 0])
+        #expect(changed.kind == .incomplete)
+        #expect(changed.title == "Checked 1 of 2 passwords")
+        #expect(changed.message == "1 password is not checked and may be exposed.")
+        #expect(changed.buttonTitle == "Check 1 Password")
+    }
+
+    @Test func aLoginWithSeveralProblemsIsOnceInEachList() {
+        let findings = PasswordCheck(["abc", "abc", good[0]].map(login), answers: [Data("abc".utf8): 1])
+        let sections = PasswordFinding.sections(findings)
+        #expect(sections.map(\.title) == ["Exposed in known breaches", "Reused", "Weak"])
+        #expect(sections.map(\.items.count) == [2, 2, 2])
+        #expect(Set(sections.flatMap(\.items).map(\.id)).count == 6)
+    }
+}
+#endif

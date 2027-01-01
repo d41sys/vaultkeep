@@ -71,7 +71,10 @@ struct MainView: View {
                     switch target {
                     case .new: CredentialEditorView(model: model, existing: nil, onSaved: show)
                     case .generated(let draft): CredentialEditorView(model: model, existing: nil, prefill: draft) { _ in }
-                    case .edit(let credential): CredentialEditorView(model: model, existing: credential, onSaved: show)
+                    case .edit(let credential): CredentialEditorView(model: model, existing: credential) {
+                        // A page it was opened from stays.
+                        if tool == nil { show($0) }
+                    }
                     }
                 }
                 .privacyCover()
@@ -126,6 +129,8 @@ struct MainView: View {
             case nil: searchPage
             case .paste: PasteChatView(model: model, conversation: pasteConversation, onBack: goBack)
             case .generated: GeneratedPasswordsView(model: model, onBack: goBack, onSave: { editor = .generated($0) })
+            case .check: PasswordCheckView(model: model, status: status, onBack: goBack, onShow: show, action: action,
+                                           isCovered: hasOpenSheet || pendingDelete != nil)
             case .devices: DevicesView(model: model, onBack: goBack, isPairing: $isPairing)
             }
         }

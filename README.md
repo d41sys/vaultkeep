@@ -13,6 +13,7 @@ VaultKeep 0.1 is a preview. It has not had an independent security audit. Read [
 | CSV and 1Password (`.1pux`, `.1pif`) import in the Mac app | Supported. See [Import your logins](#import-your-logins) |
 | CSV export in the Mac app | Supported. See [Export your logins](#export-your-logins) |
 | Encrypted copy, and starting from it on a new Mac | Supported. See [Move to a new Mac](#move-to-a-new-mac) |
+| Password Check: exposed, reused and weak passwords, in the Mac app | Supported. See [Check your passwords](#check-your-passwords) |
 | `vaultkeep` command line tool | Supported. See [CLI.md](CLI.md) |
 | Sync between your devices | Experimental |
 | AutoFill in Safari and apps, Touch ID unlock | Experimental. Not in the preview build |
@@ -120,6 +121,18 @@ A CSV file can be at most 20 MB and 20,000 rows. A `.1pux` file can be at most 4
 - **1Password 7** exports one vault at a time, so import the file of each vault. Its folders become tags. Choose the `.1pif` folder rather than the `data.1pif` file in it, so that VaultKeep can name the attached files; it never opens them, and Delete File removes only `data.1pif`: the attached files stay on disk, unencrypted, until you delete the folder. An archived item may arrive without the tag `archived`. This import is not yet confirmed with a real export: check your logins before you delete anything.
 
 You can also add logins one at a time, or paste text on the Paste & Parse screen and check what VaultKeep read before you save it. Updating a saved login from pasted text never replaces its one-time code. A different code is kept as a secret field.
+
+## Check your passwords
+
+Open Password Check from the search. It lists:
+
+- **Exposed:** the password is in a data breach that [Have I Been Pwned](https://haveibeenpwned.com/Passwords) knows.
+- **Reused:** two or more logins have the same password.
+- **Weak:** the password is short or simple, or it is a common password, the username or the site's name with digits, symbols, capitals or swapped letters added. The strength meter uses the same rule.
+
+Weak and reused passwords are found on your Mac. Exposed ones are looked up only when you press the button. VaultKeep then sends the first 5 characters of each password's SHA-1 hash to `api.pwnedpasswords.com`, and compares the answers on your Mac. It does not send the password, or which login it is for. If a check stops early, VaultKeep says how many passwords were checked. The results are gone when VaultKeep locks or quits.
+
+A password that is in none of the lists can still be known to someone. The check covers the current password of each login, not old or generated ones.
 
 ## Export your logins
 

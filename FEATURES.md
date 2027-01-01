@@ -89,8 +89,8 @@ Priority: **P0** first release · **P1** next · **P2** later · **Skip** does n
 
 | Feature | Seen in | Priority |
 |---|---|---|
-| Weak, reused and old passwords (on device) | all | P1 |
-| Breached-password check with HIBP k-anonymity range API (free, no key) | Strongbox, KeePassXC, Apple | P1 |
+| Weak and reused passwords (on device) | all | P1 |
+| Breached-password check with HIBP k-anonymity range API (free, no key), only when asked for | Strongbox, KeePassXC, Apple | P1 |
 | "2FA available but not enabled" | Strongbox, Proton | P1 |
 | ★ One-tap password change with on-device AI (Apple iOS 27, announced, shipping status unverified) | Apple | P2 |
 | Email breach monitoring (needs paid API and a server) | Dashlane, Proton, NordPass | Skip |

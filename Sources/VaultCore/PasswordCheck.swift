@@ -1,0 +1,49 @@
+import Foundation
+
+/// The logins whose password should be changed, and why. A login can be in all three lists. Passwords are compared by
+/// their bytes: another Unicode spelling is another password.
+public struct PasswordCheck: Sendable {
+    public struct Exposed: Sendable {
+        public let login: Credential
+        /// How often the password was seen in breaches.
+        public let count: Int
+    }
+
+    public struct Weak: Sendable {
+        public let login: Credential
+        public let strength: PasswordStrength
+    }
+
+    public let exposed: [Exposed]
+    /// Each group has one password, and at least two logins.
+    public let reused: [[Credential]]
+    public let weak: [Weak]
+    /// How many different passwords the logins have.
+    public let total: Int
+    /// How many of them have no answer: nothing is known about whether they are exposed.
+    public let unchecked: Int
+
+    /// `answers` says of passwords, as their UTF-8 bytes, how often each was seen in breaches: 0 for never.
+    public init(_ logins: [Credential], answers: [Data: Int] = [:]) {
+        var groups: [Data: Int] = [:], grouped: [[Credential]] = []
+        var exposed: [Exposed] = [], weak: [Weak] = [], unchecked = 0
+        for login in logins where !login.password.value.isEmpty {
+            let password = Data(login.password.value.utf8), count = answers[password]
+            if let group = groups[password] {
+                grouped[group].append(login)
+            } else {
+                groups[password] = grouped.count
+                grouped.append([login])
+                if count == nil { unchecked += 1 }
+            }
+            if let count, count > 0 { exposed.append(Exposed(login: login, count: count)) }
+            let strength = PasswordStrength(login)
+            if strength.level == .weak { weak.append(Weak(login: login, strength: strength)) }
+        }
+        self.exposed = exposed
+        self.weak = weak
+        self.unchecked = unchecked
+        reused = grouped.filter { $0.count > 1 }
+        total = grouped.count
+    }
+}

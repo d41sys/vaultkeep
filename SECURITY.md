@@ -49,7 +49,19 @@ The extension asks only for logins saved for the site of the page, so a web page
 
 ## The network
 
-VaultKeep does not use the network unless you turn on device sync or join a vault from another device. Both are experimental.
+Two things can make VaultKeep use the network, and neither starts by itself:
+
+- **Device sync,** once you turn it on, and joining a vault from another device. Both are experimental.
+- **Password Check,** when you press its button to look for exposed passwords. Opening the page sends nothing, and there is no check on a timer or at unlock.
+
+Password Check asks the Pwned Passwords service of Have I Been Pwned, at `https://api.pwnedpasswords.com/range/`. For each different password it sends the first 5 of the 40 characters of its SHA-1 hash. The service answers with every hash it knows that begins that way, and VaultKeep compares them on your Mac. It sends no password, no whole hash, and no title, username or website.
+
+What others can learn from a check:
+
+- The service sees your IP address, that VaultKeep asks, and the 5 characters for each password. Very many passwords share the same 5 characters, but they narrow down a guess for someone who has other information about you.
+- Someone watching your connection sees that you contact the service and roughly how many passwords you check. The connection is encrypted, and the answers are padded so that their size does not tell which one it is.
+
+VaultKeep keeps no cookies or cache for these requests and does not follow redirects. The results are kept in memory until the vault locks or VaultKeep quits, and are not written to disk or to a log.
 
 ## The preview build
 
