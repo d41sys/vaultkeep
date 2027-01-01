@@ -33,7 +33,7 @@ The Mac app follows a launcher: one window, one search field that keeps the keyb
 
 ## Rules
 
-1. **One Window, No Sidebar (Mac):** The root is the search. Paste & Parse, Generated Passwords and Devices & Sync are tools: they are listed below the logins, open as a page over the whole window, and Esc goes back. Settings, and sheets that are a plain form, stay native (`Settings` `TabView`, `.formStyle(.grouped)`).
+1. **One Window, No Sidebar (Mac):** The root is the search. Paste & Parse, Generated Passwords, Password Check and Devices & Sync are tools: they are listed below the logins, open as a page over the whole window, and Esc goes back. Settings, and sheets that are a plain form, stay native (`Settings` `TabView`, `.formStyle(.grouped)`).
 2. **Adaptive Color & Accent:** Default accent is `system` (follows macOS System Settings). Custom colors declare 4 states (Light, Dark, High-Contrast Light, High-Contrast Dark) via `Color.vkDynamic`. Accent-colored text uses `accent.accentTextColor`; glyphs on accent fills use `accent.onAccentColor` (never fixed white). Status words use `VKTextColor`, because the system green, orange, yellow and red are too light to read on a light window; symbols keep the system colors. Light and Dark mode always follow the system.
 3. **Typography:** Use macOS system text styles (Body 13 pt, Headline bold 13 pt, Callout 12 pt, Caption 10 pt minimum). Monospace only for passwords, TOTP codes, browser connect codes, client IDs and extension IDs. Use `.contentTransition(.numericText())` on live numbers (TOTP code and countdown).
 4. **Equal Gaps:** A box inside another is equally far from every edge it is near. In bars, rows and panels that distance is `VKSpace.inset`; a smaller box centered in a row takes the same gap at the end of the row.
@@ -65,5 +65,7 @@ The Mac app follows a launcher: one window, one search field that keeps the keyb
 | `⌘F` | Find Logins |
 | `⇧⌘P` | Paste & Parse |
 | `⌃⌘L` | Lock Vault |
+| `⌘R` | In Password Check: look for exposed passwords |
+| `⌘.` | In Password Check: cancel the check |
 | `⌘,` | Settings |
 | `esc` | Clear the search, close the panel, or go back |

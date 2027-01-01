@@ -113,7 +113,7 @@ struct CredentialDetailView: View {
                 copyButton("password", c.password.value)
             }
             if revealPassword {
-                VKMetadataRow(label: "Strength") { StrengthMeter(password: c.password.value) }
+                VKMetadataRow(label: "Strength") { StrengthMeter(strength: PasswordStrength(c)) }
                     .transition(.opacity)
             }
         }
