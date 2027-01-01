@@ -355,8 +355,10 @@ public final class UnlockedVault {
 
     /// A new entry for the list of generated passwords, for `VaultStore.save(_:adding:)`. It is not in the list until
     /// it is written, so one that cannot be stored leaves no trace.
-    func newGeneratedPassword(_ password: String, site: String) -> GeneratedPassword {
-        GeneratedPassword(id: UUID(), password: password, site: site, stamp: clock.now())
+    /// `site` is nil for one made in the app.
+    func newGeneratedPassword(_ password: String, site: String?) -> GeneratedPassword {
+        GeneratedPassword(id: UUID(), password: password, site: site ?? "", stamp: clock.now(),
+                          madeInApp: site == nil ? true : nil)
     }
 
     public func serialized() throws -> Data { try serialized(adding: nil) }

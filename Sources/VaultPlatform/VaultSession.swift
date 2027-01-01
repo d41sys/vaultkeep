@@ -543,9 +543,9 @@ public final class VaultSession {
     /// Merges changes another process (the AutoFill extension) saved, writes the vault and republishes AutoFill
     /// identities. Mutation helpers call this; call it yourself after changing `vault` directly (sync merges). It does
     /// not count as user activity, so merges from other devices never postpone auto-lock.
-    /// A `generated` password is kept only if the save succeeds, and is not a change at risk if it fails; the same
+    /// A `generated` password, whose site is nil if it was made in the app, is kept only if the save succeeds, and is not a change at risk if it fails; the same
     /// goes for a `change` of the master password.
-    public func save(adding generated: (password: String, site: String)? = nil,
+    public func save(adding generated: (password: String, site: String?)? = nil,
                      changing change: PasswordChange? = nil) throws {
         let vault = try unlockedVault()
         do {

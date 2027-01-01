@@ -10,6 +10,7 @@ public enum MacWindowID {
     public static let main = "main"
     public static let browserRequest = "browser-request"
     public static let codeLink = "code-link"
+    public static let passwordGenerator = "password-generator"
 }
 
 /// The main window's sizes.
@@ -156,6 +157,7 @@ public struct QuickSearchView: View {
             if model.session.vault != nil {
                 Button("Lock Vault", systemImage: "lock", action: model.lockVault)
             }
+            PasswordGeneratorButton()
             Divider()
             Button("Quit VaultKeep", systemImage: "power") { NSApp.terminate(nil) }
         } label: {

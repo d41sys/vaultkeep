@@ -79,6 +79,8 @@ struct VaultKeepMacApp: App {
                 }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
 
+                PasswordGeneratorButton()
+
                 Divider()
 
                 Button("Lock Vault") {
@@ -111,6 +113,16 @@ struct VaultKeepMacApp: App {
         .commandsRemoved()
         // Opened by `presentsCodeLinks` alone, which knows whether the link is still wanted.
         .handlesExternalEvents(matching: [])
+
+        Window("Password Generator", id: MacWindowID.passwordGenerator) {
+            PasswordGeneratorWindow(model: model)
+                .vkThemed(model.theme)
+        }
+        .windowResizability(.contentSize)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+        // Opened from the Vault menu and the menu bar.
+        .commandsRemoved()
 
         Window("Terminal Access", id: MacWindowID.commandApproval) {
             CommandApprovalView(model: model)

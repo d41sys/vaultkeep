@@ -256,6 +256,24 @@ await trial.run(async () => {
     await look('search-tag');
   });
 
+  await step('A PIN from the generator is listed once it is copied', async () => {
+    await app.menu('Password Generator…');
+    await app.find('What you copy is listed in Generated Passwords.');
+    await look('generator');
+    await app.click('PIN', { role: 'AXRadioButton' });
+    await app.find('Only for a device or card that stops after a few wrong tries.');
+    await look('generator-pin');
+    await app.click('Copy');
+    await app.find('Copied and listed');
+    await app.type('\u001b');
+    await app.menu('Close');
+    await search('Generated Passwords');
+    await app.type('\r');
+    await app.find('Made in the app');
+    await look('generated-list');
+    await app.click('Back');
+  });
+
   await step('An archived login leaves the list until that is undone', async () => {
     await search('Old Forum');
     await app.find(forum);

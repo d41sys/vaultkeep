@@ -407,7 +407,7 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
 }
 
 /// A password generated for a web page, kept from before the page gets it so that it cannot be lost when the login is
-/// never saved. It stays on this device: the list is not synced.
+/// never saved, or one copied from the app's own generator. It stays on this device: the list is not synced.
 public struct GeneratedPassword: Codable, Hashable, Identifiable, Sendable {
     /// Only the newest are kept.
     public static let limit = 50
@@ -417,6 +417,8 @@ public struct GeneratedPassword: Codable, Hashable, Identifiable, Sendable {
     /// Origin of the page it was generated for, e.g. `https://example.com`; empty if unknown.
     public let site: String
     public let stamp: Stamp
+    /// True for one from the app's own generator, else absent, as in files from before there was one.
+    public let madeInApp: Bool?
 
     public var date: Date { stamp.date }
 
