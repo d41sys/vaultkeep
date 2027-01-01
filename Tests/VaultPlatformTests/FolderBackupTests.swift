@@ -23,7 +23,7 @@ import Testing
     }
 
     private func backup(of session: VaultSession) -> FolderBackup {
-        FolderBackup(session: session, deviceID: device, defaults: settings.defaults,
+        FolderBackup(session: session, deviceID: device, defaults: settings,
                      now: { [time] in time.now }, sleep: { [clock] in try await clock.sleep($0) })
     }
 
