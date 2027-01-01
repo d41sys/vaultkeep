@@ -108,9 +108,10 @@ extension LoginImport {
             func value(_ field: ImportField) -> String { positions[field].map { record.cells[$0] } ?? "" }
             // VaultKeep's own file holds logins as they were saved: nothing is made up or judged.
             let isOwn = source == .vaultKeep
-            let urls = [value(.url)].addresses
+            let (urls, longURLs) = isOwn ? ([value(.url)].addresses, []) : [value(.url)].importedAddresses
             var draft = CredentialDraft(title: value(.title), urls: urls, username: value(.username),
                                         password: value(.password), notes: value(.notes))
+            draft.customFields = longURLs.map { CustomField(name: "Website", value: $0) }
             var madeUpTitle = false
             if !isOwn, draft.title.isEmpty, let host = urls.lazy.compactMap({ URLMatcher.site($0)?.host }).first {
                 (draft.title, madeUpTitle) = (host, true)

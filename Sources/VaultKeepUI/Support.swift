@@ -86,8 +86,31 @@ enum ErrorText {
             case .tooManyItems:
                 return "This file has too many items. The limit is \(LoginImport.rowLimit.formatted())."
             }
+        case let error as KeePassFileError:
+            let instead = "save a copy of it with AES-256 or ChaCha20 as its encryption and Argon2 or AES-KDF as its key derivation, or export it as CSV, and import that."
+            switch error {
+            case .damaged: return "This KeePass file is damaged or cut short, or is not a KeePass file."
+            case .wrongKey:
+                return "Wrong password or key file. VaultKeep cannot open a file that also needs a YubiKey or another security key."
+            case .keePass1:
+                return "This is a file of KeePass 1 (.kdb). Open it in KeePass 2 or KeePassXC, save it as a .kdbx file, and import that."
+            case .version(let major, let minor):
+                return "This file has version \(major).\(minor) of the KeePass format. VaultKeep reads 3.1, 4.0 and 4.1. Save it in your KeePass app in one of these, or export it as CSV, and import that."
+            case .twofish: return "This file is encrypted with Twofish, which VaultKeep cannot read. In your KeePass app, \(instead)"
+            case .unknownCipher: return "This file is encrypted in a way VaultKeep cannot read, maybe by a KeePass plugin. In your KeePass app, \(instead)"
+            case .unknownKeyDerivation: return "This file makes its key in a way VaultKeep cannot read, maybe by a KeePass plugin. In your KeePass app, \(instead)"
+            case .unknownProtection: return "The passwords in this file are protected in a way VaultKeep cannot read. Save the file again in your KeePass app, and import that."
+            case .tooCostly: return "Opening this file takes more memory or time than VaultKeep allows. In your KeePass app, lower the key derivation settings, and import that file."
+            case .tooLarge:
+                return "This file is too large. A KeePass file can be at most \(KeePassFile.maxBytes / 1_048_576) MB, and about twice that once it is unpacked."
+            case .tooManyEntries: return "This file has too many entries or groups. The limit is \(LoginImport.rowLimit.formatted()) of each."
+            case .tooDeep: return "The groups in this file are inside each other too many times."
+            case .tooManyParts: return "This file has more than VaultKeep can import: very long text, groups or tags, or very many fields, earlier versions, websites or attached files. In your KeePass app, remove what you do not need from a copy of the file, and import that."
+            case .damagedKeyFile: return "This key file is damaged."
+            case .keyFileTooLarge: return "This key file is too large. The limit is \(KeePassKeyFile.maxBytes / 1_048_576) MB."
+            }
         case let error as ImportError:
-            let supported = "VaultKeep imports 1Password’s .1pux and .1pif files, the CSV file exported by \(ImportSource.all.map(\.name).formatted(.list(type: .or))), and other CSV files whose first row names the columns."
+            let supported = "VaultKeep imports KeePass’s .kdbx files, 1Password’s .1pux and .1pif files, the CSV file exported by \(ImportSource.all.map(\.name).formatted(.list(type: .or))), and other CSV files whose first row names the columns."
             switch error {
             case .tooLarge, .tooManyRows:
                 return "This file is too large. \(supported) The limit is \(LoginImport.byteLimit / 1_048_576) MB and \(LoginImport.rowLimit.formatted()) rows."

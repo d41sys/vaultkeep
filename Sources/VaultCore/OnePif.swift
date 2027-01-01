@@ -58,7 +58,7 @@ private enum OnePif {
     }
 
     static func read(_ data: Data, attached: [String: [String]]) throws(OnePasswordFileError)
-        -> (items: [OnePasswordItem?], lines: [Int], outside: [Omission]) {
+        -> (items: [ImportItem?], lines: [Int], outside: [Omission]) {
         /// An object of nil is a line that cannot be read.
         var entries: [(line: Int, object: Object?)] = []
         var folders: [String: Folder] = [:], folderOrder: [String] = []
@@ -78,16 +78,16 @@ private enum OnePif {
             if let object, let type, type.hasPrefix("system.folder") {
                 let id = object["uuid"] as? String ?? "line \(line)"
                 let title = object["title"] as? String ?? ""
-                if let value = object["title"], !(value is String), !OnePasswordItem.isEmpty(value) {
+                if let value = object["title"], !(value is String), !ImportItem.isEmpty(value) {
                     outside.append(.init(nil, .outsideItems("Folder on line \(line)", key: "title")))
                 }
                 folders[id] = .init(title: title, parent: object["folderUuid"] as? String, trashed: isTrashed(object))
                 folderOrder.append(id)
                 let place = title.isEmpty ? "Folder on line \(line)" : "Folder “\(title)”"
-                var keys = OnePasswordItem.unknownKeys(of: object, known: itemKeys.subtracting(["location"]))
+                var keys = ImportItem.unknownKeys(of: object, known: itemKeys.subtracting(["location"]))
                 for name in ["secureContents", "openContents"] {
-                    guard let value = object[name], !OnePasswordItem.isEmpty(value) else { continue }
-                    keys += (value as? Object).map { OnePasswordItem.unknownKeys(of: $0, known: ["scope"]) } ?? [name]
+                    guard let value = object[name], !ImportItem.isEmpty(value) else { continue }
+                    keys += (value as? Object).map { ImportItem.unknownKeys(of: $0, known: ["scope"]) } ?? [name]
                 }
                 outside += keys.map { .init(nil, .outsideItems(place, key: $0)) }
                 continue
@@ -99,7 +99,7 @@ private enum OnePif {
         guard entries.contains(where: { $0.object != nil }) else { throw .noItems }
 
         var unclaimed = attached, used: Set<String> = []
-        let items = entries.map { entry -> OnePasswordItem? in
+        let items = entries.map { entry -> ImportItem? in
             guard let object = entry.object else { return nil }
             var item = item(object)
             let files = (object["uuid"] as? String).flatMap { unclaimed.removeValue(forKey: $0) }
@@ -129,8 +129,8 @@ private enum OnePif {
         (object["trashed"] as? NSNumber)?.boolValue == true || object["typeName"] as? String == "system.Tombstone"
     }
 
-    private static func item(_ object: Object) -> OnePasswordItem {
-        var item = OnePasswordItem()
+    private static func item(_ object: Object) -> ImportItem {
+        var item = ImportItem()
         let type = object["typeName"] as? String ?? ""
         item.type = type == "webforms.WebForm" || type == "passwords.Password" ? nil
             : types[type] ?? (type.isEmpty ? "1Password item" : type)
@@ -142,7 +142,7 @@ private enum OnePif {
         if let value = object["typeName"], !(value is String) { item.keep("Type", value) }
         let open = item.dictionary(object["openContents"], "Tags")
         item.noteUnknown(in: open, known: openKeys)
-        for tag in OnePasswordItem.list(open["tags"]) {
+        for tag in ImportItem.list(open["tags"]) {
             if let tag = tag as? String { item.tags.append(tag) } else { item.keep("Tag", tag) }
         }
         let favorite = object["faveIndex"] ?? open["faveIndex"]
@@ -150,7 +150,7 @@ private enum OnePif {
 
         var contents = item.dictionary(object["secureContents"], "Details")
         item.urls = [item.text(object["location"], "Website")]
-        for entry in OnePasswordItem.list(contents["URLs"]) {
+        for entry in ImportItem.list(contents["URLs"]) {
             if let entry = entry as? Object, let url = entry["url"] as? String {
                 item.urls.append(url)
                 note(&item, entry, texts: ["url", "label"])
@@ -160,7 +160,7 @@ private enum OnePif {
         }
         item.urls.removeAll(where: \.isEmpty)
         // The address the web form was sent to: the only one there is, or one more thing to keep.
-        if let action = contents["htmlAction"], !OnePasswordItem.isEmpty(action) {
+        if let action = contents["htmlAction"], !ImportItem.isEmpty(action) {
             if item.urls.isEmpty, let url = action as? String {
                 item.urls = [url]
             } else if !item.urls.contains(where: { $0 == action as? String }) {
@@ -171,10 +171,10 @@ private enum OnePif {
                 }
             }
         }
-        for field in OnePasswordItem.list(contents["fields"]) {
+        for field in ImportItem.list(contents["fields"]) {
             if let field = field as? Object { note(&item, field, texts: ["name", "designation", "id", "type"], others: ["value"]) }
         }
-        for old in OnePasswordItem.list(contents["passwordHistory"]) {
+        for old in ImportItem.list(contents["passwordHistory"]) {
             if let old = old as? Object { note(&item, old, texts: [], others: ["value", "time"]) }
         }
         // What a type other than a login has as its password is one of its values, which a section may hold already.
@@ -190,10 +190,10 @@ private enum OnePif {
                 imported[name, default: []].append((field["k"] as? String ?? "", item.fields[count].value))
             }
         }
-        for section in OnePasswordItem.list(contents["sections"]) {
+        for section in ImportItem.list(contents["sections"]) {
             guard let section = section as? Object else { continue }
             note(&item, section, texts: ["name", "title"], others: ["fields"])
-            for field in OnePasswordItem.list(section["fields"]) {
+            for field in ImportItem.list(section["fields"]) {
                 if let field = field as? Object { note(&item, field, texts: ["n", "t", "k"], others: ["v", "a"]) }
             }
         }
@@ -201,7 +201,7 @@ private enum OnePif {
         var beside = contents.filter { !contentKeys.contains($0.key) }
         beside["password"] = password
         for key in beside.keys.sorted() {
-            guard let value = beside[key], !OnePasswordItem.isEmpty(value) else { continue }
+            guard let value = beside[key], !ImportItem.isEmpty(value) else { continue }
             // Only a login or password has a username of its own, which no section takes from it.
             if item.type == nil, key == "username", let username = value as? String {
                 if item.username.isEmpty { item.username = username }
@@ -221,7 +221,7 @@ private enum OnePif {
                               _ value: Any) -> Bool {
         if imported[name]?.contains(where: { field in
             // As the field's type would import it: a date is a number in the file.
-            var other = OnePasswordItem()
+            var other = ImportItem()
             if !other.addTyped("", type: field.type, value, in: "") { other.keep("", value) }
             return other.fields.first?.value.hasSameBytes(as: field.value) == true
         }) == true {
@@ -238,12 +238,12 @@ private enum OnePif {
     }
 
     /// Lists the keys of `object` that are not read, and those that should hold text and hold something else.
-    private static func note(_ item: inout OnePasswordItem, _ object: Object, texts: Set<String>,
+    private static func note(_ item: inout ImportItem, _ object: Object, texts: Set<String>,
                              others: Set<String> = []) {
         item.noteUnknown(in: object.filter { !($0.value is String && texts.contains($0.key)) }, known: others)
     }
 
-    private static func sectionField(_ item: inout OnePasswordItem, _ raw: Any, in section: String) {
+    private static func sectionField(_ item: inout ImportItem, _ raw: Any, in section: String) {
         guard let field = raw as? Object else {
             item.keep("Field", raw, in: section)
             return
