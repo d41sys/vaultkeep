@@ -81,7 +81,7 @@ struct NoteFormatTests {
         "https://bank.test@evil.test", "https://", "mailto:", "[\u{202E}a](https://evil.test)", "[a] (b)", "[](https://a.test)",
     ])
     func whatIsNoSafeLinkOpensNothing(note: String) {
-        let links = NoteFormat(note).blocks.flatMap { block in
+        let links = NoteFormat(note).blocks.flatMap { block -> [URL] in
             if case .text(let lines) = block { lines.flatMap(\.runs).compactMap(\.link) } else { [] }
         }
         // The address inside stays a link of its own where it stands bare.
