@@ -92,10 +92,10 @@ private struct Bitwarden {
         return (items, outside)
     }
 
-    /// Read, or Bitwarden's own: identifiers and when the item was changed.
+    /// Read, or Bitwarden's own: identifiers, when the item was changed, and the `key` it was encrypted with there.
     private static let itemKeys: Set = ["id", "organizationId", "folderId", "collectionIds", "type", "reprompt", "name",
                                         "notes", "favorite", "fields", "passwordHistory", "creationDate", "revisionDate",
-                                        "deletedDate", "archivedDate"]
+                                        "deletedDate", "archivedDate", "key"]
 
     private mutating func read(_ object: Object) {
         item.title = item.text(object["name"], "Name")
@@ -125,12 +125,16 @@ private struct Bitwarden {
         case 5:
             readValues(contents("sshKey", "SSH key"), Self.sshKeyValues, tag: "SSH key")
         default:
-            // A kind that Bitwarden got since: what it holds is kept as it is.
+            // A kind that Bitwarden got since: each value it holds is kept as it is.
             item.type = "secure note"
             item.tags.append("Bitwarden item")
             for key in ImportItem.unknownKeys(of: object, known: known) {
                 known.insert(key)
-                item.keep(key, object[key] ?? "")
+                if let contents = object[key] as? Object {
+                    for (name, value) in contents.sorted(by: { $0.key < $1.key }) { item.keep(name, value) }
+                } else {
+                    item.keep(key, object[key] ?? "")
+                }
             }
         }
         item.noteUnknown(in: object, known: known)
@@ -170,8 +174,11 @@ private struct Bitwarden {
         if hasMatching { item.omitted.append(.setting("Website matching")) }
         if !ImportItem.isEmpty(login["fido2Credentials"] ?? "") { item.omitted.append(.passkey) }
         if (login["autofillOnPageLoad"] as? NSNumber) != nil { item.omitted.append(.setting("Autofill on page load")) }
+        if (login["httpAuthenticationEnabled"] as? NSNumber)?.boolValue == true {
+            item.omitted.append(.setting("HTTP authentication"))
+        }
         item.noteUnknown(in: login, known: ["uris", "username", "password", "totp", "fido2Credentials",
-                                            "passwordRevisionDate", "autofillOnPageLoad"])
+                                            "passwordRevisionDate", "autofillOnPageLoad", "httpAuthenticationEnabled"])
     }
 
     private mutating func readCard(_ card: Object) {
