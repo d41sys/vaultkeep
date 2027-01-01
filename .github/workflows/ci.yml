@@ -2,13 +2,18 @@ name: CI
 
 on:
   push:
-    # Those are for the Trials workflow. Without `tags`, no tag would start this, and so no release.
-    branches-ignore: ['try/**']
+    # Any other branch is checked through its pull request. Without `tags`, no tag would start this, and so no release.
+    branches: [main]
     tags: ['**']
   pull_request:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}-${{ github.ref_type }}
+  # Only a newer commit of the same pull request shares a group with a run that is still going.
+  cancel-in-progress: true
 
 jobs:
   swift-tests:
