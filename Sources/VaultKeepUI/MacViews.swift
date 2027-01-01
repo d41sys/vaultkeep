@@ -95,6 +95,9 @@ struct BrowserRequestPresenter: ViewModifier {
             .onChange(of: model.browser.pendingAddSite?.id, initial: true) { _, id in
                 if id != nil { present() }
             }
+            .onChange(of: model.browser.pendingCard?.id, initial: true) { _, id in
+                if id != nil { present() }
+            }
             .onChange(of: model.browser.askedAgainCount) { present() }
     }
 
@@ -326,7 +329,7 @@ public struct QuickSearchView: View {
 
 // MARK: Browser requests
 
-/// Asks the user about the Chrome extension's pending association, save or add-site request. Closing the window
+/// Asks the user about the Chrome extension's pending association, save, add-site or card request. Closing the window
 /// without answering denies or declines it.
 public struct BrowserRequestView: View {
     let model: AppModel
@@ -361,6 +364,13 @@ public struct BrowserRequestView: View {
                 }
                 .id(add.id)
                 .onDisappear { model.browser.answerAddSite(add.id, login: nil) }
+            } else if let card = model.browser.pendingCard {
+                FillCardPrompt(request: card.request) { decision in
+                    model.browser.answerCard(card.id, decision)
+                    model.session.noteActivity()
+                }
+                .id(card.id)
+                .onDisappear { model.browser.answerCard(card.id, .decline) }
             } else {
                 Text("No browser requests are waiting.")
                     .foregroundStyle(.secondary)
@@ -371,7 +381,7 @@ public struct BrowserRequestView: View {
         .fixedSize(horizontal: false, vertical: true)
         // Closes after an answer and also when a request goes away by itself (e.g. declined because the vault locked).
         .onChange(of: model.browser.pendingAssociation == nil && model.browser.pendingSave == nil
-                  && model.browser.pendingAddSite == nil, initial: true) { _, idle in
+                  && model.browser.pendingAddSite == nil && model.browser.pendingCard == nil, initial: true) { _, idle in
             if idle { dismissWindow(id: MacWindowID.browserRequest) }
         }
         .onDisappear {

@@ -69,9 +69,9 @@ Screenshots and shared screens leave VaultKeep out, so that a password is not sh
 
 ## What you can save
 
-- **Logins**, with websites, username, password, one-time code, notes and custom fields. Only logins are filled in and suggested.
+- **Logins**, with websites, username, password, one-time code, notes and custom fields. Filled in on their websites.
 - **Secure notes**, a text under a title.
-- **Cards**, with the name on the card, number, expiry date, security code and PIN. VaultKeep does not fill them in on web pages.
+- **Cards**, with the name on the card, number, expiry date, security code and PIN. Chrome fills them in on payment pages; see [Pay with a card](#pay-with-a-card).
 
 Each can have custom fields, tags and a favorite mark.
 
@@ -98,6 +98,12 @@ Secure notes and cards that version 0.1 imported from 1Password stay logins with
 If a site has no login because you saved yours for another address, open the VaultKeep button on that site and click Add this site to a login (under ⋯ if the site has a login already). Choose the login in VaultKeep and click Add site. Chrome fills it there from then on. An `http` page is not added to a login with an `https` address.
 
 Repeat steps 4 and 5 after VaultKeep or Chrome restarts, or after the extension reloads. [Extensions/Chrome/README.md](Extensions/Chrome/README.md) says what the extension does.
+
+### Pay with a card
+
+On a payment page, click the VaultKeep button in the card number field and choose a card. VaultKeep comes to the front, shows the address of the page, and asks. Click Fill card: the page gets the number, the name and the expiry date. The security code goes along only if you tick its box, each time anew.
+
+Cards are offered on `https` pages only, and not in a payment form that the shop takes from another company's site, because VaultKeep does not fill there. Cards in the archive are not offered.
 
 ## One-time codes
 
