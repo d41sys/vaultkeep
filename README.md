@@ -11,7 +11,7 @@ VaultKeep 0.2 is a preview. It has not had an independent security audit. Read [
 | Mac app, macOS 15 or later | Supported |
 | Chrome extension, loaded unpacked, Chrome 127 or later | Supported. Other Chromium browsers are not tested |
 | Secure notes, cards, an archive and Recently Deleted | Supported. See [What you can save](#what-you-can-save) |
-| CSV, 1Password (`.1pux`, `.1pif`) and KeePass (`.kdbx`) import in the Mac app | Supported. See [Import your logins](#import-your-logins) |
+| CSV, 1Password (`.1pux`, `.1pif`), Bitwarden (`.json`) and KeePass (`.kdbx`) import in the Mac app | Supported. See [Import your logins](#import-your-logins) |
 | CSV export in the Mac app | Supported. See [Export your logins](#export-your-logins) |
 | Encrypted copy, and starting from it on a new Mac | Supported. See [Move to a new Mac](#move-to-a-new-mac) |
 | Password Check: exposed, reused and weak passwords, in the Mac app | Supported. See [Check your passwords](#check-your-passwords) |
@@ -117,12 +117,13 @@ Any web page can send such a link, so add the code only if you asked the website
 
 ## Import your logins
 
-VaultKeep imports the `.1pux` file of 1Password 8, the `.1pif` file of 1Password 7, the `.kdbx` file of KeePass apps and CSV files. A CSV file is UTF-8 text with commas between the values. It recognises its own export and a Chrome export by their column names, not by their file names.
+VaultKeep imports the `.1pux` file of 1Password 8, the `.1pif` file of 1Password 7, the `.json` file of Bitwarden, the `.kdbx` file of KeePass apps and CSV files. A CSV file is UTF-8 text with commas between the values. It recognises its own export and a Chrome export by their column names, not by their file names.
 
 | File from | State |
 |---|---|
 | 1Password 8, `.1pux` ([how to export](https://support.1password.com/export/)) | Read as [1Password describes it](https://support.1password.com/1pux-format/). Not yet confirmed with a real export |
 | 1Password 7, `.1pif` file or folder | 1Password does not describe it; read as open-source converters show it. Not yet confirmed with a real export |
+| Bitwarden, `.json` ([how to export](https://bitwarden.com/help/export-your-data/)) | Read as [Bitwarden describes it](https://bitwarden.com/help/condition-bitwarden-import/). Not yet confirmed with a real export |
 | KeePass, KeePassXC and other KeePass apps, `.kdbx` | Versions 3.1, 4.0 and 4.1. Tested with files saved by KeePassXC 2.8, not with other apps |
 | VaultKeep ([Export your logins](#export-your-logins)) | Recognised. Every field is read back, with secure notes, cards and what is in the archive |
 | Chrome ([how to export](https://support.google.com/chrome/answer/95606)) | Recognised. Confirmed with an export from Chrome 159 on a Mac |
@@ -132,7 +133,7 @@ To export from Chrome, open Google Password Manager, choose Settings and, next t
 
 For any other CSV file, the first row must name the columns. You need a column for the password and one for the title or the website. Columns you do not assign are kept as secret custom fields, unless you choose to leave them out. If VaultKeep does not know the names, it asks whether the first row really names the columns.
 
-1. Unlock VaultKeep and choose File, Import, or Import a 1Password, KeePass or CSV File in an empty vault.
+1. Unlock VaultKeep and choose File, Import, or Import from Another App in an empty vault.
 2. Choose the file. For a KeePass file, enter its password, choose its key file if it has one, and click Open. For a CSV file VaultKeep does not recognise, check what each column holds and click Continue.
 3. VaultKeep shows how many items it will add, complete and skip, which ones conflict with a saved item and what it cannot read.
 4. A login in the file that only adds to a saved one completes it, unless you choose otherwise. Several that complete the same login count as one and share one choice. For each conflict, keep the default or choose another: the default adds the file's login as a new one, except where the only news cannot be taken by the saved login (see below), which is skipped. Where it is offered, you can update the saved login instead.
@@ -143,7 +144,7 @@ Completing and updating never clear anything. An update takes the file's values:
 
 Secure notes are compared by title and text, and cards by number, or by title if one has no number. A note whose text has changed is a conflict, and two notes of one title are both kept. What is saved stays where it is, in use or in the archive, wherever the file has it.
 
-A CSV file can be at most 20 MB and 20,000 rows. A `.1pux` file can be at most 4 GB, with at most 200 MB of data besides attached files, and 20,000 items. A `.1pif` file can be at most 200 MB and 20,000 items. A `.kdbx` file can be at most 256 MB, 512 MB once unpacked, with 20,000 entries and 20,000 groups.
+A CSV file can be at most 20 MB and 20,000 rows. A `.1pux` file can be at most 4 GB, with at most 200 MB of data besides attached files, and 20,000 items. A `.1pif` file or a Bitwarden `.json` file can be at most 200 MB and 20,000 items. A `.kdbx` file can be at most 256 MB, 512 MB once unpacked, with 20,000 entries and 20,000 groups.
 
 ### From 1Password
 
@@ -151,6 +152,15 @@ A CSV file can be at most 20 MB and 20,000 rows. A `.1pux` file can be at most 4
 - **Not imported:** passkeys, attached files and documents, the labels of websites, the descriptions of vaults, details of the 1Password account, and items in the trash. VaultKeep names each attached file; save those from 1Password before you leave it.
 - **Passkeys** are not in the file. On each site where you use one, create a new passkey elsewhere or set a password before you leave 1Password.
 - **1Password 7** exports one vault at a time, so import the file of each vault. Its folders become tags. Choose the `.1pif` folder rather than the `data.1pif` file in it, so that VaultKeep can name the attached files; it never opens them, and Delete File removes only `data.1pif`: the attached files stay on disk, unencrypted, until you delete the folder. An archived item may arrive outside the archive. This import is not yet confirmed with a real export: check your logins before you delete anything.
+
+### From Bitwarden
+
+Choose `.json` as the file format, not `.json (Encrypted)`: VaultKeep cannot open that one and says so. The `.csv` file has no cards and identities.
+
+- **Imported:** logins with websites, username, password, notes, favorite, one-time code, custom fields and old passwords (the newest 50). Secure notes become secure notes, and cards become cards; the brand of a card is kept as a custom field. Identities and SSH keys become secure notes with a field for each value, tagged with their type. The name of a folder becomes a tag. Archived items go to the archive.
+- **Websites:** VaultKeep fills a login on its saved websites and their subdomains. How Bitwarden matches a website is not imported. One that is a regular expression, or that Bitwarden never fills on, becomes a custom field, so VaultKeep does not fill there.
+- **Not imported:** passkeys, attached files, Sends, items in the trash, and the settings for asking for the master password again and for filling when a page loads. VaultKeep lists the logins with a passkey. It cannot list attached files, because the file does not name them: save those from Bitwarden before you leave it.
+- **Passkeys:** on each site where you use one, create a new passkey elsewhere or set a password before you leave Bitwarden.
 
 ### From KeePass
 

@@ -192,6 +192,9 @@ struct ImportPreviewList: View {
             if let picked = preview.onePif {
                 OnePifNotice(picked: picked)
             }
+            if preview.itemSource == .bitwarden {
+                BitwardenNotice()
+            }
             Section {
                 LabeledContent("To add", value: preview.added.count, format: .number)
                 if !preview.completions.isEmpty {
@@ -233,7 +236,7 @@ struct ImportPreviewList: View {
                         explanation("Save the attached files from \(preview.sourceName ?? "the other app") before you leave it."
                             + (preview.attachments.isEmpty ? "" : " Each item keeps the names of its files."))
                     }
-                    PasskeyRow(omitted: omitted)
+                    PasskeyRow(omitted: omitted, source: preview.itemSource)
                     OmissionRows(omitted: omitted, names: preview.names, usernames: preview.usernames,
                                  alike: preview.alikeItems, source: preview.itemSource)
                 }
@@ -381,11 +384,12 @@ private extension ItemSource? {
 /// Said above the passkeys of a list: what to do about them.
 private struct PasskeyRow: View {
     let omitted: [Omission]
+    let source: ItemSource?
 
     var body: some View {
         // They come first.
         if omitted.first?.what == .passkey {
-            ImportNotice(text: "VaultKeep does not import passkeys. On each site where you use one, create a new passkey elsewhere or set a password before you leave KeePass.",
+            ImportNotice(text: "VaultKeep does not import passkeys. On each site where you use one, create a new passkey elsewhere or set a password before you leave \(source?.name ?? "the other app").",
                          systemImage: "person.badge.key", color: .orange)
         }
     }
@@ -402,6 +406,14 @@ private struct OnePifNotice: View {
     }
 }
 
+/// Said before and after an import from Bitwarden, whose file does not show which items had attached files.
+private struct BitwardenNotice: View {
+    var body: some View {
+        ImportNotice(text: "Attached files are not in this file. Save them from Bitwarden before you leave it.",
+                     systemImage: "paperclip", color: .orange)
+    }
+}
+
 /// What was imported, and what to do with the file.
 struct ImportReportForm: View {
     let report: LoginImporter.Report
@@ -414,6 +426,9 @@ struct ImportReportForm: View {
         List {
             if report.isFromOnePassword {
                 PasskeyNotice()
+            }
+            if report.itemSource == .bitwarden {
+                BitwardenNotice()
             }
             Section {
                 LabeledContent("Added", value: report.added, format: .number)
@@ -456,7 +471,7 @@ struct ImportReportForm: View {
             }
             if !report.notImported.isEmpty {
                 Section("Not in your vault") {
-                    PasskeyRow(omitted: report.notImported)
+                    PasskeyRow(omitted: report.notImported, source: report.itemSource)
                     OmissionRows(omitted: report.notImported, names: report.names, usernames: report.usernames,
                                  alike: report.alikeItems, source: report.itemSource)
                 }
