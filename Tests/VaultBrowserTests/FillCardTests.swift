@@ -60,6 +60,17 @@ import Testing
         #expect(try await fill(ticked, other, asksForCode: false).card?.code == nil)
     }
 
+    /// The first is how Chrome sends a name in Cyrillic letters that looks like "apple.com".
+    @Test(arguments: [
+        ("https://xn--80ak6aa92e.com/pay", "https://xn--80ak6aa92e.com"), ("https://аррӏе.com/pay", "https://xn--80ak6aa92e.com"),
+        ("https://Shop.Example:8443/pay", "https://shop.example:8443"),
+    ])
+    func aNameInOtherLettersIsShownAsWhatItIs(page: String, shown: String) async throws {
+        let (h, asked) = try harness([card()])
+        _ = try await fill(h, h.provider.vault!.items[0].id, url: page)
+        #expect(asked.requests.map(\.url) == [shown])
+    }
+
     @Test func everyFillIsAskedAbout() async throws {
         let (h, asked) = try harness([card()])
         let id = h.provider.vault!.items[0].id

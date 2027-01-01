@@ -5,7 +5,7 @@ import cards from '../lib/cards.js';
 const field = (props) => ({ type: 'text', name: '', id: '', autocomplete: '', placeholder: '', ariaLabel: '', label: '',
   maxLength: -1, inputMode: '', visible: true, ...props });
 const list = (options, props) => field({ type: 'select-one', ...props,
-  options: options.map((o) => (Array.isArray(o) ? { text: o[0], value: o[1] } : { text: o, value: o })) });
+  options: options.map((o) => (Array.isArray(o) ? { text: o[0], value: o[1] } : { text: String(o), value: String(o) })) });
 const none = { number: -1, name: -1, expiry: -1, month: -1, year: -1, code: -1 };
 const card = { number: '5555555555554444', holder: 'Mai Tran', month: '04', year: '2031' };
 
@@ -112,10 +112,12 @@ test('what is no payment form', () => {
     [field({ label: 'Library card number' }), field({ label: 'Expiry date' })],
     // By its label alone it may be any card.
     [field({ label: 'Card number' }), field({ type: 'password', label: 'Password' })],
-    [field({ label: 'Gift card number' }), field({ label: 'Security code' })],
-    [field({ label: 'Card number', visible: false }), field({ label: 'CVC' })],
+    // How some banks have people sign in.
+    [field({ label: 'Card number' }), field({ type: 'password', label: 'Security code' })],
+    [field({ label: 'Gift card number' }), field({ label: 'Expiry date' }), field({ label: 'Security code' })],
+    [field({ label: 'Card number', visible: false }), field({ label: 'Expiry date' }), field({ label: 'CVC' })],
     // One box of four.
-    [field({ label: 'Card number', maxLength: 4 }), field({ label: 'CVC' })],
+    [field({ label: 'Card number', maxLength: 4 }), field({ label: 'Expiry date' }), field({ label: 'CVC' })],
     [field({ label: 'Security code', autocomplete: 'one-time-code' })],
   ]) assert.equal(cards.classify(form), null, JSON.stringify(form.map((f) => f.label)));
 });
@@ -125,4 +127,42 @@ test('a date of birth is no expiry date', () => {
   const form = [field({ label: 'Card number' }), list(months.map(pad), { ...born, label: 'Month of birth' }),
     list(['1999', '2000', '2001', '2002'], { name: 'y' }), list(months.map(pad), { name: 'exp' }), list(years, { name: 'exp2' }), field({ label: 'CVC' })];
   assert.deepEqual(cards.classify(form), { ...none, number: 0, month: 3, year: 4, code: 5 });
+});
+
+test('a list that only looks like one of months is left alone', () => {
+  const countries = ['Country', 'Austria', 'Belgium', 'Chile', 'Denmark', 'Estonia', 'France', 'Ghana', 'Hungary', 'India', 'Japan', 'Kenya',
+    'Laos', 'Malta', 'Nepal', 'Oman'];
+  for (const [name, options] of Object.entries({
+    country: countries,
+    'twelve states': ['State', ...countries.slice(1, 13)],
+    Parcelas: months.map((n) => `${n}x`),
+    'Parcelas ': months.map((n) => `${n}x de R$ ${n}0,00`),
+    'Number of instalments': months,
+    'Pay over': months.map((n) => `${n} months`),
+    Quantity: months,
+  })) {
+    for (const expiry of [[field({ label: 'Expiry (MM/YY)' })], [list(months.map(pad), { name: 'exp-month' }), list(years, { name: 'exp-year' })]]) {
+      const other = list(options, { label: name });
+      const before = fill([field({ label: 'Card number' }), other, ...expiry, field({ label: 'CVC' })]);
+      const after = fill([field({ label: 'Card number' }), ...expiry, field({ label: 'CVC' }), other]);
+      assert.equal(before[1], undefined, name);
+      assert.equal(after.at(-1), undefined, name);
+      const date = expiry.length === 1 ? ['04/31'] : ['04', '2031'];
+      assert.deepEqual(before.slice(2, -1), date, name);
+      assert.deepEqual(after.slice(1, -2), date, name);
+    }
+    // Nor without an expiry date: then it is no form for a card.
+    assert.equal(cards.classify([field({ label: 'Card number' }), list(options, { label: name }), field({ label: 'CVC' })]), null, name);
+  }
+});
+
+test('the security code goes into no field for another code', () => {
+  for (const label of ['Gift card code', 'Promo code', 'Coupon / voucher security code', 'Loyalty card code', 'Geschenkkarte Kartencode']) {
+    const form = (code) => [field({ label }), field({ label: 'Card number' }), field({ label: 'Expiry date' }), ...code];
+    assert.equal(cards.classify(form([field({ label: 'CVC' })])).code, 3, label);
+    assert.equal(cards.classify(form([])).code, -1, label);
+  }
+  // The plainer name wins, wherever it stands.
+  assert.equal(cards.classify([field({ label: 'Card number' }), field({ label: 'Expiry date' }), field({ label: 'Verification code from your phone app' }),
+    field({ label: 'CVV' })]).code, 3);
 });

@@ -9,11 +9,14 @@
 
   const TEXT_TYPES = new Set(['text', 'tel', 'number', 'password', '']);
   const NUMBER_HINT = /(card|(^|[^a-z])cc|credit|debit).{0,2}(number|num(?![a-z])|no(?![a-z]))|number on (the |your )?card|kartennummer|num[eé]ro.{0,8}(carte|carta)|n[uú]mero.{0,8}(tarjeta|cart[aã]o)|số thẻ|カード番号|卡号|카드.?번호/i;
-  const NOT_NUMBER_HINT = /gift|loyalty|member|library|insurance|reward|coupon|voucher|student|identity|id.?card|sim.?card|phone|search/i;
-  const CODE_HINT = /cv[cvn]2?(?![a-z])|(^|[^a-z])(csc|cid)([^a-z]|$)|(security|verification|validation).{0,3}(code|value|number)|card.?code|prüf(ziffer|nummer)|cryptogramme|c[oó]digo.{0,4}segur|mã bảo mật/i;
+  /** A card or code of another kind. */
+  const OTHER_CARD = /gift|loyalty|member|library|insurance|reward|coupon|voucher|promo|discount|referral|student|identity|id.?card|sim.?card|phone|search|geschenk|gutschein|cadeau|regalo|cupom|vale.?presente|quà tặng|khuyến mãi/i;
+  const CODE_HINT = /cv[cvn]2?(?![a-z])|(^|[^a-z])(csc|cid)([^a-z]|$)/i;
+  const LOOSE_CODE_HINT = /(security|verification|validation).{0,3}(code|value|number)|card.?code|prüf(ziffer|nummer)|cryptogramme|c[oó]digo.{0,4}segur|mã bảo mật/i;
   const NAME_HINT = /name.{0,4}on.{0,6}card|card.{0,3}(holder|owner)|holder.{0,3}name|(cc|card).?name|karteninhaber|titulaire|titular|titolare|nom.{0,8}carte|(chủ|trên) thẻ/i;
   const EXPIRY_HINT = /exp(ir|[^a-z]|$|m|y|date)|valid.{0,3}(thru|until|to([^a-z]|$))|good.?thru|gültig|ablauf|vencim|caduc|validade|scadenza|hết hạn/i;
   const NOT_EXPIRY_HINT = /birth|dob([^a-z]|$)|issue|start|valid.?from|geburt|naissance|nacimiento|nascimento/i;
+  const INSTALMENT_HINT = /instal|parcel|cuota|mensualit|\brate|trả góp|kỳ hạn|\d ?x\b|months/i;
   const MONTH_HINT = /month|monat|mois|tháng|(^|[^a-z])(mm|mes|mês|mese)([^a-z]|$)/i;
   const YEAR_HINT = /year|jahr|ann[eé]e|año|năm|(^|[^a-z])(yy|yyyy|jj|jjjj|aa|aaaa|ano|anno)([^a-z]|$)/i;
   /** What a field that says it is for something else says. */
@@ -30,15 +33,22 @@
 
   const hasNumber = (text, n) => new RegExp(`(^|\\D)0?${n}(\\D|$)`).test(text);
 
+  /** The options after one that only says what to choose. */
+  function choices(d) {
+    const options = filled(d);
+    return options.length === 13 ? options.slice(1) : options;
+  }
+
+  /** Twelve that count from 1 to 12, or are words. Other lists are so too, so it takes more to be that of the expiry. */
   function isMonthList(d) {
-    const options = filled(d).slice(-12);
-    return isList(d) && options.length === 12 && (hasNumber(options[11].text, 12) || hasNumber(options[11].value, 12)
-      || hasNumber(options[11].value, 11) || options.every((o) => !/\d/.test(o.text)));
+    const options = choices(d);
+    return options.length === 12 && !INSTALMENT_HINT.test(join(hints(d), options[1].text))
+      && (options.every((o, i) => hasNumber(o.text, i + 1)) || !options.some((o) => /\d/.test(o.text)));
   }
 
   function isYearList(d) {
     const years = filled(d).map((o) => o.text.trim()).filter((t) => /^(20)?\d\d$/.test(t));
-    return isList(d) && years.length >= 3 && !filled(d).some((o) => /^19\d\d$|^0?1$/.test(o.text.trim()));
+    return years.length >= 3 && !filled(d).some((o) => /^19\d\d$|^0?1$/.test(o.text.trim()));
   }
 
   /** 'month', 'year' or 'expiry', which is both in one; undefined for a field that is no part of the expiry date. */
@@ -60,8 +70,8 @@
   /**
    * The fields of the card in one form, as indices into `fields` (in document order, -1 for one that is not there):
    * { number, name, expiry, month, year, code }. Null if the form asks for no card number. What a page says with
-   * `autocomplete` goes before labels. A number known only by its label counts beside an expiry date or a security code:
-   * alone it may be that of a library card. Hidden fields are ignored.
+   * `autocomplete` goes before labels. A number known only by its label counts beside an expiry date: without one it may
+   * be what a bank has its customers sign in with. Hidden fields are ignored.
    */
   function classify(fields) {
     const visible = fields.map((d, i) => ({ d, i })).filter(({ d }) => d.visible !== false);
@@ -75,24 +85,38 @@
 
     let number = byToken('cc-number', holdsNumber);
     const isNamed = number >= 0;
-    if (!isNamed) number = byHint((d) => holdsNumber(d) && NUMBER_HINT.test(hints(d)) && !NOT_NUMBER_HINT.test(hints(d)));
+    if (!isNamed) number = byHint((d) => holdsNumber(d) && NUMBER_HINT.test(hints(d)) && !OTHER_CARD.test(hints(d)));
     if (number < 0) return null;
 
     let code = byToken('cc-csc', isText);
-    if (code < 0) code = byHint((d) => isText(d) && CODE_HINT.test(hints(d)));
+    for (const hint of [CODE_HINT, LOOSE_CODE_HINT]) {
+      if (code < 0) code = byHint((d) => isText(d) && hint.test(hints(d)) && !OTHER_CARD.test(hints(d)));
+    }
     let expiry = byToken('cc-exp');
     let month = expiry < 0 ? byToken('cc-exp-month') : -1;
     let year = expiry < 0 ? byToken('cc-exp-year') : -1;
-    if (expiry < 0) {
-      // The one after the number: a date before it is about something else.
-      const part = (kind) => take(unnamed.find(({ d, i }) => !taken.has(i) && i > number && expiryPart(d) === kind));
-      if (month < 0) month = part('month');
-      if (year < 0) year = part('year');
-      if (month < 0 && year < 0) expiry = part('expiry');
+    if (expiry < 0 && month < 0 && year < 0) {
+      // Those after the number: a date before it is about something else.
+      const after = unnamed.filter(({ i }) => i > number && !taken.has(i)).map((field) => ({
+        ...field, part: expiryPart(field.d), isNamed: EXPIRY_HINT.test(hints(field.d)),
+      }));
+      const is = (part) => (field) => field.part === part && field.isNamed;
+      // Side by side, each says what the other is. Otherwise a list of twelve may be one of states or of instalments.
+      const pair = (fits) => {
+        for (const [k, a] of after.entries()) {
+          const b = after[k + 1];
+          if (a.part === 'month' && b?.part === 'year' && fits(a, b)) return [take(a), take(b)];
+        }
+        return undefined;
+      };
+      [month, year] = pair((a, b) => a.isNamed || b.isNamed) ?? [-1, -1];
+      if (month < 0) expiry = take(after.find(is('expiry')));
+      if (month < 0 && expiry < 0) [month, year] = pair(() => true) ?? [take(after.find(is('month'))), take(after.find(is('year')))];
+      if (month < 0 && expiry < 0) expiry = take(after.find(({ part }) => part === 'expiry'));
     }
     let name = byToken('cc-name', isText);
     if (name < 0) name = byHint((d) => isText(d) && NAME_HINT.test(hints(d)));
-    if (!isNamed && code < 0 && expiry < 0 && month < 0) return null;
+    if (!isNamed && expiry < 0 && month < 0) return null;
     return { number, name, expiry, month, year, code };
   }
 
@@ -124,7 +148,7 @@
         return undefined; // The page's `lang` is no language.
       }
     })).filter(Boolean);
-    const all = filled(d).slice(-12);
+    const all = choices(d);
     for (const rule of [
       (o) => hasNumber(o.text, n),
       (o) => names.includes(o.text.trim().toLowerCase()),

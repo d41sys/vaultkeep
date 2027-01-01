@@ -436,9 +436,14 @@ public final class BrowserService {
 
     // MARK: Helpers
 
-    /// `webOrigin` of an https page only: a card never goes to one that others on the network can read or change.
+    /// The origin of an https page only: a card never goes to one that others on the network can read or change. With the
+    /// host as the network knows it (`xn--…`), because other alphabets have letters that look like those of a known shop,
+    /// and this address is what the user judges the page by.
     private static func secureOrigin(_ url: String) -> String? {
-        webOrigin(url).flatMap { $0.hasPrefix("https://") ? $0 : nil }
+        guard let c = URLComponents(string: url), c.scheme?.lowercased() == "https",
+              let host = c.encodedHost?.lowercased(), !host.isEmpty, host.utf8.allSatisfy({ $0 < 0x80 })
+        else { return nil }
+        return c.port.map { "https://\(host):\($0)" } ?? "https://\(host)"
     }
 
     private var hasPrompt: Bool { associationPending || itemPromptPending }
