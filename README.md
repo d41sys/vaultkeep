@@ -97,6 +97,8 @@ Secure notes and cards that version 0.1 imported from 1Password stay logins with
 4. Unlock VaultKeep. Click the VaultKeep button in Chrome's toolbar, then Connect to VaultKeep.
 5. A small window shows six digits and VaultKeep shows a request with six digits. If they are the same, click Approve in VaultKeep and confirm with Touch ID or your Mac password. If they differ, or you did not click Connect, click Deny.
 
+If no VaultKeep button appears in a field, right-click it, choose VaultKeep and then what to put there: the username, the password, a one-time code or a new password. Nothing else on the page changes.
+
 If a site has no login because you saved yours for another address, open the VaultKeep button on that site and click Add this site to a login (under ⋯ if the site has a login already). Choose the login in VaultKeep and click Add site. Chrome fills it there from then on. An `http` page is not added to a login with an `https` address.
 
 Repeat steps 4 and 5 after VaultKeep or Chrome restarts, or after the extension reloads. [Extensions/Chrome/README.md](Extensions/Chrome/README.md) says what the extension does.
