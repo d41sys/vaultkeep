@@ -44,8 +44,9 @@ import VaultCore
 
         await importer.open(url)
         #expect(isWaiting(importer) && importer.fileName == "passwords.csv")
+        // A file can have an empty password, so it is tried.
         await importer.unlock(password: "")
-        #expect(isWaiting(importer) && importer.unlockError == nil)
+        #expect(isWaiting(importer) && importer.unlockError as? KeePassFileError == .wrongKey)
         await importer.unlock(password: "wrong")
         #expect(isWaiting(importer))
         #expect(importer.unlockError as? KeePassFileError == .wrongKey)
@@ -100,6 +101,32 @@ import VaultCore
         #expect(importer.unlockError as? KeePassFileError == .damagedKeyFile && importer.keyFileName == "both.keyx")
         await importer.chooseKeyFile(folder.downloads)
         #expect(importer.unlockError is CocoaError)
+        // An older error gives way to a newer one.
+        importer.keyFileFailed(KeePassFileError.damagedKeyFile)
+        #expect(importer.unlockError as? KeePassFileError == .damagedKeyFile)
+        await importer.unlock(password: "wrong")
+        #expect(importer.unlockError as? KeePassFileError == .wrongKey)
+    }
+
+    @Test func whatIsNotImportedFollowsTheChoices() async throws {
+        let importer = LoginImporter(session: try await unlocked())
+        await importer.open(try file("full-41.kdbx"))
+        await importer.unlock(password: "mật-khẩu thử 1")
+        await importer.importLogins()
+        // The same logins with another password.
+        let csv = Data("name,url,username,password,note\nNorthwind Mail,https://mail.northwind.example,mai.tran@example.com,other,\n".utf8)
+        await importer.open(try file("", as: "other.csv", csv))
+        guard case .preview(let preview) = importer.phase else { return #expect(Bool(false), "no preview") }
+        let match = try #require(preview.conflicts.first)
+        #expect(importer.notImported == preview.notImported(choices: [:]))
+        for choice in [ConflictChoice.skip, .update, .skip] {
+            importer.choices[match.number] = choice
+            let expected = preview.notImported(choices: importer.choices)
+            while importer.notImported != expected { try await Task.sleep(for: .milliseconds(5)) }
+        }
+        #expect(importer.notImported.contains { $0.what == .skipped })
+        importer.close()
+        #expect(importer.notImported.isEmpty)
     }
 
     @Test func aFileThatNoPasswordOpensIsRefusedBeforeOneIsAskedFor() async throws {

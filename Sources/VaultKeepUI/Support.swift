@@ -105,6 +105,7 @@ enum ErrorText {
                 return "This file is too large. A KeePass file can be at most \(KeePassFile.maxBytes / 1_048_576) MB, and about twice that once it is unpacked."
             case .tooManyEntries: return "This file has too many entries or groups. The limit is \(LoginImport.rowLimit.formatted()) of each."
             case .tooDeep: return "The groups in this file are inside each other too many times."
+            case .tooManyParts: return "This file has more than VaultKeep can import: very long text, groups or tags, or very many fields, earlier versions, websites or attached files. In your KeePass app, remove what you do not need from a copy of the file, and import that."
             case .damagedKeyFile: return "This key file is damaged."
             case .keyFileTooLarge: return "This key file is too large. The limit is \(KeePassKeyFile.maxBytes / 1_048_576) MB."
             }

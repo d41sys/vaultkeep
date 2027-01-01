@@ -150,9 +150,8 @@ extension CredentialDraft {
     /// Adds the field unless the login has it, also under a numbered name. If another field has its name, it gets a
     /// number, so that each can be asked for by name.
     public mutating func add(_ field: CustomField) {
-        guard !holds(field) else { return }
-        let names = Set(customFields.map(\.name))
-        customFields.append(field.numbered { names.contains($0) })
+        var index = FieldIndex(customFields)
+        if let new = index.insert(field) { customFields.append(new) }
     }
 
     /// Whether the login has this field, also under a numbered name. The value is compared by bytes.
@@ -161,18 +160,44 @@ extension CredentialDraft {
     }
 }
 
-extension CustomField {
-    /// Whether this is `field`, also under a numbered name.
-    func isSame(as field: CustomField) -> Bool {
-        value.hasSameBytes(as: field.value) && isSecret == field.isSecret && isNamed(field.name)
+/// The custom fields of a login that gets many more, one after the other: each would else look at all before it.
+struct FieldIndex {
+    private var names: Set<String>, byValue: [String: [CustomField]]
+    /// The number to try first for a name that is taken. Names are never given back, so all below it stay taken.
+    private var numbers: [String: Int] = [:]
+
+    init(_ fields: [CustomField]) {
+        names = Set(fields.map(\.name))
+        byValue = Dictionary(grouping: fields, by: \.value)
     }
 
-    /// This field, with a number if its name is taken.
-    func numbered(isTaken: (String) -> Bool) -> CustomField {
-        var new = self
-        var number = 2
-        while isTaken(new.name) { new.name = "\(name) \(number)"; number += 1 }
+    func hasName(_ name: String) -> Bool { names.contains(name) }
+
+    /// Whether `field` is there, also under a numbered name.
+    func holds(_ field: CustomField) -> Bool { byValue[field.value]?.contains { $0.isSame(as: field) } == true }
+
+    /// The field as the login gets it: with a number if its name is taken. Nil if the login has it.
+    mutating func insert(_ field: CustomField) -> CustomField? {
+        guard !holds(field) else { return nil }
+        var new = field
+        if names.contains(field.name) {
+            var number = numbers[field.name] ?? 2
+            repeat {
+                new.name = "\(field.name) \(number)"
+                number += 1
+            } while names.contains(new.name)
+            numbers[field.name] = number
+        }
+        names.insert(new.name)
+        byValue[new.value, default: []].append(new)
         return new
+    }
+}
+
+extension CustomField {
+    /// Whether this is `field`, also under a numbered name. The value comes last: it can be long.
+    func isSame(as field: CustomField) -> Bool {
+        isSecret == field.isSecret && isNamed(field.name) && value.hasSameBytes(as: field.value)
     }
 
     /// Whether this is named `base`, or `base` with a number, or with several: "PIN 2" becomes "PIN 2 2" where taken.

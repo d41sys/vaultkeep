@@ -12,7 +12,7 @@ struct FilledLogin {
 
     // Kept from row to row: thousands can go into one login, and each would look at all that the others brought.
     private var urls: Set<String>, tags: Set<String>
-    private var fieldNames: Set<String>, fields: [String: [CustomField]]
+    private var fields: FieldIndex
     /// Made when first asked for: few logins are.
     private var sites: Sites?
     private(set) var history: [PasswordHistoryEntry]
@@ -30,8 +30,7 @@ struct FilledLogin {
         self.draft = draft
         urls = Set(draft.urls.addresses)
         tags = Set(draft.tags)
-        fieldNames = Set(draft.customFields.map(\.name))
-        fields = Dictionary(grouping: draft.customFields, by: \.value)
+        fields = FieldIndex(draft.customFields)
         self.history = history
     }
 
@@ -96,7 +95,7 @@ struct FilledLogin {
             return false
         }
         // So do the custom fields of two cards.
-        return !isCard || row.customFields.allSatisfy { !fieldNames.contains($0.name) || holds($0) }
+        return !isCard || row.customFields.allSatisfy { !fields.hasName($0.name) || holds($0) }
     }
 
     /// Fills empty fields and adds what is missing. With `replacing`, the username, password, notes and one-time code of
@@ -171,22 +170,18 @@ struct FilledLogin {
     }
 
     /// The old passwords of `rows` that this login does not have.
-    func missingPasswords(of rows: [ImportPreview.Addition]) -> Set<Data> {
-        Set(rows.flatMap(\.history).filter { !holds($0) }.map { Data($0.password.utf8) })
+    func missingPasswords(of rows: [ImportPreview.Addition]) -> Set<[UInt8]> {
+        Set(rows.flatMap(\.history).filter { !holds($0) }.map { Array($0.password.utf8) })
     }
 
-    private func holds(_ field: CustomField) -> Bool { fields[field.value]?.contains { $0.isSame(as: field) } == true }
+    private func holds(_ field: CustomField) -> Bool { fields.holds(field) }
 
     private mutating func setAside(_ name: String, _ value: String) {
         if !value.isEmpty { add(CustomField(name: name, value: value, isSecret: true)) }
     }
 
     private mutating func add(_ field: CustomField) {
-        guard !holds(field) else { return }
-        let new = field.numbered { fieldNames.contains($0) }
-        fieldNames.insert(new.name)
-        fields[new.value, default: []].append(new)
-        draft.customFields.append(new)
+        if let new = fields.insert(field) { draft.customFields.append(new) }
     }
 
     /// `CredentialDraft.mustNotRemember`, for a login of any size: an http address, if there is an https one and no saved

@@ -16,6 +16,8 @@ public enum KeePassFileError: Error, Equatable, Sendable {
     /// The header asks for more memory or time than any KeePass program sets.
     case tooCostly
     case tooLarge, tooManyEntries, tooDeep
+    /// More text in groups and tags, more earlier versions, fields or attached files than an import takes.
+    case tooManyParts
     /// An XML key file whose key is not what its checksum says, or is none.
     case damagedKeyFile
     case keyFileTooLarge
@@ -142,6 +144,11 @@ public struct KeePassFile: Sendable {
         }
         let fields = try Self.headerFields(&reader, lengthBytes: major == 3 ? 2 : 4)
         headerEnd = reader.position
+        // Before anything in it is believed: a damaged header must not be taken for one of another program. Version 3.1
+        // has its hash inside the encrypted data.
+        if major == 4 {
+            guard Data(SHA256.hash(data: data.prefix(headerEnd))) == (try reader.bytes(32)) else { throw .damaged }
+        }
 
         func field(_ id: UInt8, _ count: Int) throws(KeePassFileError) -> [UInt8] {
             guard let value = fields[id], value.count == count else { throw .damaged }
@@ -173,7 +180,6 @@ public struct KeePassFile: Sendable {
         } else {
             guard let parameters = fields[11] else { throw .damaged }
             kdf = try Self.kdf(parameters)
-            guard Data(SHA256.hash(data: data.prefix(headerEnd))) == (try reader.bytes(32)) else { throw .damaged }
             try reader.skip(32)
             // Walked now, so that a file cut short is told from one with another password.
             while true {

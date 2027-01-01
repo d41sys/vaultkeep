@@ -1,91 +1,119 @@
 import Foundation
 
 extension LoginImport {
+    /// What the entries of a file can have that is listed as not imported, and the websites, which can come to be: far
+    /// over what people have, and still a list that can be shown.
+    static let maxKeePassParts = 200_000
+    /// The lines of all notes. The comparison with the vault looks each up.
+    static let maxKeePassNoteLines = 2_000_000
+
     /// Every value of an entry goes into its login or is listed. Left without a word are only: icons, colors, what
     /// plugins keep for themselves, and what an earlier version of an entry had besides its password.
     init(keePass contents: KeePassContents, _ cancellation: CancellationFlag) throws {
-        let groups = try KeePassGroups(contents)
+        let groups = try KeePassGroups(contents, cancellation)
         let references = KeePassReferences(contents.entries.map(\.current), cancellation)
         var outside: [Omission] = []
         if !contents.description.isEmpty { outside.append(.init(nil, .outsideItems("The database", key: nil))) }
         for (index, group) in contents.groups.enumerated() where !groups.isTrashed[index] {
             let path = groups.paths[index]
-            if !group.notes.isEmpty { outside.append(.init(nil, .outsideItems("Group “\(path.isEmpty ? group.name : path)”", key: nil))) }
+            if !group.notes.isEmpty {
+                // The outermost group has no path, and its name can be of any length.
+                let name = path.isEmpty ? String(group.name.prefix(100)) : path
+                outside.append(.init(nil, .outsideItems("Group “\(name)”", key: nil)))
+            }
             if !groups.hasEntries[index], !path.isEmpty { outside.append(.init(nil, .folder(path, trashed: false))) }
         }
-        var items: [ImportItem?] = []
+        var items: [ImportItem?] = [], parts = outside.count, lines = 0
+        func breaks(in text: String) -> Int { text.utf8.count { $0 == UInt8(ascii: "\n") || $0 == UInt8(ascii: "\r") } }
         for (index, entry) in contents.entries.enumerated() {
             try cancellation.check()
             if groups.isTrashed[entry.group] {
                 // Only counted, and its title helps to find it.
                 items.append(ImportItem(title: entry.current["Title"], trashed: true))
-            } else {
-                items.append(Self.item(entry, at: index, path: groups.paths[entry.group], tags: groups.tags[entry.group], references))
+                continue
             }
+            let item = try Self.item(entry, at: index, tags: groups.given[entry.group], references, cancellation)
+            // A website of several lines is as many.
+            parts += item.attachments.count + item.omitted.count + item.urls.reduce(0) { $0 + 1 + breaks(in: $1) }
+            lines += breaks(in: item.notes)
+            guard parts <= Self.maxKeePassParts, lines <= Self.maxKeePassNoteLines else { throw KeePassFileError.tooManyParts }
+            items.append(item)
         }
-        self.init(items: items, from: .keePass, outsideItems: outside)
+        try self.init(items: items, from: .keePass, outsideItems: outside, check: cancellation.check)
     }
 
-    private static func item(_ entry: KeePassContents.Entry, at index: Int, path: String, tags: [String],
-                             _ references: KeePassReferences) -> ImportItem {
+    private static func item(_ entry: KeePassContents.Entry, at index: Int, tags: [String], _ references: KeePassReferences,
+                             _ cancellation: CancellationFlag) throws -> ImportItem {
         let current = entry.current
         var item = ImportItem()
-        func resolved(_ field: KeePassContents.Field, allowsPasswords: Bool) -> KeePassReferences.Text {
-            let text = references.resolve(field.value, in: index, allowsPasswords: allowsPasswords)
+        func resolved(_ field: KeePassContents.Field, allowsPasswords: Bool) throws -> KeePassReferences.Text {
+            try cancellation.check()
+            let text = try references.resolve(field.value, in: index, allowsPasswords: allowsPasswords)
             if text.isBroken, !field.key.isEmpty { item.omitted.append(.reference(field.key)) }
             return text
         }
+        func standard(_ key: String) throws -> String {
+            guard let field = current.standard[key] else { return "" }
+            return try resolved(field, allowsPasswords: key == "Password").value
+        }
+        (item.title, item.username, item.password) = try (standard("Title"), standard("UserName"), standard("Password"))
+        item.notes = try standard("Notes")
+        let url = try standard("URL")
+        if !url.isEmpty { item.urls.append(url) }
         var others: [ImportItem.Field] = []
         for field in current.fields where !field.value.isEmpty {
-            switch field.key {
-            case "Title": item.title = resolved(field, allowsPasswords: false).value
-            case "UserName": item.username = resolved(field, allowsPasswords: false).value
-            case "Password": item.password = resolved(field, allowsPasswords: true).value
-            case "Notes": item.notes = resolved(field, allowsPasswords: false).value
-            case "URL": item.urls.insert(resolved(field, allowsPasswords: false).value, at: 0)
-            case let key where key.hasPrefix("KP2A_URL"): item.urls.append(resolved(field, allowsPasswords: false).value)
-            default:
-                let text = resolved(field, allowsPasswords: true)
+            if field.key.hasPrefix("KP2A_URL") {
+                item.urls.append(try resolved(field, allowsPasswords: false).value)
+            } else {
+                let text = try resolved(field, allowsPasswords: true)
                 others.append(.init(title: field.key, value: text.value, isSecret: field.isProtected || text.holdsPassword))
             }
         }
         item.fields = KeePassCode.fields(from: others)
-        if current.expires, current.expiry != 0, abs(current.expiry) < 1e11 {
-            let time = Date(timeIntervalSince1970: current.expiry)
-                .formatted(.iso8601.year().month().day().dateTimeSeparator(.space).time(includingFractionalSeconds: false))
-            item.fields.append(.init(title: "Expires", value: "\(time) UTC"))
+        if current.expires {
+            if let expiry = current.expiry {
+                item.fields.append(.init(title: "Expires", value: "\(KeePassXML.text(of: expiry, separator: " ")) UTC"))
+            } else {
+                item.omitted.append(.expiry)
+            }
         }
+        item.omitted += current.repeated.sorted().map { .repeated($0) }
         item.attachments = current.files
         if current.hasPasskey { item.omitted.append(.passkey) }
         if current.hasAutoType { item.omitted.append(.setting("Auto-Type")) }
         if !current.urlOverride.isEmpty { item.omitted.append(.setting("URL override")) }
-        addOldPasswords(of: entry, to: &item)
+        try addOldPasswords(of: entry, to: &item, cancellation)
         // A group alone makes no login of an entry that is empty.
         let isEmpty = [item.title, item.username, item.password, item.notes].allSatisfy(\.isEmpty)
             && item.urls.isEmpty && item.fields.isEmpty && item.attachments.isEmpty && item.history.isEmpty
-        if !isEmpty { item.tags = tags + KeePassGroups.tags(current.tags) + (path.isEmpty ? [] : [path]) }
+        if !isEmpty {
+            // The entry's own stand before the path, which is the last one given.
+            item.tags = try KeePassGroups.tags(current.tags) + tags
+        }
         return item
     }
 
     /// The passwords of the earlier versions, each until the version in which it was another.
-    private static func addOldPasswords(of entry: KeePassContents.Entry, to item: inout ImportItem) {
+    private static func addOldPasswords(of entry: KeePassContents.Entry, to item: inout ImportItem,
+                                        _ cancellation: CancellationFlag) throws {
         var versions = entry.earlier
         if versions.allSatisfy({ $0.modified != 0 }) {
             versions = versions.enumerated().sorted { ($0.element.modified, $0.offset) < ($1.element.modified, $1.offset) }.map(\.element)
         }
         guard let first = versions.first else { return }
         item.created = first.modified
-        versions.append(entry.current)
+        let now = KeePassContents.Earlier(password: entry.current["Password"], modified: entry.current.modified)
+        versions.append(now)
         var isBroken = false
         for (version, next) in zip(versions, versions.dropFirst()) {
-            let password = version["Password"]
-            guard !password.hasSameBytes(as: next["Password"]) else { continue }
+            try cancellation.check()
+            guard !version.password.hasSameBytes(as: next.password) else { continue }
             // What it stood for then, nobody can say.
-            guard !KeePassReferences.isIn(password) else {
-                isBroken = isBroken || !password.hasSameBytes(as: entry.current["Password"])
+            guard !KeePassReferences.isIn(version.password) else {
+                isBroken = isBroken || !version.password.hasSameBytes(as: now.password)
                 continue
             }
-            item.history.append(.init(password: password, time: next.modified))
+            item.history.append(.init(password: version.password, time: next.modified))
         }
         if isBroken { item.omitted.append(.oldReference) }
     }
@@ -93,38 +121,51 @@ extension LoginImport {
 
 /// The groups by their place in the file: where each stands, and what its entries get from it.
 private struct KeePassGroups {
-    /// All group names together, as each entry gets a whole path. Paths can be far longer than the file.
-    static let maxPathBytes = 64 << 20
+    /// For one path, or the tags of one group or entry. People write some dozen letters.
+    static let maxTagBytes = 16 << 10
+    /// For all paths and tags together, those of the groups and again those that the entries get: a file can give a long
+    /// one to every entry. Some hundred times what a large file has.
+    static let maxBytes = 64 << 20
 
     /// The names from the outermost group on, which is not named itself.
     private(set) var paths: [String] = []
-    /// What a group has, and the groups it is in.
-    private(set) var tags: [[String]] = []
+    /// What each entry of the group gets: the tags of the groups it is in, and its path. Split only here.
+    private(set) var given: [[String]] = []
     private(set) var isTrashed: [Bool] = []
     /// Whether an entry is in it or in a group inside it.
-    private(set) var hasEntries: [Bool]
+    private(set) var hasEntries: [Bool] = []
 
-    init(_ contents: KeePassContents) throws {
-        var bytes = 0
+    init(_ contents: KeePassContents, _ cancellation: CancellationFlag) throws {
+        var tags: [[String]] = [], sizes: [Int] = [], bytes = 0
+        func count(_ more: Int) throws {
+            bytes += more
+            guard bytes <= Self.maxBytes else { throw KeePassFileError.tooManyParts }
+        }
         for group in contents.groups {
+            try cancellation.check()
             let isBin = !contents.recycleBin.isEmpty && group.id == contents.recycleBin
-            guard let parent = group.parent else {
-                paths.append("")
-                tags.append(Self.tags(group.tags))
-                isTrashed.append(isBin)
-                continue
+            var path = "", inherited: [String] = [], size = 0
+            if let parent = group.parent {
+                guard group.name.utf8.count <= Self.maxTagBytes else { throw KeePassFileError.tooManyParts }
+                let name = group.name.isEmpty ? "Group" : group.name
+                path = paths[parent].isEmpty ? name : "\(paths[parent])/\(name)"
+                guard path.utf8.count <= Self.maxTagBytes else { throw KeePassFileError.tooManyParts }
+                (inherited, size) = (tags[parent], sizes[parent])
             }
-            let name = group.name.isEmpty ? "Group" : group.name
-            let path = paths[parent].isEmpty ? name : "\(paths[parent])/\(name)"
-            let own = Self.tags(group.tags)
-            bytes += path.utf8.count + own.reduce(tags[parent].count * 16) { $0 + $1.utf8.count }
-            guard bytes <= Self.maxPathBytes else { throw KeePassFileError.tooLarge }
+            let own = try Self.tags(group.tags)
+            size += Self.size(of: own)
+            try count(size + path.utf8.count)
             paths.append(path)
-            tags.append(own.isEmpty ? tags[parent] : tags[parent] + own)
-            isTrashed.append(isTrashed[parent] || isBin)
+            tags.append(own.isEmpty ? inherited : inherited + own)
+            sizes.append(size)
+            let lines = path.lines
+            given.append(tags[tags.count - 1] + lines)
+            isTrashed.append(isBin || group.parent.map { isTrashed[$0] } == true)
         }
         hasEntries = Array(repeating: false, count: contents.groups.count)
+        let givenSizes = given.map(Self.size)
         for entry in contents.entries {
+            try count(givenSizes[entry.group] + entry.current.tags.utf8.count)
             var next: Int? = entry.group
             while let group = next, !hasEntries[group] {
                 hasEntries[group] = true
@@ -133,8 +174,12 @@ private struct KeePassGroups {
         }
     }
 
-    static func tags(_ text: String) -> [String] {
-        text.split { $0 == ";" || $0 == "," }.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    /// With what each takes in a list.
+    private static func size(of tags: [String]) -> Int { tags.reduce(0) { $0 + $1.utf8.count + 16 } }
+
+    static func tags(_ text: String) throws -> [String] {
+        guard text.utf8.count <= maxTagBytes else { throw KeePassFileError.tooManyParts }
+        return text.split { $0 == ";" || $0 == "," }.map { $0.trimmingCharacters(in: .whitespaces) }.flatMap(\.lines)
     }
 }
 
@@ -152,6 +197,12 @@ private final class KeePassReferences {
     private static let maxDepth = 12
     /// A search looks at every entry; people write few, and a file can hold millions.
     private static let maxSearches = 1000
+    /// Of one reference: an ID has 32 letters, and a text to search for a few words.
+    private static let maxReferenceBytes = 1000
+    /// What one field of all entries can have to be searched, as a copy in lowercase is made of it.
+    private static let maxSearchedBytes = 64 << 20
+    /// What all searches together look through, each word counted: about a second.
+    private static let maxReadBytes = 1 << 30
     /// Entries can stand for each other's texts again and again until they fill the memory.
     private static let maxBytes = 64 << 20
 
@@ -159,13 +210,15 @@ private final class KeePassReferences {
 
     private let entries: [KeePassContents.Version]
     private let cancellation: CancellationFlag
-    private lazy var places = Dictionary(grouping: entries.indices) { Self.id(entries[$0].id) }
+    /// The ID of each entry as references write it; empty if it has none that can be read.
+    private lazy var ids = entries.map { Self.id($0.id) }
+    private lazy var places = Dictionary(grouping: ids.indices.filter { !ids[$0].isEmpty }) { ids[$0] }
     private var found: [Target: Text] = [:]
     private var open: Set<Target> = []
     private var searches: [String: Int?] = [:]
-    /// The texts of each field in lowercase, made for the first search in it.
-    private var texts: [UInt8: [String]] = [:]
-    private var bytesLeft = maxBytes
+    /// The texts of each field in lowercase, made for the first search in it. Nil where they are too long.
+    private var texts: [UInt8: [[UInt8]]?] = [:]
+    private var bytesLeft = maxBytes, readBytesLeft = maxReadBytes
 
     init(_ entries: [KeePassContents.Version], _ cancellation: CancellationFlag) {
         (self.entries, self.cancellation) = (entries, cancellation)
@@ -174,7 +227,7 @@ private final class KeePassReferences {
     static func isIn(_ text: String) -> Bool { text.range(of: "{REF:", options: [.caseInsensitive, .literal]) != nil }
 
     /// With `allowsPasswords` false a reference to a password stays as it is: the field is shown to anyone who looks.
-    func resolve(_ text: String, in entry: Int, allowsPasswords: Bool) -> Text {
+    func resolve(_ text: String, in entry: Int, allowsPasswords: Bool) throws -> Text {
         guard Self.isIn(text) else { return Text(value: text) }
         let bytes = Array(text.utf8), mark = Array("{REF:".utf8)
         var result = Text(value: ""), out: [UInt8] = [], index = 0
@@ -186,12 +239,13 @@ private final class KeePassReferences {
                 index += 1
                 continue
             }
+            try cancellation.check()
             guard let end = bytes[index...].firstIndex(of: UInt8(ascii: "}")) else {
                 result.isBroken = true
                 out += bytes[index...]
                 break
             }
-            if let value = value(of: bytes[index + mark.count..<end], allowsPasswords: allowsPasswords),
+            if let value = try value(of: bytes[index + mark.count..<end], allowsPasswords: allowsPasswords),
                value.value.utf8.count <= bytesLeft {
                 bytesLeft -= value.value.utf8.count
                 out += value.value.utf8
@@ -207,21 +261,23 @@ private final class KeePassReferences {
     }
 
     /// What a reference such as "P@I:46C9B1FFBD4ABC4BBB260C6190BAD20C" stands for. Nil if that is not one value.
-    private func value(of reference: ArraySlice<UInt8>, allowsPasswords: Bool) -> Text? {
+    private func value(of reference: ArraySlice<UInt8>, allowsPasswords: Bool) throws -> Text? {
         let start = reference.startIndex
-        guard reference.count > 4, reference[start + 1] == UInt8(ascii: "@"), reference[start + 3] == UInt8(ascii: ":") else { return nil }
+        guard (5...Self.maxReferenceBytes).contains(reference.count), reference[start + 1] == UInt8(ascii: "@"),
+              reference[start + 3] == UInt8(ascii: ":")
+        else { return nil }
         // Letters in uppercase.
         let wanted = reference[start] & 0xDF, searched = reference[start + 2] & 0xDF
         guard allowsPasswords || wanted != UInt8(ascii: "P"),
-              let entry = entry(where: searched, is: String(decoding: reference[(start + 4)...], as: UTF8.self))
+              let entry = try entry(where: searched, is: String(decoding: reference[(start + 4)...], as: UTF8.self))
         else { return nil }
-        if wanted == UInt8(ascii: "I") { return Text(value: Self.id(entries[entry].id)) }
+        if wanted == UInt8(ascii: "I") { return ids[entry].isEmpty ? nil : Text(value: ids[entry]) }
         guard let key = Self.key(wanted), open.count < Self.maxDepth else { return nil }
         let target = Target(entry: entry, field: wanted)
         if let text = found[target] { return text.isBroken ? nil : text }
         guard open.insert(target).inserted else { return nil }
         defer { open.remove(target) }
-        var text = resolve(entries[entry][key], in: entry, allowsPasswords: wanted == UInt8(ascii: "P"))
+        var text = try resolve(entries[entry][key], in: entry, allowsPasswords: wanted == UInt8(ascii: "P"))
         text.holdsPassword = text.holdsPassword || wanted == UInt8(ascii: "P")
         found[target] = text
         return text.isBroken ? nil : text
@@ -239,70 +295,109 @@ private final class KeePassReferences {
     }
 
     /// The only entry with this text in the field; nil if there is none or another.
-    private func entry(where field: UInt8, is text: String) -> Int? {
+    private func entry(where field: UInt8, is text: String) throws -> Int? {
         if field == UInt8(ascii: "I") {
             let places = places[text.filter { $0 != "-" }.uppercased()] ?? []
             return places.count == 1 ? places[0] : nil
         }
-        let text = text.lowercased(), search = "\(field) \(text)"
+        let text = Self.searchable(text), search = "\(field) \(text)"
         if let known = searches[search] { return known }
         // KeePass reads quotes and a leading minus in ways of its own. Better no password than another one.
         let words = text.split(whereSeparator: \.isWhitespace)
         guard !words.isEmpty, !text.contains("\""), !words.contains(where: { $0.hasPrefix("-") }),
-              searches.count < Self.maxSearches, !cancellation.isCancelled, let texts = texts(of: field)
+              searches.count < Self.maxSearches, let texts = try texts(of: field)
         else { return nil }
+        let wanted = words.map { Array($0.utf8) }
         var match: Int?
-        for (index, candidate) in texts.enumerated() where words.allSatisfy({ candidate.contains($0) }) {
+        for (index, candidate) in texts.enumerated() {
+            guard try wanted.allSatisfy({ word in
+                try cancellation.check()
+                readBytesLeft -= candidate.count
+                // Whether another entry matches too is then not known.
+                guard readBytesLeft >= 0 else { return false }
+                return memmem(candidate, candidate.count, word, word.count) != nil
+            }) else { continue }
             if match != nil {
                 match = nil
                 break
             }
             match = index
         }
+        if readBytesLeft < 0 { match = nil }
         searches[search] = .some(match)
         return match
     }
 
-    private func texts(of field: UInt8) -> [String]? {
+    private func texts(of field: UInt8) throws -> [[UInt8]]? {
         if let known = texts[field] { return known }
-        let made: [String]
-        if field == UInt8(ascii: "O") {
-            let standard: Set = ["Title", "UserName", "Password", "URL", "Notes"]
-            made = entries.map { entry in
-                entry.fields.filter { !standard.contains($0.key) }.map { $0.value.lowercased() }.joined(separator: "\n")
+        var made: [[UInt8]] = [], bytes = 0
+        for entry in entries {
+            try cancellation.check()
+            let values: [String]
+            if field == UInt8(ascii: "O") {
+                values = entry.fields.map(\.value)
+            } else {
+                guard let key = Self.key(field) else { return nil }
+                values = [entry[key]]
             }
-        } else {
-            guard let key = Self.key(field) else { return nil }
-            made = entries.map { $0[key].lowercased() }
+            bytes += values.reduce(0) { $0 + $1.utf8.count }
+            guard bytes <= Self.maxSearchedBytes else {
+                texts[field] = .some(nil)
+                return nil
+            }
+            made.append(Array(Self.searchable(values.joined(separator: "\n")).utf8))
         }
         texts[field] = made
         return made
     }
 
+    /// An accented letter can be written in two ways, and is looked for by its bytes.
+    private static func searchable(_ text: String) -> String { text.precomposedStringWithCanonicalMapping.lowercased() }
+
     /// The ID as references write it, in hexadecimal digits.
     private static func id(_ base64: String) -> String {
-        (Data(base64Encoded: base64) ?? Data()).map { String(format: "%02X", $0) }.joined()
+        guard base64.utf8.count < 32, let id = Data(base64Encoded: base64), id.count == 16 else { return "" }
+        return id.map { String(format: "%02X", $0) }.joined()
     }
 }
 
 /// The fields in which KeePass programs keep what a one-time code is made from.
 private enum KeePassCode {
-    /// `fields` with each code that can be computed put into one field. Fields of one that cannot stay, as secrets.
+    /// Far over what the longest link has.
+    private static let maxBytes = 10_000
+    private static let names: Set = ["otp", "TOTP Seed", "TOTP Settings", "TimeOtp-Secret", "TimeOtp-Secret-Hex", "TimeOtp-Secret-Base32",
+                                     "TimeOtp-Secret-Base64", "TimeOtp-Length", "TimeOtp-Period", "TimeOtp-Algorithm"]
+
+    /// `fields` with each code that can be computed put into one field. Fields of one that cannot stay, as secrets, and
+    /// so do those that say more than the code can hold.
     static func fields(from fields: [ImportItem.Field]) -> [ImportItem.Field] {
-        var codes: [String] = [], read: Set<String> = [], unusable: Set<String> = []
-        let values = Dictionary(fields.map { ($0.title, $0.value) }, uniquingKeysWith: { first, _ in first })
+        var codes: [String] = [], read: Set<String> = [], unusable: Set<String> = [], saysMore: Set<String> = []
+        var values: [String: String] = [:]
+        for field in fields where names.contains(field.title) || field.title.hasPrefix("HmacOtp-") {
+            // The code is made from the first; another one stays.
+            if values[field.title] == nil { values[field.title] = field.value }
+        }
         func take(_ names: [String], _ code: String?) {
-            guard let code, TOTP(code) != nil else { return unusable.formUnion(names) }
+            guard let code, names.allSatisfy({ values[$0]?.utf8.count ?? 0 <= maxBytes }), TOTP(code) != nil else {
+                return unusable.formUnion(names)
+            }
             read.formUnion(names)
             if !codes.contains(where: { $0.isSameCode(as: code) }) { codes.append(code) }
         }
-        if let otp = values["otp"] {
-            take(["otp"], otp.lowercased().hasPrefix("key=") || otp.contains("&key=") ? keeOtp(otp) : otp)
+        func usable(_ name: String) -> String? { values[name].flatMap { $0.utf8.count <= maxBytes ? $0 : "" } }
+        if let otp = usable("otp") {
+            if otp.lowercased().hasPrefix("key=") || otp.contains("&key=") {
+                let (code, hasMore) = keeOtp(otp)
+                take(["otp"], code)
+                if hasMore { saysMore.insert("otp") }
+            } else {
+                take(["otp"], otp)
+            }
         }
         // KeePass itself.
         let secrets = ["TimeOtp-Secret", "TimeOtp-Secret-Hex", "TimeOtp-Secret-Base32", "TimeOtp-Secret-Base64"].filter { values[$0] != nil }
         if let name = secrets.first {
-            let secret = values[name] ?? "", key: Data? = switch name {
+            let secret = usable(name) ?? "", key: Data? = switch name {
             case "TimeOtp-Secret": Data(secret.utf8)
             case "TimeOtp-Secret-Hex": hex(secret)
             case "TimeOtp-Secret-Base32": Base32.decode(secret)
@@ -312,8 +407,10 @@ private enum KeePassCode {
                 key, algorithm: values["TimeOtp-Algorithm"], digits: values["TimeOtp-Length"], period: values["TimeOtp-Period"]))
         }
         // A plugin, and older versions of KeePassXC: "30;6", or "30;S" for Steam.
-        if let seed = values["TOTP Seed"] {
-            let settings = (values["TOTP Settings"] ?? "30;6").split(separator: ";", omittingEmptySubsequences: false).map(String.init)
+        if let seed = usable("TOTP Seed") {
+            let settings = (usable("TOTP Settings") ?? "30;6").split(separator: ";", omittingEmptySubsequences: false).map(String.init)
+            // A third part is a server to ask for the time.
+            if settings.dropFirst(2).contains(where: { !$0.isEmpty }) { saysMore.insert("TOTP Settings") }
             let key = Base32.decode(seed)
             take(["TOTP Seed", "TOTP Settings"], settings.count < 2 ? nil
                 : settings[1] == "S" ? key.flatMap { settings[0] == "30" ? "steam://\(Base32.encode($0))" : nil }
@@ -323,20 +420,25 @@ private enum KeePassCode {
         let counted = values.keys.filter { $0.hasPrefix("HmacOtp-") }
         if counted.contains(where: { $0.hasPrefix("HmacOtp-Secret") }) { unusable.formUnion(counted) }
 
-        let kept = fields.filter { !read.contains($0.title) }.map { field in
+        var seen: Set<String> = []
+        let kept = fields.filter { field in
+            !read.contains(field.title) || !seen.insert(field.title).inserted || saysMore.contains(field.title)
+        }.map { field in
             var field = field
-            if unusable.contains(field.title) { (field.isSecret, field.isUnusableCode) = (true, true) }
+            if unusable.contains(field.title) { field.isUnusableCode = true }
+            if unusable.contains(field.title) || read.contains(field.title) { field.isSecret = true }
             return field
         }
         return codes.map { .init(title: "One-time code", value: $0, isOneTimeCode: true) } + kept
     }
 
-    /// What the KeeOtp plugin writes: "key=…&step=30&size=6".
-    private static func keeOtp(_ text: String) -> String? {
-        let parts = Dictionary((URLComponents(string: "?\(text)")?.queryItems ?? []).map { ($0.name.lowercased(), $0.value ?? "") },
-                               uniquingKeysWith: { first, _ in first })
-        guard (parts["type"] ?? "totp").lowercased() == "totp" else { return nil }
-        return link(parts["key"].flatMap(Base32.decode), algorithm: parts["otphashmode"], digits: parts["size"], period: parts["step"])
+    /// What the KeeOtp plugin writes: "key=…&step=30&size=6". Also whether there is more than goes into the code.
+    private static func keeOtp(_ text: String) -> (code: String?, hasMore: Bool) {
+        let items = (URLComponents(string: "?\(text)")?.queryItems ?? []).map { ($0.name.lowercased(), $0.value ?? "") }
+        let parts = Dictionary(items, uniquingKeysWith: { first, _ in first })
+        let hasMore = items.count > parts.count || !Set(parts.keys).isSubset(of: ["type", "key", "otphashmode", "size", "step"])
+        guard (parts["type"] ?? "totp").lowercased() == "totp" else { return (nil, hasMore) }
+        return (link(parts["key"].flatMap(Base32.decode), algorithm: parts["otphashmode"], digits: parts["size"], period: parts["step"]), hasMore)
     }
 
     /// The secret alone if the rest is as usual, or a link that says it. Nil without a secret.

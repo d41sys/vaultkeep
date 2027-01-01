@@ -32,7 +32,7 @@ struct LoginImportView: View {
     }
 
     private var canOpen: Bool {
-        if case .locked(isOpening: false) = importer.phase { !password.isEmpty || importer.keyFileName != nil } else { false }
+        if case .locked(isOpening: false) = importer.phase { true } else { false }
     }
 
     private func openKeePass() {
@@ -77,9 +77,12 @@ struct LoginImportView: View {
                 fileName: importer.fileName, keyFileName: importer.keyFileName,
                 errorMessage: importer.unlockError.map(ErrorText.message(for:)), isOpening: isOpening,
                 password: $password, onOpen: openKeePass,
-                onKeyFile: { url in
+                onKeyFile: { picked in
                     session.noteActivity()
-                    Task { await importer.chooseKeyFile(url) }
+                    switch picked {
+                    case .success(let url): Task { await importer.chooseKeyFile(url) }
+                    case .failure(let error): importer.keyFileFailed(error)
+                    }
                 },
                 onRemoveKeyFile: importer.removeKeyFile)
         case .assigning(let table):
@@ -93,7 +96,7 @@ struct LoginImportView: View {
                                                       set: { importer.assignment = $0 }))
             }
         case .preview(let preview):
-            ImportPreviewList(preview: preview, saveError: importer.saveError.map(ErrorText.message(for:)),
+            ImportPreviewList(preview: preview, omitted: importer.notImported, saveError: importer.saveError.map(ErrorText.message(for:)),
                               vaultChanged: importer.vaultChanged,
                               choices: Binding(get: { importer.choices }, set: { importer.choices = $0 }))
                 .disabled(importer.isSaving)
@@ -163,6 +166,8 @@ struct LoginImportView: View {
 /// What an import would do, apart from the model, so that it only shows what it is given.
 struct ImportPreviewList: View {
     let preview: ImportPreview
+    /// What the vault does not get with `choices`.
+    let omitted: [Omission]
     let saveError: String?
     var vaultChanged = false
     @Binding var choices: [Int: ConflictChoice]
@@ -171,7 +176,6 @@ struct ImportPreviewList: View {
     static func failedText(_ error: String) -> String { "Nothing was imported. \(error)" }
 
     var body: some View {
-        let omitted = preview.notImported(choices: choices)
         // A list, not a form: it makes only the rows on screen, and there can be thousands of conflicts.
         List {
             if vaultChanged {
@@ -588,6 +592,8 @@ private struct OmissionRows: View {
         case .passkey: "Has a passkey, which is not imported"
         case .oldReference: "An old password refers to another entry, so it is not kept"
         case .reference(let field): "“\(field)” refers to another entry. VaultKeep keeps the reference as text, not what it stands for"
+        case .repeated(let field): "“\(field)” is in the entry more than once. VaultKeep imports only the last"
+        case .expiry: "Its expiry date cannot be read, so it is not imported"
         case .setting(let name): "\(name) settings are not imported"
         case .unknown(let key): "Holds “\(key)”, which VaultKeep does not know"
         case .outsideItems(_, let key?): "Holds “\(key)”, which VaultKeep does not know"

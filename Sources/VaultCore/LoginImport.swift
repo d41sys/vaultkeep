@@ -47,6 +47,10 @@ public struct Omission: Sendable, Equatable {
         case reference(String)
         /// An old password that was a reference to another entry, which is not kept.
         case oldReference
+        /// A field of this name had another value before the one that is imported.
+        case repeated(String)
+        /// A date the item expires on, which cannot be read.
+        case expiry
         /// Something a program does with the item, by what the program calls it.
         case setting(String)
         case trashed
@@ -65,7 +69,7 @@ public struct Omission: Sendable, Equatable {
         public var rank: Int {
             switch self {
             case .passkey: 0
-            case .reference, .oldReference: 1
+            case .reference, .oldReference, .repeated, .expiry: 1
             case .address: 2
             case .oldPasswords: 3
             case .fields: 4
@@ -349,7 +353,14 @@ public enum ConflictChoice: CaseIterable, Sendable {
 
 extension LoginImport {
     /// Compares with `logins`, the vault's. Takes them rather than the vault, so that it can run off the main actor.
-    public func preview(against logins: [Credential]) -> ImportPreview {
+    public func preview(against logins: [Credential]) -> ImportPreview { preview(against: logins, check: {}) }
+
+    /// The same, ended by a `CancellationError` soon after `cancellation` is raised.
+    public func preview(against logins: [Credential], _ cancellation: CancellationFlag) throws -> ImportPreview {
+        try preview(against: logins, check: cancellation.check)
+    }
+
+    func preview(against logins: [Credential], check: () throws -> Void) rethrows -> ImportPreview {
         var preview = ImportPreview(sourceName: sourceName, itemSource: itemSource,
                                     onePif: onePif, leavesFiles: leavesFiles, keptColumns: keptColumns, leftOut: leftOut, unusableCodes: unusableCodes,
                                     empty: empty, unreadable: unreadable, names: names,
@@ -384,12 +395,13 @@ extension LoginImport {
         let inFile = Set(rows.map(\.draft.password))
         // Looked up before any row is matched: a login the file has as it is stands for that item, also for the rows
         // before it, and no other item changes what it has.
-        let holders = rows.map { saved.holder(of: $0) }
+        let holders = try rows.map { try saved.holder(of: $0, check: check) }
         for holder in holders { if let holder { kept.insert(holder.id) } }
         for (row, holder) in zip(rows, holders) {
+            try check()
             // Before this one, which no row holds yet. Two logins of VaultKeep's file that look alike were two logins of
             // the vault it came from.
-            let earlier = isOwnFile || holder != nil ? nil : read.holder(of: row)
+            let earlier = isOwnFile || holder != nil ? nil : try read.holder(of: row, check: check)
             // Also a row that a login has: a later one can say the same, on this import as on the next.
             if !isOwnFile, earlier == nil { read.insert(FilledLogin(row.draft, history: row.history), as: row.number) }
             // A login that has everything goes before the rows read so far.
@@ -457,7 +469,8 @@ extension LoginImport {
         // Completions first: no conflict updates a login that rows complete.
         for group in groups where group.completes { kept.insert(group.existing.id) }
         for group in groups {
-            let match = group.match(with: saved[group.existing.id], canUpdate: !kept.contains(group.existing.id))
+            try check()
+            let match = try group.match(with: saved[group.existing.id], canUpdate: !kept.contains(group.existing.id), check: check)
             if group.completes {
                 preview.completions.append(match)
             } else {
@@ -485,7 +498,7 @@ private struct MatchedRows {
     var completes: Bool { login != nil && !isBlocked }
 
     /// `canUpdate`: no other rows change or keep the login.
-    func match(with saved: FilledLogin, canUpdate: Bool) -> ImportPreview.Match {
+    func match(with saved: FilledLogin, canUpdate: Bool, check: () throws -> Void) rethrows -> ImportPreview.Match {
         let first = rows[0], all = rows + repeats
         var login = self.login ?? saved
         if self.login == nil, canUpdate, !isBlocked { login.take(first, replacing: true) }
@@ -495,13 +508,13 @@ private struct MatchedRows {
         // Of rows that complete a login, only what it gets.
         let differences = saved.lacks(completes ? gained : first.compared)
         let changes = !canUpdate || !login.addedPasswords.isEmpty || login.draft.differs(from: saved.draft)
-        return .init(
+        return try .init(
             number: first.number, draft: first.draft, existing: existing, rowCount: rows.count,
             numbers: all.map(\.number),
             otherTitles: Dictionary(uniqueKeysWithValues: all.compactMap { row in
                 row.title.flatMap { $0 == existing.title.value ? nil : (row.number, $0) }
             }),
-            updated: outcome(of: login, for: all), new: new(for: all),
+            updated: outcome(of: login, for: all), new: new(for: all, check: check),
             differences: differences, oldPasswordsLeftOut: login.missingPasswords(of: rows).count,
             isBlocked: isBlocked, updateChanges: changes, completes: completes,
             canUpdate: completes || canUpdate && changes && !differences.contains(.title))
@@ -512,11 +525,14 @@ private struct MatchedRows {
               leftOut: rows.flatMap { row in login.leftOut(of: row).map { .init(row.number, $0) } })
     }
 
-    private func new(for all: [ImportPreview.Addition]) -> ImportPreview.Match.Outcome {
+    private func new(for all: [ImportPreview.Addition], check: () throws -> Void) rethrows -> ImportPreview.Match.Outcome {
         // Nearly always so, and a new login lacks nothing of its only row.
         guard rows.count > 1 else { return .init(draft: rows[0].draft, oldPasswords: rows[0].history, leftOut: []) }
         var login = FilledLogin(new: rows[0])
-        for row in rows.dropFirst() { login.take(row) }
+        for row in rows.dropFirst() {
+            try check()
+            login.take(row)
+        }
         login.remember(rows)
         var outcome = outcome(of: login, for: all)
         let titles = all.compactMap { row in
@@ -569,7 +585,7 @@ private struct HeldValues<ID: Hashable> {
     }
 
     /// The first that has every value of `row`, or the first of those that has its title too.
-    func holder(of row: ImportPreview.Addition) -> (id: ID, title: String)? {
+    func holder(of row: ImportPreview.Addition, check: () throws -> Void) rethrows -> (id: ID, title: String)? {
         let draft = row.compared
         // Each of these lists has every entry that could hold the row. The shortest is taken: one password, username or
         // website can be shared by thousands.
@@ -580,6 +596,7 @@ private struct HeldValues<ID: Hashable> {
         let candidates = values.map { byValue[$0] ?? [] }.min { $0.count < $1.count } ?? Array(entries.indices)
         var first: (id: ID, title: String)?
         for index in candidates {
+            try check()
             let (id, login) = entries[index]
             guard first == nil || login.draft.title == draft.title else { continue }
             if login.lacks(draft, titleCounts: titleCounts).isEmpty, login.holds(row.history) {

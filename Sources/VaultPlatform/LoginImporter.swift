@@ -83,7 +83,12 @@ public final class LoginImporter {
     /// The last try to import saved nothing, because the vault had changed: the preview is a new one.
     public private(set) var vaultChanged = false
     /// By row number; a match without one is treated as its `defaultChoice`.
-    public var choices: [Int: ConflictChoice] = [:]
+    public var choices: [Int: ConflictChoice] = [:] {
+        didSet { if choices != oldValue { listOmissions() } }
+    }
+    /// All that the vault would not get with these choices. There can be hundreds of thousands, so the list is made off
+    /// the main actor, and for a moment after a choice it is the one before.
+    public private(set) var notImported: [Omission] = []
     /// What the user says the columns of a file of no known source hold.
     public var assignment = ColumnAssignment()
 
@@ -97,8 +102,10 @@ public final class LoginImporter {
     @ObservationIgnored private var table: CSVTable?
     @ObservationIgnored private var keePass: KeePassFile?
     @ObservationIgnored private var keyFile: KeePassKeyFile?
-    /// Ends the opening of a KeePass file, which can take a minute.
-    @ObservationIgnored private var opening: CancellationFlag?
+    /// Ends the opening of a KeePass file, or the comparison with the vault. Both can take a minute.
+    @ObservationIgnored private var work: CancellationFlag?
+    /// Counts the lists of `notImported`, so that only the newest is shown.
+    @ObservationIgnored private var listing = 0
     /// The `session.revision` the preview was made from.
     @ObservationIgnored private var revision = 0
     /// Raised by `close`, so that what is still reading comes to nothing.
@@ -112,9 +119,11 @@ public final class LoginImporter {
     /// Forgets the file and everything read from it.
     public func close() {
         generation += 1
-        opening?.cancel()
+        listing += 1
+        work?.cancel()
         phase = .idle
-        (keePass, keyFile, keyFileName, unlockError, opening) = (nil, nil, nil, nil, nil)
+        notImported = []
+        (keePass, keyFile, keyFileName, unlockError, work) = (nil, nil, nil, nil, nil)
         (file, picked, contents, table, saveError, isSaving, vaultChanged) = (nil, nil, nil, nil, nil, false, false)
         (fileName, fileState, choices, assignment, digest) = ("", .kept, [:], ColumnAssignment(), Data())
     }
@@ -162,6 +171,11 @@ public final class LoginImporter {
         }
     }
 
+    /// The user's choice of a key file came to nothing.
+    public func keyFileFailed(_ error: any Error) {
+        if case .locked(isOpening: false) = phase { unlockError = error }
+    }
+
     public func removeKeyFile() {
         guard case .locked(isOpening: false) = phase else { return }
         (keyFile, keyFileName, unlockError) = (nil, nil, nil)
@@ -170,9 +184,9 @@ public final class LoginImporter {
     /// Opens the KeePass file and makes the preview. With a wrong password or key file it stays as it is, for another
     /// try.
     public func unlock(password: String) async {
-        guard case .locked(isOpening: false) = phase, let keePass, !password.isEmpty || keyFile != nil else { return }
+        guard case .locked(isOpening: false) = phase, let keePass else { return }
         let generation = generation, keyFile = keyFile, opening = CancellationFlag()
-        self.opening = opening
+        work = opening
         unlockError = nil
         phase = .locked(isOpening: true)
         do {
@@ -181,11 +195,11 @@ public final class LoginImporter {
             }
             guard generation == self.generation else { return }
             self.contents = contents
-            (self.keePass, self.keyFile, keyFileName, self.opening) = (nil, nil, nil, nil)
+            (self.keePass, self.keyFile, keyFileName, work) = (nil, nil, nil, nil)
             await compare()
         } catch {
             guard generation == self.generation else { return }
-            self.opening = nil
+            work = nil
             if case KeePassFileError.wrongKey = error {
                 unlockError = error
                 phase = .locked(isOpening: false)
@@ -244,6 +258,7 @@ public final class LoginImporter {
         guard case .preview(let preview) = phase, preview.sourceName == nil, !isSaving, let table else { return }
         // A comparison that is still running must not bring the preview back.
         generation += 1
+        work?.cancel()
         (contents, saveError, vaultChanged, choices) = (nil, nil, false, [:])
         phase = .assigning(table)
     }
@@ -253,8 +268,16 @@ public final class LoginImporter {
         let generation = generation
         while generation == self.generation, !isSaving, let contents, let vault = session.vault {
             if case .preview = phase, revision == session.revision { return }
-            let revision = session.revision
-            let preview = await Self.preview(contents, against: vault.items)
+            let revision = session.revision, choices = choices, flag = CancellationFlag(), items = vault.items
+            // One that is still running compares with an older vault.
+            work?.cancel()
+            work = flag
+            let made = try? await Self.onOwnThread {
+                let preview = try contents.preview(against: items, flag)
+                return (preview, preview.notImported(choices: choices))
+            }
+            // Ended by a newer one, which shows its own, or by a close.
+            guard let (preview, omitted) = made else { return }
             guard generation == self.generation, revision == session.revision else { continue }
             // A choice was made for one login. It does not carry over to another, or to a row that can no longer do it.
             if case .preview(let shown) = phase {
@@ -264,14 +287,32 @@ public final class LoginImporter {
                     })
                 }
                 let before = logins(shown), now = logins(preview)
-                choices = choices.filter { before[$0.key] == now[$0.key] }
+                var valid = self.choices.filter { before[$0.key] == now[$0.key] }
                 for match in preview.completions + preview.conflicts {
-                    choices[match.number] = choices[match.number].map(match.allowed)
+                    valid[match.number] = valid[match.number].map(match.allowed)
                 }
+                self.choices = valid
             }
             self.revision = revision
+            listing += 1
+            notImported = omitted
             phase = .preview(preview)
+            if self.choices != choices { listOmissions() }
         }
+    }
+
+    private func listOmissions() {
+        guard case .preview(let preview) = phase else { return }
+        listing += 1
+        let listing = listing, choices = choices
+        Task {
+            let omitted = await Self.omissions(of: preview, choices)
+            if listing == self.listing { notImported = omitted }
+        }
+    }
+
+    private nonisolated static func omissions(of preview: ImportPreview, _ choices: [Int: ConflictChoice]) async -> [Omission] {
+        preview.notImported(choices: choices)
     }
 
     /// Saves what the preview shows, in one batch. Saves nothing if the vault now calls for another preview, which is
@@ -293,12 +334,12 @@ public final class LoginImporter {
                 return (batch, Counts(added: batch.added.count, completed: completed,
                                       updated: batch.updated.count - completed))
             }
+            let omitted = done == nil ? [] : await Self.omissions(of: shown, choices)
             // A lock, or another file, meanwhile.
             guard generation == self.generation else { return }
             isSaving = false
             if let done {
                 let others = done.added.count - done.result.added
-                let omitted = shown.notImported(choices: choices)
                 // A row that repeats a skipped one is not in the vault either.
                 let repeats = Set(shown.repeats.values.joined())
                 let skippedRepeats = omitted.count { $0.what == .skipped && $0.number.map(repeats.contains) == true }
@@ -461,8 +502,4 @@ public final class LoginImporter {
         try LoginImport(table, assignment: assignment)
     }
 
-    private nonisolated static func preview(_ contents: LoginImport,
-                                            against logins: [Credential]) async -> ImportPreview {
-        contents.preview(against: logins)
-    }
 }

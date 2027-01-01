@@ -124,11 +124,12 @@ A CSV file can be at most 20 MB and 20,000 rows. A `.1pux` file can be at most 4
 
 ### From KeePass
 
-- **Imported:** entries with title, username, password, websites, notes, tags, one-time code, custom fields and old passwords (the newest 50). The path of an entry's groups becomes one tag, such as `Work/Servers`. An expiry date becomes a custom field. A `{REF:…}` reference to another entry is replaced by what it stands for.
-- **References that stay text:** one that leads to no entry or to more than one, and one to a password in a title, username, website or note, where it could be seen. VaultKeep lists them.
+- **Imported:** entries with title, username, password, websites, notes, tags, one-time code, custom fields and old passwords (the newest 50). The path of an entry's groups becomes one tag, such as `Work/Servers`. An expiry date becomes a custom field; one that cannot be read is listed. A `{REF:…}` reference to another entry is replaced by what it stands for.
+- **References that stay text:** one that leads to no entry or to more than one, and one to a password in a title, username, website or note, where it could be seen. In a file with very long notes or very many references, some also stay. VaultKeep lists them.
 - **Not imported:** passkeys, attached files, entries in the Recycle Bin, and the notes of groups and of the file. VaultKeep names each of these entries, files and groups. Auto-Type and URL override settings are listed too. Icons, colors, what plugins store, and what earlier versions of an entry had besides the password are left out without a word.
 - **Passkeys:** on each site where you use one, create a new passkey elsewhere or set a password before you leave KeePass.
 - **Cannot be opened:** files that need a YubiKey or another security key, files encrypted with Twofish, `.kdb` files of KeePass 1, and files whose key takes more than 2 GB of memory or far more time than usual. VaultKeep says what to change in your KeePass app.
+- **Limits:** one import takes up to 20,000 entries and 20,000 groups, and from all entries together 1,000,000 fields, 400,000 earlier versions and 200,000 websites and attached files. VaultKeep refuses a file with more, and one with very long group names, tags or notes.
 - VaultKeep only reads the file. It does not change it, offer to delete it, or keep its password.
 
 You can also add logins one at a time, or paste text on the Paste & Parse screen and check what VaultKeep read before you save it. Updating a saved login from pasted text never replaces its one-time code. A different code is kept as a secret field.

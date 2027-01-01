@@ -77,11 +77,11 @@ import Testing
 
     @Test(arguments: fullFiles) func importingAFileTwiceAddsNothing(_ name: String) throws {
         let vault = try UnlockedVault.create(password: "pw", kdf: fastKDF())
-        vault.apply(try full(name).preview(against: vault.credentials).batch(choices: [:]))
-        #expect(vault.credentials.count == 12)
+        vault.apply(try full(name).preview(against: vault.items).batch(choices: [:]))
+        #expect(vault.items.count == 12)
         // Saved another way, it still is the same file.
         for other in Set([name, "full-31"]) {
-            let again = try full(other).preview(against: vault.credentials)
+            let again = try full(other).preview(against: vault.items)
             #expect(again.added.isEmpty && again.conflicts.isEmpty && again.completions.isEmpty)
             #expect(again.alreadySaved.count == 12)
         }
@@ -248,6 +248,49 @@ import Testing
         let seconds: UInt64 = 62_135_596_800 + 1_700_000_000
         #expect(KeePassXML.seconds(Data(KeePassFiles.little(seconds, 8)).base64EncodedString()) == 1_700_000_000)
         #expect(KeePassXML.seconds("2023-11-14T22:13:20Z") == 1_700_000_000)
-        #expect(KeePassXML.seconds("soon") == 0)
+        #expect(KeePassXML.seconds("soon") == nil)
+    }
+
+    @Test func anExpiryDateOfAnyYearIsKeptAndOneThatCannotBeReadIsListed() throws {
+        func root(_ time: String, expires: String = "True") -> String {
+            KeePassFiles.entry(1, [("Title", "Login")], more: "<Times><Expires>\(expires)</Expires><ExpiryTime>\(time)</ExpiryTime></Times>")
+        }
+        func encoded(_ seconds: UInt64) -> String { Data(KeePassFiles.little(seconds, 8)).base64EncodedString() }
+        let day: UInt64 = 86_400
+        for (time, text) in [
+            ("9999-12-31T23:59:59Z", "9999-12-31 23:59:59 UTC"), (encoded(3_652_059 * day - 1), "9999-12-31 23:59:59 UTC"),
+            ("0001-01-01T00:00:00Z", "0001-01-01 00:00:00 UTC"), (encoded(0), "0001-01-01 00:00:00 UTC"),
+            ("1500-03-01T00:00:00Z", "1500-03-01 00:00:00 UTC"), (encoded(547_538 * day), "1500-02-10 00:00:00 UTC"),
+            ("1969-12-31T23:59:59Z", "1969-12-31 23:59:59 UTC"), ("2300-02-28T12:00:00Z", "2300-02-28 12:00:00 UTC"),
+        ] {
+            #expect(try drafts(root(time)).first?.customFields == [.init(name: "Expires", value: text)], "\(time)")
+            #expect(try omissions(root(time)).isEmpty)
+        }
+        for time in ["soon", "", "2023-02-31T00:00:00Z", encoded(3_652_059 * day), encoded(.max)] {
+            #expect(try drafts(root(time)).first?.customFields == [], "\(time)")
+            #expect(try omissions(root(time)) == [.init(1, .expiry)], "\(time)")
+            #expect(try omissions(root(time, expires: "False")).isEmpty)
+        }
+    }
+
+    /// The last that is not empty counts for the login, for references to it, and for its old passwords.
+    @Test func aRepeatedFieldIsListedAndReadAlikeEverywhere() throws {
+        let twice = KeePassFiles.entry(1, [("Title", "Login"), ("Password", "one"), ("Password", "two"), ("Password", ""), ("Title", "Login")],
+                                       more: "<History>\(KeePassFiles.entry(1, [("Password", "two")]))</History>")
+        let root = twice + KeePassFiles.entry(2, [("Title", "Other"), ("Password", "{REF:P@T:Login}")])
+        let read = try KeePassFiles.logins(root: root)
+        #expect(read.rows.map(\.draft.password) == ["two", "two"] && read.rows[0].history.isEmpty)
+        #expect(try omissions(root) == [.init(1, .repeated("Password"))])
+    }
+
+    @Test(arguments: [
+        ([("TOTP Seed", "JBSWY3DPEHPK3PXP"), ("TOTP Settings", "30;6;https://time.example")], "TOTP Settings"),
+        ([("otp", "key=JBSWY3DPEHPK3PXP&amp;step=30&amp;size=6&amp;server=a")], "otp"),
+        ([("otp", "otpauth://totp/a?secret=JBSWY3DPEHPK3PXP"), ("otp", "otpauth://totp/b?secret=ABCDEFGH")], "otp"),
+    ]) func settingsThatTheCodeCannotHoldStay(_ fields: [(String, String)], _ kept: String) throws {
+        let draft = try #require(try drafts(KeePassFiles.entry(1, [("Title", "Login")] + fields)).first)
+        #expect(TOTP(draft.totpSecret) == TOTP("JBSWY3DPEHPK3PXP"))
+        let value = try #require(fields.last).1.replacingOccurrences(of: "&amp;", with: "&")
+        #expect(draft.customFields == [.init(name: kept, value: value, isSecret: true)])
     }
 }

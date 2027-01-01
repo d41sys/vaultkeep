@@ -11,11 +11,10 @@ struct KeePassPasswordStep: View {
     let isOpening: Bool
     @Binding var password: String
     let onOpen: () -> Void
-    let onKeyFile: (URL) -> Void
+    let onKeyFile: (Result<URL, any Error>) -> Void
     let onRemoveKeyFile: () -> Void
 
     @State private var picksKeyFile = false
-    @State private var pickError: String?
     @FocusState private var passwordFocused: Bool
 
     var body: some View {
@@ -49,15 +48,7 @@ struct KeePassPasswordStep: View {
             if isOpening { announce("Opening") } else { passwordFocused = true }
         }
         .onChange(of: errorMessage) { if let errorMessage { announce(errorMessage) } }
-        .fileImporter(isPresented: $picksKeyFile, allowedContentTypes: [.data]) { result in
-            switch result {
-            case .success(let url):
-                pickError = nil
-                onKeyFile(url)
-            case .failure(let error):
-                pickError = ErrorText.message(for: error)
-            }
-        }
+        .fileImporter(isPresented: $picksKeyFile, allowedContentTypes: [.data], onCompletion: onKeyFile)
         .fileDialogMessage("Choose the key file of “\(fileName)”.")
     }
 
@@ -86,8 +77,8 @@ struct KeePassPasswordStep: View {
                     .foregroundStyle(.secondary)
             }
             .font(.callout)
-        } else if let message = pickError ?? errorMessage {
-            Label(message, systemImage: "exclamationmark.triangle.fill")
+        } else if let errorMessage {
+            Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
                 .font(.callout)
                 .foregroundStyle(VKTextColor.danger)
                 .fixedSize(horizontal: false, vertical: true)

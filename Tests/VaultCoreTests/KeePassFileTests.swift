@@ -108,6 +108,12 @@ extension Thread {
         #expect(error { try KeePassFiles.open(file, password: "small", keyFile: key) } == .wrongKey)
     }
 
+    @Test func aFileWithAnEmptyPasswordOpens() throws {
+        let data = try KeePassFiles.file(KeePassFiles.xml(root: KeePassFiles.entry(1, [("Title", "One")])), password: "")
+        #expect(try KeePassFiles.open(data, password: "").rows.count == 1)
+        #expect(error { try KeePassFiles.open(data, password: "pw") } == .wrongKey)
+    }
+
     @Test func aPasswordAndAKeyFileAreBothNeeded() throws {
         let file = try KeePassFiles.data("both.kdbx"), key = try KeePassKeyFile(KeePassFiles.data("both.keyx"))
         #expect(try KeePassFiles.open(file, password: "both", keyFile: key).rowCount == 1)
@@ -164,10 +170,18 @@ extension Thread {
     /// Any byte: no flip may crash, hang or give another login than the file has.
     @Test func aFlippedByteIsNoticed() throws {
         let data = try KeePassFiles.data("tiny-41.kdbx")
+        let headerEnd = try #require((0..<data.count - 32).first { Data(SHA256.hash(data: data.prefix($0))) == data[$0..<$0 + 32] })
         for index in data.indices {
             var flipped = data
             flipped[index] ^= 0x41
-            #expect(error { try KeePassFiles.open(flipped, password: "small") } != nil, "byte \(index)")
+            let error = error { try KeePassFiles.open(flipped, password: "small") }
+            // From the version on it is known to be damaged: an ID in the header is not taken for another one. Only the
+            // check of the password cannot tell which of the two is wrong.
+            if index < 12 {
+                #expect(error != nil, "byte \(index)")
+            } else {
+                #expect(error == ((headerEnd + 32..<headerEnd + 64).contains(index) ? .wrongKey : .damaged), "byte \(index)")
+            }
         }
     }
 

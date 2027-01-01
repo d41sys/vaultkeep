@@ -48,9 +48,10 @@ enum KeePassFiles {
         var memory: UInt64 = 8192, passes: UInt64 = 1, lanes: UInt32 = 1
     }
 
-    /// A file with the password "pw", its values not protected a second time. Everything in the header can be given.
+    /// A file whose values are not protected a second time. Everything in the header can be given.
     static func file(_ xml: String, kdf: Argon2 = .init(), rounds: UInt64? = nil, packed: Data? = nil, inner: [UInt8]? = nil,
-                     cipherID: [UInt8] = chaCha20, kdfID: [UInt8]? = nil, version: [UInt8] = [1, 0, 4, 0]) throws -> Data {
+                     cipherID: [UInt8] = chaCha20, kdfID: [UInt8]? = nil, version: [UInt8] = [1, 0, 4, 0],
+                     password: String = "pw") throws -> Data {
         let seed = [UInt8](repeating: 7, count: 32), nonce = [UInt8](repeating: 9, count: 12)
         func field(_ id: UInt8, _ value: [UInt8]) -> [UInt8] { [id] + little(UInt64(value.count), 4) + value }
         func named(_ type: UInt8, _ name: String, _ value: [UInt8]) -> [UInt8] {
@@ -69,7 +70,7 @@ enum KeePassFiles {
             + field(7, nonce) + field(11, parameters) + field(0, []))
 
         // Only a file that is meant to open gets real keys.
-        let composite = Array(SHA256.hash(data: Data(SHA256.hash(data: Data("pw".utf8)))))
+        let composite = Array(SHA256.hash(data: Data(SHA256.hash(data: Data(password.utf8)))))
         let setting = rounds.map { KeePassKDF.aes(seed: seed, rounds: $0) }
             ?? .argon2(isArgon2id: true, version: 0x13, salt: seed, memoryKiB: kdf.memory / 1024, passes: kdf.passes, lanes: kdf.lanes)
         let isReal = (8192...1 << 20).contains(kdf.memory) && kdf.passes == 1 && kdf.lanes == 1 && rounds ?? 0 < 100_000

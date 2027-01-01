@@ -52,13 +52,16 @@ extension LoginImport {
     public static let fieldLimit = 1000
 
     /// A nil item is one that could not be read; with `lines`, the line each item stands on, it is told by that.
-    init(items: [ImportItem?], from source: ItemSource, outsideItems: [Omission] = [], lines: [Int]? = nil) {
+    /// `check` is called often, and throws to end the work.
+    init(items: [ImportItem?], from source: ItemSource, outsideItems: [Omission] = [], lines: [Int]? = nil,
+         check: () throws -> Void) rethrows {
         var rows: [ImportPreview.Addition] = [], unreadable: [Int] = [], empty: [Int] = [], otherCodes: [Int] = []
         var names: [Int: String] = [:], attachments: [ImportAttachment] = [], trashed: [Int] = []
         var unknown = outsideItems
         let now = UInt64(Date().timeIntervalSince1970 * 1000)
         for (index, item) in items.enumerated() {
             let number = index + 1
+            try check()
             guard let item else {
                 unreadable.append(number)
                 names[number] = lines.map { "Line \($0[index])" } ?? "item \(number)"
@@ -89,8 +92,12 @@ extension LoginImport {
             // A title that two fields share does not say which is which.
             var titles: [String: Int] = [:]
             for field in item.fields { titles[field.title, default: 0] += 1 }
-            var hasOtherCode = false, more: [String] = []
+            var hasOtherCode = false, more: [String] = [], fields = FieldIndex(draft.customFields)
+            func add(_ field: CustomField) {
+                if let new = fields.insert(field) { draft.customFields.append(new) }
+            }
             for field in item.fields where !field.value.isEmpty {
+                try check()
                 if field.isOneTimeCode {
                     if draft.totpSecret.isEmpty, TOTP(field.value) != nil {
                         draft.totpSecret = field.value
@@ -105,20 +112,20 @@ extension LoginImport {
                     more.append("\(name): \(field.value)")
                     continue
                 }
-                draft.add(CustomField(name: name, value: field.value, isSecret: field.isSecret || field.isOneTimeCode))
+                add(CustomField(name: name, value: field.value, isSecret: field.isSecret || field.isOneTimeCode))
             }
             var joinedFields: (field: CustomField, count: Int)?
             if !more.isEmpty {
                 let field = CustomField(name: "More fields", value: more.joined(separator: "\n"), isSecret: true)
-                draft.add(field)
+                add(field)
                 joinedFields = (field, more.count)
             }
             if hasOtherCode { otherCodes.append(number) }
             if !item.attachments.isEmpty {
-                draft.add(CustomField(name: Self.attachmentsName, value: item.attachments.joined(separator: "\n")))
+                add(CustomField(name: Self.attachmentsName, value: item.attachments.joined(separator: "\n")))
                 attachments += item.attachments.map { .init(number: number, file: $0) }
             }
-            let (history, dropped) = Self.history(of: item, password: draft.password, now: now)
+            let (history, dropped) = try Self.history(of: item, password: draft.password, now: now, check: check)
             if draft == CredentialDraft() {
                 guard !history.isEmpty else {
                     empty.append(number)
@@ -137,12 +144,16 @@ extension LoginImport {
     /// The old passwords of `item`, newest first, each stamped with when it was set: when the one before it stopped
     /// being used, and for the oldest when the item was made. A password without a time of its own neither dates
     /// another nor is dated: those come last. Also how many there are over what a history keeps.
-    private static func history(of item: ImportItem, password: String,
-                                now: UInt64) -> ([PasswordHistoryEntry], dropped: Int) {
+    private static func history(of item: ImportItem, password: String, now: UInt64,
+                                check: () throws -> Void) rethrows -> ([PasswordHistoryEntry], dropped: Int) {
         let timed = item.history.filter { $0.time > 0 }.sorted { $0.time > $1.time }
         let old = timed + item.history.filter { $0.time <= 0 }
-        var seen: Set<Data> = [Data(password.utf8)]
-        let distinct = old.indices.filter { !old[$0].password.isEmpty && seen.insert(Data(old[$0].password.utf8)).inserted }
+        // Not `Data`, which need not hash all of its bytes.
+        var seen: Set<[UInt8]> = [Array(password.utf8)]
+        let distinct = try old.indices.filter {
+            try check()
+            return !old[$0].password.isEmpty && seen.insert(Array(old[$0].password.utf8)).inserted
+        }
         let entries = distinct.prefix(Credential.historyLimit).enumerated().map { position, index in
             var set = 0.0
             if index + 1 < timed.count {
