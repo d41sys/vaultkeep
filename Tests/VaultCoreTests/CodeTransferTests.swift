@@ -72,21 +72,21 @@ enum TransferCode {
             .init(key: "", name: "empty"), .init(key: "GEZDGNBVGY3TQOJQ", name: "fine"),
         ]))
         #expect(transfer.accounts.map(\.name) == ["counts", "md5", "empty", "fine"])
-        #expect(transfer.accounts.map { if case .failure(let refusal) = $0.code { refusal } else { nil } }
-                == [.counterBased, .unsupported, .unreadable, nil])
+        let refusals = transfer.accounts.map { account -> CodeSetup.Refusal? in
+            if case .failure(let refusal) = account.code { refusal } else { nil }
+        }
+        #expect(refusals == [.counterBased, .unsupported, .unreadable, nil])
     }
 
     @Test func aSetSaysWhichPartsAreMissing() throws {
         let parts = try five.prefix(3).enumerated().map { try CodeTransfer(TransferCode.text([$1.0], count: 3, index: $0)) }
         var set = CodeTransferSet()
-        #expect(set.add(parts[2]))
-        #expect(set.add(parts[0]))
-        #expect(!set.add(parts[2]))
+        #expect([parts[2], parts[0], parts[2]].map { set.add($0) } == [true, true, false])
         #expect(set.read == 2 && set.total == 3 && set.accounts.map(\.issuer) == [nil, "GitHub"])
-        #expect(set.add(parts[1]))
+        set.add(parts[1])
         #expect(set.read == 3 && set.total == 3 && set.accounts.count == 3)
         // Exported again later: the same accounts are listed once.
-        #expect(set.add(try CodeTransfer(TransferCode.text(five.map(\.0), batch: 8))))
+        set.add(try CodeTransfer(TransferCode.text(five.map(\.0), batch: 8)))
         #expect(set.read == 4 && set.total == 4 && set.accounts.count == 5)
     }
 

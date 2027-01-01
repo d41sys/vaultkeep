@@ -13,11 +13,12 @@ extension CredentialDraft {
 
     /// A new item that starts with the values of `item`. A one-time code belongs to one account, so it stays behind, as
     /// the old passwords do.
-    public init(copying item: Credential) {
-        self.init(item)
-        if !title.isEmpty { title += " copy" }
-        totpSecret = ""
-        archived = false
+    public static func copy(of item: Credential) -> CredentialDraft {
+        var draft = CredentialDraft(item)
+        if !draft.title.isEmpty { draft.title += " copy" }
+        draft.totpSecret = ""
+        draft.archived = false
+        return draft
     }
 
     /// Trimmed (the password and notes are kept as they are), empty websites, tags and fields dropped, title

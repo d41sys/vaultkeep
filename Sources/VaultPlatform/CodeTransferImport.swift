@@ -153,7 +153,7 @@ public final class CodeTransferImport {
         isSaving = true
         defer { isSaving = false }
         let (wanted, drafts) = (codes, new)
-        let done = try await session.apply { vault in
+        let done = try await session.apply { vault -> (LoginBatch, Void)? in
             var batch = LoginBatch(added: drafts)
             for (id, code) in wanted {
                 guard let login = vault.credentials.first(where: { $0.id == id }), !Self.loses(login, to: code, agreed: agreed[id]) else { return nil }

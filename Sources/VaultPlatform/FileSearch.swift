@@ -82,11 +82,11 @@ public final class FileSearch {
         task = Task { [weak self] in
             await withTaskCancellationHandler {
                 for await update in updates {
-                    guard let self, number == self.number, phase == .searching else { continue }
-                    progress = update
+                    guard let self, number == self.number, self.phase == .searching else { continue }
+                    self.progress = update
                 }
-                guard let self, number == self.number, phase == .searching else { return }
-                phase = .done
+                guard let self, number == self.number, self.phase == .searching else { return }
+                self.phase = .done
             } onCancel: {
                 work.cancel()
             }

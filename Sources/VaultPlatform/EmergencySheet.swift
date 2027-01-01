@@ -86,7 +86,7 @@ public final class EmergencySheet {
 
     private func draw() {
         guard isOpen, var page, let vault = session.vault else { return }
-        page.items = chosen.compactMap { vault[$0] }.filter { !$0.isInTrash && !$0.isRemoved }
+        page.items = chosen.compactMap { vault[$0] }
         chosen = page.items.map(\.id)
         document = PDFDocument(data: page.pdf(paper: paper))
     }

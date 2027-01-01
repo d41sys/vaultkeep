@@ -59,7 +59,7 @@ import VaultPlatform
         var draft = CredentialDraft(try item("Mail"))
         draft.password = "pw2"
         try vault.update(item("Mail").id, to: draft)
-        let mail = try item("Mail"), copy = CredentialDraft(copying: mail)
+        let mail = try item("Mail"), copy = CredentialDraft.copy(of: mail)
         #expect(copy.title == "Mail copy" && copy.username == "linh" && copy.password == "pw2" && copy.tags == ["home"])
         #expect(copy.urls == ["https://mail.example"] && copy.totpSecret.isEmpty)
         #expect(CredentialEditorView.leftBehind(by: mail) == "The one-time code and old passwords are not copied.")
@@ -70,7 +70,7 @@ import VaultPlatform
     }
 
     @Test func aCopyOfACardFromTheArchiveIsInUse() throws {
-        let copy = CredentialDraft(copying: try item("Old Card"))
+        let copy = CredentialDraft.copy(of: try item("Old Card"))
         #expect(copy.kind == .card && copy.card.number == Self.visa && !copy.archived)
         #expect(CredentialEditorView.leftBehind(by: try item("Old Card")) == nil)
     }

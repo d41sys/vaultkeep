@@ -91,7 +91,7 @@ public struct VaultStore: Sendable {
     /// original. If the copy fails, or the file is of another vault or a newer version, this throws and the file
     /// stays.
     @discardableResult
-    public func save(_ vault: UnlockedVault, adding generated: (password: String, site: String)? = nil,
+    public func save(_ vault: UnlockedVault, adding generated: (password: String, site: String?)? = nil,
                      changing change: PasswordChange? = nil, now: Date = Date(),
                      keptDamaged: (URL) -> Void = { _ in }) throws -> Set<UUID> {
         // Said before anything can fail, so that a caller knows these changes are at risk.

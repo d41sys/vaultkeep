@@ -25,9 +25,10 @@ public enum QRImage: Sendable {
     public func texts() throws -> [String] {
         let accessed: URL? = if case .file(let url) = self, url.startAccessingSecurityScopedResource() { url } else { nil }
         defer { accessed?.stopAccessingSecurityScopedResource() }
-        let source = switch self {
-        case .data(let data): CGImageSourceCreateWithData(data as CFData, nil)
-        case .file(let url): CGImageSourceCreateWithURL(url as CFURL, nil)
+        let source: CGImageSource?
+        switch self {
+        case .data(let data): source = CGImageSourceCreateWithData(data as CFData, nil)
+        case .file(let url): source = CGImageSourceCreateWithURL(url as CFURL, nil)
         case .picture(let picture): return try Self.texts(in: picture, orientation: .up)
         }
         // The size comes from the header: a small file can hold an image that would fill the memory once decoded.

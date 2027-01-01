@@ -63,7 +63,7 @@ struct CredentialEditorView: View {
         self.model = model
         existingID = nil
         self.onSaved = onSaved
-        original = CredentialDraft(copying: source)
+        original = .copy(of: source)
         isCopy = true
         leftBehind = Self.leftBehind(by: source)
         _draft = State(initialValue: original)
