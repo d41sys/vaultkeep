@@ -123,7 +123,7 @@ import Testing
 
     @Test func nothingHappensWithoutOneOfTheLogins() throws {
         let kept = add("A"), other = add("B")
-        try vault.moveToTrash(other.id)
+        try vault.delete(other.id)
         #expect(vault.join([other.id], into: kept.id, joiningCodes: false) == nil)
         #expect(vault.join([], into: kept.id, joiningCodes: false) == nil)
         #expect(vault.join([kept.id], into: kept.id, joiningCodes: false) == nil)

@@ -6,6 +6,8 @@ on:
     branches: [main]
     tags: ['**']
   pull_request:
+    # The last one starts the jobs that a draft left out.
+    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read
@@ -18,6 +20,7 @@ concurrency:
 jobs:
   swift-tests:
     name: Swift tests (${{ matrix.runner }})
+    if: ${{ !github.event.pull_request.draft }}
     strategy:
       fail-fast: false
       matrix:
@@ -39,6 +42,7 @@ jobs:
 
   extension-tests:
     name: Extension tests
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -62,6 +66,7 @@ jobs:
   # Builds what a release ships, on every push, and tries the unpacked app: a runner has no real vault.
   package:
     name: Package
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: xcode-27
     timeout-minutes: 30
     env:
@@ -206,6 +211,7 @@ jobs:
 
   app-builds:
     name: Compile ${{ matrix.scheme }}
+    if: ${{ !github.event.pull_request.draft }}
     strategy:
       fail-fast: false
       matrix:
