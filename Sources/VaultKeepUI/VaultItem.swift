@@ -85,9 +85,9 @@ enum VaultItem: Identifiable {
     /// Favorites, other items and tools; while searching, one list of items with the best matches first.
     static func sections(_ credentials: [Credential], filter: VaultFilter, order: LoginOrder,
                          search: String) -> [VKRowSection<VaultItem>] {
-        let query = SearchQuery(search)
+        let query = ItemSearch(search)
         let logins = credentials.filter(filter.includes).ordered(by: order).matching(query)
-        let tools = filter == .all ? VaultTool.allCases.filter { query.matches($0.title) } : []
+        let tools = filter == .all ? VaultTool.allCases.filter { query.matches(name: $0.title) } : []
         var sections: [VKRowSection<VaultItem>] = []
         func add(_ title: String, _ items: [VaultItem]) {
             if !items.isEmpty { sections.append(VKRowSection(title: title, items: items)) }
@@ -102,8 +102,8 @@ enum VaultItem: Identifiable {
             let section = VKRowSection(title: "Tools", items: tools.map(VaultItem.tool))
             // Return runs the first row: a tool typed by name must not copy the password of a login that only has the
             // text in a tag or address.
-            let isToolNamed = !query.isEmpty && !(logins.first?.titleStarts(with: query) ?? false)
-                && tools.contains { query.begins($0.title) }
+            let isToolNamed = !query.isEmpty && !(logins.first?.titleStarts(with: query.words) ?? false)
+                && tools.contains { query.words.begins($0.title) }
             sections.insert(section, at: isToolNamed ? 0 : sections.count)
         }
         return sections

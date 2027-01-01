@@ -58,7 +58,7 @@ struct VaultListView: View {
     private var allTags: [String] { VaultFilter.tags(of: model.items) }
 
     private var filtered: [Credential] {
-        let query = SearchQuery(search)
+        let query = ItemSearch(search)
         return model.items.filter { filter.includes($0) && $0.matches(query) }.ordered(by: model.loginOrder)
     }
 

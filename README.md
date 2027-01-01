@@ -77,6 +77,8 @@ Each can have custom fields, tags and a favorite mark.
 
 **Large letters.** To type a password on a TV or another computer, or to answer a bank that asks for "the 3rd and 7th character", click the button with the two letters beside it, or press Option-Command-L. Each character stands in a box with its number. Spaces and characters that cannot be seen are marked.
 
+**Search.** Words find items by title, username, website and tag, whatever the case and accents. To be more exact, type a name and a colon: `tag:work`, `site:github`, `user:ada`, `title:bank`, `kind:card`, `is:favorite`, `has:code` or `has:note`. A minus in front leaves items out, as in `tag:work -site:github`, and quotes keep words together. The ? beside the search lists these. They also work in the menu bar window and in `vaultkeep list`, but not in the Chrome popup.
+
 **Several items at once.** In the Mac app, hold ⌘ and click items in the list, or hold ⇧ and click or press ↑ and ↓ for a range. ⌘A selects every item the list shows. You can then archive, delete, favorite or tag all of them in one step, and Undo takes that step back for all of them.
 
 **The same again.** Choose Duplicate (⌘D) to start a new item with the values of one you have, for example a second account on the same website. Old passwords and the one-time code are not copied, and nothing is saved until you choose Save.

@@ -376,6 +376,19 @@ struct MainView: View {
                     focusSearch()
                 }
             }
+            SearchHelpButton { term in
+                // After what is there, for a value or another term to follow.
+                search = query.isEmpty ? term : "\(query) \(term)"
+                choose(nil)
+                searchFocused = false
+                Task {
+                    searchFocused = true
+                    // The field selects its text when it gets the keyboard, and the next key would replace it.
+                    await Task.yield()
+                    let editor = NSApp.keyWindow?.firstResponder as? NSTextView
+                    editor?.setSelectedRange(NSRange(location: editor?.string.utf16.count ?? 0, length: 0))
+                }
+            }
             filterMenu
             VKIconMenu(title: "New item", systemImage: "plus") { NewItemButtons(model: model, bindsShortcuts: false) }
             VKIconButton(title: "Lock the vault", systemImage: "lock", shortcut: .init("l", modifiers: [.control, .command]),

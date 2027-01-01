@@ -759,6 +759,45 @@ import Testing
         #expect(try login().matches(query))
     }
 
+    @Test(arguments: [
+        ("tag:work", "GitHub, Shop"), ("TAG:WÓRK", "GitHub, Shop"), ("tag:work -site:github", "Shop"),
+        ("user:ada", "Shop, Visa"), ("title:hub", "GitHub"), ("title:work", "Work diary"), ("site:shop", "Shop"),
+        ("kind:card", "Visa"), ("kind:notes", "Work diary"), ("kind:l work", "GitHub, Shop"),
+        ("is:favorite", "GitHub"), ("is:fav", "GitHub"), ("-is:favorite tag:work", "Shop"),
+        ("is:archived", "Old"), ("has:code", "Shop"), ("has:note", "GitHub, Work diary"),
+        ("-work", "Visa, Old"), ("-kind:login -kind:card", "Work diary"),
+        ("tag:\"side job\"", "Shop"), ("tag:\"side jo", "Shop"), ("\"ada lovelace\"", "Visa"),
+        ("\"lovelace ada\"", ""), ("lovelace ada", "Visa"), ("-\"ada lovelace\" ada", "Shop"),
+        // Nothing to look for yet.
+        ("tag:", "GitHub, Shop, Work diary, Visa, Old"), ("-tag: visa", "Visa"),
+        // Ordinary words.
+        ("https://git", "GitHub"), ("note:", "Work diary"), ("is:late", "Work diary"), ("-", "Shop"), ("e-shop", "Shop"),
+        ("27\"", "Work diary"),
+    ])
+    func termsFindByField(search: String, titles: String) throws {
+        let vault = try UnlockedVault.create(password: "pw", kdf: fastKDF())
+        var github = CredentialDraft(title: "GitHub", urls: ["https://github.com"], username: "alice", password: "p",
+                                     notes: "recovery", tags: ["Work"])
+        github.favorite = true
+        var shop = CredentialDraft(title: "Shop", urls: ["https://e-shop.example"], username: "ada", password: "p",
+                                   notes: " \n", tags: ["work", "side  job"])
+        shop.totpSecret = "JBSWY3DPEHPK3PXP"
+        var note = CredentialDraft(title: "Work diary", notes: "note: the 27\" screen is:late")
+        note.kind = .note
+        var card = CredentialDraft(title: "Visa")
+        card.kind = .card
+        card.card.holder = "Ada Lovelace"
+        var old = CredentialDraft(title: "Old", username: "bob")
+        old.archived = true
+        let items = [github, shop, note, card, old].map { vault.add($0) }
+        #expect(items.filter { $0.matches(search) }.map(\.title.value).joined(separator: ", ") == titles)
+    }
+
+    @Test func onlyWordsFindWhatHasNoFields() {
+        #expect(ItemSearch("import").matches(name: "Import") && ItemSearch("").matches(name: "Import"))
+        #expect(!ItemSearch("import tag:x").matches(name: "Import") && !ItemSearch("-tag:x").matches(name: "Import"))
+    }
+
     @Test(arguments: ["hunter2", "recovery", "gitlab"])
     func neverSearchesThePasswordOrNotes(query: String) throws {
         #expect(try !login().matches(query))

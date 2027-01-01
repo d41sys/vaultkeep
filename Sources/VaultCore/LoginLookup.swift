@@ -284,7 +284,7 @@ extension UnlockedVault {
                 if let url { found = found.filter { $0.kind == .login && $0.fills(on: url) } }
             }
             if let kind { found = found.filter { $0.kind == kind } }
-            if let query = query.map(SearchQuery.init) { found = found.filter { $0.matches(query) } }
+            if let search = query.map(ItemSearch.init) { found = found.filter { $0.matches(search) } }
             return .logins(found.map(CommandLogin.init))
         case .get(let name, let reveal):
             return .login(try item(name).details(reveal: reveal))

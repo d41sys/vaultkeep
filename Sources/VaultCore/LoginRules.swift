@@ -375,14 +375,17 @@ extension Credential {
         return id.uuidString < other.id.uuidString
     }
 
-    /// Whether every word is in the title, username, websites or tags, the text of a secure note, or the holder and last
-    /// digits of a card, whatever the case and accents. A blank query matches everything.
-    public func matches(_ query: SearchQuery) -> Bool {
+    /// Where words are looked for: the title, username, websites and tags, the text of a secure note, and the holder and last
+    /// digits of a card.
+    var searchedTexts: [String] {
         var texts = [title.value, username.value] + urls.value + tags.value
         if kind == .note { texts.append(notes.value) }
         if let card { texts += [card.holder.value, CardNumber(card.number.value).lastDigits] }
-        return query.matches(texts)
+        return texts
     }
 
-    public func matches(_ query: String) -> Bool { matches(SearchQuery(query)) }
+    /// Whether the search finds the item, whatever the case and accents. A blank one finds everything.
+    public func matches(_ search: ItemSearch) -> Bool { search.matches(self) }
+
+    public func matches(_ search: String) -> Bool { matches(ItemSearch(search)) }
 }

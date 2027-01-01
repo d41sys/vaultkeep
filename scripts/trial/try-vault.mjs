@@ -245,6 +245,17 @@ await trial.run(async () => {
     await app.find('Search items and tools', { role: 'AXTextField' });
   });
 
+  await step('The ? beside the search adds a term, and typing goes on after it', async () => {
+    await search('');
+    await app.click('How to search');
+    await app.find('Add to the search');
+    await look('search-help');
+    await app.click('tag:work, has a tag with “work” in it');
+    await app.type('personal');
+    await app.find('tag:personal', { role: 'AXTextField' });
+    await look('search-tag');
+  });
+
   await step('An archived login leaves the list until that is undone', async () => {
     await search('Old Forum');
     await app.find(forum);

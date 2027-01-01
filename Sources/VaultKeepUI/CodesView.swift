@@ -13,7 +13,7 @@ struct LoginCode: Identifiable {
     /// Favorites first, then the other logins, each by title. Logins whose secret cannot be used come last. A search
     /// gives one list with the best matches first.
     static func sections(_ items: [Credential], search: String) -> [VKRowSection<LoginCode>] {
-        let query = SearchQuery(search)
+        let query = ItemSearch(search)
         let codes = items.filter { !$0.totpSecret.value.isEmpty && !$0.archived.value }.matching(query)
             .map { LoginCode(login: $0, totp: $0.totp) }
         let usable = codes.filter { $0.totp != nil }

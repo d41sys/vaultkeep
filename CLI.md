@@ -74,13 +74,14 @@ It needs no approval, succeeds if the vault is already locked, and ends every ap
 vaultkeep list
 vaultkeep list example
 vaultkeep list "example ada"
+vaultkeep list "tag:work -site:github"
 vaultkeep list --url https://example.com
 vaultkeep list --kind card
 vaultkeep list --archived
 vaultkeep list --json
 ```
 
-Prints one login per line: title, username and first website, separated by tabs. A secure note or card has a fourth value, `note` or `card`; a card has the last four digits of its number in place of a username. Secret fields are never printed. `<text>` can be several words, in quotes: each must be in the title, username, websites or tags, the text of a secure note, or the name on a card or its last digits, ignoring case and accents. `--url` lists the logins Chrome would offer on that address. No match prints nothing and succeeds.
+Prints one login per line: title, username and first website, separated by tabs. A secure note or card has a fourth value, `note` or `card`; a card has the last four digits of its number in place of a username. Secret fields are never printed. `<text>` can be several words, in quotes: each must be in the title, username, websites or tags, the text of a secure note, or the name on a card or its last digits, ignoring case and accents. It can also have the terms of the search in the app: `tag:work`, `site:github`, `user:ada`, `title:bank`, `kind:card`, `is:favorite`, `has:code` and `has:note`, a minus in front to leave out what a word or term finds, and words in double quotes that belong together. Write `--` before a text that starts with a minus: `vaultkeep list -- "-tag:old"`. `--url` lists the logins Chrome would offer on that address. No match prints nothing and succeeds.
 
 | Option | Meaning |
 |---|---|

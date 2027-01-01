@@ -13,7 +13,7 @@ struct AddSitePrompt: View {
     @State private var selection: UUID?
 
     var body: some View {
-        let results = logins.matching(SearchQuery(query))
+        let results = logins.matching(ItemSearch(query))
         let chosen = results.first { $0.id == selection }
         let refused = chosen.map { CredentialDraft($0).mustNotRemember(request.url) } ?? false
         VStack(alignment: .leading, spacing: VKSpace.md) {

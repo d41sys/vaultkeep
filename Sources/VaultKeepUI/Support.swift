@@ -388,12 +388,12 @@ struct LoginOrderPicker: View {
 }
 
 extension [Credential] {
-    /// The logins that match, those whose title starts with the query first.
-    func matching(_ query: SearchQuery) -> [Credential] {
+    /// The logins that match, those whose title starts with the words of the search first.
+    func matching(_ query: ItemSearch) -> [Credential] {
         guard !query.isEmpty else { return self }
         var named: [Credential] = [], others: [Credential] = []
         for login in self where login.matches(query) {
-            if login.titleStarts(with: query) { named.append(login) } else { others.append(login) }
+            if login.titleStarts(with: query.words) { named.append(login) } else { others.append(login) }
         }
         return named + others
     }

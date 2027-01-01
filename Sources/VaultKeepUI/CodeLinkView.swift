@@ -311,7 +311,7 @@ struct CodeLinkPrompt: View {
     /// The logins the code may belong to stand first, until something is searched for.
     private func sections(_ suggested: [Credential]) -> [VKRowSection<Credential>] {
         guard query.isEmpty, !suggested.isEmpty else {
-            return [VKRowSection(title: nil, items: logins.matching(SearchQuery(query)))]
+            return [VKRowSection(title: nil, items: logins.matching(ItemSearch(query)))]
         }
         let ids = Set(suggested.map(\.id))
         let others = logins.filter { !ids.contains($0.id) }
