@@ -63,7 +63,7 @@ private let flawed = [
             "websites\tMail\tann\thttp://mail.test", "codes\tCode\tada\tgithub.com takes one-time codes",
         ])
         #expect(result.errorText.contains("Checked 4 logins with a password."))
-        #expect(BreachStub.asked.withLock(\.isEmpty))
+        #expect(BreachStub.asked.withLock { $0.isEmpty })
         #expect(app.asked.last?.action == "List logins with a weak or repeated password or an unprotected website")
 
         let json = try await app.vaultkeep("check", "--json")

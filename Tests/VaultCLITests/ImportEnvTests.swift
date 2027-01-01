@@ -93,7 +93,7 @@ private let sample = #"""
         #expect(!result.errorText.contains("-secret"))
         #expect(result.errorText.hasSuffix("still holds the secrets. Delete it once everything works without it.\n"))
         #expect(app.asked.last?.action.hasPrefix("Add the login “Shop, test”, with the custom fields “PLAIN”") == true)
-        #expect(login.customFields.value.allSatisfy(\.isSecret))
+        #expect(login.customFields.value.allSatisfy { $0.isSecret })
         #expect(try project.text("deploy.env") == """
             PLAIN:custom:PLAIN=Shop, test
             QUOTED:custom:QUOTED=Shop, test
