@@ -10,7 +10,8 @@ struct Vaultkeep: ParsableCommand {
         abstract: "VaultKeep from the terminal.",
         version: VaultKeepVersion.current,
         subcommands: [Status.self, Lock.self, List.self, Get.self, Totp.self, Copy.self, Run.self, Inject.self, ImportEnv.self, Add.self, Edit.self,
-                      Archive.self, Unarchive.self, Delete.self, Check.self, Generate.self, GitCredential.self, DockerCredential.self])
+                      Archive.self, Unarchive.self, Delete.self, Check.self, Generate.self, GitCredential.self, DockerCredential.self,
+                      AWSCredential.self])
 
     /// Docker finds its helpers by the name of the program.
     static func main() {

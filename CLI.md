@@ -27,6 +27,7 @@ For VaultKeep 0.2 on macOS 15 or later. See the [README](README.md#command-line)
 | `delete <item>...` | Moves items to Recently Deleted | yes, asks every time | no |
 | `git-credential <operation>` | Gives git the username and password of a website | yes | no |
 | `docker-credential <operation>` | Gives Docker the username and password of a registry | yes | no |
+| `aws-credential <login>` | Gives the AWS command line its access key | yes | no |
 | `generate` | Prints a new password or passphrase | needs neither | needs neither |
 | `lock` | Locks the vault | yes, no approval | no |
 
@@ -454,6 +455,19 @@ If you signed in before, run `docker logout <registry>` first: that removes the 
 The login must fit the registry by the rules for filling in Chrome, and only `https` is answered. For Docker Hub, whose address is `https://index.docker.io/v1/`, a login saved for `hub.docker.com`, `login.docker.com` or `docker.com` fits too. A custom field named `token` goes before the password. If no login fits, or more than one, Docker is told that there is none, and the reason is on standard error. If the vault is locked or you refuse, the command ends with the code below.
 
 `docker login` and `docker logout` cannot change the vault: both say so and end with an error. Like `run`, this command hands the secret to another program.
+
+## aws-credential
+
+The AWS command line can ask a program for the access key, so that none has to be in `~/.aws/credentials`. Save the key as a login: its identifier as the username and the secret as the password. Or add both to the login you sign in to the console with, as custom fields named `access key id` and `secret access key`. Names such as `AWS_ACCESS_KEY_ID` work too. Then put this in `~/.aws/config`:
+
+```ini
+[profile work]
+credential_process = vaultkeep aws-credential "AWS Work"
+```
+
+Remove the key of that profile from `~/.aws/credentials`, because that file goes first. If AWS does not find `vaultkeep`, write its whole path, in double quotes if there is a space in it.
+
+AWS asks for each command, and your approval of the terminal holds for them as for other commands. On a terminal nothing is printed, so that the secret cannot be read there. If a part of the key is missing, the command names it and ends with code 13. Keys that change with each sign-in, and a code from your phone, are not supported. Like `run`, this command hands the secret to another program.
 
 ## Exit codes
 
