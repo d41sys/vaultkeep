@@ -63,7 +63,7 @@ The **Vault** file, saved by the user to a place of their choice to keep or to m
 _Avoid_: Export, encrypted export, backup file
 
 **CSV Export**:
-A plain-text file of **Logins** for use in another program, which VaultKeep can also import. Anyone who opens it can read every password. It is not a **Backup**: it has no password history and no **Generated Passwords**.
+A plain-text file of all **Items**, the **Archive** included, for use in another program, which VaultKeep can also import. Anyone who opens it can read every **Secret Field** and **Secure Note**. It is not a **Backup**: it has no password history, no **Generated Passwords** and nothing of **Recently Deleted**.
 _Avoid_: Backup file, encrypted export
 
 ### Access from other programs
@@ -77,7 +77,7 @@ The group of processes started from one terminal tab, window or pane, as the ope
 _Avoid_: Shell, tty, CLI client
 
 **Grant**:
-The user's approval for one **Terminal Session** to read and write **Logins** through the running app. It ends on idle, on age, on lock, on revocation, when command-line access is turned off and when the app quits. Approval of a single command is not a Grant.
+The user's approval for one **Terminal Session** to read **Items**, and write **Logins**, through the running app. It ends on idle, on age, on lock, on revocation, when command-line access is turned off and when the app quits. Approval of a single command is not a Grant.
 _Avoid_: Token, pairing, login session
 
 ### Command line

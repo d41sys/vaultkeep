@@ -1,6 +1,6 @@
 # Security
 
-This page says what VaultKeep 0.1 protects against and what it does not. VaultKeep has not had an independent security audit.
+This page says what VaultKeep 0.2 protects against and what it does not. VaultKeep has not had an independent security audit.
 
 ## In short
 
@@ -8,7 +8,7 @@ VaultKeep keeps the contents of the vault file and its backups secret without th
 
 ## The vault file
 
-The vault key is a random 256-bit key. It encrypts each login, and the list of generated passwords, with AES-256-GCM. The vault key is itself encrypted with a key derived from your master password with Argon2id (32 MiB of memory, 4 passes).
+The vault key is a random 256-bit key. It encrypts each item, and the list of generated passwords, with AES-256-GCM. The vault key is itself encrypted with a key derived from your master password with Argon2id (32 MiB of memory, 4 passes).
 
 Someone who gets the file can try to guess your master password on their own computer, so choose a long one. Without the password, the file still shows:
 
@@ -21,11 +21,21 @@ Changing the master password does not change the vault key. Anyone who has the o
 
 A Backup Folder gets encrypted copies of the vault file. Whoever can read the folder, or a disk or cloud service it is on, can try passwords against a copy for as long as they like. The app treats what is in the folder as untrusted: it changes and removes only files whose name and contents say they are this device's copies of this vault. The one exception is the unfinished file of an interrupted copy, which is recognised by its exact temporary name alone, as it may be incomplete. After a password change it can delete the older copies this device made; copies other devices made, and earlier versions a cloud service keeps, stay.
 
+### Deleted items
+
+A deleted item stays in the vault, encrypted and with every value, for 30 days: it is in Recently Deleted. It is then in every backup, encrypted copy and Backup Folder copy made during that time, and those keep it for as long as they exist. Delete Now and Empty remove the values from the vault, not from copies made before. The vault keeps only a random identifier and the times of the changes, so that other devices remove the item too. The command line tool and Chrome never get what is in Recently Deleted.
+
+If someone may have seen a password, change it at the website. Deleting the login is not enough.
+
+### Exported files
+
+A CSV export is not encrypted. It holds every password, one-time-code secret, secure note, card number, security code, PIN and custom field, of items in the archive too. It does not hold what is in Recently Deleted, old passwords or generated passwords. An encrypted copy is the whole vault, with Recently Deleted, and as safe as your master password.
+
 ## What VaultKeep does not protect against
 
 - **Malware running as your user.** It can do what you can do: imitate the app, read what you type and what a terminal shows, read the clipboard, or replace the app.
 - **A changed or older vault file.** Someone who can write the file can remove logins or put back an earlier version, and VaultKeep does not notice.
-- **An unlocked, unattended Mac.** Anyone there can read your logins in the app. Lock the screen, which also locks VaultKeep.
+- **An unlocked, unattended Mac.** Anyone there can read what is in your vault in the app. Lock the screen, which also locks VaultKeep.
 - **The clipboard.** While a copied password is on it, other programs can read it. VaultKeep clears it after 90 seconds, when it locks and when it quits, and keeps it off your other devices. Programs that record clipboard history may ignore the marks that ask them not to.
 - **A forgotten master password.** There is no recovery.
 
@@ -39,7 +49,7 @@ Command-line access is off until you turn it on. While it is on, the app listens
 
 VaultKeep asks you before a terminal session can use the vault, and you confirm with Touch ID or your Mac password. If your account has no password, a click is enough.
 
-An approval covers **everything started in that terminal session**, including install scripts and other programs you run there, and lets them read and change logins. It ends after 10 minutes without use, after 12 hours, when the vault locks, when VaultKeep quits, when you turn access off or when you revoke it under Settings, Command Line.
+An approval covers **everything started in that terminal session**, including install scripts and other programs you run there, and lets them read logins, secure notes and cards, those in the archive too, and add and change logins. It ends after 10 minutes without use, after 12 hours, when the vault locks, when VaultKeep quits, when you turn access off or when you revoke it under Settings, Command Line.
 
 Reading a file with `--vault` does not use the app or an approval. It needs the master password.
 

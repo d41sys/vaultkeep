@@ -21,6 +21,8 @@ Priority: **P0** first release · **P1** next · **P2** later · **Skip** does n
 | Face ID / Touch ID: vault key in a biometry-bound Keychain item, invalidated when enrollment changes | Strongbox, Apple | P0 |
 | Auto-lock (timer, sleep, background), blurred app-switcher preview, clipboard auto-clear | all | P0 |
 | Encrypted versioned automatic backups | Strongbox | P0 |
+| Recently Deleted: put a deleted item back within 30 days | 1Password, Bitwarden, Apple | P1 |
+| Archive for items no longer in use | 1Password | P1 |
 | Daily encrypted copy to a folder the user picks (Mac) | Strongbox | P1 |
 | Wipe the app after N failed passcodes | KeePassium | P1 |
 | Screenshot / screen-capture blocking | KeePassXC | P1 |
@@ -39,7 +41,8 @@ Priority: **P0** first release · **P1** next · **P2** later · **Skip** does n
 | TOTP codes (otpauth URIs, Steam) | Strongbox, Apple, Proton | P0 |
 | Set up a code from an image of its QR code, or from an `otpauth` link clicked in a browser | Apple, 1Password | P1 |
 | Passkeys: create, store, sign in | all modern | P1 |
-| Secure notes (Markdown), cards, identities, bank accounts | Dashlane, Secrets, Strongbox | P1 |
+| Secure notes (plain text) and cards | Dashlane, Secrets, Strongbox | P1 |
+| Markdown in secure notes, identities, bank accounts | Dashlane, Secrets, Strongbox | P2 |
 | Wi-Fi item shown as a QR code | Dashlane, Apple | P1 |
 | Expiry dates, reminder at unlock | KeePassXC | P1 |
 | File attachments | most paid tiers | P2 |
@@ -79,7 +82,7 @@ Priority: **P0** first release · **P1** next · **P2** later · **Skip** does n
 | ★ Multipeer Connectivity sync (Bluetooth + peer-to-peer Wi-Fi), QR pairing, per-field merge | Strongbox/Enpass do LAN-only Wi-Fi sync | P0 |
 | Credential Exchange import (`ASCredentialImportManager`, iOS/macOS 26) | Apple, Bitwarden, Dashlane | P0 |
 | Credential Exchange export | Apple, Bitwarden, Dashlane | P1 |
-| CSV and 1Password `.1pux` and `.1pif` import | all | P0 |
+| CSV and 1Password `.1pux` and `.1pif` import, with secure notes, cards and the archive | all | P0 |
 | Encrypted copy of the vault, and starting a new Mac from it | KeePassXC, Strongbox | P0 |
 | KDBX import and export | all | P1 |
 | Mac relays to NAS / SFTP / encrypted iCloud backup | Strongbox | P2 |
@@ -114,7 +117,7 @@ Priority: **P0** first release · **P1** next · **P2** later · **Skip** does n
 | Control Center controls (generate password, open vault) | none | P1 |
 | Apple Watch: TOTP and logins | Strongbox, Keeper, Secrets | P2 |
 | SSH agent with per-use approval and Git signing | Strongbox, KeePassXC, 1Password, Bitwarden | P2 |
-| CLI: read, copy, TOTP, generate, add, edit | KeePassXC, 1Password, Bitwarden | P0 |
+| CLI: read and copy logins, secure notes and cards; TOTP, generate, add and edit logins | KeePassXC, 1Password, Bitwarden | P0 |
 | CLI: run a command with secrets, templates, secret references | 1Password | P2 |
 | Find plaintext `.env` files and SSH keys on disk | 1Password | P2 |
 | AI-agent sign-in without exposing secrets | 1Password, Bitwarden (alpha) | Skip for now |
