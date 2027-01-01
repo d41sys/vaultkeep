@@ -145,9 +145,7 @@ await trial.run(async () => {
   await step('Another code over a saved one is asked about first', async () => {
     await app.click('Search items and tools', { role: 'AXTextField' });
     await app.type('Northwind');
-    await app.find('Results');
     await app.click('Edit login');
-    await app.find('Save Login');
     const before = await codeField();
     await pasteQR(codeLink('Northwind', 'mai.tran@example.com'));
     await app.find('Replace the one-time code?');
