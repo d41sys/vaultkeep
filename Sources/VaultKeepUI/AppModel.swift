@@ -76,6 +76,15 @@ public final class AppModel {
     /// What the menu bar asked of the main window.
     let windowRequests: MainWindowRequests
     private(set) var loginCommandRequest: LoginCommandRequest?
+    private let captureShield: CaptureShield
+    /// Whether screenshots and shared screens leave the app out. Kept in the app's defaults.
+    var hidesFromCaptures: Bool {
+        didSet {
+            captureShield.isOn = hidesFromCaptures
+            defaults.set(hidesFromCaptures, forKey: Self.hidesFromCapturesKey)
+        }
+    }
+    private static let hidesFromCapturesKey = "VaultKeepHidesFromCaptures"
     #else
     /// Shows the question before a lock that would lose changes.
     var asksBeforeLocking = false
@@ -97,10 +106,21 @@ public final class AppModel {
     /// A failure to show at the root, for errors whose screen went away (e.g. vault created but biometrics failed).
     public var errorMessage: String?
 
-    /// Live credentials, sorted by title. Reading `revision` makes views re-render after vault changes.
+    /// The logins in use, sorted by title. Reading `revision` makes views re-render after vault changes.
     public var credentials: [Credential] {
         _ = session.revision
         return session.vault?.credentials ?? []
+    }
+
+    /// Everything outside Recently Deleted: also secure notes, cards and the archive.
+    public var items: [Credential] {
+        _ = session.revision
+        return session.vault?.items ?? []
+    }
+
+    public var recentlyDeleted: [Credential] {
+        _ = session.revision
+        return session.vault?.recentlyDeleted ?? []
     }
 
     public func credential(_ id: UUID) -> Credential? {
@@ -144,6 +164,9 @@ public final class AppModel {
         commands = CommandCoordinator(session: session, socketPath: SocketLocation.path(
             CommandProtocol.socketFileName, override: CommandProtocol.socketPathEnvironmentKey,
             appGroup: configuration.appGroup), defaults: defaults)
+        let hides = defaults.object(forKey: Self.hidesFromCapturesKey) as? Bool ?? true
+        hidesFromCaptures = hides
+        captureShield = CaptureShield(isOn: hides)
         #endif
         if let seconds = defaults.object(forKey: Self.autoLockKey) as? Int {
             autoLockInterval = seconds > 0 ? .seconds(seconds) : nil
@@ -204,6 +227,7 @@ public final class AppModel {
             Task { @MainActor in
                 guard let self else { return }
                 let unlocked = self.session.vault != nil
+                if unlocked && !self.wasUnlocked { self.session.removeExpired() }
                 if self.session.revision != self.observedRevision || (unlocked && !self.wasUnlocked) {
                     self.sync.vaultDidChange()
                 }

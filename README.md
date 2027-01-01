@@ -64,6 +64,8 @@ Create a vault and choose a master password of at least 8 characters. A few unre
 
 VaultKeep locks after 5 minutes without use, which you can change in Settings, and when your Mac sleeps or the screen locks. Closing the window does not lock it. A copied password is cleared from the clipboard after 90 seconds, when VaultKeep locks and when it quits.
 
+Screenshots and shared screens leave VaultKeep out, so that a password is not shown by accident in a call. To take a picture of the app, turn this off in Settings. On macOS 15 a screen share can sometimes show it anyway; see [SECURITY.md](SECURITY.md#what-vaultkeep-does-not-protect-against).
+
 ## Connect Chrome
 
 1. In VaultKeep, open Settings, choose Browser and click Connect Chrome. You do this once, and again if you move the app. If Chrome is set up for another copy of VaultKeep, VaultKeep offers at launch to reconnect it, and changes nothing unless you say yes.

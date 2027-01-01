@@ -3,10 +3,11 @@
 // loaded into the trial app itself, with DYLD_INSERT_LIBRARIES. A release build is signed in a way that refuses it, and
 // nothing here is part of the app.
 //
-// Three things are not the real ones while it is loaded:
+// These are not the real ones while it is loaded:
 //   - the clipboard, so that the user's own keeps what is on it;
 //   - the panels to open and save files, which belong to another program: the script says what is chosen in them;
-//   - the system's "Touch ID or password" dialog, which nobody could answer: the script says what it answers.
+//   - the system's "Touch ID or password" dialog, which nobody could answer: the script says what it answers;
+//   - what keeps the windows out of pictures, until the script lets it work.
 // The script can also have the app stay behind the others when it asks to come forward, as macOS may decide.
 //
 // Commands come on file descriptor 3, a line of JSON each, and are answered there. The app ends with the script.
@@ -133,14 +134,76 @@ static BOOL choose(NSMenu *menu, NSString *title) {
     return NO;
 }
 
-/// Pictures of the app's own windows, front to back. macOS allows an app that much without a permission.
-static NSArray *pictures(NSString *path) {
+/// A picture of a window of the app. macOS allows an app that much without a permission.
+static CGImageRef takePicture(NSWindow *window) {
     CGImageRef (*capture)(CGRect, uint32_t, uint32_t, uint32_t) = dlsym(RTLD_DEFAULT, "CGWindowListCreateImage");
+    return capture ? capture(CGRectNull, kCGWindowListOptionIncludingWindow, (uint32_t)window.windowNumber,
+                             kCGWindowImageBoundsIgnoreFraming) : NULL;
+}
+
+/// `image`, or the part of it in `part`, as 24 by 24 gray dots.
+static NSData *dots(CGImageRef image, CGRect part) {
+    NSMutableData *data = [NSMutableData dataWithLength:24 * 24];
+    CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
+    CGContextRef context = CGBitmapContextCreate(data.mutableBytes, 24, 24, 8, 24, gray, (CGBitmapInfo)kCGImageAlphaNone);
+    CGImageRef cut = CGImageCreateWithImageInRect(image, part);
+    CGContextDrawImage(context, CGRectMake(0, 0, 24, 24), cut);
+    CGImageRelease(cut); CGContextRelease(context); CGColorSpaceRelease(gray);
+    return data;
+}
+
+static NSData *shownBefore;
+
+/// Remembers what the front window looks like, for `missingFromScreenshot`.
+static BOOL rememberWindow(void) {
+    for (NSWindow *window in NSApp.orderedWindows) {
+        if (!window.isVisible || window.frame.size.height <= 60) continue;
+        CGImageRef image = takePicture(window);
+        shownBefore = image ? dots(image, CGRectMake(0, 0, CGImageGetWidth(image), CGImageGetHeight(image))) : nil;
+        CGImageRelease(image);
+        return shownBefore != nil;
+    }
+    return NO;
+}
+
+/// How far the picture of the main screen at `path` is from the remembered window in the place of the front window: 0 if
+/// it shows it, up to 1.
+static NSNumber *missingFromScreenshot(NSString *path) {
+    NSData *file = [NSData dataWithContentsOfFile:path];
+    CGImageRef screen = file ? [[NSBitmapImageRep alloc] initWithData:file].CGImage : NULL;
+    NSWindow *front;
+    for (NSWindow *window in NSApp.orderedWindows)
+        if (window.isVisible && window.frame.size.height > 60) { front = window; break; }
+    if (!screen || !front || !shownBefore) return nil;
+    NSRect all = NSScreen.screens.firstObject.frame, frame = front.frame;
+    CGFloat scale = CGImageGetWidth(screen) / all.size.width;
+    NSData *now = dots(screen, CGRectMake(frame.origin.x * scale, (NSMaxY(all) - NSMaxY(frame)) * scale,
+                                          frame.size.width * scale, frame.size.height * scale));
+    const uint8_t *a = shownBefore.bytes, *b = now.bytes;
+    double sum = 0;
+    // Not the edge, where the window has round corners.
+    for (int y = 2; y < 22; y++) for (int x = 2; x < 22; x++) sum += abs(a[y * 24 + x] - b[y * 24 + x]) / 255.0;
+    return @(sum / 400);
+}
+
+/// Whether the app may keep its windows out of pictures. Not from the start: this could not take any then.
+static BOOL mayHide;
+static void (*setSharing)(id, SEL, NSWindowSharingType);
+
+static void letHide(BOOL may) {
+    mayHide = may;
+    for (NSWindow *window in NSApp.windows) setSharing(window, @selector(setSharingType:), NSWindowSharingReadOnly);
+    // The app sets its own after the next event.
+    [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0
+                                       timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:NO];
+}
+
+/// Pictures of the app's own windows, front to back.
+static NSArray *pictures(NSString *path) {
     NSMutableArray *written = [NSMutableArray new];
     for (NSWindow *window in NSApp.orderedWindows) {
-        if (!capture || !window.isVisible || window.frame.size.height <= 60) continue;
-        CGImageRef image = capture(CGRectNull, kCGWindowListOptionIncludingWindow, (uint32_t)window.windowNumber,
-                                   kCGWindowImageBoundsIgnoreFraming);
+        if (!window.isVisible || window.frame.size.height <= 60) continue;
+        CGImageRef image = takePicture(window);
         if (!image) continue;
         NSString *file = written.count ? [NSString stringWithFormat:@"%@-%lu.png", path, written.count + 1]
                                        : [path stringByAppendingString:@".png"];
@@ -215,6 +278,9 @@ static id perform(NSString *command, id argument) {
         return @YES;
     }
     if ([command isEqual:@"pictures"]) return pictures(argument);
+    if ([command isEqual:@"rememberWindow"]) return @(rememberWindow());
+    if ([command isEqual:@"missingFromScreenshot"]) return missingFromScreenshot(argument);
+    if ([command isEqual:@"letHide"]) { letHide([argument boolValue]); return @YES; }
     return nil;
 }
 
@@ -279,6 +345,10 @@ __attribute__((constructor)) static void start(void) {
     }
     void (*activate)(id, SEL) = (void (*)(id, SEL))[NSApplication instanceMethodForSelector:@selector(activate)];
     replace(NSApplication.class, @selector(activate), NO, ^(id self) { if (comesForward) activate(self, @selector(activate)); });
+    setSharing = (void (*)(id, SEL, NSWindowSharingType))[NSWindow instanceMethodForSelector:@selector(setSharingType:)];
+    replace(NSWindow.class, @selector(setSharingType:), NO, ^(id self, NSWindowSharingType type) {
+        if (mayHide) setSharing(self, @selector(setSharingType:), type);
+    });
     [NSThread detachNewThreadWithBlock:^{ takeCommands(); }];
     answer(@{@"id": @0, @"result": @"loaded"});
 }

@@ -21,11 +21,35 @@ extension CredentialDraft {
         d.totpSecret = trim(d.totpSecret)
         var seen = Set<String>()
         d.tags = d.tags.flatMap(\.lines).map(trim).filter { !$0.isEmpty && seen.insert($0).inserted }
+        if d.kind != .login { d.moveLoginValuesToFields() }
         d.customFields = d.customFields.filter { !trim($0.name).isEmpty || !$0.value.isEmpty }
         if !d.totpSecret.isEmpty, d.totpSecret != trim(savedSecret), TOTP(d.totpSecret) == nil { throw .invalidTOTP }
         if d.title.isEmpty, let host = d.urls.lazy.compactMap({ URLMatcher.site($0)?.host }).first { d.title = host }
-        guard !d.title.isEmpty || !d.username.isEmpty || !d.password.isEmpty else { throw .empty }
+        switch d.kind {
+        case .login:
+            d.card = CardDetails()
+            guard !d.title.isEmpty || !d.username.isEmpty || !d.password.isEmpty else { throw .empty }
+        case .note:
+            d.card = CardDetails()
+            if d.title.isEmpty, let line = d.notes.lines.lazy.map(trim).first(where: { !$0.isEmpty }) { d.title = String(line.prefix(60)) }
+            guard !d.title.isEmpty else { throw .empty }
+        case .card:
+            d.card = CardDetails(holder: trim(d.card.holder), number: trim(d.card.number), expiry: trim(d.card.expiry),
+                                 code: trim(d.card.code), pin: trim(d.card.pin))
+            if d.title.isEmpty, !d.card.number.isEmpty { d.title = CardNumber(d.card.number).brand?.name ?? "Card" }
+            guard !d.title.isEmpty || !d.card.isEmpty else { throw .empty }
+        }
         return d
+    }
+
+    /// A secure note or card shows no username, website, password or one-time code, so one that comes with them, from a
+    /// file, keeps them as fields.
+    private mutating func moveLoginValuesToFields() {
+        if !username.isEmpty { add(CustomField(name: "Username", value: username)) }
+        for url in urls { add(CustomField(name: "Website", value: url)) }
+        if !password.isEmpty { add(CustomField(name: "Password", value: password, isSecret: true)) }
+        if !totpSecret.isEmpty { add(CustomField(name: "One-time code secret", value: totpSecret, isSecret: true)) }
+        username = ""; urls = []; password = ""; totpSecret = ""
     }
 
     /// `existing` with this draft's non-empty values written over it; websites, tags, fields and notes are added.
@@ -210,7 +234,7 @@ extension [Credential] {
         switch order {
         case .title: return self
         case .dateChanged: date = \.lastModified
-        // A record gets its deletion flag when it is created, and keeps that stamp until it is deleted.
+        // A record gets this flag when it is created, and keeps that stamp until it is removed for good.
         case .dateAdded: date = \.deleted.stamp
         }
         // The node of a stamp says nothing about time.
@@ -229,6 +253,7 @@ extension Credential {
     public var displayTitle: String {
         if !title.value.isEmpty { return title.value }
         if let host = urls.value.lazy.compactMap({ URLMatcher.site($0)?.host }).first { return host }
+        if let brand = card.flatMap({ CardNumber($0.number.value).brand }) { return brand.name }
         return username.value.isEmpty ? "Untitled" : username.value
     }
 
@@ -242,10 +267,13 @@ extension Credential {
         return id.uuidString < other.id.uuidString
     }
 
-    /// Whether every word is in the title, username, websites or tags, whatever the case and accents. A blank query
-    /// matches every login.
+    /// Whether every word is in the title, username, websites or tags, the text of a secure note, or the holder and last
+    /// digits of a card, whatever the case and accents. A blank query matches everything.
     public func matches(_ query: SearchQuery) -> Bool {
-        query.matches([title.value, username.value] + urls.value + tags.value)
+        var texts = [title.value, username.value] + urls.value + tags.value
+        if kind == .note { texts.append(notes.value) }
+        if let card { texts += [card.holder.value, CardNumber(card.number.value).lastDigits] }
+        return query.matches(texts)
     }
 
     public func matches(_ query: String) -> Bool { matches(SearchQuery(query)) }

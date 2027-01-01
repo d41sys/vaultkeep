@@ -7,15 +7,35 @@ A local-first password manager. One person's logins live in one encrypted file p
 ### Vault
 
 **Vault**:
-The complete encrypted collection of one person's **Logins**. Paired devices each hold a replica of the same Vault.
+The complete encrypted collection of one person's **Items**. Paired devices each hold a replica of the same Vault.
 _Avoid_: Database, store, keychain
 
+**Item**:
+One thing saved in the **Vault**: a **Login**, a **Secure Note** or a **Card**. Used only where more than one kind is meant.
+_Avoid_: Entry, record
+
 **Login**:
-One saved account in the **Vault**: title, websites, username, password, one-time-code secret, notes and custom fields.
-_Avoid_: Item, entry, record, credential (in user-facing text)
+One saved account: title, websites, username, password, one-time-code secret, notes and custom fields.
+_Avoid_: Entry, record, credential (in user-facing text)
+
+**Secure Note**:
+A text saved under a title, with custom fields.
+_Avoid_: Document, memo
+
+**Card**:
+A payment card: the name on it, number, expiry, security code, PIN, notes and custom fields.
+_Avoid_: Wallet, credit card (it may be a debit card)
+
+**Archive**:
+Where an **Item** goes that is no longer in use but worth keeping. It is not listed with the others, filled in or suggested.
+_Avoid_: Hidden items, Recently Deleted
+
+**Recently Deleted**:
+Where a deleted **Item** stays whole for 30 days, and can be put back from. After that it is removed for good.
+_Avoid_: Trash, bin
 
 **Secret Field**:
-A field of a **Login** whose value grants access: the password, the one-time-code secret, and every custom field marked secret.
+A field of an **Item** whose value grants access: the password, the one-time-code secret, the number, security code and PIN of a **Card**, and every custom field marked secret.
 _Avoid_: Sensitive field, hidden field
 
 **Master Password**:
