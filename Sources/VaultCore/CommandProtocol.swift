@@ -6,7 +6,7 @@ public enum CommandProtocol {
     public static let name = "vaultkeep-cli"
     /// 2 added secure notes, cards and the archive. An app that knows only 1 would leave out what it was asked to filter
     /// by, and answer with other logins than were meant. 3 added new secure notes and cards: an app that knows only 2
-    /// would save them as logins.
+    /// would save them as logins. It also added archiving and deleting.
     public static let version = 3
     /// The tool's socket, next to the browser's.
     public static let socketFileName = "cli.sock"
@@ -57,6 +57,28 @@ public enum CommandRequest: Codable, Equatable, Sendable {
     case add(LoginChanges, kind: ItemKind, allowDuplicate: Bool)
     /// A login, unless the name has another kind.
     case edit(LoginName, LoginChanges)
+    /// Each of these items, all or none. See `UnlockedVault.item(_:toMoveTo:)`.
+    case move([LoginName], to: ItemPlace)
+}
+
+/// Where a command can put an item.
+public enum ItemPlace: String, Codable, Sendable {
+    case archive
+    /// The list, out of the archive.
+    case list
+    case recentlyDeleted
+}
+
+/// What became of one item of `move`. Its keys are what `--json` prints.
+public struct MovedItem: Codable, Equatable, Sendable {
+    public var id: UUID
+    /// False if it was there already.
+    public var changed: Bool
+
+    public init(id: UUID, changed: Bool) {
+        self.id = id
+        self.changed = changed
+    }
 }
 
 public enum CommandResponse: Codable, Equatable, Sendable {
@@ -69,13 +91,15 @@ public enum CommandResponse: Codable, Equatable, Sendable {
     case values([String])
     /// For each that was asked for, in the same order. A list has one value per line.
     case eachValue([String])
-    /// The first of them that there is no value for, and why.
+    /// The first of them that there is no value or no item for, and why.
     case valueFailed(Int, CommandError)
     case code(LoginCode)
     /// The value is on the clipboard.
     case copied
     /// The login that was added or edited, which is on disk. Not `changed` if it already had every value given.
     case saved(UUID, changed: Bool)
+    /// Each item once, in the order they were named, and on disk.
+    case moved([MovedItem])
     /// Not the answer: the app is asking the user, and the answer follows.
     case waitingForApproval
     case failed(CommandError)
@@ -182,6 +206,8 @@ public enum CommandError: Error, Codable, Equatable, Sendable {
     case invalidTOTP
     /// The approval prompt cannot name all the websites.
     case tooManyWebsites
+    /// Nor all the items.
+    case tooManyItems
     /// The change would leave no title, username or password.
     case emptyLogin
 }

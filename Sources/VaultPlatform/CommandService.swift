@@ -15,11 +15,14 @@ public struct ApprovalRequest: Equatable, Sendable {
     public let action: String
     /// Whether approving lets the whole terminal session in until the approval ends, or only this one command.
     public let coversSession: Bool
+    /// Whether the command is one that the approval of a session does not cover.
+    public let isAlwaysAsked: Bool
 
-    init(_ caller: CallerIdentity, action: String) {
+    init(_ caller: CallerIdentity, action: String, isAlwaysAsked: Bool = false) {
         program = TerminalText.escaped(caller.program)
         app = caller.app.map { TerminalText.escaped($0) }
-        coversSession = !caller.session.isLaunchd
+        coversSession = !caller.session.isLaunchd && !isAlwaysAsked
+        self.isAlwaysAsked = isAlwaysAsked
         self.action = action
     }
 
@@ -76,6 +79,18 @@ public struct ApprovalRequest: Equatable, Sendable {
         let urls = (changes.urls ?? []).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         if !urls.isEmpty { action += ". New websites: \(try websites(urls))" }
         return action
+    }
+
+    /// Names every item. Refuses what would not leave the rest of the prompt on screen.
+    static func moving(_ names: [LoginName], to place: ItemPlace) throws(CommandError) -> String {
+        guard names.count <= 100 else { throw .tooManyItems }
+        let items = names.map(naming).formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))
+        guard items.unicodeScalars.count <= 1000 else { throw .tooManyItems }
+        return switch place {
+        case .archive: "Put in the archive: \(items)"
+        case .list: "Take out of the archive: \(items)"
+        case .recentlyDeleted: "Delete: \(items)"
+        }
     }
 
     private static func words(_ field: LoginField, of kind: ItemKind? = nil) -> String {
@@ -324,17 +339,19 @@ public final class CommandService {
         grant.lastUsed.duration(to: now) >= idleLimit || grant.approved.duration(to: now) >= ageLimit
     }
 
-    /// Returns if the caller may read the vault, after asking the user if need be.
-    private func authorize(_ action: @autoclosure () throws(CommandError) -> String, from peer: LocalPeer) async throws(CommandError) {
+    /// Returns if the caller may read the vault, after asking the user if need be. With `always` the user is asked about
+    /// this very request: no approval counts for it that was given for anything else, and theirs counts for nothing else.
+    private func authorize(_ action: @autoclosure () throws(CommandError) -> String, always: Bool = false,
+                           from peer: LocalPeer) async throws(CommandError) {
         // A locked vault is never a reason to ask for anything.
         try requireUnlocked()
         guard let caller = identify(peer) else { throw .unidentifiedCaller }
-        if renewGrant(of: caller.session) { return }
+        if !always, renewGrant(of: caller.session) { return }
         let action = try action()
 
         // Only a terminal session of its own waits for the question that is open: what launchd started is not one
         // program, and each of those asks for itself.
-        if let prompt, prompt.caller.session != caller.session || caller.session.isLaunchd
+        if let prompt, prompt.caller.session != caller.session || !prompt.request.coversSession || always
             || prompt.waiters.count >= Self.maxWaiting { throw .approvalOpen }
         if prompt == nil, pausedUntil != nil { throw .paused }
         // Gone before it could be asked for.
@@ -345,7 +362,7 @@ public final class CommandService {
         if let prompt {
             prompt.waiters.append(waiter)
         } else {
-            open(ApprovalRequest(caller, action: action), for: caller, with: waiter)
+            open(ApprovalRequest(caller, action: action, isAlwaysAsked: always), for: caller, with: waiter)
         }
         let outcome = await withTaskCancellationHandler {
             await peer.notify(CommandProtocol.encode(CommandResponse.waitingForApproval))
@@ -363,7 +380,7 @@ public final class CommandService {
         else { throw .refused }
         // Everything started from the Dock or Finder shares launchd's session, so an approval there is for this
         // request only, and there is no grant to read.
-        guard caller.session.isLaunchd || renewGrant(of: caller.session) else { throw .refused }
+        guard always || caller.session.isLaunchd || renewGrant(of: caller.session) else { throw .refused }
     }
 
     private func renewGrant(of session: CallerIdentity.Session) -> Bool {
@@ -432,7 +449,7 @@ public final class CommandService {
         case .allowed:
             session.noteActivity()
             // Made here, in the same turn as the answer, so that a lock that follows ends it.
-            if !prompt.caller.session.isLaunchd {
+            if prompt.request.coversSession {
                 let instant = now()
                 grants[prompt.caller.session] = CommandGrant(
                     program: prompt.request.program, app: prompt.request.app, approved: instant, lastUsed: instant)
@@ -503,6 +520,8 @@ public final class CommandService {
                 let shown = titled(name, onlyLogins: name.kind ?? .login == .login)
                 try await authorize(ApprovalRequest.editing(changes, of: shown), from: peer)
                 return try edit(name, changes)
+            case .move(let names, let place):
+                return try await move(names, to: place, from: peer)
             }
         } catch let error as CommandError {
             return .failed(error)
@@ -575,6 +594,59 @@ public final class CommandService {
         return .saved(login.id, changed: changed)
     }
 
+    private func move(_ names: [LoginName], to place: ItemPlace, from peer: LocalPeer) async throws(CommandError) -> CommandResponse {
+        guard !names.isEmpty else { throw .badRequest }
+        try requireUnlocked()
+        let found = items(names, toMoveTo: place)
+        let isAlwaysAsked = place == .recentlyDeleted
+        // Who may read the vault can know at once that a name is wrong. Others are told nothing before the user agrees.
+        if isAlwaysAsked, hasGrant(peer), case .failure(let response) = found { return response }
+        try await authorize(ApprovalRequest.moving(shown(names, found), to: place), always: isAlwaysAsked, from: peer)
+        // Looked up again: meanwhile they may have been changed or deleted, and a name may mean another item.
+        switch items(names, toMoveTo: place) {
+        case .failure(let response): return response
+        case .items(let items):
+            let ids = items.map(\.id)
+            guard case .items(let asked) = found, asked.map(\.id) == ids else { throw .refused }
+            guard let vault = session.vault else { throw .vaultLocked }
+            let edits = ItemEdits(place == .recentlyDeleted ? .setDeleted(true) : .setArchived(place == .archive), of: ids)
+            let changed = Set(vault.effective(edits).ids)
+            vault.apply(LoginBatch(edits: edits))
+            try save()
+            return .moved(ids.map { MovedItem(id: $0, changed: changed.contains($0)) })
+        }
+    }
+
+    private enum Found {
+        case items([Credential])
+        /// The answer for the first name that does not mean one item.
+        case failure(CommandResponse)
+    }
+
+    /// Every item that `names` mean, once.
+    private func items(_ names: [LoginName], toMoveTo place: ItemPlace) -> Found {
+        guard let vault = session.vault else { return .failure(.failed(.vaultLocked)) }
+        var items: [Credential] = [], ids = Set<UUID>()
+        for (index, name) in names.enumerated() {
+            do {
+                let item = try vault.item(name, toMoveTo: place)
+                if ids.insert(item.id).inserted { items.append(item) }
+            } catch {
+                return .failure(.valueFailed(index, error))
+            }
+        }
+        return .items(items)
+    }
+
+    /// What the prompt calls them: as they are in the vault, or as they were named if one of them was not found.
+    private func shown(_ names: [LoginName], _ found: Found) -> [LoginName] {
+        guard case .items(let items) = found else { return names }
+        return items.map {
+            LoginName($0.title.value.isEmpty ? $0.id.uuidString : $0.title.value,
+                      username: $0.username.value.isEmpty ? nil : $0.username.value, kind: $0.kind)
+        }
+    }
+
     private func save() throws(CommandError) {
         do { try session.saveUnsavedChanges() } catch { throw .saveFailed }
     }
@@ -587,8 +659,12 @@ public final class CommandService {
         case .unlocked: .unlocked
         case .unreachable: .unreachable
         }
-        let grant = identify(peer).flatMap { grants[$0.session] }
-        return CommandStatus(vault: vault, grant: grant.map { !Self.hasEnded($0, now()) } ?? false)
+        return CommandStatus(vault: vault, grant: hasGrant(peer))
+    }
+
+    private func hasGrant(_ peer: LocalPeer) -> Bool {
+        guard let grant = identify(peer).flatMap({ grants[$0.session] }) else { return false }
+        return !Self.hasEnded(grant, now())
     }
 
     private func lock() -> CommandResponse {

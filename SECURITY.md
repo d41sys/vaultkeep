@@ -54,7 +54,7 @@ Command-line access is off until you turn it on. While it is on, the app listens
 
 VaultKeep asks you before a terminal session can use the vault, and you confirm with Touch ID or your Mac password. If your account has no password, a click is enough.
 
-An approval covers **everything started in that terminal session**, including install scripts and other programs you run there, and lets them read logins, secure notes and cards, those in the archive too, and add and change logins. It ends after 10 minutes without use, after 12 hours, when the vault locks, when VaultKeep quits, when you turn access off or when you revoke it under Settings, Command Line.
+An approval covers **everything started in that terminal session**, including install scripts and other programs you run there, and lets them read logins, secure notes and cards, those in the archive too, add and change items, and move them into and out of the archive. It does not let them delete: VaultKeep asks about every `vaultkeep delete`, names the items, and only moves them to Recently Deleted. An approval ends after 10 minutes without use, after 12 hours, when the vault locks, when VaultKeep quits, when you turn access off or when you revoke it under Settings, Command Line.
 
 `vaultkeep run` gives the values you name to the command you name, as environment variables. That command, what it starts and any other program running as you can read them while it runs. They are not written to disk or put in an argument, and what the command prints is not filtered.
 

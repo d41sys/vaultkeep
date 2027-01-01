@@ -19,13 +19,16 @@ For VaultKeep 0.2 on macOS 15 or later. See the [README](README.md#command-line)
 | `run -- <command>` | Starts a command with values from the vault as environment variables | yes | yes |
 | `add` | Saves a new login, secure note or card | yes | no |
 | `edit <item>` | Changes a login, secure note or card | yes | no |
+| `archive <item>...` | Puts items in the archive | yes | no |
+| `unarchive <item>...` | Takes items out of the archive | yes | no |
+| `delete <item>...` | Moves items to Recently Deleted | yes, asks every time | no |
 | `git-credential <operation>` | Gives git the username and password of a website | yes | no |
 | `generate` | Prints a new password or passphrase | needs neither | needs neither |
 | `lock` | Locks the vault | yes, no approval | no |
 
 `vaultkeep --version` prints the version. `vaultkeep --help` and `vaultkeep help <command>` print help. `vaultkeep` without a command is wrong usage.
 
-There is no command that deletes an item, unlocks the vault or changes custom fields.
+There is no command that removes an item for good, puts a deleted one back, unlocks the vault or changes custom fields.
 
 What is in Recently Deleted is never listed or found.
 
@@ -37,7 +40,7 @@ The command and the app of version 0.1 do not work with those of 0.2: the comman
 
 `run` takes secure notes only by their identifier, and a card by its title only for a field that just a card has.
 
-With `get` and `copy`, a login goes before a secure note or card of the same title, so a script that reads a login keeps getting that login. Use `--kind note` or `--kind card` for the other one. `copy` and `get --field` always need `--kind` to take a secure note or card by its title: if the login a script means is gone, they fail with code 13 and do not take another secret. An identifier needs no `--kind`. Items in the archive are found only with `--archived`. `totp` and `edit` find only logins that are not in the archive; `edit` takes a secure note or card with `--kind`.
+With `get` and `copy`, a login goes before a secure note or card of the same title, so a script that reads a login keeps getting that login. Use `--kind note` or `--kind card` for the other one. `copy` and `get --field` always need `--kind` to take a secure note or card by its title: if the login a script means is gone, they fail with code 13 and do not take another secret. An identifier needs no `--kind`. Items in the archive are found only with `--archived`. `totp` and `edit` find only logins that are not in the archive; `edit` takes a secure note or card with `--kind`. `archive`, `unarchive` and `delete` put no kind before another.
 
 ## Output
 
@@ -230,6 +233,27 @@ Changes only the fields you give and prints the identifier. A replaced password 
 | `--clear-notes` | Remove the notes, except the text of a secure note |
 | `--clear-totp` | Remove the one-time-code secret |
 
+## archive, unarchive, delete
+
+```sh
+vaultkeep archive "Old mail"
+vaultkeep unarchive "Old mail"
+vaultkeep delete "Old router" "Old card"
+vaultkeep delete "Old router" --username admin
+```
+
+`archive` puts items in the archive, where they are not listed with the others, filled in or suggested. `unarchive` takes them out. `delete` moves items to Recently Deleted, in the archive or not. They stay there for 30 days, and you put them back in the app.
+
+Each takes one or more logins, secure notes or cards, and prints their identifiers. If one name matches nothing (code 13) or more than one item (code 14), nothing is changed. A login and a secure note of the same title are more than one: use `--kind` or the identifier. An item that already is where you want it succeeds and says that nothing changed.
+
+VaultKeep asks before **every** `delete`, also in a terminal you have approved, and the prompt names each item. That approval is for this one command and lets nothing else in. If there are too many items to show, the command exits with 64 and nothing changes: name fewer at a time.
+
+| Option | Meaning |
+|---|---|
+| `--username <username>` | Only the login with this username. For one item |
+| `--kind <kind>` | Only `login`, `note` or `card` |
+| `--json` | Print JSON |
+
 ## generate
 
 ```sh
@@ -271,6 +295,8 @@ Secret values are left out unless you use `--reveal`. A secret custom field that
 vaultkeep list --json | jq -r '.logins[].title'
 ```
 
+`archive`, `unarchive` and `delete` print an array with one object for each item: `id` and `changed`, which is false if the item was there already.
+
 ## git-credential
 
 Git asks this command for the password or access token of a website, so that no token has to be in a file. Set it for one host, here GitHub:
@@ -300,9 +326,9 @@ If no login fits, the vault is locked or you refuse, git asks you as usual. Git 
 | 15 | The login already exists |
 | 16 | Wrong master password, or a damaged or unsupported file (`--vault`) |
 | 126, 127 | The command of `run` could not be started, or was not found. Any other code after the command has started is its own |
-| 64 | Wrong usage, including a one-time-code secret that cannot be used as input, a login left without title, username and password, or too many websites to show |
+| 64 | Wrong usage, including a one-time-code secret that cannot be used as input, a login left without title, username and password, or too many websites or items to show |
 
-If `add` or `edit` cannot save to disk, the change stays in the app and the command exits with 1. See the app.
+If `add`, `edit`, `archive`, `unarchive` or `delete` cannot save to disk, the change stays in the app and the command exits with 1. See the app.
 
 ## Approvals
 
@@ -315,6 +341,7 @@ The first command that needs the vault makes VaultKeep show a prompt. It names t
 - An unanswered prompt closes after 60 seconds. Ctrl-C closes it.
 - After you refuse, or a prompt times out, or you cancel the confirmation, no new prompt opens for 60 seconds, for any terminal. The same happens if two prompts within a minute are given up by the command that asked. Approved terminals keep working. You can end the pause in Settings.
 - Only one prompt is open at a time.
+- `delete` asks every time. See [archive, unarchive, delete](#archive-unarchive-delete).
 
 ### Coding agents and other programs that start new sessions
 

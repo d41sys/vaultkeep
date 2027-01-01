@@ -108,6 +108,21 @@ extension UnlockedVault {
         guard !forValue else { throw .needsKind }
         return other
     }
+
+    /// The one item `name` means for a command that moves it. One that is elsewhere goes before one of the same name that
+    /// is in `place` already. No kind goes before another here: what is deleted must be clear.
+    public func item(_ name: LoginName, toMoveTo place: ItemPlace) throws(CommandError) -> Credential {
+        let named = items.filter { name.kind == nil || $0.kind == name.kind }
+        let elsewhere = switch place {
+        case .archive: named.filter { !$0.archived.value }
+        case .list: named.filter(\.archived.value)
+        case .recentlyDeleted: named
+        }
+        do { return try elsewhere.login(name) } catch {
+            guard error == .noSuchLogin else { throw error }
+        }
+        do { return try named.login(name) } catch { throw error == .noSuchLogin ? .noSuchItem : error }
+    }
 }
 
 /// The values a command gives a card. A nil one is left as it is.
@@ -349,7 +364,7 @@ extension UnlockedVault {
             return .eachValue(found)
         case .totp(let name):
             return .code(try credentials.login(name).currentCode())
-        case .status, .lock, .copy, .add, .edit:
+        case .status, .lock, .copy, .add, .edit, .move:
             throw .badRequest
         }
     }

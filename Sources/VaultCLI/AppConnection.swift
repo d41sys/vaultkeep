@@ -108,6 +108,9 @@ enum AppConnection {
         case .tooManyWebsites:
             fail("The websites are too many or too long to show when VaultKeep asks for approval. Nothing was changed. "
                  + "Set them in the app.", code: 64)
+        case .tooManyItems:
+            fail("These are too many items to show when VaultKeep asks for approval. Nothing was changed. Name fewer at a time.",
+                 code: 64)
         case .emptyLogin:
             fail("The login would have no title, username or password. Nothing was changed.", code: 64)
         case .unusableTOTP:
