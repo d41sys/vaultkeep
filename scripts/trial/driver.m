@@ -72,6 +72,17 @@ static void collect(id element, NSWindow *window, int depth, NSMutableArray *ele
 
 static NSArray *lastElements;
 
+/// The windows a person sees, front to back. Panels and popovers come first: `orderedWindows` leaves them out.
+static NSArray<NSWindow *> *seenWindows(void) {
+    NSArray *ordered = NSApp.orderedWindows;
+    NSMutableArray *seen = [NSMutableArray new];
+    for (NSWindow *window in NSApp.windows) if (![ordered containsObject:window]) [seen addObject:window];
+    [seen addObjectsFromArray:ordered];
+    return [seen filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSWindow *window, NSDictionary *unused) {
+        return window.isVisible && window.frame.size.height > 60;
+    }]];
+}
+
 static NSArray *readWindows(void) {
     // Without this SwiftUI says nothing of what is in a window, unless some other program on this Mac asked before.
     static dispatch_once_t once;
@@ -83,8 +94,8 @@ static NSArray *readWindows(void) {
     });
     NSMutableArray *elements = [NSMutableArray new], *list = [NSMutableArray new];
     // Nobody sees the windows of a hidden app, whatever they say of themselves.
-    for (NSWindow *window in NSApp.isHidden ? @[] : NSApp.orderedWindows)
-        if (window.isVisible && window.frame.size.height > 60) collect(window, window, 0, elements, list);
+    for (NSWindow *window in NSApp.isHidden ? @[] : seenWindows())
+        collect(window, window, 0, elements, list);
     lastElements = elements;
     return list;
 }
@@ -229,8 +240,7 @@ static void letHide(BOOL may) {
 /// Pictures of the app's own windows, front to back.
 static NSArray *pictures(NSString *path) {
     NSMutableArray *written = [NSMutableArray new];
-    for (NSWindow *window in NSApp.orderedWindows) {
-        if (!window.isVisible || window.frame.size.height <= 60) continue;
+    for (NSWindow *window in seenWindows()) {
         CGImageRef image = takePicture(window);
         if (!image) continue;
         NSString *file = written.count ? [NSString stringWithFormat:@"%@-%lu.png", path, written.count + 1]

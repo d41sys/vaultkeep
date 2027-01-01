@@ -4,6 +4,8 @@ import { createInterface } from 'node:readline';
 import { start } from './processes.mjs';
 import { inTime, until } from './until.mjs';
 
+const is = ({ label, value }, text) => (text instanceof RegExp ? text.test(label) || text.test(value) : label === text || value === text);
+
 export class App {
   #process;
   #waiting = new Map();
@@ -59,11 +61,11 @@ export class App {
     return [...new Set(seen)].join(' | ').slice(0, 600);
   }
 
-  /** Waits for an element with this text; `wanted` can narrow it down by `window` and `role`. */
+  /** Waits for an element with this text, or one that this expression matches; `wanted` can narrow it down by `window` and `role`. */
   async find(text, wanted = {}) {
     return until(async () => {
       const elements = await this.read();
-      const index = elements.findIndex((e) => (e.label === text || e.value === text)
+      const index = elements.findIndex((e) => is(e, text)
         && Object.entries(wanted).every(([key, value]) => e[key] === value));
       return index >= 0 && { ...elements[index], index };
     }, async () => `the app does not show "${text}", but: ${await this.text(wanted.window)}`);
@@ -83,7 +85,7 @@ export class App {
   async press(code, flags, characters) { await this.#ask('press', { code, flags, characters }); }
 
   /** Whether something on screen has this text, right now. */
-  async shows(text) { return (await this.read()).some((e) => e.label === text || e.value === text); }
+  async shows(text) { return (await this.read()).some((e) => is(e, text)); }
 
   /** Opens the invented vault of Sources/TrialVault, if it is locked. */
   async unlock() {

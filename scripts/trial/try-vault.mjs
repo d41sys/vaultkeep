@@ -127,10 +127,10 @@ await trial.run(async () => {
     await app.find('Enter the file’s password');
     await app.type('for-the-file\r');
     // Everything in it is in the vault already.
-    await app.find('Already saved, skipped');
+    await app.find('Finish Without Importing');
     await look('export-keepass-read');
     await app.click('Cancel');
-    await gone('Already saved, skipped');
+    await gone('Finish Without Importing');
   });
 
   await step('An image of a QR code is pasted into a new login', async () => {
@@ -193,17 +193,18 @@ await trial.run(async () => {
   });
 
   await step('All one-time codes are on one page, and Return copies one', async () => {
+    const harbor = /^Harbor Code, maitran, Code/;
     await search('One-Time Codes\r');
     await app.find('Search one-time codes', { role: 'AXTextField' });
-    await app.find('Harbor Code');
+    await app.find(harbor);
     await look('codes');
     await app.type('Northwind');
-    await gone('Harbor Code');
+    await gone(harbor);
     await app.type('\r');
     await app.find('Copied code of “Northwind Mail”');
     await until(async () => /^[0-9]{6}$/.test(await app.clipboard()), 'no code was copied');
     // Esc empties the search, then leaves the page.
-    await app.find('Harbor Code');
+    await app.find(harbor);
     await app.find('Search items and tools', { role: 'AXTextField' });
   });
 
@@ -213,8 +214,8 @@ await trial.run(async () => {
     await app.menu('Duplicate Item…');
     await app.find('New Login');
     await look('duplicate');
-    // The username has the keyboard.
-    await app.type('2');
+    // The username has the keyboard, and is selected.
+    await app.type('mai2');
     await app.click('Save Login');
     await gone('Save Login');
     await app.find('Old Forum copy, mai2');
@@ -226,7 +227,7 @@ await trial.run(async () => {
   await step('A tag gets another name everywhere, until that is undone', async () => {
     await app.menu('Manage Tags…');
     await app.find('Tags');
-    await app.pick('personal');
+    await app.pick('personal, 2 items');
     await look('tags');
     await app.type('\r');
     await app.click('Name', { role: 'AXTextField' });
@@ -236,9 +237,9 @@ await trial.run(async () => {
     await app.find('There is a tag “work” already. Every item with “personal” gets it instead.');
     await look('tags-merge');
     await app.click('Make One Tag');
-    await gone('personal');
+    await gone('personal, 2 items');
     await app.click('Undo');
-    await app.find('personal');
+    await app.find('personal, 2 items');
     await app.click('Done');
     await app.find('Search items and tools', { role: 'AXTextField' });
   });
@@ -269,7 +270,7 @@ await trial.run(async () => {
     await look('doubles-compare');
     await app.click('Make One Login');
     await app.find('Made 2 logins one');
-    await app.find('No double logins');
+    await app.find(/^No double logins/);
     await app.click('Undo');
     await app.find('1 account is saved more than once');
     await app.click('Back');
