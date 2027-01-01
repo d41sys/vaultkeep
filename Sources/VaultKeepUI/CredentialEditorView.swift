@@ -373,6 +373,8 @@ struct CredentialEditorView: View {
                     Section("Notes") {
                         TextField("Notes", text: $draft.notes, axis: .vertical)
                             .lineLimit(3...12)
+                            .plainTextEntry()
+                            .writingToolsBehavior(.disabled)
                     }
                 }
 
@@ -473,6 +475,8 @@ struct CredentialEditorView: View {
             TextField("Title", text: $draft.title)
             TextField("Text", text: $draft.notes, axis: .vertical)
                 .lineLimit(6...)
+                .plainTextEntry()
+                .writingToolsBehavior(.disabled)
         } footer: {
             if showsNoteTitleHint {
                 Text(Self.noteTitleHint)

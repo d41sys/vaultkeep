@@ -88,7 +88,7 @@ struct RecentlyDeletedView: View {
             VKAction(title: LoginCommand.putBack.title(for: item), systemImage: LoginCommand.putBack.systemImage,
                      shortcut: .init(.return, modifiers: [])) {
                 // Holding Return must not empty the list.
-                if let event = NSApp.currentEvent, event.type == .keyDown, event.isARepeat { return }
+                if NSEvent.isHeldKey { return }
                 if let item = target() { putBack(item) }
             },
             VKAction(title: LoginCommand.delete.title(for: item), systemImage: LoginCommand.delete.systemImage,
@@ -150,7 +150,7 @@ struct RecentlyDeletedView: View {
         #endif
         reportingErrors(to: $errorMessage) {
             try model.session.restore(item.id)
-            status.show("Put back “\(item.displayTitle)”")
+            status.show("Put back “\(item.displayTitle)”" + (item.archived.value ? " in the archive" : ""))
         }
     }
 
@@ -159,8 +159,11 @@ struct RecentlyDeletedView: View {
         moveSelection(from: ids)
         #endif
         reportingErrors(to: $errorMessage) {
-            try model.session.remove(ids)
-            status.show(ids.count == 1 ? "Deleted for good" : "Deleted \(ids.count) items for good")
+            switch try model.session.remove(ids) {
+            case 0: status.show("Nothing deleted: put back on another device")
+            case 1: status.show("Deleted for good")
+            case let count: status.show("Deleted \(count) items for good")
+            }
         }
     }
 }

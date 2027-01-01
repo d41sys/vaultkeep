@@ -84,8 +84,7 @@ struct CredentialDetailView: View {
                 .lineLimit(2)
                 .accessibilityAddTraits(.isHeader)
             let subtitle = c.kind == .login ? (text: c.primaryHost ?? "", spoken: c.primaryHost ?? "") : c.subtitle
-            // An untitled note is called what the subtitle says.
-            let showsSubtitle = !subtitle.text.isEmpty && subtitle.text != c.displayTitle
+            let showsSubtitle = !subtitle.text.isEmpty
             if showsSubtitle || c.archived.value {
                 HStack(spacing: VKSpace.xs) {
                     if showsSubtitle {

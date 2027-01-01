@@ -504,7 +504,8 @@ struct SavePasswordView: View {
                 LabeledContent("Website", value: URLMatcher.site(draft.site)?.host ?? draft.site)
             } footer: {
                 if let existing {
-                    Text("Updates the password of “\(existing.displayTitle)”.")
+                    Text("Updates the password of “\(existing.displayTitle)”"
+                         + (existing.archived.value ? " and takes it out of the archive." : "."))
                 }
             }
             Section {

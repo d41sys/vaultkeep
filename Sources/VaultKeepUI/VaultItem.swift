@@ -178,7 +178,7 @@ struct LoginRow<Marks: View, Trailing: View>: View {
         HStack(spacing: VKSpace.xs) {
             MonogramAvatar(credential, size: .small)
             Group {
-                if account.text.isEmpty || account.text == credential.displayTitle {
+                if account.text.isEmpty {
                     title(spoken: credential.displayTitle)
                 } else {
                     TitleAndAccount(accountAlignment: accountAlignment) {

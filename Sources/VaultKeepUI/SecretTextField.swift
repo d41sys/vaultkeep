@@ -188,7 +188,7 @@ private struct MacSecretTextField: NSViewRepresentable {
 
 /// Gives the field an editor of its own. The window's shared one also serves ordinary fields.
 private final class SecretFieldCell: NSTextFieldCell {
-    let editor = SecretFieldEditor()
+    let editor = SecretFieldEditor(isFieldEditor: true)
 
     override func fieldEditor(for controlView: NSView) -> NSTextView? { editor }
 }
@@ -262,7 +262,8 @@ private final class SecretFieldEditor: NSTextView {
         if isEscape, !isFieldEditor, !hasMarkedText() { nextResponder?.keyDown(with: event) } else { super.keyDown(with: event) }
     }
 
-    convenience init(isFieldEditor: Bool = true) {
+    /// Without a default: `init()` is the one of `NSView`, which sets nothing of this.
+    convenience init(isFieldEditor: Bool) {
         self.init(frame: .zero)
         self.isFieldEditor = isFieldEditor
         isRichText = false

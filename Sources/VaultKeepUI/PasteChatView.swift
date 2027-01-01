@@ -152,9 +152,17 @@ struct DraftCard: View {
                 .accessibilityLabel("Use as one-time code")
                 .accessibilityHint(note)
             }
+            #if os(macOS)
+            SecretTextArea("Notes", text: $item.draft.notes, minHeight: 0) { model.copy($0) }
+                .padding(.vertical, VKSpace.hair)
+                .vkField("Notes")
+            #else
             TextField("Notes", text: $item.draft.notes, axis: .vertical)
                 .lineLimit(1...5)
+                .plainTextEntry()
+                .writingToolsBehavior(.disabled)
                 .vkField("Notes")
+            #endif
         }
 
         if !item.draft.customFields.isEmpty {

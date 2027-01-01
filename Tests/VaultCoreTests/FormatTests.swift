@@ -397,6 +397,7 @@ private func makeVault() throws -> UnlockedVault { try .create(password: "pw", k
         #expect(CardNumber("378282246310005").grouped == "3782 822463 10005")
         #expect(CardNumber("4111-1111 11111111").grouped == "4111 1111 1111 1111")
         #expect(CardNumber("4111111111111111").lastDigits == "1111" && CardNumber("12345").lastDigits.isEmpty)
+        #expect(CardNumber("in the safe, PIN 4321").lastDigits.isEmpty)
     }
 }
 

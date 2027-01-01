@@ -56,7 +56,8 @@ extension Credential {
             return (account, account)
         case .note:
             // Never its first line: a recovery phrase is plain words, so nothing tells a secret line from a harmless one.
-            return (kind.title, kind.title)
+            // One without a title is called just that.
+            return displayTitle == kind.title ? ("", "") : (kind.title, kind.title)
         case .card:
             let details = card?.details ?? CardDetails()
             let number = CardNumber(details.number)

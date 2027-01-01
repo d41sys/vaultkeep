@@ -449,7 +449,10 @@ struct MainView: View {
         case .toggleArchive:
             perform = { make(.setArchived(credential.id, !credential.archived.value)) }
         case .delete:
-            perform = { make(.delete(credential.id)) }
+            perform = {
+                // The next item is selected at once. Holding the keys must not delete that one too.
+                if !NSEvent.isHeldKey { make(.delete(credential.id)) }
+            }
         case .putBack, .showActions:
             return nil
         }
