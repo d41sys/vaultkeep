@@ -113,7 +113,7 @@ import VaultCore
     }
 
     /// 1 is that of the command of version 0.1, which would take secure notes for logins.
-    @Test(arguments: [1, 3]) @MainActor func theAppRefusesAnotherProtocolVersion(version: Int) async throws {
+    @Test(arguments: [1, CommandProtocol.version + 1]) @MainActor func theAppRefusesAnotherProtocolVersion(version: Int) async throws {
         let app = try RunningApp()
         app.turnOnAccess()
         try await app.createVault()
@@ -126,7 +126,7 @@ import VaultCore
         #expect(app.session.vault != nil)
     }
 
-    @Test(arguments: [1, 3]) @MainActor func anAnswerInAnotherProtocolVersionAsksToUpdateVaultKeep(version: Int) async throws {
+    @Test(arguments: [1, CommandProtocol.version + 1]) @MainActor func anAnswerInAnotherProtocolVersionAsksToUpdateVaultKeep(version: Int) async throws {
         let app = try RunningApp()
         let other = LocalSocketServer(path: app.socket, maxMessageLength: 1024, tooLargeReply: Data()) { _, _ in
             Data("{\"name\":\"vaultkeep-cli\",\"version\":\(version)}\n{\"something\":\"new\"}".utf8)

@@ -88,7 +88,8 @@ public struct ItemSearch: Sendable {
             case .tag: item.tags.value
             case nil, .kind, .mark, .part: item.searchedTexts
             }
-            return SearchQuery.finds([text], in: values)
+            // The blanks between quoted words are read as one, so those of the item are too.
+            return SearchQuery.finds([text], in: text.contains(" ") ? values.map(Self.spaced) : values)
         case .kind(let kind): return item.kind == kind
         case .isFavorite: return item.favorite.value
         case .isArchived: return item.archived.value
@@ -98,6 +99,11 @@ public struct ItemSearch: Sendable {
     }
 
     // MARK: Reading
+
+    private static func isSpace(_ character: Character) -> Bool { character.unicodeScalars.allSatisfy(\.properties.isWhitespace) }
+
+    /// `text` with one space between its words.
+    private static func spaced(_ text: some StringProtocol) -> String { text.split(whereSeparator: isSpace).joined(separator: " ") }
 
     private struct Part {
         var field: Field?
@@ -109,7 +115,6 @@ public struct ItemSearch: Sendable {
     private static func parts(of text: String) -> [Part] {
         var parts: [Part] = []
         var rest = text[...]
-        func isSpace(_ character: Character) -> Bool { character.unicodeScalars.allSatisfy(\.properties.isWhitespace) }
         while let start = rest.firstIndex(where: { !isSpace($0) }) {
             rest = rest[start...]
             var part = Part(value: "")
@@ -128,7 +133,7 @@ public struct ItemSearch: Sendable {
                 rest = rest.dropFirst()
                 let end = rest.firstIndex(of: "\"") ?? rest.endIndex
                 part.isQuoted = true
-                part.value = rest[..<end].split(whereSeparator: isSpace).joined(separator: " ")
+                part.value = spaced(rest[..<end])
                 rest = rest[end...].dropFirst()
             } else {
                 let end = rest.firstIndex(where: isSpace) ?? rest.endIndex
