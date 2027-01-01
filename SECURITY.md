@@ -12,7 +12,7 @@ The vault key is a random 256-bit key. It encrypts each login, and the list of g
 
 Someone who gets the file can try to guess your master password on their own computer, so choose a long one. Without the password, the file still shows:
 
-- how many logins it holds, counting deleted ones, and the approximate size of each;
+- how many items it holds, counting deleted ones, and the approximate size of each;
 - roughly how many generated passwords it keeps;
 - roughly when it last changed, and when the master password was last set;
 - random identifiers, change counters and the Argon2id settings.
@@ -26,6 +26,7 @@ A Backup Folder gets encrypted copies of the vault file. Whoever can read the fo
 - **Malware running as your user.** It can do what you can do: imitate the app, read what you type and what a terminal shows, read the clipboard, or replace the app.
 - **A changed or older vault file.** Someone who can write the file can remove logins or put back an earlier version, and VaultKeep does not notice.
 - **An unlocked, unattended Mac.** Anyone there can read your logins in the app. Lock the screen, which also locks VaultKeep.
+- **Programs that record the screen.** VaultKeep asks macOS to leave its windows out of screenshots, recordings and shared screens, unless you turn that off in Settings. It guards against showing a password by accident, not against malware. Apple does not promise that it works: on macOS 26 and 27 it did in our tests, while on macOS 15 a running screen share could show the window after you changed what you share. It does nothing against a camera, and does not cover the windows that macOS shows for AutoFill.
 - **The clipboard.** While a copied password is on it, other programs can read it. VaultKeep clears it after 90 seconds, when it locks and when it quits, and keeps it off your other devices. Programs that record clipboard history may ignore the marks that ask them not to.
 - **A forgotten master password.** There is no recovery.
 

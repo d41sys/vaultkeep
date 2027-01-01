@@ -247,6 +247,18 @@ private func sync(_ a: Device, _ b: Device, batchSize: Int = SyncEngine.defaultB
         #expect(await mac.state.pairedDevices.isEmpty)
     }
 
+    /// A version that does not know the archive, the trash or cards would send records back without them.
+    @Test func anOlderVersionIsRefusedBeforeAnythingIsSent() async throws {
+        let mac = try Device("Mac")
+        let invite = await mac.invite()
+        let (h, old) = await run({ try await mac.host(invite, over: $0) }, { channel in
+            try await channel.send(Handshake.encode(Handshake.Hello(version: 1, device: UUID(), ephemeral: Data(count: 32))))
+            return try Handshake.decode(Handshake.Reply.self, from: await channel.receive())
+        })
+        #expect(failure(h) == .unsupportedVersion(1))
+        guard case .reject(.protocolViolation) = try old.get() else { return #expect(Bool(false), "not refused") }
+    }
+
     @Test func expiredInviteIsRejected() async throws {
         let mac = try Device("Mac"), phone = try Device("iPhone", password: nil)
         let issued = Date().addingTimeInterval(-PairingInvite.lifetime - 1)

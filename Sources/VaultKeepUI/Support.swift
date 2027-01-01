@@ -195,6 +195,7 @@ enum ErrorText {
         case .authenticationFailed, .rejectedByPeer(.authenticationFailed):
             "The devices could not verify each other. Scan the code again."
         case .vaultMismatch, .rejectedByPeer(.vaultMismatch): "This device already holds a different vault."
+        case .unsupportedVersion, .rejectedByPeer(.protocolViolation): SyncCoordinator.differentVersions
         case .rejectedByPeer(let reason): "The other device refused the connection (\(reason.rawValue))."
         case .channelClosed: "The connection closed."
         default: "Sync failed: \(error)"
