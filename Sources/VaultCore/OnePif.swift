@@ -186,6 +186,7 @@ private enum OnePif {
             let count = item.fields.count
             sectionField(&item, raw, in: section)
             if let field = raw as? Object, let name = field["n"] as? String, item.fields.count > count {
+                item.fields[count].id = name
                 imported[name, default: []].append((field["k"] as? String ?? "", item.fields[count].value))
             }
         }
@@ -207,7 +208,9 @@ private enum OnePif {
                 if item.username.hasSameBytes(as: username) { continue }
             }
             if holds(imported, key, value) { continue }
+            let count = item.fields.count
             item.keep(key == "password" ? "Password" : key, value)
+            if item.fields.count > count { item.fields[count].id = key }
         }
         return item
     }

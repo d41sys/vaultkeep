@@ -107,7 +107,7 @@ public final class CommandCoordinator {
         guard !pending.isAuthenticating else { return }
         pendingApproval?.isAuthenticating = true
         let reason = pending.request.coversSession
-            ? "let this terminal session read and change your logins"
+            ? "let this terminal session read your items, including notes and cards, and change your logins"
             : "answer one vaultkeep command"
         authenticating = Task { [authentication] in
             let allowed = await authentication.confirm(reason)

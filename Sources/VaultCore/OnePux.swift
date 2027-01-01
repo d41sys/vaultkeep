@@ -183,6 +183,8 @@ private struct OnePux {
             return
         }
         if content is NSNull || content as? String == "" { return }
+        let count = item.fields.count
+        defer { if item.fields.count > count { item.fields[count].id = field["id"] as? String ?? "" } }
         if type == "file" {
             if let name = (content as? Object).flatMap(attachmentName) {
                 item.attachments.append(name)

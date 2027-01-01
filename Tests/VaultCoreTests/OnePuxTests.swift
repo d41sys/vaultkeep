@@ -12,14 +12,14 @@ import Testing
     }
 
     private func preview(_ items: [String], _ vault: UnlockedVault) throws -> ImportPreview {
-        try LoginImport(onePux: File.archive(items: items)).preview(against: vault.credentials)
+        try LoginImport(onePux: File.archive(items: items)).preview(against: vault.items)
     }
 
     /// The logins an import of `items` into an empty vault adds.
     private func imported(_ items: [String]) throws -> [Credential] {
         let vault = try vault()
         vault.apply(try preview(items, vault).batch(choices: [:]))
-        return vault.credentials
+        return vault.items
     }
 
     private func login(_ items: String...) throws -> Credential {
@@ -125,8 +125,7 @@ import Testing
         #expect(!login.customFields.value.contains { $0.isSecret })
     }
 
-    @Test(arguments: [("002", "credit card"), ("003", "secure note"), ("004", "identity"), ("110", "server"),
-                      ("999", "1Password item")])
+    @Test(arguments: [("004", "identity"), ("101", "bank account"), ("110", "server"), ("999", "1Password item")])
     func everyOtherItemTypeIsALoginWithoutUsernameOrPasswordTaggedWithItsType(category: String, tag: String) throws {
         let section = File.section("", [("username", #"{"string":"root"}"#), ("password", #"{"concealed":"pw"}"#)])
         let details = File.login(username: "bob", password: "web") + #","sections":[\#(section)],"password":"other""#
@@ -147,8 +146,187 @@ import Testing
         #expect(preview.added.map(\.draft.tags) == [["Personal"], ["Work"]])
     }
 
-    @Test func archivedItemsAreTagged() throws {
-        #expect(try login(File.item(state: "archived")).tags.value == ["archived"])
+    @Test(arguments: ["001", "002", "003", "110"])
+    func archivedItemsGoToTheArchive(category: String) throws {
+        let item = try login(File.item(category: category, state: "archived"))
+
+        #expect(item.archived.value)
+        #expect(!item.tags.value.contains("archived"))
+        #expect(try !login(File.item(category: category)).archived.value)
+    }
+
+    @Test func aSecureNoteIsASecureNote() throws {
+        let section = File.section("", [("room", #"{"string":"12"}"#)])
+        let note = try login(File.item(category: "003", title: "Nhà", url: "", overview: #""tags":["home"]"#,
+                                       details: #""notesPlain":"Khoá cửa\nsố 12","sections":[\#(section)]"#))
+
+        #expect(note.kind == .note)
+        #expect(note.title.value == "Nhà" && note.notes.value == "Khoá cửa\nsố 12")
+        #expect(note.tags.value == ["home"])
+        #expect(note.customFields.value.map(\.value) == ["12"])
+    }
+
+    /// Titles are in every list, and the first line can be the secret.
+    @Test func anUntitledNoteIsNotNamedByItsTextAndFoundAgain() throws {
+        func note(_ text: String, favorite: Int = 0) -> String {
+            File.item(category: "003", title: "", url: "", favorite: favorite, details: #""notesPlain":"\#(text)""#)
+        }
+        let vault = try vault()
+        vault.apply(try preview([note("1111-2222"), note("3333")], vault).batch(choices: [:]))
+
+        #expect(vault.items.map(\.title.value) == ["Secure Note", "Secure Note"])
+        #expect(try preview([note("1111-2222"), note("3333")], vault).alreadySaved == [1, 2])
+        // Having no title makes no two notes the same one; having the same text does.
+        #expect(try preview([note("4444")], vault).added.count == 1)
+        #expect(try preview([note("3333", favorite: 1)], vault).completions.map(\.differences) == [[.favorite]])
+    }
+
+    /// The card is saved as the login version 0.1 made of it. A password that joins it has no place in a card.
+    @Test(arguments: [false, true])
+    func aCardMadeOfSeveralRowsKeepsAPasswordAsAField(passwordFirst: Bool) throws {
+        func card(_ more: String) -> String {
+            File.item(category: "002", title: "Visa", url: "", details: #"""
+                "sections":[{"title":"","name":"","fields":[
+                {"title":"number","id":"ccnum","value":{"creditCardNumber":"4111111111111111"}}\#(more)]}]
+                """#)
+        }
+        let old = try vault([CredentialDraft(title: "Visa", customFields: [secret("number", "4111111111111111")], tags: ["credit card"])])
+        let rows = [card(#",{"title":"limit","id":"limit","value":{"string":"100"}}"#),
+                    File.item(category: "005", title: "Visa", url: "", details: #""password":"hunter2""#)]
+        let preview = try preview(passwordFirst ? rows.reversed() : rows, old)
+
+        let choices = Dictionary(uniqueKeysWithValues: (preview.completions + preview.conflicts).map { ($0.number, ConflictChoice.add) })
+        let made = (preview.batch(choices: choices).added).map(\.draft)
+        #expect(made.filter { $0.kind == .card }.map(\.card.number) == ["4111111111111111"])
+        #expect(made.allSatisfy { $0.kind == .login || $0.password.isEmpty })
+        #expect(made.contains { $0.password == "hunter2" || $0.customFields.contains { $0.value == "hunter2" && $0.isSecret } })
+    }
+
+    private static let card = File.item(category: "002", title: "Visa", url: "", details: #"""
+        "notesPlain":"blue","sections":[{"title":"","name":"","fields":[
+        {"title":"tên","id":"cardholder","value":{"string":"NGUYỄN A"}},
+        {"title":"type","id":"type","value":{"creditCardType":"visa"}},
+        {"title":"number","id":"ccnum","value":{"creditCardNumber":"4111111111111111"}},
+        {"title":"verification number","id":"cvv","value":{"concealed":"032"}},
+        {"title":"expiry date","id":"expiry","value":{"monthYear":202708}},
+        {"title":"valid from","id":"validFrom","value":{"monthYear":202008}}]},
+        {"title":"Details","name":"details","fields":[{"title":"PIN","id":"pin","value":{"concealed":"0077"}},
+        {"title":"limit","id":"creditLimit","value":{"string":"100"}}]}]
+        """#)
+
+    @Test func aCreditCardIsACardAndWhatHasNoPlaceIsAField() throws {
+        let card = try login(Self.card)
+
+        #expect(card.kind == .card)
+        #expect(card.card?.details == CardDetails(holder: "NGUYỄN A", number: "4111111111111111", expiry: "08/2027",
+                                                  code: "032", pin: "0077"))
+        #expect(card.customFields.value.map { "\($0.name)=\($0.value)" } == ["type=visa", "valid from=2020-08", "limit=100"])
+        #expect(card.notes.value == "blue" && card.tags.value.isEmpty)
+    }
+
+    /// The vault as version 0.1 left it after this file: everything a login, with a tag for what it was.
+    @Test func whatVersionOneImportedAsLoginsIsNotAddedAgain() throws {
+        let items = [Self.card, File.item(category: "003", title: "Nhà", url: "", state: "archived", details: #""notesPlain":"one""#),
+                     File.item(state: "archived", details: File.login(username: "bob", password: "pw"))]
+        func field(_ name: String, _ value: String, _ isSecret: Bool) -> CustomField { .init(name: name, value: value, isSecret: isSecret) }
+        let old = try vault([
+            CredentialDraft(title: "Visa", notes: "blue", customFields: [
+                field("tên", "NGUYỄN A", false), field("type", "visa", false), field("number", "4111111111111111", true),
+                field("verification number", "032", true), field("expiry date", "2027-08", false),
+                field("valid from", "2020-08", false), field("PIN", "0077", true), field("limit", "100", false),
+            ], tags: ["credit card"]),
+            CredentialDraft(title: "Nhà", notes: "one", tags: ["secure note", "archived"]),
+            CredentialDraft(title: "Example", urls: ["https://example.com"], username: "bob", password: "pw", tags: ["archived"]),
+        ])
+
+        let again = try preview(items, old)
+        #expect(again.alreadySaved == [1, 2, 3])
+        #expect(again.added.isEmpty && again.conflicts.isEmpty && again.completions.isEmpty)
+        #expect(again.notImported(choices: [:]).isEmpty)
+
+        // One that 1Password changed since is an update of the old login, and a secure note if the user wants both.
+        let changed = File.item(category: "003", title: "Nhà", url: "", details: #""notesPlain":"two""#)
+        let conflict = try preview([changed], old)
+        #expect(conflict.added.isEmpty && conflict.conflicts.map(\.canUpdate) == [true])
+        #expect(conflict.batch(choices: [1: .add]).added.map(\.draft.kind) == [.note])
+        old.apply(conflict.batch(choices: [1: .update]))
+        #expect(old.items.count == 3)
+        #expect(old.items.contains { $0.title.value == "Nhà" && $0.kind == .login && $0.notes.value == "two" })
+        #expect(try preview([changed], old).alreadySaved == [1])
+    }
+
+    @Test func aSecureNoteIsNotTakenForALoginOfThatName() throws {
+        let vault = try vault([CredentialDraft(title: "GitHub", urls: ["https://github.com"], password: "pw")])
+
+        let preview = try preview([File.item(category: "003", title: "GitHub", url: "", details: #""notesPlain":"codes""#)], vault)
+
+        #expect(preview.added.map(\.draft.kind) == [.note])
+    }
+
+    /// Without the tag that version 0.1 gave, or with a code of its own, a login of that name is not the note.
+    @Test(arguments: [CredentialDraft(title: "Home", notes: "mine"), CredentialDraft(title: "Home", totpSecret: "JBSWY3DPEHPK3PXP"),
+                      CredentialDraft(title: "Home", tags: ["wireless router"]),
+                      CredentialDraft(title: "Home", totpSecret: "JBSWY3DPEHPK3PXP", tags: ["secure note"])])
+    func aSecureNoteIsNotPutIntoALoginWithoutAPassword(login: CredentialDraft) throws {
+        let preview = try preview([File.item(category: "003", title: "Home", url: "", details: #""notesPlain":"codes""#)], vault([login]))
+
+        #expect(preview.added.map(\.draft.kind) == [.note])
+        #expect(preview.completions.isEmpty && preview.conflicts.isEmpty)
+    }
+
+    /// The archive is not a tag, and the user keeps the item where it is.
+    @Test func archivingANoteInTheFileDoesNotTagItsOldLogin() throws {
+        let vault = try vault([CredentialDraft(title: "Home", notes: "codes", tags: ["secure note"])])
+        let item = File.item(category: "003", title: "Home", url: "", state: "archived", details: #""notesPlain":"codes""#)
+
+        #expect(try preview([item], vault).alreadySaved == [1])
+    }
+
+    @Test func twoNotesOfOneTitleAreBothKeptAndAChangedOneIsAConflict() throws {
+        func note(_ text: String) -> String { File.item(category: "003", title: "Code", url: "", details: #""notesPlain":"\#(text)""#) }
+        let vault = try vault()
+        vault.apply(try preview([note("one"), note("two")], vault).batch(choices: [:]))
+        #expect(vault.items.map(\.notes.value).sorted() == ["one", "two"])
+        #expect(try preview([note("one"), note("two")], vault).alreadySaved == [1, 2])
+
+        let changed = try preview([note("three")], vault)
+        #expect(changed.added.isEmpty)
+        #expect(changed.conflicts.map(\.differences) == [[.notes]])
+    }
+
+    @Test(arguments: ["08/27", "8/2027", "08 / 27"])
+    func anExpiryDateIsTheSameHoweverItIsWritten(saved: String) throws {
+        let vault = try vault()
+        vault.apply(try preview([Self.card], vault).batch(choices: [:]))
+        let card = try #require(vault.items.first)
+        var draft = CredentialDraft(card)
+        draft.card.expiry = saved
+        try vault.update(card.id, to: draft)
+        #expect(try preview([Self.card], vault).alreadySaved == [1])
+
+        draft.card.expiry = "09/27"
+        try vault.update(card.id, to: draft)
+        let other = try preview([Self.card], vault)
+        #expect(other.conflicts.map(\.replaced) == [[.cardExpiry]])
+    }
+
+    @Test func cardsAreComparedByTheirValues() throws {
+        func row(_ title: String, _ card: CardDetails) throws -> ImportPreview {
+            let source = try vault([CredentialDraft(title: title, kind: .card, card: card)])
+            return try LoginImport(CSVExport.data(source.items)).preview(against: saved.items)
+        }
+        let saved = try vault([CredentialDraft(title: "Visa", kind: .card, card: CardDetails(number: "4111 1111 1111 1111", code: "1"))])
+
+        #expect(try row("Visa", CardDetails(number: "4111111111111111", code: "1")).alreadySaved == [2])
+        #expect(try row("Visa", CardDetails(number: "5555555555554444", code: "1")).added.count == 1)
+        #expect(try row("Visa", CardDetails(number: "4111111111111111", pin: "9")).completions.map(\.differences) == [[.cardPIN]])
+        let other = try row("Visa", CardDetails(number: "4111111111111111", code: "2"))
+        #expect(other.conflicts.map(\.differences) == [[.cardCode]])
+        #expect(other.conflicts.map(\.replaced) == [[.cardCode]])
+
+        saved.apply(other.batch(choices: [2: .update]))
+        #expect(saved.items.map(\.card?.code.value) == ["2"])
+        #expect(saved.items[0].customFields.value == [secret("Previous security code", "1")])
     }
 
     @Test(arguments: [(#""trashed":true"#, "active"), ("", "trashed")])
@@ -407,7 +585,7 @@ import Testing
         let cards = [card("number", "4111"), card(secondField, "4222")]
         let vault = try vault()
         vault.apply(try preview(cards, vault).batch(choices: [:]))
-        #expect(vault.credentials.count == 2)
+        #expect(vault.items.count == 2)
         #expect(try preview(cards, vault).alreadySaved == [1, 2])
 
         // Also when the vault has only one of them.
@@ -416,18 +594,18 @@ import Testing
         let second = try preview(cards, other)
         #expect(second.completions.isEmpty)
         other.apply(second.batch(choices: [:]))
-        #expect(other.credentials.count == 2)
+        #expect(other.items.count == 2)
 
         // Whichever of the two the file gives first.
         let reversed = try self.vault()
         reversed.apply(try preview([cards[0]], reversed).batch(choices: [:]))
         reversed.apply(try preview([cards[1], cards[0]], reversed).batch(choices: [:]))
-        #expect(reversed.credentials.count == 2)
+        #expect(reversed.items.count == 2)
 
         // Also when both could complete a card that has no number yet.
-        let bare = try self.vault([CredentialDraft(title: "Visa", tags: ["Credit Card"])])
+        let bare = try self.vault([CredentialDraft(title: "Visa", tags: ["credit card"])])
         bare.apply(try preview(cards, bare).batch(choices: [:]))
-        #expect(bare.credentials.count == 2)
+        #expect(bare.items.count == 2)
     }
 
     /// Items that are one login: the vault gets what each of them has, in one login, whichever comes first.
@@ -1050,6 +1228,33 @@ import Testing
 
         #expect(preview.alreadySaved.count == LoginImport.rowLimit)
         print("20,000 \(scheme) items against 20,000 logins: \(elapsed)")
+        #expect(elapsed < .seconds(60))
+    }
+
+    /// Untitled notes that all start alike: each is told apart only by a later line of its text.
+    @Test func twentyThousandUntitledNotesAreComparedInGoodTime() throws {
+        func notes(_ version: String) -> LoginImport {
+            LoginImport(onePassword: (0..<LoginImport.rowLimit).map { number in
+                ImportItem(type: "secure note", notes: "Wi-Fi\nnetwork \(number)\npassword \(version)")
+            })
+        }
+        let vault = try vault()
+        var start = ContinuousClock.now
+        let first = notes("one").preview(against: [])
+        print("20,000 untitled notes into an empty vault: \(ContinuousClock.now - start)")
+        #expect(first.added.count == LoginImport.rowLimit)
+        vault.apply(first.batch(choices: [:]))
+
+        start = ContinuousClock.now
+        let again = notes("one").preview(against: vault.items)
+        print("the same 20,000 notes again: \(ContinuousClock.now - start)")
+        #expect(again.alreadySaved.count == LoginImport.rowLimit)
+
+        start = ContinuousClock.now
+        let changed = notes("two").preview(against: vault.items)
+        let elapsed = ContinuousClock.now - start
+        print("20,000 changed notes: \(elapsed)")
+        #expect(changed.alreadySaved.isEmpty)
         #expect(elapsed < .seconds(60))
     }
 }

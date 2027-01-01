@@ -3,7 +3,8 @@ import UniformTypeIdentifiers
 import VaultCore
 import VaultPlatform
 
-/// Adds a login (`existing == nil`, starting from `prefill`) or edits one. `onSaved` receives the saved login's id.
+/// Adds an item (`existing == nil`, starting from `prefill`, which says its kind) or edits one. `onSaved` receives the
+/// saved item's id.
 struct CredentialEditorView: View {
     let model: AppModel
     let existingID: UUID?
@@ -16,6 +17,7 @@ struct CredentialEditorView: View {
     @State private var newTag = ""
     @State private var showGenerator = false
     @State private var errorMessage: String?
+    @FocusState private var isNumberFocused: Bool
     #if os(macOS)
     @State private var codeImage: CodeImageImport
     @State private var isChoosingImage = false
@@ -49,13 +51,17 @@ struct CredentialEditorView: View {
         #endif
     }
 
+    private var kind: ItemKind { original.kind }
+
+    private var screenTitle: String { "\(existingID == nil ? "New" : "Edit") \(kind.title)" }
+
     private var totpSecret: String { draft.totpSecret.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private var previewTitle: String {
         let trimmed = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { return trimmed }
         if let host = draft.urls.lazy.compactMap({ URLMatcher.site($0)?.host }).first { return host }
-        return existingID == nil ? "New login" : "Edit login"
+        return "\(existingID == nil ? "New" : "Edit") \(kind.name)"
     }
 
     var body: some View {
@@ -70,7 +76,8 @@ struct CredentialEditorView: View {
     private var macBody: some View {
         VStack(spacing: 0) {
             HStack(spacing: VKSpace.sm) {
-                MonogramAvatar(title: previewTitle, seed: draft.avatarSeed(title: previewTitle), size: .medium)
+                MonogramAvatar(title: previewTitle, seed: draft.avatarSeed(title: previewTitle),
+                               systemImage: kind.pictureSymbol, size: .medium)
                 Text(previewTitle)
                     .font(.title3.weight(.semibold))
                     .lineLimit(1)
@@ -90,43 +97,34 @@ struct CredentialEditorView: View {
                 VStack(spacing: VKSpace.sm) {
                     row("Title") {
                         TextField("Title", text: $draft.title).vkField("Title")
+                        if showsNoteTitleHint { hint(Self.noteTitleHint) }
                     }
-                    row("Username") {
-                        TextField("Username or email", text: $draft.username)
-                            .textContentType(.username)
-                            .plainTextEntry()
-                            .vkField("Username or email")
-                    }
-                    row("Password") {
-                        HStack(spacing: VKSpace.xs) {
-                            RevealableField(title: "Password", text: $draft.password) { model.copy($0) }
-                            Button("Generate…") { showGenerator = true }
-                                .buttonStyle(.vkSecondary)
-                                .accessibilityLabel("Generate a password")
+                    switch kind {
+                    case .login: loginRows
+                    case .card: cardRows
+                    case .note:
+                        row("Text") {
+                            notesField("Text", minHeight: VKLayout.noteMinHeight)
                         }
-                        if !draft.password.isEmpty { StrengthMeter(password: draft.password) }
                     }
-                    Divider()
-                    row("Websites") { URLListEditor(urls: $draft.urls) }
-                    oneTimeCodeRow
                     Divider()
                     row("Tags") { TagEditor(tags: $draft.tags, newTag: $newTag) }
                     row("Custom fields") { CustomFieldsEditor(fields: $draft.customFields) { model.copy($0) } }
-                    row("Notes") {
-                        TextField("Notes", text: $draft.notes, axis: .vertical)
-                            .lineLimit(3...10)
-                            .vkField("Notes")
+                    if kind != .note {
+                        row("Notes") {
+                            notesField("Notes", minHeight: VKLayout.notesMinHeight)
+                        }
                     }
                 }
                 .padding(VKSpace.lg)
             }
 
             VKActionBar(actions: [
-                VKAction(title: "Save Login", systemImage: "checkmark", shortcut: .init("s", modifiers: .command),
+                VKAction(title: "Save \(kind.title)", systemImage: "checkmark", shortcut: .init("s", modifiers: .command),
                          isEnabled: !codeImage.isPending, perform: save),
                 VKAction(title: "Cancel", systemImage: "xmark", shortcut: .cancelAction, perform: { dismiss() }),
             ]) {
-                VKBarTitle(title: existingID == nil ? "New Login" : "Edit Login",
+                VKBarTitle(title: screenTitle,
                            systemImage: existingID == nil ? "plus.circle.fill" : "pencil.circle.fill")
             }
         }
@@ -170,6 +168,55 @@ struct CredentialEditorView: View {
             }
         }
         .errorAlert($errorMessage)
+    }
+
+    @ViewBuilder
+    private var loginRows: some View {
+        row("Username") {
+            TextField("Username or email", text: $draft.username)
+                .textContentType(.username)
+                .plainTextEntry()
+                .vkField("Username or email")
+        }
+        row("Password") {
+            HStack(spacing: VKSpace.xs) {
+                RevealableField(title: "Password", text: $draft.password) { model.copy($0) }
+                Button("Generate…") { showGenerator = true }
+                    .buttonStyle(.vkSecondary)
+                    .accessibilityLabel("Generate a password")
+            }
+            if !draft.password.isEmpty { StrengthMeter(strength: PasswordStrength(draft)) }
+        }
+        Divider()
+        row("Websites") { URLListEditor(urls: $draft.urls) }
+        oneTimeCodeRow
+    }
+
+    @ViewBuilder
+    private var cardRows: some View {
+        row("Name on card") {
+            TextField("Name on card", text: $draft.card.holder)
+                .plainTextEntry()
+                .vkField("Name on card")
+        }
+        row("Number") {
+            numberField
+            if showsNumberHint { hint(Self.numberHint) }
+        }
+        row("Expiry date") {
+            TextField("MM/YY", text: $draft.card.expiry)
+                .plainTextEntry()
+                .vkField("Expiry date")
+        }
+        row("Security code") { securityCodeField }
+        row("PIN") { pinField }
+    }
+
+    private func hint(_ text: String) -> some View {
+        Text(text)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var oneTimeCodeRow: some View {
@@ -263,55 +310,55 @@ struct CredentialEditorView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
+
+    private func notesField(_ name: String, minHeight: CGFloat) -> some View {
+        SecretTextArea(name, text: $draft.notes, minHeight: minHeight) { model.copy($0) }
+            // With the field's own, the space that centers a line in a field of one line, so the first line stands beside
+            // the label.
+            .padding(.vertical, VKSpace.hair)
+            .vkField(name)
+    }
     #endif
+
+    // MARK: Cards and notes
+
+    private var numberField: some View {
+        // Copied without the gaps between the groups.
+        RevealableField(title: "Number", text: $draft.card.number, shown: Binding(
+            get: { CardNumberText.grouped(draft.card.number) },
+            set: { draft.card.number = CardNumberText.plain($0) })) { model.copy(CardNumberText.plain($0)) }
+            .focused($isNumberFocused)
+    }
+
+    private var securityCodeField: some View {
+        RevealableField(title: "Security code", text: $draft.card.code) { model.copy($0) }
+    }
+
+    private var pinField: some View {
+        RevealableField(title: "PIN", text: $draft.card.pin) { model.copy($0) }
+    }
+
+    /// Not while a number of ordinary length is still being typed.
+    private var showsNumberHint: Bool {
+        let number = CardNumber(draft.card.number)
+        return !number.digits.isEmpty && !number.isPlausible && (!isNumberFocused || number.digits.count >= 16)
+    }
+
+    private static let numberHint = "This does not look like a card number. Check it for a typo. You can save it as it is."
+
+    private var showsNoteTitleHint: Bool {
+        kind == .note && draft.title.allSatisfy(\.isWhitespace) && !draft.notes.allSatisfy(\.isWhitespace)
+    }
+
+    private static let noteTitleHint = "Without a title, lists show it as “\(CredentialDraft.untitledNote)”."
 
     private var iosBody: some View {
         NavigationStack {
             Form {
-                Section {
-                    TextField("Title", text: $draft.title)
-                    TextField("Username or email", text: $draft.username)
-                        .textContentType(.username)
-                        .plainTextEntry()
-                    HStack {
-                        RevealableField(title: "Password", text: $draft.password) { model.copy($0) }
-                        Button {
-                            showGenerator = true
-                        } label: {
-                            Image(systemName: "wand.and.stars")
-                        }
-                        .buttonStyle(.borderless)
-                        .help("Generate a password")
-                        .accessibilityLabel("Generate a password")
-                    }
-                    if !draft.password.isEmpty {
-                        StrengthMeter(password: draft.password)
-                    }
-                }
-
-                Section("Websites") {
-                    URLListEditor(urls: $draft.urls)
-                }
-
-                Section {
-                    TextField("Secret key or otpauth:// link", text: $draft.totpSecret, axis: .vertical)
-                        .plainTextEntry()
-                    if !totpSecret.isEmpty {
-                        if let totp = TOTP(totpSecret) {
-                            HStack {
-                                TOTPCodeView(totp: totp)
-                                Spacer()
-                                CopyFeedbackButton(label: "code") { model.copy(totp.code()) }
-                            }
-                        } else {
-                            UnusableSecretLabel()
-                        }
-                    }
-                } header: {
-                    Text("One-time code")
-                } footer: {
-                    Text("The setup key a website shows when you turn on two-factor authentication.")
-                        .vkFooter()
+                switch kind {
+                case .login: iosLoginSections
+                case .card: iosCardSection
+                case .note: iosNoteSection
                 }
 
                 Section("Tags") {
@@ -322,9 +369,13 @@ struct CredentialEditorView: View {
                     CustomFieldsEditor(fields: $draft.customFields) { model.copy($0) }
                 }
 
-                Section("Notes") {
-                    TextField("Notes", text: $draft.notes, axis: .vertical)
-                        .lineLimit(3...12)
+                if kind != .note {
+                    Section("Notes") {
+                        TextField("Notes", text: $draft.notes, axis: .vertical)
+                            .lineLimit(3...12)
+                            .plainTextEntry()
+                            .writingToolsBehavior(.disabled)
+                    }
                 }
 
                 Section {
@@ -332,7 +383,7 @@ struct CredentialEditorView: View {
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle(existingID == nil ? "New login" : "Edit login")
+            .navigationTitle(screenTitle)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
@@ -352,12 +403,100 @@ struct CredentialEditorView: View {
         }
     }
 
+    @ViewBuilder
+    private var iosLoginSections: some View {
+        Section {
+            TextField("Title", text: $draft.title)
+            TextField("Username or email", text: $draft.username)
+                .textContentType(.username)
+                .plainTextEntry()
+            HStack {
+                RevealableField(title: "Password", text: $draft.password) { model.copy($0) }
+                Button {
+                    showGenerator = true
+                } label: {
+                    Image(systemName: "wand.and.stars")
+                }
+                .buttonStyle(.borderless)
+                .help("Generate a password")
+                .accessibilityLabel("Generate a password")
+            }
+            if !draft.password.isEmpty {
+                StrengthMeter(strength: PasswordStrength(draft))
+            }
+        }
+
+        Section("Websites") {
+            URLListEditor(urls: $draft.urls)
+        }
+
+        Section {
+            TextField("Secret key or otpauth:// link", text: $draft.totpSecret, axis: .vertical)
+                .plainTextEntry()
+            if !totpSecret.isEmpty {
+                if let totp = TOTP(totpSecret) {
+                    HStack {
+                        TOTPCodeView(totp: totp)
+                        Spacer()
+                        CopyFeedbackButton(label: "code") { model.copy(totp.code()) }
+                    }
+                } else {
+                    UnusableSecretLabel()
+                }
+            }
+        } header: {
+            Text("One-time code")
+        } footer: {
+            Text("The setup key a website shows when you turn on two-factor authentication.")
+                .vkFooter()
+        }
+    }
+
+    private var iosCardSection: some View {
+        Section {
+            TextField("Title", text: $draft.title)
+            TextField("Name on card", text: $draft.card.holder)
+                .autocorrectionDisabled()
+            numberField
+            TextField("Expiry date (MM/YY)", text: $draft.card.expiry)
+                .plainTextEntry()
+            securityCodeField
+            pinField
+        } footer: {
+            if showsNumberHint {
+                Text(Self.numberHint)
+                    .vkFooter()
+            }
+        }
+    }
+
+    private var iosNoteSection: some View {
+        Section {
+            TextField("Title", text: $draft.title)
+            TextField("Text", text: $draft.notes, axis: .vertical)
+                .lineLimit(6...)
+                .plainTextEntry()
+                .writingToolsBehavior(.disabled)
+        } footer: {
+            if showsNoteTitleHint {
+                Text(Self.noteTitleHint)
+                    .vkFooter()
+            }
+        }
+    }
+
     private func save() {
         // A tag typed without Return is meant too.
         draft.tags.addTag(newTag)
         newTag = ""
         reportingErrors(to: $errorMessage) {
-            let cleaned = try draft.cleaned(savedSecret: existingID == nil ? "" : original.totpSecret)
+            let cleaned: CredentialDraft
+            do {
+                cleaned = try draft.cleaned(savedSecret: existingID == nil ? "" : original.totpSecret)
+            } catch DraftError.empty {
+                errorMessage = kind.emptyDraftMessage
+                return
+            }
             let id: UUID
             if let existingID {
                 // The record may have changed by sync, AutoFill or the browser while the form was open:
@@ -518,7 +657,7 @@ struct PasswordGeneratorView: View {
                         Label(problem, systemImage: "exclamationmark.triangle")
                             .foregroundStyle(VKTextColor.warning)
                     } else {
-                        StrengthMeter(password: generated)
+                        StrengthMeter(strength: PasswordStrength(generated))
                     }
                 }
 

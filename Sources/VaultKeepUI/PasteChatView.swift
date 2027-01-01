@@ -22,9 +22,16 @@ final class DraftItem: Identifiable {
     /// Identifies the run of failed saves this login was added in.
     private var failingSince: Date?
 
-    init(_ draft: CredentialDraft) {
+    /// What version 0.1 made of this secure note or card, if it is from a file it could read.
+    private let asLogin: CredentialDraft?
+
+    init(_ draft: CredentialDraft, asLogin: CredentialDraft? = nil) {
         self.draft = draft
+        self.asLogin = asLogin
     }
+
+    /// The logins that version 0.1 made of this item. They have all it came with, so there is nothing to update.
+    func oldLogins(in vault: UnlockedVault) -> [Credential] { asLogin.map(vault.logins(madeOf:)) ?? [] }
 
     /// Call right after adding or updating the login in the vault.
     func settle(_ outcome: Outcome, in session: VaultSession) {
@@ -55,14 +62,21 @@ struct DraftCard: View {
 
     private var duplicates: [Credential] {
         _ = model.session.revision
-        return model.session.vault?.duplicates(ofPasted: item.draft) ?? []
+        guard let vault = model.session.vault else { return [] }
+        let same = vault.duplicates(ofPasted: item.draft)
+        return same.isEmpty ? item.oldLogins(in: vault) : same
     }
 
     private var previewTitle: String {
         let t = item.draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !t.isEmpty { return t }
         if let host = item.draft.urls.lazy.compactMap({ URLMatcher.site($0)?.host }).first { return host }
-        return item.draft.username.isEmpty ? "Login" : item.draft.username
+        if !item.draft.username.isEmpty { return item.draft.username }
+        return switch item.draft.kind {
+        case .login: "Login"
+        case .card: "Card"
+        case .note: CredentialDraft.untitledNote
+        }
     }
 
     var body: some View {
@@ -132,13 +146,28 @@ struct DraftCard: View {
                     .font(.headline)
                     .vkField("Title")
             }
-            TextField("Username or email", text: $item.draft.username)
-                .plainTextEntry()
-                .vkField("Username or email")
-            RevealableField(title: "Password", text: $item.draft.password) { model.copy($0) }
-            URLListEditor(urls: $item.draft.urls)
-            SecretTextField(title: "One-time code secret", text: $item.draft.totpSecret) { model.copy($0) }
-                .vkField("One-time code secret")
+            switch item.draft.kind {
+            case .login:
+                TextField("Username or email", text: $item.draft.username)
+                    .plainTextEntry()
+                    .vkField("Username or email")
+                RevealableField(title: "Password", text: $item.draft.password) { model.copy($0) }
+                URLListEditor(urls: $item.draft.urls)
+                SecretTextField(title: "One-time code secret", text: $item.draft.totpSecret) { model.copy($0) }
+                    .vkField("One-time code secret")
+            case .card:
+                TextField("Name on card", text: $item.draft.card.holder)
+                    .plainTextEntry()
+                    .vkField("Name on card")
+                RevealableField(title: "Number", text: $item.draft.card.number) { model.copy($0) }
+                TextField("MM/YY", text: $item.draft.card.expiry)
+                    .plainTextEntry()
+                    .vkField("Expiry date")
+                RevealableField(title: "Security code", text: $item.draft.card.code) { model.copy($0) }
+                RevealableField(title: "PIN", text: $item.draft.card.pin) { model.copy($0) }
+            case .note:
+                EmptyView()
+            }
             if !item.draft.totpSecret.isEmpty, TOTP(item.draft.totpSecret) == nil {
                 UnusableSecretLabel()
                     .font(.callout)
@@ -152,9 +181,17 @@ struct DraftCard: View {
                 .accessibilityLabel("Use as one-time code")
                 .accessibilityHint(note)
             }
+            #if os(macOS)
+            SecretTextArea("Notes", text: $item.draft.notes, minHeight: 0) { model.copy($0) }
+                .padding(.vertical, VKSpace.hair)
+                .vkField("Notes")
+            #else
             TextField("Notes", text: $item.draft.notes, axis: .vertical)
                 .lineLimit(1...5)
+                .plainTextEntry()
+                .writingToolsBehavior(.disabled)
                 .vkField("Notes")
+            #endif
         }
 
         if !item.draft.customFields.isEmpty {
@@ -177,15 +214,16 @@ struct DraftCard: View {
             }
             .padding(.top, VKSpace.hair)
         } else {
+            let canUpdate = duplicates[0].kind == item.draft.kind
             VStack(alignment: .leading, spacing: VKSpace.xs) {
                 Label {
                     VStack(alignment: .leading, spacing: VKSpace.xxs) {
                         Text(duplicates.count == 1 ? "Already in your vault"
-                             : "\(duplicates.count) similar logins in your vault")
+                             : "\(duplicates.count) similar items in your vault")
                             .fontWeight(.medium)
                             .foregroundStyle(VKTextColor.warning)
                         if duplicates.count == 1 {
-                            Text(label(for: duplicates[0]))
+                            Text(duplicates[0].choiceLabel)
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -194,23 +232,25 @@ struct DraftCard: View {
                         .foregroundStyle(.orange)
                 }
                 .font(.callout)
-                if duplicates.count > 1 {
+                if canUpdate, duplicates.count > 1 {
                     Picker("Update", selection: Binding(
                         get: { item.updateTarget ?? duplicates[0].id },
                         set: { item.updateTarget = $0 })) {
                         ForEach(duplicates) { duplicate in
-                            Text(label(for: duplicate)).tag(duplicate.id)
+                            Text(duplicate.choiceLabel).tag(duplicate.id)
                         }
                     }
                 }
-                if let note = codeNote(updating: target(among: duplicates)) {
+                if canUpdate, let note = codeNote(updating: target(among: duplicates)) {
                     Text(note)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 VKButtonRow { fillsWidth in
-                    Button("Update existing") { update(duplicates) }
-                        .buttonStyle(.vk(isPrimary: true, fillsWidth: fillsWidth))
+                    if canUpdate {
+                        Button("Update existing") { update(duplicates) }
+                            .buttonStyle(.vk(isPrimary: true, fillsWidth: fillsWidth))
+                    }
                     Button("Save as new", action: saveNew)
                         .buttonStyle(.vk(isPrimary: false, fillsWidth: fillsWidth))
                     Button("Discard", action: discard)
@@ -218,11 +258,6 @@ struct DraftCard: View {
                 }
             }
         }
-    }
-
-    private func label(for credential: Credential) -> String {
-        credential.username.value.isEmpty ? credential.displayTitle
-                                          : "\(credential.displayTitle) · \(credential.username.value)"
     }
 
     private func target(among duplicates: [Credential]) -> Credential {
@@ -281,20 +316,26 @@ struct SaveAllNewButton: View {
     @State private var errorMessage: String?
     @State private var isSaving = false
 
+    /// Without those that version 0.1 has saved as logins.
+    private var open: [DraftItem] {
+        guard let vault = model.session.vault else { return [] }
+        return items.filter { $0.outcome == nil && $0.oldLogins(in: vault).isEmpty }
+    }
+
     private var newItems: [DraftItem] {
         _ = model.session.revision
         guard let vault = model.session.vault else { return [] }
-        let open = items.filter { $0.outcome == nil }
+        let open = open
         return vault.newLogins(among: open.map(\.draft)).map { open[$0] }
     }
 
     var body: some View {
         let pending = newItems
         if pending.count > 1 {
-            Button(isSaving ? "Saving…" : "Save all \(pending.count) new logins") {
+            Button(isSaving ? "Saving…" : "Save all \(pending.count) new items") {
                 isSaving = true
                 // All of them or none: a second try then adds no login twice.
-                let open = items.filter { $0.outcome == nil }
+                let open = open
                 for item in open { item.isSaving = true }
                 Task {
                     defer {
@@ -306,10 +347,10 @@ struct SaveAllNewButton: View {
                         for (index, login) in saved {
                             open[index].settle(.saved(login.displayTitle), in: model.session)
                         }
-                        let logins = saved.count == 1 ? "1 login" : "\(saved.count) logins"
+                        let items = saved.count == 1 ? "1 item" : "\(saved.count) items"
                         // None are new if another process has saved them meanwhile.
                         announce(saved.isEmpty ? "Already in your vault"
-                                 : model.session.failedSave == nil ? "Saved \(logins)" : "\(logins) not saved yet")
+                                 : model.session.failedSave == nil ? "Saved \(items)" : "\(items) not saved yet")
                     } catch {
                         errorMessage = ErrorText.message(for: error)
                     }
@@ -579,7 +620,7 @@ struct PasteChatView: View {
             conversation.isParsing = false
             conversation.entries.append(.init(kind: result.drafts.isEmpty
                 ? .nothingFound
-                : .parsed(result.drafts.map(DraftItem.init), result.source)))
+                : .parsed(result.drafts.map { DraftItem($0) }, result.source)))
         }
     }
 }

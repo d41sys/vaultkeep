@@ -38,6 +38,8 @@ public struct Omission: Sendable, Equatable {
         /// The whole row, which the user left out, or which only repeats one the user left out.
         case skipped
         case unreadable
+        /// A row whose kind of item is not known, or is not the one its values are of.
+        case wrongKind
         /// Nothing in it that can be imported.
         case empty
         case attachment(String)
@@ -75,7 +77,7 @@ public struct Omission: Sendable, Equatable {
             case .fields: 4
             case .title: 5
             case .skipped: 6
-            case .unreadable: 7
+            case .unreadable, .wrongKind: 7
             case .empty: 8
             case .attachment: 9
             case .unknown, .setting, .outsideItems, .folder, .besideData: 10
@@ -111,6 +113,11 @@ public struct LoginImport: Sendable {
     let unusableCodes: [Int]
     /// What each item is called, by its number. Empty where rows are told apart by their numbers.
     var names: [Int: String] = [:]
+    /// The secure notes and cards as version 0.1 saved them from the same file, as logins, by number. The vault can still
+    /// have them so.
+    var asLogins: [Int: ImportPreview.Addition] = [:]
+    /// Those of `unreadable` that are so because of the kind of item they say they are.
+    var wrongKind: Set<Int> = []
     /// The numbers of the items in the trash, which are left out.
     var trashed: [Int] = []
     var attachments: [ImportAttachment] = []
@@ -209,6 +216,11 @@ public struct ImportPreview: Sendable {
             }
             if draft.isOtherCode(than: existing.totpSecret.value) { fields.append(.totp) }
             if !existing.notes.value.isEmpty, !existing.notes.value.holdsNotes(draft.notes) { fields.append(.notes) }
+            if draft.kind == .card, let card = existing.card?.details {
+                fields += ImportField.ofCard.filter { field in
+                    field.ofCard.map { !card[keyPath: $0].isEmpty } == true && !card.holds(field, of: draft.card)
+                }
+            }
             return fields
         }
 
@@ -372,7 +384,7 @@ extension LoginImport {
                                     },
                                     attachments: attachments, alwaysOmitted: [])
         var omitted = leftOut.map { Omission(nil, .column($0)) }
-        omitted += unreadable.map { .init($0, .unreadable) } + empty.map { .init($0, .empty) }
+        omitted += unreadable.map { .init($0, wrongKind.contains($0) ? .wrongKind : .unreadable) } + empty.map { .init($0, .empty) }
         omitted += trashed.map { .init($0, .trashed) } + attachments.map { .init($0.number, .attachment($0.file)) }
         omitted += unknown
         omitted += rows.compactMap {
@@ -381,13 +393,18 @@ extension LoginImport {
         var saved = HeldValues<UUID>(titleCounts: false), read = HeldValues<Int>(titleCounts: true), candidates = DuplicateIndex()
         // In a set order, so that of several logins that have a row the same one is taken every time.
         for login in logins.sorted(by: { $0.precedes($1) }) {
+            try saved.insert(FilledLogin(login), as: login.id, check: check)
+            if !login.archived.value { candidates.insert(login) }
+        }
+        for login in logins.filter(\.archived.value).sorted(by: { $0.precedes($1) }) {
             try check()
-            saved.insert(FilledLogin(login), as: login.id)
             candidates.insert(login)
         }
         // The logins that rows of the file have as they are saved now.
         var kept: Set<UUID> = []
         var groups: [MatchedRows] = []
+        // The rows that match a login version 0.1 made of a secure note or card, as they would be added.
+        var asItems: [Int: ImportPreview.Addition] = [:]
         // The group of each matched row, and of each login that rows only add to.
         var matched: [Int: Int] = [:], joinable: [UUID: Int] = [:]
         // The saved login that has each row that one holds, itself or through the row it repeats.
@@ -396,7 +413,13 @@ extension LoginImport {
         let inFile = Set(rows.map(\.draft.password))
         // Looked up before any row is matched: a login the file has as it is stands for that item, also for the rows
         // before it, and no other item changes what it has.
-        let holders = try rows.map { try saved.holder(of: $0, check: check) }
+        let holders = try rows.map { row in
+            let holder = try saved.holder(of: row, check: check)
+            guard holder == nil || holder?.title != row.title,
+                  let old = try asLogins[row.number].flatMap({ try saved.holder(of: $0, check: check) })
+            else { return holder }
+            return old.title == row.title ? old : holder ?? old
+        }
         for holder in holders { if let holder { kept.insert(holder.id) } }
         for (row, holder) in zip(rows, holders) {
             try check()
@@ -404,7 +427,9 @@ extension LoginImport {
             // the vault it came from.
             let earlier = isOwnFile || holder != nil ? nil : try read.holder(of: row, check: check)
             // Also a row that a login has: a later one can say the same, on this import as on the next.
-            if !isOwnFile, earlier == nil { read.insert(FilledLogin(row.draft, history: row.history), as: row.number) }
+            if !isOwnFile, earlier == nil {
+                try read.insert(FilledLogin(row.draft, history: row.history), as: row.number, check: check)
+            }
             // A login that has everything goes before the rows read so far.
             if holder != nil || earlier != nil {
                 preview.alreadySaved.append(row.number)
@@ -421,10 +446,26 @@ extension LoginImport {
                 continue
             }
             // As `UnlockedVault.duplicates(of:)` looks at it; what gets saved stays as the file has it.
-            let draft = (try? row.draft.cleaned()) ?? row.draft
-            let duplicates = candidates.duplicates(of: draft).sorted { $0.precedes($1) }
+            var row = row, duplicates: [Credential]
+            if row.draft.kind == .login {
+                duplicates = candidates.duplicates(of: (try? row.draft.cleaned()) ?? row.draft).sorted { $0.precedes($1) }
+            } else {
+                duplicates = candidates.items(like: row.draft)
+                if duplicates.isEmpty, let login = asLogins[row.number] {
+                    duplicates = candidates.duplicates(of: login.draft).filter { $0.isMade(of: login.draft, as: row.draft.kind) }
+                        .sorted { $0.precedes($1) }
+                    // An update leaves it a login, so it gets what a login would.
+                    if !duplicates.isEmpty {
+                        asItems[row.number] = row
+                        row = login
+                    }
+                }
+            }
             /// Whether the login lacks of the row only what it cannot take.
-            func blocks(_ login: Credential) -> Bool { saved.lacksOnlyRefused(login.id, of: row) }
+            func blocks(_ login: Credential, check: () throws -> Void) rethrows -> Bool {
+                try check()
+                return saved.lacksOnlyRefused(login.id, of: row)
+            }
             /// Whether an update would replace a password of the login that the file no longer has.
             func outdates(_ login: Credential) -> Bool {
                 let saved = login.password.value
@@ -432,15 +473,19 @@ extension LoginImport {
             }
             // The username decides before the website: an update writes the row's over the login's. A login with the
             // row's own address and an outdated password goes before one that would not take the address.
-            let matches = UnlockedVault.byCloseness(duplicates, to: row.draft.username).first ?? []
-            let own = matches.filter { saved[$0.id].hasAny(of: row.draft.urls) }
-            guard let existing = own.first(where: blocks) ?? own.first(where: outdates) ?? duplicates.first(where: blocks)
-                ?? own.first ?? matches.first
-            else {
+            func closest(check: () throws -> Void) rethrows -> Credential? {
+                // These have none of that, and thousands can share a title.
+                if row.draft.kind != .login { return duplicates.first }
+                let matches = UnlockedVault.byCloseness(duplicates, to: row.draft.username).first ?? []
+                let own = matches.filter { saved[$0.id].hasAny(of: row.draft.urls) }
+                return try own.first { try blocks($0, check: check) } ?? own.first(where: outdates)
+                    ?? duplicates.first { try blocks($0, check: check) } ?? own.first ?? matches.first
+            }
+            guard let existing = try closest(check: check) else {
                 preview.added.append(row)
                 continue
             }
-            let isBlocked = blocks(existing)
+            let isBlocked = try blocks(existing, check: check)
             // No row updates a login that a row is left out for.
             if isBlocked { kept.insert(existing.id) }
             matched[row.number] = groups.count
@@ -471,7 +516,8 @@ extension LoginImport {
         for group in groups where group.completes { kept.insert(group.existing.id) }
         for group in groups {
             try check()
-            let match = try group.match(with: saved[group.existing.id], canUpdate: !kept.contains(group.existing.id), check: check)
+            let match = try group.match(with: saved[group.existing.id], canUpdate: !kept.contains(group.existing.id),
+                                        asItems: asItems, check: check)
             if group.completes {
                 preview.completions.append(match)
             } else {
@@ -499,7 +545,9 @@ private struct MatchedRows {
     var completes: Bool { login != nil && !isBlocked }
 
     /// `canUpdate`: no other rows change or keep the login.
-    func match(with saved: FilledLogin, canUpdate: Bool, check: () throws -> Void) rethrows -> ImportPreview.Match {
+    /// `asItems`: rows that are added in another form than they are compared in.
+    func match(with saved: FilledLogin, canUpdate: Bool, asItems: [Int: ImportPreview.Addition],
+               check: () throws -> Void) rethrows -> ImportPreview.Match {
         let first = rows[0], all = rows + repeats
         var login = self.login ?? saved
         if self.login == nil, canUpdate, !isBlocked { login.take(first, replacing: true) }
@@ -515,14 +563,15 @@ private struct MatchedRows {
             otherTitles: Dictionary(uniqueKeysWithValues: all.compactMap { row in
                 row.title.flatMap { $0 == existing.title.value ? nil : (row.number, $0) }
             }),
-            updated: outcome(of: login, for: all, check: check), new: new(for: all, check: check),
+            updated: Self.outcome(of: login, for: all, check: check),
+            new: Self.new(of: rows.map { asItems[$0.number] ?? $0 }, for: all.map { asItems[$0.number] ?? $0 }, check: check),
             differences: differences, oldPasswordsLeftOut: login.missingPasswords(of: rows, check: check).count,
             isBlocked: isBlocked, updateChanges: changes, completes: completes,
             canUpdate: completes || canUpdate && changes && !differences.contains(.title))
     }
 
-    private func outcome(of login: FilledLogin, for rows: [ImportPreview.Addition],
-                         check: () throws -> Void) rethrows -> ImportPreview.Match.Outcome {
+    private static func outcome(of login: FilledLogin, for rows: [ImportPreview.Addition],
+                                check: () throws -> Void) rethrows -> ImportPreview.Match.Outcome {
         let leftOut = try rows.flatMap { row in
             try check()
             return login.leftOut(of: row).map { Omission(row.number, $0) }
@@ -530,23 +579,31 @@ private struct MatchedRows {
         return .init(draft: login.draft, oldPasswords: login.addedPasswords, leftOut: leftOut)
     }
 
-    private func new(for all: [ImportPreview.Addition], check: () throws -> Void) rethrows -> ImportPreview.Match.Outcome {
+    private static func new(of rows: [ImportPreview.Addition], for all: [ImportPreview.Addition],
+                            check: () throws -> Void) rethrows -> ImportPreview.Match.Outcome {
         // Nearly always so, and a new login lacks nothing of its only row.
         guard rows.count > 1 else { return .init(draft: rows[0].draft, oldPasswords: rows[0].history, leftOut: []) }
+        // A card first, then a secure note: only a card has a place for what a card holds.
+        let rows = [ItemKind.card, .note, .login].flatMap { kind in rows.filter { $0.draft.kind == kind } }
         var login = FilledLogin(new: rows[0])
         for row in rows.dropFirst() {
             try check()
             login.take(row)
         }
         try login.remember(rows, check: check)
-        var outcome = try outcome(of: login, for: all, check: check)
+        let filled = try outcome(of: login, for: all, check: check)
+        var draft = filled.draft
+        // One that is in use somewhere is not put away.
+        draft.archived = rows.allSatisfy(\.draft.archived)
         let titles = all.compactMap { row in
             row.title.flatMap { $0 == login.draft.title ? nil : Omission(row.number, .title($0)) }
         }
-        if !titles.isEmpty {
-            outcome = .init(draft: outcome.draft, oldPasswords: outcome.oldPasswords, leftOut: outcome.leftOut + titles)
+        guard draft.kind != .login else {
+            return .init(draft: draft, oldPasswords: filled.oldPasswords, leftOut: filled.leftOut + titles)
         }
-        return outcome
+        // It shows no password, so one that a login of the file brought becomes a field.
+        for old in filled.oldPasswords { draft.add(CustomField(name: "Old password", value: old.password, isSecret: true)) }
+        return .init(draft: (try? draft.cleaned()) ?? draft, oldPasswords: [], leftOut: filled.leftOut + titles)
     }
 }
 
@@ -563,12 +620,13 @@ private struct HeldValues<ID: Hashable> {
     /// What an entry must have to hold a row that has it.
     private enum Value: Hashable {
         case title(String), url(String), username(String), password(String), old(String), field(String), tag(String)
-        case code(TOTP), noteLine(String)
+        case code(TOTP), noteLine(String), number(String)
     }
 
     private static func values(_ draft: CredentialDraft) -> [Value] {
         draft.urls.addresses.map { .url($0) } + draft.customFields.map { .field($0.value) } + draft.tags.map { .tag($0) }
             + [(draft.username, Value.username), (draft.password, Value.password)].filter { !$0.0.isEmpty }.map { $1($0) }
+            + (draft.hasCardNumber ? [.number(CardNumber(draft.card.number).digits)] : [])
     }
 
     subscript(id: ID) -> FilledLogin { entries[indices[id]!].login }
@@ -577,7 +635,7 @@ private struct HeldValues<ID: Hashable> {
         entries[indices[id]!].login.lacksOnlyRefused(of: row)
     }
 
-    mutating func insert(_ login: FilledLogin, as id: ID) {
+    mutating func insert(_ login: FilledLogin, as id: ID, check: () throws -> Void) rethrows {
         let index = entries.count
         entries.append((id, login))
         indices[id] = index
@@ -585,6 +643,7 @@ private struct HeldValues<ID: Hashable> {
         let codes = ([login.draft.totpSecret] + login.draft.codesSetAside).compactMap { TOTP($0) }.map { Value.code($0) }
         let notes = login.draft.notes.lines.map { Value.noteLine($0) }
         for value in Set(Self.values(login.draft)).union(old + codes + notes + [.title(login.draft.title)]) {
+            try check()
             byValue[value, default: []].append(index)
         }
     }
@@ -600,14 +659,23 @@ private struct HeldValues<ID: Hashable> {
         // website can be shared by thousands.
         var values = Self.values(draft) + row.history.map { .old($0.password) }
         if let code = TOTP(draft.totpSecret) { values.append(.code(code)) }
-        if let line = draft.notes.lines.first { values.append(.noteLine(line)) }
-        if titleCounts || draft.isCard, !draft.title.isEmpty { values.append(.title(draft.title)) }
-        let candidates = values.map { byValue[$0] ?? [] }.min { $0.count < $1.count } ?? Array(entries.indices)
+        // All of them: many notes can start alike.
+        for line in draft.notes.lines { values.append(.noteLine(line)) }
+        if titleCounts || draft.isKnownByTitle, !draft.title.isEmpty { values.append(.title(draft.title)) }
+        var candidates: [Int]?
+        for value in values {
+            try check()
+            guard let list = byValue[value] else { return nil }
+            if candidates.map({ list.count < $0.count }) ?? true { candidates = list }
+        }
         var first: (id: ID, title: String)?
-        for index in candidates.prefix(maxCandidates) {
+        for index in (candidates ?? Array(entries.indices)).prefix(maxCandidates) {
             try check()
             let (id, login) = entries[index]
-            guard first == nil || login.draft.title == draft.title else { continue }
+            guard first == nil || login.draft.title == draft.title, login.draft.kind == draft.kind,
+                  // Of two in one file, one of which is in use, that one is not taken for the other.
+                  !titleCounts || login.draft.archived == draft.archived
+            else { continue }
             if login.lacks(draft, titleCounts: titleCounts).isEmpty, login.holds(row.history) {
                 if draft.title.isEmpty || login.draft.title == draft.title { return (id, login.draft.title) }
                 first = first ?? (id, login.draft.title)
@@ -623,8 +691,21 @@ private struct DuplicateIndex {
     /// By host, and by every domain the host is a subdomain of.
     private var byHost: [String: [Credential]] = [:], bySubdomain: [String: [Credential]] = [:]
     private var byName: [String: [Credential]] = [:]
+    /// Secure notes and cards by title, in the order they were inserted, and cards by number.
+    private var byTitle: [ItemKind: [String: [Credential]]] = [:], byNumber: [String: [Credential]] = [:]
+    private var withoutNumber: [String: [Credential]] = [:]
+    /// Secure notes by their text.
+    private var byText: [String: [Credential]] = [:]
 
     mutating func insert(_ login: Credential) {
+        guard login.kind == .login else {
+            let title = login.title.value.lowercased()
+            byTitle[login.kind, default: [:]][title, default: []].append(login)
+            if login.kind == .note { byText[login.notes.value, default: []].append(login) }
+            guard let digits = login.card.map({ CardNumber($0.number.value).digits }) else { return }
+            if digits.isEmpty { withoutNumber[title, default: []].append(login) } else { byNumber[digits, default: []].append(login) }
+            return
+        }
         let user = login.username.value.usernameKey
         var names: Set<String> = [login.title.value.lowercased()]
         let hosts = Set(login.urls.value.addresses.compactMap { URLMatcher.site($0)?.host })
@@ -639,6 +720,18 @@ private struct DuplicateIndex {
         for name in names { byName["\(user)\n\(name)", default: []].append(login) }
     }
 
+    /// The secure notes or cards that `draft` is taken for, found without a look at each: thousands can share a title.
+    func items(like draft: CredentialDraft) -> [Credential] {
+        let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        // That title says only that it has none.
+        if draft.kind == .note, title == CredentialDraft.untitledNote.lowercased() {
+            return draft.notes.isEmpty ? [] : byText[draft.notes] ?? []
+        }
+        guard draft.hasCardNumber else { return title.isEmpty ? [] : byTitle[draft.kind]?[title] ?? [] }
+        // The same number goes before the same title on a card whose number is not known.
+        return byNumber[CardNumber(draft.card.number).digits] ?? (title.isEmpty ? [] : withoutNumber[title] ?? [])
+    }
+
     func duplicates(of draft: CredentialDraft) -> [Credential] {
         let user = draft.username.usernameKey
         let hosts = draft.urls.compactMap { URLMatcher.site($0)?.host }
@@ -646,6 +739,8 @@ private struct DuplicateIndex {
         guard !hosts.isEmpty else {
             let title = draft.title.lowercased()
             let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            // Nothing tells it from others without a name.
+            guard !name.isEmpty || !user.isEmpty else { return [] }
             for key in [title, name, URLMatcher.withoutWWW(name)] {
                 for login in byName["\(user)\n\(key)"] ?? [] { found[login.id] = login }
             }
@@ -658,5 +753,14 @@ private struct DuplicateIndex {
             for login in logins { found[login.id] = login }
         }
         return Array(found.values)
+    }
+}
+
+private extension Credential {
+    /// Whether this is a login that version 0.1 made of a secure note or card: it has the tag for it, and no one-time code
+    /// but that of `draft`, the item as such a login.
+    func isMade(of draft: CredentialDraft, as kind: ItemKind) -> Bool {
+        ImportItem.tag(of: kind).map(tags.value.contains) == true
+            && (totpSecret.value.isEmpty || totpSecret.value.isSameCode(as: draft.totpSecret))
     }
 }

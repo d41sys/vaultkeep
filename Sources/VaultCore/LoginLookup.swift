@@ -1,21 +1,29 @@
 import Foundation
 
-// How a command finds logins and reads from them, the same whether the app answers or a file is read without it.
+// How a command finds items and reads from them, the same whether the app answers or a file is read without it.
 
-/// A login as a command names it: its identifier or its full title, ignoring case. `username` only narrows.
+/// A login, secure note or card as a command names it: its identifier or its full title, ignoring case. The others only
+/// narrow. Without a kind, a title is that of a login first; see `UnlockedVault.item`.
 public struct LoginName: Codable, Equatable, Sendable {
     public var login: String
     public var username: String?
+    public var kind: ItemKind?
+    /// Looks in the archive, and only there.
+    public var archived: Bool
 
-    public init(_ login: String, username: String? = nil) {
+    public init(_ login: String, username: String? = nil, kind: ItemKind? = nil, archived: Bool = false) {
         self.login = login
         self.username = username
+        self.kind = kind
+        self.archived = archived
     }
 }
 
-/// One field of a login, by the name a command gives it.
+/// One field of an item, by the name a command gives it.
 public enum LoginField: Codable, Equatable, Sendable {
+    /// The text of a secure note is its `notes`.
     case title, username, password, urls, notes, tags
+    case holder, number, expiry, code, pin
     /// The current code.
     case totp
     case totpSecret
@@ -29,11 +37,25 @@ public enum LoginField: Codable, Equatable, Sendable {
         case "urls": self = .urls
         case "notes": self = .notes
         case "tags": self = .tags
+        case "holder": self = .holder
+        case "number": self = .number
+        case "expiry": self = .expiry
+        case "code": self = .code
+        case "pin": self = .pin
         case "totp": self = .totp
         case "totp-secret": self = .totpSecret
         default:
             guard name.hasPrefix("custom:") else { return nil }
             self = .custom(String(name.dropFirst("custom:".count)))
+        }
+    }
+
+    /// What `copy` takes of an item if no field is named.
+    public static func main(of kind: ItemKind) -> LoginField {
+        switch kind {
+        case .login: .password
+        case .note: .notes
+        case .card: .number
         }
     }
 }
@@ -49,6 +71,34 @@ extension [Credential] {
         guard let login = matches.first else { throw .noSuchLogin }
         guard matches.count == 1 else { throw .severalLogins(matches.map(CommandLogin.init)) }
         return login
+    }
+}
+
+extension UnlockedVault {
+    /// The one item `name` means. Items in Recently Deleted have no name. Without a kind, a login goes before a secure
+    /// note or card of the same title. Where one value is taken, `forValue`, such a title is refused even if there is no
+    /// login: a script whose login is gone must not go on with another secret.
+    public func item(_ name: LoginName, forValue: Bool = false) throws(CommandError) -> Credential {
+        let found = items.filter { $0.archived.value == name.archived }
+        if let kind = name.kind {
+            do { return try found.filter { $0.kind == kind }.login(name) } catch {
+                throw error == .noSuchLogin && kind != .login ? .noSuchItem : error
+            }
+        }
+        // Of any kind: a login's title that reads like an identifier must not take its place.
+        if let id = UUID(uuidString: name.login), let item = found.first(where: { $0.id == id }) {
+            return try [item].login(name)
+        }
+        do { return try found.filter { $0.kind == .login }.login(name) } catch {
+            guard error == .noSuchLogin else { throw error }
+        }
+        let other: Credential
+        do { other = try found.filter { $0.kind != .login }.login(name) } catch {
+            guard case .severalLogins = error, forValue else { throw error == .noSuchLogin ? .noSuchItem : error }
+            throw .needsKind
+        }
+        guard !forValue else { throw .needsKind }
+        return other
     }
 }
 
@@ -101,7 +151,7 @@ public struct LoginChanges: Codable, Equatable, Sendable {
     }
 }
 
-/// A login as `get` shows it. Its keys are what `--json` prints.
+/// An item as `get` shows it. Its keys are what `--json` prints.
 public struct LoginDetails: Codable, Equatable, Sendable {
     public struct Field: Codable, Equatable, Sendable {
         public var name: String
@@ -111,21 +161,31 @@ public struct LoginDetails: Codable, Equatable, Sendable {
     }
 
     public var id: UUID
+    public var kind: ItemKind
+    public var archived: Bool
     public var title: String
     public var username: String
     public var urls: [String]
     public var tags: [String]
-    public var notes: String
+    /// Nil only for the text of a secure note that was left out.
+    public var notes: String?
     public var custom: [Field]
     /// The names of the values that were left out.
     public var hidden: [String]
-    /// These three are only there when secrets were asked for, and then empty if the login has none.
+    /// These three are only there when secrets were asked for of a login, and then empty if it has none.
     public var password: String?
     public var totpSecret: String?
     public var totp: String?
+    /// Only a card has these, the last three when secrets were asked for. Empty if it has none.
+    public var holder: String?
+    public var expiry: String?
+    public var number: String?
+    public var code: String?
+    public var pin: String?
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, username, urls, tags, notes, custom, hidden, password, totp
+        case id, kind, archived, title, username, urls, tags, notes, custom, hidden, password, totp
+        case holder, expiry, number, code, pin
         case totpSecret = "totp-secret"
     }
 }
@@ -141,8 +201,17 @@ extension Credential {
     /// Without `reveal`, the result holds nothing secret.
     public func details(reveal: Bool, at date: Date = .now) -> LoginDetails {
         let code = TOTP(totpSecret.value)?.code(at: date)
+        let card = card?.details
+        // The text of a secure note is what it was made to keep, so it is as secret as a password.
+        let hidesNotes = !reveal && kind == .note && !notes.value.isEmpty
         var hidden: [String] = []
         if !reveal {
+            if hidesNotes { hidden.append("notes") }
+            if let card {
+                for (name, value) in [("number", card.number), ("code", card.code), ("pin", card.pin)] where !value.isEmpty {
+                    hidden.append(name)
+                }
+            }
             if !password.value.isEmpty { hidden.append("password") }
             if !totpSecret.value.isEmpty { hidden.append("totp-secret") }
             if code != nil { hidden.append("totp") }
@@ -152,10 +221,13 @@ extension Credential {
             if hide { hidden.append("custom:\(field.name)") }
             return LoginDetails.Field(name: field.name, secret: field.isSecret, value: hide ? nil : field.value)
         }
+        let isLogin = kind == .login
         return LoginDetails(
-            id: id, title: title.value, username: username.value, urls: urls.value, tags: tags.value,
-            notes: notes.value, custom: custom, hidden: hidden, password: reveal ? password.value : nil,
-            totpSecret: reveal ? totpSecret.value : nil, totp: reveal ? code ?? "" : nil)
+            id: id, kind: kind, archived: archived.value, title: title.value, username: username.value, urls: urls.value,
+            tags: tags.value, notes: hidesNotes ? nil : notes.value, custom: custom, hidden: hidden,
+            password: reveal && isLogin ? password.value : nil, totpSecret: reveal && isLogin ? totpSecret.value : nil,
+            totp: reveal && isLogin ? code ?? "" : nil, holder: card?.holder, expiry: card?.expiry,
+            number: reveal ? card?.number : nil, code: reveal ? card?.code : nil, pin: reveal ? card?.pin : nil)
     }
 
     public func currentCode(at date: Date = .now) throws(CommandError) -> LoginCode {
@@ -174,6 +246,11 @@ extension Credential {
         case .urls: values = urls.value
         case .notes: values = [notes.value]
         case .tags: values = tags.value
+        case .holder: values = [card?.holder.value ?? ""]
+        case .number: values = [card?.number.value ?? ""]
+        case .expiry: values = [card?.expiry.value ?? ""]
+        case .code: values = [card?.code.value ?? ""]
+        case .pin: values = [card?.pin.value ?? ""]
         case .totp: values = [try currentCode(at: date).code]
         case .totpSecret: values = [totpSecret.value]
         case .custom(let name):
@@ -190,14 +267,21 @@ extension UnlockedVault {
     /// What a request that only reads is answered with.
     public func answer(_ request: CommandRequest) throws(CommandError) -> CommandResponse {
         switch request {
-        case .list(let query, let url):
-            var logins = url.map { credentials(matching: $0) } ?? credentials
-            if let query = query.map(SearchQuery.init) { logins = logins.filter { $0.matches(query) } }
-            return .logins(logins.map(CommandLogin.init))
+        case .list(let query, let url, let kind, let archived):
+            var found: [Credential]
+            if let url, !archived {
+                found = credentials(matching: url)
+            } else {
+                found = items.filter { $0.archived.value == archived }
+                if let url { found = found.filter { $0.kind == .login && $0.fills(on: url) } }
+            }
+            if let kind { found = found.filter { $0.kind == kind } }
+            if let query = query.map(SearchQuery.init) { found = found.filter { $0.matches(query) } }
+            return .logins(found.map(CommandLogin.init))
         case .get(let name, let reveal):
-            return .login(try credentials.login(name).details(reveal: reveal))
+            return .login(try item(name).details(reveal: reveal))
         case .field(let name, let field):
-            return .values(try credentials.login(name).values(of: field))
+            return .values(try item(name, forValue: true).values(of: field))
         case .totp(let name):
             return .code(try credentials.login(name).currentCode())
         case .status, .lock, .copy, .add, .edit:

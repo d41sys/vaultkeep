@@ -293,7 +293,7 @@ async function steps() {
     expect(club.password.length, 20, 'the length of the password');
     expect(await page.value('confirm'), club.password, 'the repeated password');
     // Before the form is submitted: it must not be lost if the login is never saved.
-    await app.click('Search logins and tools', { role: 'AXTextField' });
+    await app.click('Search items and tools', { role: 'AXTextField' });
     await app.type('Generated Passwords\r');
     await app.find('club.example');
     await app.click('Show password', { window: 'Generated Passwords' });

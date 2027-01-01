@@ -87,7 +87,7 @@ struct ChangeMasterPasswordView: View {
         .confirmationDialog("Delete the old backups?", isPresented: $confirmsDeletion) {
             Button("Delete Old Backups", role: .destructive, action: deleteOldBackups)
         } message: {
-            Text("A new backup is made first. Logins that are only in the old backups cannot be brought back afterwards."
+            Text("A new backup is made first. Items that are only in the old backups cannot be brought back afterwards."
                  + (deletesUpdateBackups ? " This includes the backups made before a new version." : "")
                  + ((folderCopies ?? 0) > 0 ? " The older copies this Mac made in the backup folder go too." : ""))
         }
@@ -125,7 +125,7 @@ struct ChangeMasterPasswordView: View {
             .onSubmit(change)
             .disabled(isWorking)
             if !password.isEmpty {
-                StrengthMeter(password: password)
+                StrengthMeter(strength: PasswordStrength(password))
             }
         } footer: {
             Group {

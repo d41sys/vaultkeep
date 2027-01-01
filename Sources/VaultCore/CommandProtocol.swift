@@ -4,7 +4,9 @@ import Foundation
 /// message carries both, so that a tool and an app from different releases say so instead of misreading each other.
 public enum CommandProtocol {
     public static let name = "vaultkeep-cli"
-    public static let version = 1
+    /// 2 added secure notes, cards and the archive. An app that knows only 1 would leave out what it was asked to filter
+    /// by, and answer with other logins than were meant.
+    public static let version = 2
     /// The tool's socket, next to the browser's.
     public static let socketFileName = "cli.sock"
     /// Overrides the socket path for the tool and the app, in debug builds only.
@@ -39,14 +41,15 @@ public enum CommandProtocol {
 public enum CommandRequest: Codable, Equatable, Sendable {
     case status
     case lock
-    /// Logins that have every word of `query` in their title, username, websites or tags, whatever the case and
-    /// accents, and that Chrome would offer on `url`. A missing one does not filter.
-    case list(query: String?, url: String?)
+    /// Items that `Credential.matches` finds for `query`, and logins that are saved for `url`: those Chrome would offer
+    /// there, unless they are in the archive. A missing one does not filter. Either the archive or what is outside it.
+    case list(query: String?, url: String?, kind: ItemKind? = nil, archived: Bool = false)
     case get(LoginName, reveal: Bool)
     case field(LoginName, LoginField)
     case totp(LoginName)
-    /// The app puts the field on the clipboard and does not send it back.
-    case copy(LoginName, LoginField)
+    /// The app puts the field on the clipboard and does not send it back. Without a field it is the one that matters most
+    /// in an item of its kind.
+    case copy(LoginName, LoginField?)
     /// A new login, which `changes` must name. `allowDuplicate` saves it also if it is already saved.
     case add(LoginChanges, allowDuplicate: Bool)
     case edit(LoginName, LoginChanges)
@@ -70,16 +73,28 @@ public enum CommandResponse: Codable, Equatable, Sendable {
     case failed(CommandError)
 }
 
-/// A login as `list` shows it: nothing secret. Its keys are what `--json` prints.
+/// An item as `list` shows it: nothing secret. Its keys are what `--json` prints.
 public struct CommandLogin: Codable, Equatable, Sendable {
     public var id: UUID
+    public var kind: ItemKind
+    public var archived: Bool
     public var title: String
     public var username: String
     public var urls: [String]
     public var tags: [String]
+    /// The end of a card's number, by which cards of one name are told apart. Only a card with a whole number has it.
+    public var lastDigits: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, archived, title, username, urls, tags
+        case lastDigits = "last-digits"
+    }
 
     public init(_ credential: Credential) {
         id = credential.id
+        kind = credential.kind
+        archived = credential.archived.value
+        if let digits = credential.card.map({ CardNumber($0.number.value).lastDigits }), !digits.isEmpty { lastDigits = digits }
         title = credential.title.value
         username = credential.username.value
         urls = credential.urls.value
@@ -129,8 +144,12 @@ public enum CommandError: Error, Codable, Equatable, Sendable {
     /// The system did not say which terminal session is asking.
     case unidentifiedCaller
     case noSuchLogin
+    /// Where secure notes and cards were looked through too.
+    case noSuchItem
+    /// No login has this title, but a secure note or card does, and one value was asked for without a kind.
+    case needsKind
     case severalLogins([CommandLogin])
-    /// The login has no such field, or nothing in it.
+    /// The item has no such field, or nothing in it.
     case noValue
     case severalFields
     case unusableTOTP

@@ -165,13 +165,13 @@ struct ImportReviewView: View {
 
     private func load() async {
         guard case .loading = phase else { return }
-        guard let vault = model.session.vault else {
+        guard model.session.vault != nil else {
             phase = .failed(ErrorText.message(for: VaultSession.SessionError.locked))
             return
         }
         do {
-            let preview = try await CredentialExchangeImport.preview(activity, against: vault)
-            items = preview.candidates.map { DraftItem($0.draft) }
+            let preview = try await CredentialExchangeImport.preview(activity)
+            items = preview.candidates.map { DraftItem($0.draft, asLogin: $0.asLogin) }
             phase = .loaded(preview)
         } catch {
             phase = .failed(ErrorText.message(for: error))

@@ -35,8 +35,8 @@ struct FilledLogin {
     }
 
     /// The fields of `row` whose value this login does not have. Skipping the row loses nothing if there are none.
-    /// Another title alone does not count, unless the title is what tells such a row apart: `titleCounts`, or the row
-    /// has no website, or neither a username nor a password.
+    /// Another title alone does not count, unless the title is what tells such a row apart: `titleCounts`, or
+    /// `isKnownByTitle`.
     func lacks(_ row: CredentialDraft, titleCounts: Bool = false) -> [ImportField] {
         missing(row, titleCounts: titleCounts, isURLHeld: urls.contains, areFieldsHeld: { $0.allSatisfy(holds) })
     }
@@ -54,7 +54,7 @@ struct FilledLogin {
     private func missing(_ row: CredentialDraft, titleCounts: Bool, isURLHeld: (String) -> Bool,
                          areFieldsHeld: ([CustomField]) -> Bool) -> [ImportField] {
         var list: [ImportField] = []
-        if titleCounts || row.urls.isEmpty || row.isCard, !row.title.isEmpty, row.title != draft.title {
+        if titleCounts || row.isKnownByTitle, !row.title.isEmpty, row.title != draft.title {
             list.append(.title)
         }
         if !row.urls.allSatisfy(isURLHeld) { list.append(.url) }
@@ -67,6 +67,7 @@ struct FilledLogin {
             list.append(.totp)
         }
         if !draft.notes.holdsNotes(row.notes) { list.append(.notes) }
+        if row.kind == .card { list += ImportField.ofCard.filter { !draft.card.holds($0, of: row.card) } }
         if !areFieldsHeld(row.customFields) { list.append(.customFields) }
         if !row.tags.allSatisfy(tags.contains) { list.append(.tags) }
         if row.favorite, !draft.favorite { list.append(.favorite) }
@@ -88,13 +89,14 @@ struct FilledLogin {
         guard row.username.isEmpty || draft.username.isEmpty || row.username.hasSameBytes(as: draft.username),
               row.password.isEmpty || draft.password.isEmpty || row.password.hasSameBytes(as: draft.password),
               !row.isOtherCode(than: draft.totpSecret) || draft.holdsSetAside(row.totpSecret),
-              draft.notes.isEmpty || draft.notes.holdsNotes(row.notes)
+              draft.notes.isEmpty || draft.notes.holdsNotes(row.notes),
+              row.kind != .card || ImportField.ofCard.allSatisfy({ $0.ofCard.map { draft.card[keyPath: $0].isEmpty } == true || draft.card.holds($0, of: row.card) })
         else { return false }
         // The title counts where it is what tells the row apart.
-        if row.urls.isEmpty || isCard, !row.title.isEmpty, !draft.title.isEmpty, !hasMadeUpTitle, row.title != draft.title {
+        if row.isKnownByTitle, !row.title.isEmpty, !draft.title.isEmpty, !hasMadeUpTitle, row.title != draft.title {
             return false
         }
-        // So do the custom fields of two cards.
+        // So do the custom fields of two items that have no username and password.
         return !isCard || row.customFields.allSatisfy { !fields.hasName($0.name) || holds($0) }
     }
 
@@ -130,6 +132,11 @@ struct FilledLogin {
             } else {
                 draft.notes = draft.notes.isEmpty ? new.notes : draft.notes + "\n\n" + new.notes
             }
+        }
+        for field in ImportField.ofCard where new.kind == .card && !draft.card.holds(field, of: new.card) {
+            guard let path = field.ofCard else { continue }
+            if replacing { setAside("Previous \(CardDetails.names[field] ?? "")", draft.card[keyPath: path]) }
+            draft.card[keyPath: path] = new.card[keyPath: path]
         }
         // All of a row's addresses are looked at as one: its https one does not bar its http one.
         var urlsToAdd: [String] = []
@@ -221,6 +228,64 @@ struct FilledLogin {
 }
 
 extension CredentialDraft {
-    /// Without a username and password it is the other values that tell two logins apart.
+    /// Without a username and password it is the other values that tell two logins apart. So it is for every secure note
+    /// and card.
     var isCard: Bool { username.isEmpty && password.isEmpty }
+
+    /// Whether the title tells this from others: it has no website, or `isCard`. The number of a card does so better.
+    var isKnownByTitle: Bool { (urls.isEmpty || isCard) && !hasCardNumber }
+
+    var hasCardNumber: Bool { kind == .card && !CardNumber(card.number).digits.isEmpty }
+
+    /// Makes these values of a file an item of `kind`, as the editor would save it. Returns whether that gave it a title,
+    /// which it then always has.
+    mutating func become(_ kind: ItemKind) -> Bool {
+        self.kind = kind
+        guard kind != .login else { return false }
+        let isUntitled = title.allSatisfy(\.isWhitespace)
+        if isUntitled, kind == .note { title = Self.untitledNote }
+        if let clean = try? cleaned(), !clean.title.isEmpty { self = clean } else {
+            title = "Card"
+            if let clean = try? cleaned() { self = clean }
+        }
+        return isUntitled
+    }
+}
+
+extension CardDetails {
+    /// Whether this has the value that `other` has for `field`, if that has one. A number is the same however it is
+    /// spaced, and an expiry date with two or four digits for the year.
+    func holds(_ field: ImportField, of other: CardDetails) -> Bool {
+        guard let path = field.ofCard, !other[keyPath: path].isEmpty else { return true }
+        if other[keyPath: path].hasSameBytes(as: self[keyPath: path]) { return true }
+        return switch field {
+        case .cardNumber: CardNumber(other.number) == CardNumber(number)
+        case .cardExpiry: other.month != nil && other.month == month
+        default: false
+        }
+    }
+
+    /// The month and the last two digits of the year it expires in, if `expiry` is a date.
+    private var month: String? { Self.expiry(expiry.filter { !$0.isWhitespace }).map { "\($0.prefix(3))\($0.suffix(2))" } }
+
+    /// What the values are called in the name of the field that keeps an earlier one.
+    static let names: [ImportField: String] = [
+        .cardHolder: "name on the card", .cardNumber: "card number", .cardExpiry: "expiry date",
+        .cardCode: "security code", .cardPIN: "PIN",
+    ]
+
+    /// The expiry date of `text` as a card has it: of `2027-08`, which other programs write, or of `8/27` or `8/2027`.
+    /// Nil for what is no month.
+    public static func expiry(_ text: String) -> String? {
+        let month: Int?, year: Substring
+        if let match = text.wholeMatch(of: /(\d{4})-(\d{2})/) {
+            (month, year) = (Int(match.2), match.1)
+        } else if let match = text.wholeMatch(of: /(\d{1,2})\/(\d{4}|\d{2})/) {
+            (month, year) = (Int(match.1), match.2)
+        } else {
+            return nil
+        }
+        guard let month, (1...12).contains(month) else { return nil }
+        return String(format: "%02d/", month) + year
+    }
 }

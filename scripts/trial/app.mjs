@@ -88,7 +88,7 @@ export class App {
     if (await this.shows('Lock the vault')) return;
     await this.click('Master password', { role: 'AXTextField' });
     await this.type('trial\r');
-    await this.find('Search logins and tools');
+    await this.find('Search items and tools');
   }
 
   async menu(title) {

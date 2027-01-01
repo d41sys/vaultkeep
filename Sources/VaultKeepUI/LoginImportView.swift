@@ -143,7 +143,7 @@ struct LoginImportView: View {
             ToolbarItem(placement: .confirmationAction) {
                 let count = preview.importCount(choices: importer.choices)
                 Button(importer.isSaving ? "Importing…" : count == 0 ? "Finish Without Importing"
-                       : count == 1 ? "Import 1 Login" : "Import \(count) Logins") {
+                       : count == 1 ? "Import 1 Item" : "Import \(count) Items") {
                     Task {
                         await importer.importLogins()
                         if let outcome { announce(outcome) }
@@ -216,13 +216,13 @@ struct ImportPreviewList: View {
                 }
             }
             if !preview.completions.isEmpty {
-                Section("Adds to a saved login") {
-                    explanation("Complete adds what the saved login lacks, and changes nothing it has.")
+                Section("Adds to a saved item") {
+                    explanation("Complete adds what the saved item lacks, and changes nothing it has.")
                     matches(preview.completions, all: "All completions")
                 }
             }
             if !preview.conflicts.isEmpty {
-                Section("In conflict with a saved login") {
+                Section("In conflict with a saved item") {
                     explanation("Add as new keeps both. Update takes the file’s values. The old password goes to the history, and other old values become secret fields.")
                     matches(preview.conflicts, all: "All conflicts")
                 }
@@ -231,7 +231,7 @@ struct ImportPreviewList: View {
                 Section("Not imported") {
                     if preview.attachedFiles > 0 {
                         explanation("Save the attached files from \(preview.sourceName ?? "the other app") before you leave it."
-                            + (preview.attachments.isEmpty ? "" : " Each login keeps the names of its files."))
+                            + (preview.attachments.isEmpty ? "" : " Each item keeps the names of its files."))
                     }
                     PasskeyRow(omitted: omitted)
                     OmissionRows(omitted: omitted, names: preview.names, usernames: preview.usernames,
@@ -286,7 +286,8 @@ struct ImportPreviewList: View {
             : "“\(name)”" + (preview.alikeMatches.contains(match.number) ? ", item \(match.number) of the file" : "")
         let more = match.rowCount - 1
         let others = more == 0 ? "" : " and \(more) more " + (preview.names.isEmpty ? "row" : "item") + (more == 1 ? "" : "s")
-        let second = [account, number + others].filter { !$0.isEmpty }.joined(separator: " · ")
+        let place = match.existing.archived.value ? "in the archive" : ""
+        let second = [account, place, number + others].filter { !$0.isEmpty }.joined(separator: " · ")
         let differs = (match.differences.map(\.title) + (match.addsOldPasswords ? ["old passwords"] : []))
             .formatted(.list(type: .and))
         return LabeledContent {
@@ -305,7 +306,7 @@ struct ImportPreviewList: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Text(match.completes ? "Adds \(differs)\(choice == .update ? keptTitle(match) : "")"
-                     : match.isBlocked ? "The saved login cannot take \(untaken(match))"
+                     : match.isBlocked ? "The saved item cannot take \(untaken(match))"
                      : match.canUpdate ? "Different \(differs)" : "Different \(differs) · can only be added: \(reason(match))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -342,7 +343,7 @@ extension ImportPreviewList {
     private func reason(_ conflict: ImportPreview.Match) -> String {
         if conflict.differences.contains(.title) { return "an update keeps the saved title" }
         if !conflict.updateChanges { return "an update would change nothing" }
-        return "the file has more for this login"
+        return "the file has more for this item"
     }
 }
 
@@ -437,7 +438,7 @@ struct ImportReportForm: View {
             Section {
                 Group {
                     if report.itemSource == .keePass {
-                        Label("“\(fileName)” was not changed. It still holds these logins, encrypted as before.",
+                        Label("“\(fileName)” was not changed. It still holds these items, encrypted as before.",
                               systemImage: "lock.doc")
                             .fixedSize(horizontal: false, vertical: true)
                     } else {
@@ -583,10 +584,11 @@ private struct OmissionRows: View {
         case .oldPasswords(let count): unfit(count)
         case .fields(let count):
             (count == 1 ? "1 custom field does not fit" : "\(count) custom fields do not fit")
-                + ": a login takes \(LoginImport.fieldLimit.formatted()) from files"
+                + ": an item takes \(LoginImport.fieldLimit.formatted()) from files"
         case .title(let title): "The title “\(title)” is not kept"
         case .skipped: "Skipped by your choice"
         case .unreadable: names.isEmpty ? "Has more or fewer cells than there are columns" : "Cannot be read"
+        case .wrongKind: "Is of a kind VaultKeep does not know, or has card values and is not a card"
         case .empty: "Has nothing to import"
         case .attachment(let file): "Attached file \(file)"
         case .passkey: "Has a passkey, which is not imported"

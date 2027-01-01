@@ -1,6 +1,6 @@
 # VaultKeep
 
-A local-first password manager. One person's logins live in one encrypted file per device, and nothing is sent to a server.
+A local-first password manager. One person's logins live in one encrypted file per device, and no login is sent to a server.
 
 ## Language
 
@@ -63,8 +63,24 @@ The **Vault** file, saved by the user to a place of their choice to keep or to m
 _Avoid_: Export, encrypted export, backup file
 
 **CSV Export**:
-A plain-text file of **Logins** for use in another program, which VaultKeep can also import. Anyone who opens it can read every password. It is not a **Backup**: it has no password history and no **Generated Passwords**.
+A plain-text file of all **Items**, the **Archive** included, for use in another program, which VaultKeep can also import. Anyone who opens it can read every **Secret Field** and **Secure Note**. It is not a **Backup**: it has no password history, no **Generated Passwords** and nothing of **Recently Deleted**.
 _Avoid_: Backup file, encrypted export
+
+**Password Check**:
+The page that lists the **Logins** whose current password is an **Exposed**, **Reused** or **Weak Password**. Only looking for exposed ones uses the network, and only when the user asks for it.
+_Avoid_: Audit, security report, health score, Watchtower
+
+**Exposed Password**:
+A password that Have I Been Pwned has seen in a data breach. It says nothing about whether the **Login** itself was broken into. A password that was not looked up is not checked, never "not exposed".
+_Avoid_: Compromised, leaked, hacked, pwned
+
+**Reused Password**:
+A password that two or more **Logins** have, byte for byte.
+_Avoid_: Duplicate (that is a second **Login** for one account)
+
+**Weak Password**:
+A password that the strength meter calls "Weak": easy to guess by its length and characters, or a common password, the username or the site's name with additions. Age does not make a password weak.
+_Avoid_: Bad, insecure, old
 
 ### Access from other programs
 
@@ -77,7 +93,7 @@ The group of processes started from one terminal tab, window or pane, as the ope
 _Avoid_: Shell, tty, CLI client
 
 **Grant**:
-The user's approval for one **Terminal Session** to read and write **Logins** through the running app. It ends on idle, on age, on lock, on revocation, when command-line access is turned off and when the app quits. Approval of a single command is not a Grant.
+The user's approval for one **Terminal Session** to read **Items**, and write **Logins**, through the running app. It ends on idle, on age, on lock, on revocation, when command-line access is turned off and when the app quits. Approval of a single command is not a Grant.
 _Avoid_: Token, pairing, login session
 
 ### Command line
@@ -101,7 +117,7 @@ An app a person builds with Command Line Tools. It has neither AutoFill nor Touc
 _Avoid_: Development build, unsigned release
 
 **Supported**:
-A surface that v0.1.0 tests before release and accepts bug reports for.
+A surface that v0.2.0 tests before release and accepts bug reports for.
 _Avoid_: Stable, official
 
 **Experimental**:

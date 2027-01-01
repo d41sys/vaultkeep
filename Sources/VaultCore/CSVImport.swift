@@ -4,10 +4,25 @@ import Foundation
 public enum ImportField: CaseIterable, Sendable {
     case title, url, username, password, totp, notes
     /// Columns of VaultKeep's own file, which are not assigned by hand.
-    case tags, favorite, otherURLs
+    case tags, favorite, otherURLs, kind, archived, cardHolder, cardNumber, cardExpiry, cardCode, cardPIN
     /// In VaultKeep's own file, the column of all custom fields. Elsewhere no column is assigned to this: it is the
     /// columns that have no field of their own.
     case customFields
+
+    /// Where a card has the value of this field; nil for what is no value of a card.
+    var ofCard: WritableKeyPath<CardDetails, String>? {
+        switch self {
+        case .cardHolder: \.holder
+        case .cardNumber: \.number
+        case .cardExpiry: \.expiry
+        case .cardCode: \.code
+        case .cardPIN: \.pin
+        case .title, .url, .username, .password, .totp, .notes, .tags, .favorite, .otherURLs, .kind, .archived,
+             .customFields: nil
+        }
+    }
+
+    static let ofCard = allCases.filter { $0.ofCard != nil }
 }
 
 /// A program VaultKeep can import from: which of its columns holds what.
@@ -20,8 +35,10 @@ public struct ImportSource: Equatable, Sendable {
 
     static let vaultKeep = ImportSource(
         name: "VaultKeep",
-        columns: Dictionary(uniqueKeysWithValues: CSVExport.columns.map { ($0.field, $0.name.lowercased()) }),
-        optional: [])
+        columns: Dictionary(uniqueKeysWithValues: (CSVExport.columns + CSVExport.itemColumns).map {
+            ($0.field, $0.name.lowercased())
+        }),
+        optional: Set(CSVExport.itemColumns.map(\.field)))
 
     static let chrome = ImportSource(
         name: "Chrome",
@@ -81,6 +98,7 @@ extension LoginImport {
     private init(_ table: CSVTable, source: ImportSource?, positions: [ImportField: Int], keeping kept: [Int],
                  leftOut: [String]) {
         var rows: [ImportPreview.Addition] = [], unreadable: [Int] = [], empty: [Int] = [], unusableCodes: [Int] = []
+        var wrongKind: Set<Int> = []
         var filled: Set<Int> = []
         for record in table.records {
             guard record.cells.count == table.columns.count else {
@@ -126,7 +144,25 @@ extension LoginImport {
                     }
                 }
             }
-            guard draft != CredentialDraft() else {
+            if isOwn {
+                // A kind that a later version may write is not guessed at.
+                guard let kind = value(.kind).isEmpty ? .login : ItemKind(rawValue: value(.kind)) else {
+                    unreadable.append(record.number)
+                    wrongKind.insert(record.number)
+                    continue
+                }
+                draft.archived = value(.archived) == "1"
+                var card = CardDetails()
+                for field in ImportField.ofCard { if let path = field.ofCard { card[keyPath: path] = value(field) } }
+                guard kind == .card || card.isEmpty else {
+                    unreadable.append(record.number)
+                    wrongKind.insert(record.number)
+                    continue
+                }
+                draft.card = card
+                if draft != CredentialDraft(archived: draft.archived) { madeUpTitle = draft.become(kind) }
+            }
+            guard draft != CredentialDraft(archived: draft.archived) else {
                 empty.append(record.number)
                 continue
             }
@@ -135,5 +171,6 @@ extension LoginImport {
         self.init(sourceName: source?.name, isOwnFile: source == .vaultKeep, rows: rows, unreadable: unreadable,
                   empty: empty, keptColumns: filled.sorted().map { table.columns[$0] }, leftOut: leftOut,
                   unusableCodes: unusableCodes)
+        self.wrongKind = wrongKind
     }
 }

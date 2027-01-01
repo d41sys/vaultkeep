@@ -141,7 +141,7 @@ struct BackupCheckView: View {
     private func message(_ outcome: Result<VaultSummary, any Error>) -> String {
         switch outcome {
         case .success:
-            "It opens with this password. Every login in it can be read."
+            "It opens with this password. Every item in it can be read."
         case .failure(VaultError.wrongPasswordOrCorrupted):
             // The file does not say which of the two it is.
             "Wrong master password, or the file is damaged. VaultKeep cannot tell which."

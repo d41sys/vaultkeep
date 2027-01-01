@@ -260,9 +260,13 @@ private struct MarkedFile {
             case .password(let value): isThere = draft?.password == value
             case .field(let name, let value):
                 isThere = draft?.customFields.contains { $0.name.hasSuffix(name) && $0.value == value } == true
+                    // The month and year beside the sections of a card can be its date.
+                    || name.hasPrefix("expiry_") && draft?.card.expiry.contains(value) == true
             case .value(let value):
                 let all = draft.map {
                     [$0.title, $0.username, $0.password, $0.notes, $0.totpSecret] + $0.urls + $0.tags
+                        + [$0.card.holder, $0.card.number, $0.card.expiry, $0.card.expiry.split(separator: "/").reversed().joined(separator: "-"),
+                           $0.card.code, $0.card.pin]
                         + $0.customFields.flatMap { [$0.name, $0.value] } + row!.history.map(\.password)
                 } ?? []
                 isThere = all.contains { $0.contains(value) }

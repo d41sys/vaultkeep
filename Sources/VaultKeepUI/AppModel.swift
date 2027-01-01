@@ -67,6 +67,7 @@ public final class AppModel {
     public let commands: CommandCoordinator
     public let folderBackup: FolderBackup
     public let backupChecker: BackupChecker
+    let passwordChecker: PasswordChecker
     /// The one-time-code set-up link the user clicked.
     public let codeLinks: CodeLinkRequests
     let loginImport: LoginImporter
@@ -96,7 +97,7 @@ public final class AppModel {
             defaults.set(autoLockInterval.map { Int($0.components.seconds) } ?? 0, forKey: Self.autoLockKey)
         }
     }
-    /// The order of the list of logins. Kept in the app's defaults.
+    /// The order of the list of items. Kept in the app's defaults.
     var loginOrder = LoginOrder.title {
         didSet { defaults.loginOrder = loginOrder }
     }
@@ -158,6 +159,7 @@ public final class AppModel {
         windowRequests = MainWindowRequests(session: session)
         folderBackup = FolderBackup(session: session, deviceID: device.id, defaults: defaults)
         backupChecker = BackupChecker(session: session, folder: folderBackup)
+        passwordChecker = PasswordChecker(session: session)
         codeLinks = CodeLinkRequests(session: session)
         commands = CommandCoordinator(session: session, socketPath: SocketLocation.path(
             CommandProtocol.socketFileName, override: CommandProtocol.socketPathEnvironmentKey,
@@ -196,9 +198,15 @@ public final class AppModel {
     }
 
     #if os(macOS)
-    public func requestNewLogin() { windowRequests.make(.newLogin) }
+    public func requestNew(_ kind: ItemKind) {
+        switch kind {
+        case .login: windowRequests.make(.newLogin)
+        case .note: windowRequests.make(.newNote)
+        case .card: windowRequests.make(.newCard)
+        }
+    }
 
-    public func requestFocusSearch() { windowRequests.make(.findLogins) }
+    public func requestFocusSearch() { windowRequests.make(.findItems) }
 
     public func requestOpenPaste() { windowRequests.make(.paste) }
 

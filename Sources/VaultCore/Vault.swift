@@ -471,14 +471,18 @@ public final class UnlockedVault {
     }
 
     /// Removes items in Recently Deleted for good; those that are not in there are left alone. What stays of them has no
-    /// values, and brings the removal to other devices.
-    public func remove(_ ids: some Sequence<UUID>) {
+    /// values, and brings the removal to other devices. Returns how many were removed.
+    @discardableResult
+    public func remove(_ ids: some Sequence<UUID>) -> Int {
         let stamp = clock.now()
+        var count = 0
         for id in ids {
             guard var c = records[id], c.isInTrash else { continue }
             c.markRemoved(stamp: stamp)
             store(c)
+            count += 1
         }
+        return count
     }
 
     /// Removes what has been in Recently Deleted for `Credential.daysInTrash`. Returns whether there was any.

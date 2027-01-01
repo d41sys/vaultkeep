@@ -9,6 +9,8 @@ import { App } from './app.mjs';
 import { Trial, expect, invented, pause } from './trial.mjs';
 import { until } from './until.mjs';
 
+// More rows would push the last login out of the window, where nothing can find it.
+process.env.LOGINS_ONLY = '1';
 const trial = new Trial('vault', ['files']);
 const { directory } = trial;
 const step = (name, run) => trial.step(name, run);
@@ -117,7 +119,7 @@ await trial.run(async () => {
   });
 
   await step('Another code over a saved one is asked about first', async () => {
-    await app.click('Search logins and tools', { role: 'AXTextField' });
+    await app.click('Search items and tools', { role: 'AXTextField' });
     await app.type('Northwind');
     await app.click('Edit login');
     const before = await codeField();
@@ -129,6 +131,62 @@ await trial.run(async () => {
     await until(async () => (await app.read()).some((e) => e.value.includes(secret)), 'the secret is not in the field');
     await app.click('Cancel');
     await gone('Save Login');
+  });
+
+  const forum = 'Old Forum, mai';
+  /** Types into the search instead of what is there. */
+  async function search(text) {
+    await app.menu('Find Items');
+    // The field selects what it holds once it has the keyboard.
+    await pause(1);
+    await app.type(text);
+  }
+
+  await step('A deleted login can be put back at once, or from Recently Deleted', async () => {
+    await search('Old Forum');
+    await app.find(forum);
+    await app.menu('Delete Item');
+    await app.find('Moved to Recently Deleted');
+    await gone(forum);
+    await look('deleted-undo');
+    await app.click('Undo');
+    await app.find(forum);
+    await app.menu('Delete Item');
+    await gone(forum);
+    await search('Recently Deleted\r');
+    await until(async () => (await app.read()).some((e) => e.label.includes('30 days left')), 'the days left are not shown');
+    await look('recently-deleted');
+    await app.click('Put Back');
+    await app.find('Nothing deleted');
+    await app.click('Back');
+    await search('Old Forum');
+    await app.find(forum);
+  });
+
+  await step('An archived login leaves the list until that is undone', async () => {
+    await search('Old Forum');
+    await app.find(forum);
+    await app.menu('Archive or Unarchive');
+    await app.find('Moved to the archive');
+    await gone(forum);
+    await look('archived-undo');
+    await app.click('Undo');
+    await app.find(forum);
+  });
+
+  await step('The number of a new card is copied with Return, without its gaps', async () => {
+    await app.menu('New Card');
+    await app.click('Title', { role: 'AXTextField' });
+    await app.type('Travel Card');
+    await app.click('Number', { role: 'AXTextField' });
+    await app.type('4111111111111111');
+    await look('new-card');
+    await app.click('Save Card');
+    await gone('Save Card');
+    await search('Travel Card');
+    await app.find('Travel Card, Visa, ending in 1111');
+    await app.type('\r');
+    await until(async () => await app.clipboard() === '4111111111111111', 'the number was not copied');
   });
 
   await step('An encrypted copy is saved', async () => {
@@ -258,12 +316,12 @@ await trial.run(async () => {
     await app.find('Wrong master password, or the file is damaged. VaultKeep cannot tell which.');
     await look('check-wrong');
     await app.type('trial\r');
-    await app.find('It opens with this password. Every login in it can be read.');
+    await app.find('It opens with this password. Every item in it can be read.');
     await look('check-opens');
     await app.picks(`${files}/VaultKeep Copy.vaultkeep`);
     await app.click('Choose File…');
     await app.find('VaultKeep Copy.vaultkeep');
-    expect(await app.shows('It opens with this password. Every login in it can be read.'), false, 'the answer for the other file is still there');
+    expect(await app.shows('It opens with this password. Every item in it can be read.'), false, 'the answer for the other file is still there');
     await app.click('Close');
   });
 

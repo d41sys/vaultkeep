@@ -138,7 +138,7 @@ enum ErrorText {
             case .unsupportedKDF: return "The vault file is damaged: its key settings are out of range."
             case .unsupportedFormat(let format):
                 return "This vault was written by a newer version of VaultKeep (format \(format)). Update the app."
-            case .unknownRecord: return "That login no longer exists. It may have been deleted on another device."
+            case .unknownRecord: return "That item no longer exists. It may have been deleted on another device."
             }
         case let error as VaultSession.SessionError:
             switch error {
@@ -394,7 +394,8 @@ extension CredentialDraft {
         func take<V: Equatable>(_ field: WritableKeyPath<CredentialDraft, V>) { take(field, isSame: ==) }
         take(\.title); take(\.urls); take(\.notes)
         take(\.username) { $0.hasSameBytes(as: $1) }; take(\.password) { $0.hasSameBytes(as: $1) }
-        take(\.totpSecret); take(\.customFields); take(\.tags); take(\.favorite)
+        take(\.totpSecret); take(\.customFields); take(\.tags); take(\.favorite); take(\.archived)
+        take(\.card.holder); take(\.card.number); take(\.card.expiry); take(\.card.code); take(\.card.pin)
         return result
     }
 }
@@ -457,81 +458,73 @@ struct BiometryUnavailableNote: View {
 
 // MARK: Password strength
 
-/// A rough brute-force estimate: length times the bits of the character classes used.
-struct PasswordStrength {
-    let bits: Double
-
-    init(_ password: String) {
-        var pool = 0
-        let scalars = password.unicodeScalars
-        if scalars.contains(where: { ("a"..."z").contains($0) }) { pool += 26 }
-        if scalars.contains(where: { ("A"..."Z").contains($0) }) { pool += 26 }
-        if scalars.contains(where: { ("0"..."9").contains($0) }) { pool += 10 }
-        if scalars.contains(where: { $0.isASCII && !CharacterSet.alphanumerics.contains($0) }) { pool += 33 }
-        if scalars.contains(where: { !$0.isASCII }) { pool += 100 }
-        // Repeating one character adds nothing; count distinct characters toward length past the first few.
-        let effectiveLength = min(password.count, Set(password).count * 3)
-        bits = pool == 0 ? 0 : Double(effectiveLength) * log2(Double(pool))
-    }
-
+extension PasswordStrength {
     var label: String {
-        switch bits {
-        case ..<40: "Weak"
-        case ..<60: "Fair"
-        case ..<80: "Good"
-        default: "Strong"
+        switch level {
+        case .weak: "Weak"
+        case .fair: "Fair"
+        case .good: "Good"
+        case .strong: "Strong"
         }
     }
 
-    var color: Color {
-        switch bits {
-        case ..<40: .red
-        case ..<60: .orange
-        case ..<80: .yellow
-        default: .green
+    /// What the label rests on. The estimate says nothing about a password that is guessed first.
+    var reason: String {
+        switch guess {
+        case .commonPassword: "common password"
+        case .ownName: "username or site name"
+        case nil: "\(Int(bits)) bits"
         }
     }
 
-    var textColor: Color {
-        switch bits {
-        case ..<40: VKTextColor.danger
-        case ..<60: VKTextColor.warning
-        case ..<80: VKTextColor.caution
-        default: VKTextColor.success
+    fileprivate var color: Color {
+        switch level {
+        case .weak: .red
+        case .fair: .orange
+        case .good: .yellow
+        case .strong: .green
+        }
+    }
+
+    fileprivate var textColor: Color {
+        switch level {
+        case .weak: VKTextColor.danger
+        case .fair: VKTextColor.warning
+        case .good: VKTextColor.caution
+        case .strong: VKTextColor.success
+        }
+    }
+
+    fileprivate var segments: Int {
+        switch level {
+        case .weak: 1
+        case .fair: 2
+        case .good: 3
+        case .strong: 4
         }
     }
 }
 
 struct StrengthMeter: View {
-    let password: String
-
-    private var activeSegments: Int {
-        let bits = PasswordStrength(password).bits
-        switch bits {
-        case ..<40: return 1
-        case ..<60: return 2
-        case ..<80: return 3
-        default: return 4
-        }
-    }
+    /// Of a login where there is one: its username and site are the first guesses for its password.
+    let strength: PasswordStrength
 
     var body: some View {
-        let strength = PasswordStrength(password)
         HStack(spacing: VKSpace.xs) {
             HStack(spacing: VKSpace.xxs) {
                 ForEach(1...4, id: \.self) { index in
                     Capsule()
-                        .fill(index <= activeSegments ? strength.color : VKSurface.subtle)
+                        .fill(index <= strength.segments ? strength.color : VKSurface.subtle)
                         .frame(height: 4)
                 }
             }
-            Text("\(strength.label) · \(Int(strength.bits)) bits")
+            Text("\(strength.label) · \(strength.reason)")
                 .font(.caption.monospacedDigit().weight(.medium))
                 .foregroundStyle(strength.textColor)
                 .fixedSize()
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Password strength: \(strength.label), \(Int(strength.bits)) bits")
+        .accessibilityLabel("Password strength: \(strength.label), \(strength.reason)")
     }
 }
 
@@ -553,18 +546,23 @@ struct SecretText: View {
 struct RevealableField: View {
     let title: String
     @Binding var text: String
+    /// The text as it is written while it can be seen, where that differs: a card number in groups.
+    var shown: Binding<String>?
     let onCopy: (String) -> Bool
     @State private var revealed = false
+
+    /// Within a sentence. A name such as PIN stays as it is.
+    private var name: String { title == title.uppercased() ? title : title.lowercased() }
 
     var body: some View {
         Group {
             if revealed {
-                SecretTextField(title: title, text: $text, onCopy: onCopy)
+                SecretTextField(title: title, text: shown ?? $text, onCopy: onCopy)
             } else {
                 SecureField(title, text: $text).plainTextEntry()
             }
         }
-        .vkField(title) { RevealButton(label: title.lowercased(), isRevealed: $revealed) }
+        .vkField(title) { RevealButton(label: name, isRevealed: $revealed) }
     }
 }
 

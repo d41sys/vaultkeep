@@ -390,6 +390,14 @@ public final class VaultSession {
         return credential
     }
 
+    /// Changes nothing else, whatever an older copy of the login says.
+    public func setFavorite(_ isFavorite: Bool, for id: UUID) throws {
+        guard let login = vault?[id], login.favorite.value != isFavorite else { return }
+        var draft = CredentialDraft(login)
+        draft.favorite = isFavorite
+        try update(id, to: draft)
+    }
+
     public func update(_ id: UUID, to draft: CredentialDraft) throws {
         try unlockedVault().update(id, to: draft)
         noteActivity()
@@ -409,11 +417,13 @@ public final class VaultSession {
         try? save()
     }
 
-    /// Removes items in Recently Deleted for good.
-    public func remove(_ ids: [UUID]) throws {
-        try unlockedVault().remove(ids)
+    /// Removes items in Recently Deleted for good. Returns how many: another device may have put one back meanwhile.
+    @discardableResult
+    public func remove(_ ids: [UUID]) throws -> Int {
+        let count = try unlockedVault().remove(ids)
         noteActivity()
         try? save()
+        return count
     }
 
     /// Lets go of what has been in Recently Deleted long enough. Not a change the user made, so it is no activity.

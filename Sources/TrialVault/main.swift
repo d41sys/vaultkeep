@@ -3,7 +3,8 @@ import LocalTransport
 import VaultCore
 import VaultPlatform
 
-// Makes the vault of a trial run, with invented logins: TrialVault <number of logins>
+// Makes the vault of a trial run, with invented logins, a secure note, a card and an archived login:
+// TrialVault <number of logins>, or only the logins if LOGINS_ONLY is set.
 // `scripts/trial.sh` runs it. The same number always gives the same logins.
 
 let masterPassword = "trial"
@@ -44,6 +45,15 @@ let samples = [
                     tags: ["personal"]),
 ]
 
+/// What is not a login in use. Added first, so that the logins are the newest.
+let others = ProcessInfo.processInfo.environment["LOGINS_ONLY"] != nil ? [] : [
+    CredentialDraft(title: "Recovery Codes", notes: "Made-up 1111-2222\nMade-up 3333-4444", tags: ["work"], kind: .note),
+    CredentialDraft(title: "Everyday Card", kind: .card,
+                    card: CardDetails(holder: "MAI TRAN", number: "5555 5555 5555 4444", expiry: "08/29", code: "123", pin: "2468")),
+    CredentialDraft(title: "Closed Shop", urls: ["https://closed-shop.example"], username: "mai", password: "Made-up-closed",
+                    archived: true),
+]
+
 func draft(_ index: Int) -> CredentialDraft {
     let password = "Made-up-\(index)-\(index * 7919)"
     if index < samples.count {
@@ -63,6 +73,7 @@ func draft(_ index: Int) -> CredentialDraft {
 }
 
 let vault = try UnlockedVault.create(password: masterPassword)
+for item in others { try vault.add(item.cleaned()) }
 for index in 0..<count {
     let login = try vault.add(draft(index).cleaned())
     if index == 0 {
@@ -77,4 +88,5 @@ for index in 0..<count {
 try store.save(vault)
 print("vault:           \(store.vaultURL.path(percentEncoded: false))")
 print("logins:          \(count)")
+print("others:          \(others.count)")
 print("master password: \(masterPassword)")

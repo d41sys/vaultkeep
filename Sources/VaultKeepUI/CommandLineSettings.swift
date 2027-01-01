@@ -38,7 +38,7 @@ struct CommandLineSettings: View {
         } header: {
             Text("Command Line")
         } footer: {
-            Text("Lets the vaultkeep command in a terminal read, add and change your logins once you approve that terminal, and lock the vault. While this is off, nothing listens for it.")
+            Text("Lets the vaultkeep command in a terminal read your items, including notes and cards, and add and change logins once you approve that terminal. It can also lock the vault. While this is off, nothing listens for it.")
                 .vkFooter()
         }
 

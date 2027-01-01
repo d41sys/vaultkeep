@@ -43,7 +43,7 @@ import Testing
     @Test func favoritesAndOtherLoginsAreEachInTheChosenOrder() throws {
         #expect(try sections(after: ["GitHub", "Clipboard", "Git work notes", "Ngân hàng"]) == [
             ["Favorites", "Git work notes", "GitHub"],
-            ["Logins", "Ngân hàng", "Clipboard", "Bitbucket", "Đà Nẵng Travel"],
+            ["Items", "Ngân hàng", "Clipboard", "Bitbucket", "Đà Nẵng Travel"],
         ])
     }
 

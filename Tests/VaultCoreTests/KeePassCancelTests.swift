@@ -105,6 +105,40 @@ private final class CountingFlag: CancellationFlag, @unchecked Sendable {
         try check("comparison", atLeast: 10_000) { _ = try same.preview(against: [], $0) }
     }
 
+    /// Secure notes and cards take the same way, and are also looked for as the logins that version 0.1 made of them.
+    @Test func comparingNotesAndCards() throws {
+        let notes = (0..<150).map { number in
+            var item = ImportItem(type: "secure note", title: "Same", notes: "Wi-Fi")
+            item.fields = [.init(title: "PIN \(number)", value: "1")]
+            return item
+        }
+        let cards = (0..<150).map { number in
+            var item = ImportItem(type: "credit card", title: "Same")
+            item.fields = [.init(id: "ccnum", title: "number", value: "4111 1111 1111 1111"), .init(title: "PIN \(number)", value: "1")]
+            return item
+        }
+        let kdf = KDFParams(memoryKiB: 8, iterations: 1, parallelism: 1, salt: Data(repeating: 1, count: 16))
+        let vault = try UnlockedVault.create(password: "pw", kdf: kdf)
+        vault.apply(LoginImport(onePassword: Array(notes[..<50] + cards[..<50])).preview(against: []).batch(choices: [:]))
+        #expect(vault.items.count == 100)
+        for (name, items) in [("notes", notes), ("cards", cards)] {
+            try check(name, atLeast: 5000) {
+                _ = try LoginImport(items: items, from: .onePassword, check: $0.check).preview(against: vault.items, $0)
+            }
+        }
+
+        // Long values: each pair is compared in one pass.
+        let long = (1...3).map { number in
+            var card = ImportItem(type: "credit card", title: "Long \(number)", notes: text("a", 4 << 20) + "\(number)")
+            card.fields = [.init(id: "ccnum", title: "number", value: text("4 ", 1 << 20)), .init(id: "expiry", title: "expiry", value: text("1", 1 << 20))]
+            return card
+        } + (1...3).map { ImportItem(type: "secure note", notes: text("a", 4 << 20) + "\($0)") }
+        try check("long notes and cards") {
+            let read = try LoginImport(items: long, from: .onePassword, check: $0.check)
+            #expect(try read.preview(against: vault.items, $0).added.count == 6)
+        }
+    }
+
     /// The longest pause is the one within a single entry, so this has as much in one as there can be.
     @Test func theLargestEntriesLeaveNoLongPause() throws {
         func entry(_ number: Int) -> String {

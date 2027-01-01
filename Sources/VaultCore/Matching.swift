@@ -174,6 +174,15 @@ extension UnlockedVault {
         return Self.byCloseness(found, to: draft.username).flatMap(\.self)
     }
 
+    /// The logins that version 0.1 made of a secure note or card, which is `draft` as such a login: they have all its
+    /// values. A tag or favorite mark can have been taken off since.
+    public func logins(madeOf draft: CredentialDraft) -> [Credential] {
+        let draft = (try? draft.cleaned()) ?? draft
+        return duplicates(of: draft).filter {
+            FilledLogin($0).lacks(draft).allSatisfy { $0 == .tags || $0 == .favorite }
+        }
+    }
+
     /// `duplicates` in groups: those with this very username, those that differ only in the spaces around it, and the
     /// others, in another case or Unicode spelling. In each, those in the archive come last. No group is empty.
     static func byCloseness(_ duplicates: [Credential], to username: String) -> [[Credential]] {
@@ -204,7 +213,8 @@ extension UnlockedVault {
             guard eitherWay.allSatisfy({ Self.duplicates(of: $0, among: byUser[user] ?? []).isEmpty }),
                   !added[user, default: []].contains(where: {
                       Self.hasSameValues($0, draft)
-                          || $0.kind == draft.kind && Self.isSame(draft, at: hosts, title: $0.title, username: $0.username, urls: $0.urls, card: $0.card)
+                          || $0.kind == draft.kind && Self.isSame(draft, at: hosts, title: $0.title, username: $0.username, urls: $0.urls,
+                                                              notes: $0.notes, card: $0.card)
                   })
             else { return false }
             added[user, default: []].append(draft)
@@ -230,7 +240,7 @@ extension UnlockedVault {
         return credentials.filter {
             guard $0.kind == draft.kind else { return false }
             if isSame(draft, at: hosts, title: $0.title.value, username: $0.username.value, urls: $0.urls.value,
-                      card: $0.card?.details ?? CardDetails()) { return true }
+                      notes: $0.notes.value, card: $0.card?.details ?? CardDetails()) { return true }
             return $0.username.value.usernameKey == draft.username.usernameKey && hasSameValues(CredentialDraft($0), draft)
         }
     }
@@ -247,9 +257,10 @@ extension UnlockedVault {
     private static func hosts(of urls: [String]) -> Set<String> { Set(urls.addresses.compactMap { URLMatcher.site($0)?.host }) }
 
     /// Whether `draft`, whose websites have the hosts `draftHosts`, is the item of its kind with this title, username,
-    /// websites and card. Of two cards with a number each, the number tells; a secure note goes by its title.
+    /// websites and card. Of two cards with a number each, the number tells; a secure note goes by its title, and by its
+    /// text if the title only says that it has none.
     private static func isSame(_ draft: CredentialDraft, at draftHosts: Set<String>, title: String, username: String,
-                               urls: [String], card: CardDetails) -> Bool {
+                               urls: [String], notes: String, card: CardDetails) -> Bool {
         guard username.usernameKey == draft.username.usernameKey else { return false }
         if draft.kind == .card, !draft.card.number.isEmpty, !card.number.isEmpty {
             return CardNumber(draft.card.number) == CardNumber(card.number)
@@ -260,6 +271,9 @@ extension UnlockedVault {
         }
         let name = draft.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !name.isEmpty else { return false }
+        if draft.kind == .note, name == CredentialDraft.untitledNote.lowercased() {
+            return name == title.lowercased() && notes == draft.notes
+        }
         // `hosts` lost their "www." the same way.
         let host = URLMatcher.withoutWWW(name)
         return name == title.lowercased()

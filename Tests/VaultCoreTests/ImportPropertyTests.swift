@@ -33,6 +33,8 @@ private enum Promise: Int {
     case notDoubled, notDoubledAfterCSV
     /// The same file again changes nothing.
     case onceIsEnough
+    /// What version 0.1 imported of the file, secure notes and cards as logins among it, is known to be there.
+    case oldImportIsKnown
 }
 
 private struct SplitMix: RandomNumberGenerator {
@@ -58,7 +60,12 @@ extension ImportPropertyTests {
     @Test func aPIFFileMakesTheSameRows() throws {
         for seed in UInt64(0)..<10_000 {
             var random = SplitMix(seed: seed)
-            let entries = Example(&random).file
+            // The format does not say what is archived.
+            let entries = Example(&random).file.map { entry in
+                var entry = entry
+                entry.archived = false
+                return entry
+            }
             var lines: [String] = []
             for entry in entries {
                 lines += [String(decoding: try JSONSerialization.data(withJSONObject: entry.pif), as: UTF8.self),
@@ -79,6 +86,9 @@ private struct Entry {
     var title = "", username = "", password = "", notes = "", code = ""
     var urls: [String] = [], tags: [String] = [], fields: [String: String] = [:], old: [String] = []
     var favorite = false, full = false
+    var kind = ItemKind.login, archived = false, card = CardDetails()
+    /// A saved secure note or card that version 0.1 imported.
+    var isOld = false
 
     init(_ random: inout SplitMix) {
         func pick(_ values: [String]) -> String { values.randomElement(using: &random)! }
@@ -105,15 +115,69 @@ private struct Entry {
             if !old.contains(value) { old.append(value) }
         }
         full = Int.random(in: 0..<6, using: &random) == 0
+        archived = Int.random(in: 0..<5, using: &random) == 0
+        switch Int.random(in: 0..<6, using: &random) {
+        case 0:
+            become(.note)
+            if Bool.random(using: &random) { notes = pick(["note", "note\nmore", "note\n\nmore"]) }
+        case 1:
+            become(.card)
+            card = CardDetails(holder: pick(["", "BOB"]),
+                               number: pick(["", "4111 1111 1111 1111", "4111111111111111", "5555555555554444"]),
+                               expiry: pick(["", "08/2027"]), code: pick(["", "123"]), pin: pick(["", "1"]))
+        default: break
+        }
+        isOld = Int.random(in: 0..<3, using: &random) == 0
     }
 
-    var isEmpty: Bool { title.isEmpty && username.isEmpty && password.isEmpty && urls.isEmpty && old.isEmpty }
+    private mutating func become(_ kind: ItemKind) {
+        self.kind = kind
+        (username, password, code, urls, old, full) = ("", "", "", [], [], false)
+    }
+
+    var isEmpty: Bool {
+        title.isEmpty && username.isEmpty && password.isEmpty && urls.isEmpty && old.isEmpty
+            && (kind == .login || notes.isEmpty && card.isEmpty)
+    }
+
+    /// As 1Password names them.
+    var cardFields: [(id: String, title: String, value: String)] {
+        [("cardholder", "cardholder name", card.holder), ("ccnum", "number", card.number), ("cvv", "verification number", card.code),
+         ("expiry", "expiry date", card.expiry.isEmpty ? "" : "2027-08"), ("pin", "pin code", card.pin)].filter { !$0.2.isEmpty }
+    }
+
+    /// The entry as it is saved.
+    var draft: CredentialDraft {
+        var draft = CredentialDraft(title: title, urls: urls, username: username, password: password, notes: notes,
+                                    totpSecret: code, customFields: customFields, tags: tags, favorite: favorite,
+                                    archived: archived)
+        if kind != .login, isOld {
+            draft = Example.contents(of: [self], isOwnFile: false).asLogins[1]?.draft ?? draft
+            draft.archived = false
+        } else {
+            draft.card = card
+            _ = draft.become(kind)
+        }
+        return draft
+    }
 
     var customFields: [CustomField] {
         fields.sorted { $0.key < $1.key }.map { CustomField(name: $0.key, value: $0.value, isSecret: true) }
     }
 
     mutating func take(oneOf other: Entry, _ random: inout SplitMix) {
+        guard kind == other.kind, kind != .login else { return takeOfLogin(other, &random) }
+        switch Int.random(in: 0..<4, using: &random) {
+        case 0: title = other.title
+        case 1: card = other.card
+        case 2: archived = other.archived
+        default: (notes, tags, fields, favorite) = (other.notes, other.tags, other.fields, other.favorite)
+        }
+    }
+
+    private mutating func takeOfLogin(_ other: Entry, _ random: inout SplitMix) {
+        // An entry of another kind has none of these.
+        guard kind == .login, other.kind == .login else { return archived = other.archived }
         switch Int.random(in: 0..<6, using: &random) {
         case 0: title = other.title
         case 1: username = other.username
@@ -134,13 +198,18 @@ private struct Entry {
     var pif: [String: Any] {
         var section: [[String: Any]] = fields.sorted { $0.key < $1.key }.map { ["k": "concealed", "t": $0.key, "v": $0.value] }
         if !code.isEmpty { section.append(["k": "concealed", "n": "TOTP_1", "t": "code", "v": code]) }
+        section += cardFields.map {
+            $0.id == "expiry" ? ["k": "monthYear", "n": $0.id, "t": $0.title, "v": 202708]
+                : ["k": $0.id == "cardholder" ? "string" : "concealed", "n": $0.id, "t": $0.title, "v": $0.value]
+        }
         let web = [("username", username), ("password", password)].map {
             ["designation": $0, "name": $0, "value": $1]
         }
         let history: [[String: Any]] = old.enumerated().map { ["value": $1, "time": 1_700_000_000 - $0] }
         var item: [String: Any] = [
-            "typeName": "webforms.WebForm", "title": title, "openContents": ["tags": tags],
-            "secureContents": ["fields": web, "URLs": urls.map { ["url": $0] }, "notesPlain": notes,
+            "typeName": kind == .note ? "securenotes.SecureNote" : kind == .card ? "wallet.financial.CreditCard" : "webforms.WebForm",
+            "title": title, "openContents": ["tags": tags],
+            "secureContents": ["fields": kind == .login ? web : [], "URLs": urls.map { ["url": $0] }, "notesPlain": notes,
                                "sections": [["title": "", "fields": section]], "passwordHistory": history],
         ]
         if favorite { item["openContents"] = ["tags": tags, "faveIndex": 1] as [String: Any] }
@@ -164,6 +233,11 @@ private struct Entry {
         if favorite { with { $0.favorite = false } }
         for name in fields.keys.sorted() { with { $0.fields[name] = nil } }
         if full { with { $0.full = false } }
+        if archived { with { $0.archived = false } }
+        if isOld { with { $0.isOld = false } }
+        for path in [\CardDetails.holder, \.number, \.expiry, \.code, \.pin] where !card[keyPath: path].isEmpty {
+            with { $0.card[keyPath: path] = "" }
+        }
         for index in urls.indices { with { $0.urls.remove(at: index) } }
         for index in old.indices { with { $0.old.remove(at: index) } }
         return all
@@ -188,10 +262,10 @@ private struct Example: CustomStringConvertible {
             return entry
         }
         // Sometimes several items of one account, which has extras of its own.
-        if Int.random(in: 0..<4, using: &random) == 0, let account = saved.first {
+        if Int.random(in: 0..<4, using: &random) == 0, let account = saved.first, account.kind == .login {
             file = (0..<Int.random(in: 2...4, using: &random)).map { _ in
                 var entry = account, extras = Entry(&random)
-                while extras.hasNoExtras { extras = Entry(&random) }
+                while extras.hasNoExtras || extras.kind != .login { extras = Entry(&random) }
                 entry.full = false
                 entry.takeExtras(of: extras)
                 if Bool.random(using: &random) { (entry.urls, entry.old) = (extras.urls, extras.old) }
@@ -212,7 +286,8 @@ private struct Example: CustomStringConvertible {
                 "  title \($0.title.debugDescription) user \($0.username.debugDescription) password "
                     + "\($0.password.debugDescription) urls \($0.urls) old \($0.old)\($0.full ? " + full history" : "")"
                     + " \($0.notes) \($0.tags) \($0.customFields.map { "\($0.name)=\($0.value)" }) \($0.code)"
-                    + ($0.favorite ? " favorite" : "")
+                    + ($0.favorite ? " favorite" : "") + ($0.archived ? " archived" : "")
+                    + ($0.kind == .login ? "" : " \($0.kind)\($0.isOld ? " of version 0.1" : "") \($0.card)")
             }.joined(separator: "\n")
         }
         return "vault:\n\(show(saved))\nfile\(isOwnFile ? " (VaultKeep's own)" : ""):\n\(show(file))\n"
@@ -262,11 +337,7 @@ private struct Example: CustomStringConvertible {
         let node = id(&ids)
         return saved.filter { !$0.isEmpty }.map { entry in
             var login = Credential(id: id(&ids),
-                                   draft: CredentialDraft(title: entry.title, urls: entry.urls,
-                                                          username: entry.username, password: entry.password,
-                                                          notes: entry.notes, totpSecret: entry.code,
-                                                          customFields: entry.customFields, tags: entry.tags,
-                                                          favorite: entry.favorite),
+                                   draft: entry.draft,
                                    stamp: Stamp(millis: 2000, counter: 0, node: node))
             let filler = entry.full ? (entry.old.count..<Credential.historyLimit).map { "full \($0)" } : []
             _ = login.remember((entry.old.filter { $0 != oldestOfAll || !entry.full } + filler).enumerated().map {
@@ -286,7 +357,7 @@ private struct Example: CustomStringConvertible {
     /// The items as 1Password's CSV file has them: with one address, and without custom fields, old passwords and the
     /// vault, which the other file gives as a tag.
     private var asCSV: LoginImport {
-        Self.contents(of: file.map { entry in
+        Self.contents(of: file.filter { $0.kind == .login }.map { entry in
             var entry = entry
             (entry.urls, entry.tags, entry.fields, entry.old) = (Array(entry.urls.prefix(1)), [], [:], [])
             return entry
@@ -302,13 +373,32 @@ private struct Example: CustomStringConvertible {
             if !entry.code.isEmpty {
                 item.fields.append(.init(title: "code", value: entry.code, isOneTimeCode: true))
             }
+            item.type = entry.kind == .note ? "secure note" : entry.kind == .card ? "credit card" : nil
+            item.archived = entry.archived
+            item.fields += entry.cardFields.map {
+                .init(id: $0.id, title: $0.title, value: $0.value, isSecret: !["cardholder", "expiry"].contains($0.id))
+            }
             item.history = entry.old.enumerated().map { .init(password: $1, time: Double(1_700_000_000 - $0)) }
             return item
         }
         let read = LoginImport(onePassword: items)
-        return LoginImport(sourceName: read.sourceName, isOwnFile: isOwnFile, rows: read.rows,
-                           unreadable: read.unreadable, empty: read.empty, keptColumns: [], leftOut: [],
-                           unusableCodes: [], names: read.names)
+        var contents = LoginImport(sourceName: read.sourceName, isOwnFile: isOwnFile, rows: read.rows,
+                                   unreadable: read.unreadable, empty: read.empty, keptColumns: [], leftOut: [],
+                                   unusableCodes: [], names: read.names)
+        if !isOwnFile { contents.asLogins = read.asLogins }
+        return contents
+    }
+
+    /// The file as version 0.1 reads it: no kinds, and a tag for what is archived.
+    private var asOldImport: LoginImport {
+        let read = Self.contents(of: file, isOwnFile: false)
+        return LoginImport(sourceName: read.sourceName, isOwnFile: false, rows: read.rows.map { row in
+            var draft = (read.asLogins[row.number] ?? row).draft
+            if draft.archived { draft.tags.append("archived") }
+            draft.archived = false
+            return .init(number: row.number, draft: draft, history: row.history,
+                         madeUpTitle: (read.asLogins[row.number] ?? row).madeUpTitle)
+        }, unreadable: [], empty: read.empty, keptColumns: [], leftOut: [], unusableCodes: [], names: read.names)
     }
 
     private func choices(_ preview: ImportPreview) -> [Int: ConflictChoice] {
@@ -361,7 +451,7 @@ private struct Example: CustomStringConvertible {
         // The logins it adds get their identifiers from the seed too, as they settle which of two goes first.
         var ids = SplitMix(seed: 3)
         let new = vault.apply(preview.batch(choices: choices)).map(\.id)
-        let after = vault.credentials.filter { !new.contains($0.id) }
+        let after = vault.items.filter { !new.contains($0.id) }
             + new.compactMap { vault[$0] }.map { Credential(id: id(&ids), copying: $0, stamp: $0.title.stamp) }
 
         let touched = after.count { login in before.first { $0.id == login.id } != login }
@@ -382,9 +472,16 @@ private struct Example: CustomStringConvertible {
         let matched = Set((preview.completions + preview.conflicts).map(\.number))
         for row in contents.rows {
             let listed = omitted.filter { $0.number == row.number }.map(\.what)
-            let draft = row.compared
-            /// Whether the login has the row, but for what `listed` excuses.
+            /// Whether the item has the row, but for what `listed` excuses. A login of version 0.1 has it in another form.
             func holds(_ login: Credential, excused listed: [Omission.What]) -> Bool {
+                holds(login, row.compared, excused: listed)
+                    || contents.asLogins[row.number].map { holds(login, $0.compared, excused: listed) } == true
+            }
+            func holds(_ login: Credential, _ draft: CredentialDraft, excused listed: [Omission.What]) -> Bool {
+                guard login.kind == draft.kind, draft.card.isHeld(by: login.card?.details ?? CardDetails()),
+                      // Nothing that is in use in the file is new in the archive.
+                      draft.archived || !login.archived.value || before.contains(where: { $0.id == login.id })
+                else { return false }
                 let old = Set(login.passwordHistory.map(\.password) + [login.password.value])
                 let lost = listed.reduce(0) { if case .oldPasswords(let count) = $1 { $0 + count } else { $0 } }
                 let values = CredentialDraft(login)
@@ -410,7 +507,7 @@ private struct Example: CustomStringConvertible {
             let skipped = listed.contains(.skipped)
             let held = before.filter { skipped || after.contains($0) }
             if !listed.isEmpty, !(skipped && matched.contains(row.number)),
-               held.contains(where: { $0.username.value == draft.username && holds($0, excused: []) }) {
+               held.contains(where: { $0.username.value == row.draft.username && holds($0, excused: []) }) {
                 fail(.listedOnlyIfMissing, "row \(row.number) is saved, yet listed: \(listed)")
             }
         }
@@ -420,14 +517,20 @@ private struct Example: CustomStringConvertible {
             for start in [[], before] {
                 let vault = try self.vault(of: start)
                 vault.apply(asCSV.preview(against: start).batch(choices: [:]))
-                let first = vault.credentials
+                let first = vault.items
                 vault.apply(contents.preview(against: first).batch(choices: [:]))
-                if isDoubled(first, vault.credentials) { fail(.notDoubledAfterCSV, "the CSV file and then the other double a login") }
+                if isDoubled(first, vault.items) { fail(.notDoubledAfterCSV, "the CSV file and then the other double a login") }
             }
             let second = try self.vault(of: after)
             second.apply(contents.preview(against: after).batch(choices: [:]))
-            if second.credentials.count != after.count || !after.allSatisfy({ second[$0.id] == $0 }) {
+            if second.items.count != after.count || !after.allSatisfy({ second[$0.id] == $0 }) {
                 fail(.onceIsEnough, "importing again changes the vault")
+            }
+            let old = try self.vault(of: [])
+            old.apply(asOldImport.preview(against: []).batch(choices: [:]))
+            let again = Self.contents(of: file, isOwnFile: false).preview(against: old.items)
+            if !(again.added.isEmpty && again.completions.isEmpty && again.conflicts.isEmpty) {
+                fail(.oldImportIsKnown, "what version 0.1 imported is not all known")
             }
         }
         return failures
@@ -450,6 +553,11 @@ private struct Example: CustomStringConvertible {
         if !login.customFields.value.allSatisfy(values.holds) { return "field" }
         if !login.tags.value.allSatisfy(now.tags.value.contains) { return "tag" }
         if login.favorite.value, !now.favorite.value { return "favorite" }
+        if now.kind != login.kind || now.archived.value != login.archived.value { return "kind or place" }
+        if let card = login.card?.details, let new = now.card?.details {
+            for path in [\CardDetails.holder, \.number, \.expiry, \.code, \.pin]
+            where !kept(card[keyPath: path], new[keyPath: path]) { return "value of a card" }
+        }
 
         let history = now.passwordHistory
         let oldest = history.count == Credential.historyLimit ? history.last?.stamp : nil
@@ -475,5 +583,14 @@ private struct Example: CustomStringConvertible {
             if !isElsewhere, !isSaid { return "password of the file, pushed out of the history," }
         }
         return nil
+    }
+}
+
+private extension CardDetails {
+    func isHeld(by other: CardDetails) -> Bool {
+        (number.isEmpty || CardNumber(number) == CardNumber(other.number))
+            && [\CardDetails.holder, \.expiry, \.code, \.pin].allSatisfy {
+                self[keyPath: $0].isEmpty || self[keyPath: $0] == other[keyPath: $0]
+            }
     }
 }

@@ -108,14 +108,21 @@ struct VKSelectableList<Item: Identifiable, Row: View, Menu: View>: View {
     let rows: VKSelectableRows<Item, Row, Menu>
     /// How the rows are sorted. Another order brings the selected row into view even if it stays in its place.
     var order: AnyHashable?
+    /// Whether it is a page of its own, as wide as the other pages.
+    var isPage = false
 
     var body: some View {
         ScrollViewReader { proxy in
-            ScrollView {
-                rows.id(Edge.top)
+            Group {
+                if isPage {
+                    VKPageScroll { rows.padding(.horizontal, VKSpace.inset).vkPageWidth().id(Edge.top) }
+                } else {
+                    ScrollView { rows.id(Edge.top) }
+                        .contentMargins(.horizontal, VKSpace.inset, for: .scrollContent)
+                }
             }
             // Margins, not padding: a row scrolled into view keeps its distance from the edges too.
-            .contentMargins(VKSpace.inset, for: .scrollContent)
+            .contentMargins(.vertical, VKSpace.inset, for: .scrollContent)
             .onChange(of: rows.selection) { showSelection(proxy) }
             // Once the rows are laid out in the new order. A row that a save or a sync moves does not scroll the list:
             // the user may be reading elsewhere in it.
@@ -133,6 +140,14 @@ struct VKSelectableList<Item: Identifiable, Row: View, Menu: View>: View {
         } else if let selection = rows.selection {
             proxy.scrollTo(selection)
         }
+    }
+}
+
+extension Array where Element: Hashable {
+    /// What to select once `id` is gone: the one after it, or else the one before it.
+    func neighbor(of id: Element) -> Element? {
+        guard let index = firstIndex(of: id) else { return nil }
+        return index + 1 < count ? self[index + 1] : index > 0 ? self[index - 1] : nil
     }
 }
 
