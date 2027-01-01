@@ -4,7 +4,7 @@ import VaultCore
 
 /// A page of the main window besides the search, listed there like a login.
 enum VaultTool: CaseIterable, Identifiable {
-    case codes, paste, generated, check, doubles, devices, deleted
+    case codes, paste, generated, check, files, doubles, devices, deleted
 
     var id: Self { self }
 
@@ -14,6 +14,7 @@ enum VaultTool: CaseIterable, Identifiable {
         case .paste: "Paste & Parse"
         case .generated: "Generated Passwords"
         case .check: "Password Check"
+        case .files: "Passwords in Files"
         case .doubles: "Double Logins"
         case .devices: "Devices & Sync"
         case .deleted: "Recently Deleted"
@@ -26,6 +27,7 @@ enum VaultTool: CaseIterable, Identifiable {
         case .paste: "text.bubble"
         case .generated: "wand.and.stars"
         case .check: "checkmark.shield"
+        case .files: "doc.text.magnifyingglass"
         case .doubles: "square.on.square"
         case .devices: "laptopcomputer.and.iphone"
         case .deleted: "trash"
@@ -38,6 +40,7 @@ enum VaultTool: CaseIterable, Identifiable {
         case .paste: "Turn notes, messages or exports into logins. Everything is read on this Mac."
         case .generated: "Passwords generated in Chrome or in the app, also when no login was saved."
         case .check: "Find weak and reused passwords, unsafe websites and missing one-time codes, and ask whether a password is in a known breach."
+        case .files: "Look through a folder for files that hold passwords in plain text, such as old exports."
         case .doubles: "Find accounts that are saved twice, compare them and make them one."
         case .devices: "Sync directly between your own devices. Nothing passes through a server."
         case .deleted: "Put back what you deleted in the last \(Credential.daysInTrash) days."

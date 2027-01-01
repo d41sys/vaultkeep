@@ -208,6 +208,16 @@ To change one, click the lock beside it, or choose Change Password on Website (O
 
 A password that is in none of the lists can still be known to someone. The check covers the current password of each login. It leaves out the archive, Recently Deleted, and old or generated passwords.
 
+## Find passwords in files
+
+Open Passwords in Files from the search and choose a folder, such as Downloads. VaultKeep looks only in that folder and lists the files that hold passwords in plain text:
+
+- exports of 1Password, Bitwarden, KeePass, Chrome and other tables with a column of passwords
+- files with a password that is in your vault, if it has 8 characters or more and is not one of the most common ones
+- `.env` files with values for names such as `TOKEN` or `SECRET`
+
+Each row says what was found and how many, never a value. Show in Finder opens the folder. Delete removes the file at once, not to the Trash; backups and a synced copy can still have it. Text files over 5 MB, other kinds of files such as PDF and Word, `node_modules`, `.git`, the inside of apps, links, and files that are only in iCloud are not looked at. Everything stays on your Mac, and the list is gone when VaultKeep locks.
+
 ## Export your logins
 
 Unlock VaultKeep and choose File, then one of two formats. Both hold all logins, secure notes and cards, those in the archive too. You confirm each export with Touch ID or your Mac password.

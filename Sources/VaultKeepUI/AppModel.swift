@@ -73,6 +73,7 @@ public final class AppModel {
     let loginImport: LoginImporter
     let codeTransfer: CodeTransferImport
     let emergencySheet: EmergencySheet
+    let fileSearch: FileSearch
     let itemExport: ItemExporter
     let copySaver: EncryptedCopySaver
     /// What the menu bar asked of the main window.
@@ -164,6 +165,7 @@ public final class AppModel {
         }
         codeTransfer = CodeTransferImport(session: session)
         emergencySheet = EmergencySheet(session: session)
+        fileSearch = FileSearch(session: session)
         windowRequests = MainWindowRequests(session: session)
         quickSearch = QuickSearchPanel(defaults: defaults)
         folderBackup = FolderBackup(session: session, deviceID: device.id, defaults: defaults)

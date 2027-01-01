@@ -169,6 +169,8 @@ struct MainView: View {
             case .generated: GeneratedPasswordsView(model: model, onBack: goBack, onSave: { editor = .generated($0) })
             case .check: PasswordCheckView(model: model, status: status, onBack: goBack, onShow: show, action: action,
                                            isCovered: hasOpenSheet)
+            case .files: FileSearchView(search: model.fileSearch, status: status, onActivity: model.session.noteActivity,
+                                        onBack: goBack)
             case .doubles: DoubleLoginsView(model: model, status: status, onBack: goBack, onShow: show,
                                             isCovered: hasOpenSheet)
             case .devices: DevicesView(model: model, onBack: goBack, isPairing: $isPairing)
