@@ -345,9 +345,21 @@ private final class RangeStub: URLProtocol {
         #expect(checker.problem == .offline)
         #expect(checker.findings?.unchecked == 0)
         #expect(exposed(checker) == ["Login 0": 5])
+        #expect(checker.outdated == 1)
         // One result is as old as the first check.
         #expect(checker.checkedAt?.lowerBound == first.lowerBound)
         #expect(try #require(checker.checkedAt).upperBound > first.upperBound)
+
+        // The next press asks only for that one.
+        RangeStub.state.withLock { $0.requests = [] }
+        answer { Self.lines($0) }
+        await check(checker)
+        #expect(RangeStub.prefixes == [broken])
+        #expect(checker.outdated == 0 && checker.problem == nil)
+        #expect(exposed(checker) == [:])
+        // And the one after it for all.
+        await check(checker)
+        #expect(RangeStub.requests.count == 3)
     }
 
     @Test(arguments: [false, true]) func anAnswerGoesWithTheLastLoginThatHasThePassword(isOpen: Bool) async throws {
@@ -377,8 +389,71 @@ private final class RangeStub: URLProtocol {
 
         await check(checker)
         #expect(checker.problem == .offline)
+        // Another login does not change that this one was not checked.
         try session.add(CredentialDraft(title: "New", password: "beta-2"))
+        await checker.looking?.value
+        #expect(checker.problem == .offline)
+        let login = try #require(session.vault?.credentials.first { $0.password.value == "alpha-1" })
+        try session.delete(login.id)
+        await checker.looking?.value
         #expect(checker.problem == nil)
+        #expect(checker.findings?.unchecked == 1)
+    }
+
+    enum End: CaseIterable { case failed, cancelled, left }
+
+    @Test(arguments: End.allCases, [0, 1])
+    func anIncompleteCheckAgainStaysIncomplete(end: End, answered: Int) async throws {
+        let (session, checker) = try await start(["alpha-1", "beta-2"])
+        answer { Self.lines($0, exposed: ["beta-2": 9]) }
+        await check(checker)
+        #expect(checker.outdated == 0)
+
+        let first = String(Self.hash("alpha-1").prefix(5)), last: RangeStub.Answer = end == .failed ? .status(503) : .silence
+        answer { $0 == first && answered == 1 ? Self.lines($0) : last }
+        checker.startCheck()
+        let running = checker.checking
+        if end != .failed {
+            await settle { checker.progress?.checked == answered && RangeStub.requests.count == 4 }
+            if end == .left { checker.close() } else { checker.cancel() }
+        }
+        await running?.value
+        if end == .left { checker.open() }
+        await checker.looking?.value
+        #expect(checker.progress == nil)
+        #expect(checker.outdated == 2 - answered)
+        #expect(checker.problem == (end == .failed ? .serverProblem : nil))
+        #expect(exposed(checker) == ["Login 1": 9])
+
+        // A change that has nothing to do with it.
+        let login = try #require(session.vault?.credentials.first)
+        try session.setFavorite(true, for: login.id)
+        await checker.looking?.value
+        #expect(checker.outdated == 2 - answered)
+        #expect(checker.problem == (end == .failed ? .serverProblem : nil))
+    }
+
+    @Test func aLockEndsALookAndStartsNoOther() async throws {
+        let (session, checker) = try await start(["alpha-1"])
+        // Not saved yet, so that the lock saves.
+        try session.add(CredentialDraft(title: "New", password: "beta-2"))
+        let looking = try #require(checker.looking)
+        session.lock()
+        #expect(looking.isCancelled)
+        #expect(checker.looking == looking)
+        await looking.value
+        #expect(checker.findings == nil)
+    }
+
+    @Test func aFavoriteKeepsTheNewPassword() async throws {
+        let (session, _) = try await start(["alpha-1"])
+        let login = try #require(session.vault?.credentials.first)
+        var draft = CredentialDraft(login)
+        draft.password = "beta-2"
+        try session.update(login.id, to: draft)
+        try session.setFavorite(true, for: login.id)
+        #expect(session.vault?[login.id]?.password.value == "beta-2")
+        #expect(session.vault?[login.id]?.favorite.value == true)
     }
 
     /// Without the stub there is no way out either. The name is one that no server can ever have.

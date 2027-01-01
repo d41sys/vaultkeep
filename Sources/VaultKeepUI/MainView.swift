@@ -347,7 +347,7 @@ struct MainView: View {
         switch item {
         case .login(let credential):
             CredentialDetailView(model: model, id: credential.id, onEdit: { editor = .edit(credential) },
-                                 onToggleFavorite: { toggleFavorite(credential) }, onCopy: confirmCopy)
+                                 onToggleFavorite: { setFavorite(!credential.favorite.value, for: credential.id) }, onCopy: confirmCopy)
                 .id(credential.id)
         case .tool(let tool):
             VStack(spacing: VKSpace.xs) {
@@ -426,37 +426,43 @@ struct MainView: View {
         return actions
     }
 
-    /// Nil when the login has nothing for the command to work on.
+    /// Nil when the login has nothing for the command to work on. `credential` may be older than what the vault has: when
+    /// the action runs, it takes the login as it is then, and does nothing if it is gone.
     private func action(_ command: LoginCommand, for credential: Credential) -> VKAction? {
         var title = command.title, systemImage = command.systemImage
         let group: Int
-        let perform: @MainActor () -> Void
+        let perform: @MainActor (Credential) -> Void
         switch command {
         case .copyPassword, .copyUsername, .copyCode:
-            guard let source = command.source(in: credential) else { return nil }
-            (group, perform) = (0, { copy(source.value(), source.name) })
+            guard command.source(in: credential) != nil else { return nil }
+            (group, perform) = (0, { if let source = command.source(in: $0) { copy(source.value(), source.name) } })
         case .openWebsite:
-            guard let url = credential.urls.value.lazy.compactMap(openableURL).first else { return nil }
+            func url(_ login: Credential) -> URL? { login.urls.value.lazy.compactMap(openableURL).first }
+            guard url(credential) != nil else { return nil }
             (group, perform) = (0, {
+                guard let url = url($0) else { return }
                 model.session.noteActivity()
                 openURL(url)
             })
         case .edit:
-            (group, perform) = (1, { editor = .edit(credential) })
+            (group, perform) = (1, { editor = .edit($0) })
         case .toggleFavorite:
-            if credential.favorite.value {
+            let isFavorite = credential.favorite.value
+            if isFavorite {
                 (title, systemImage) = ("Remove from Favorites", "star.slash")
             } else {
                 title = "Add to Favorites"
             }
-            (group, perform) = (1, { toggleFavorite(credential) })
+            (group, perform) = (1, { setFavorite(!isFavorite, for: $0.id) })
         case .delete:
-            (group, perform) = (2, { pendingDelete = credential })
+            (group, perform) = (2, { pendingDelete = $0 })
         case .showActions:
             return nil
         }
         return VKAction(title: title, systemImage: systemImage, shortcut: command.shortcut, group: group,
-                        isDestructive: command == .delete, perform: perform)
+                        isDestructive: command == .delete) {
+            if let login = model.credential(credential.id) { perform(login) }
+        }
     }
 
     private func run(_ command: LoginCommand, on item: VaultItem?) {
@@ -506,11 +512,9 @@ struct MainView: View {
         if let name { status.show("Copied \(name)") } else { status.clear() }
     }
 
-    private func toggleFavorite(_ credential: Credential) {
-        selection = .login(credential.id)
-        var draft = CredentialDraft(credential)
-        draft.favorite.toggle()
-        reportingErrors(to: $errorMessage) { try model.session.update(credential.id, to: draft) }
+    private func setFavorite(_ isFavorite: Bool, for id: UUID) {
+        selection = .login(id)
+        reportingErrors(to: $errorMessage) { try model.session.setFavorite(isFavorite, for: id) }
     }
 
     private func delete(_ credential: Credential) {

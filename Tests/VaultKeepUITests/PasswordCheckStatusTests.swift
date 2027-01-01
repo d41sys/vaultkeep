@@ -12,12 +12,13 @@ import Testing
                    stamp: Stamp(millis: 0, counter: 0, node: UUID()))
     }
 
-    private func status(_ passwords: [String], answers: [String: Int] = [:], progress: PasswordChecker.Progress? = nil,
-                        problem: PasswordChecker.Problem? = nil,
+    private func status(_ passwords: [String], answers: [String: Int] = [:], outdated: Int = 0,
+                        progress: PasswordChecker.Progress? = nil, problem: PasswordChecker.Problem? = nil,
                         checkedAt: ClosedRange<Date>? = nil) -> PasswordCheckStatus {
         let findings = PasswordCheck(passwords.map(login),
                                      answers: Dictionary(uniqueKeysWithValues: answers.map { (Data($0.utf8), $1) }))
-        return PasswordCheckStatus(findings: findings, progress: progress, problem: problem, checkedAt: checkedAt)
+        return PasswordCheckStatus(findings: findings, outdated: outdated, progress: progress, problem: problem,
+                                   checkedAt: checkedAt)
     }
 
     private let good = ["k7#Qv-9pLw2x", "n3w-R4ndom-value"]
@@ -47,7 +48,7 @@ import Testing
         // A password changed since.
         let changed = status(good, answers: [good[0]: 0])
         #expect(changed.kind == .incomplete)
-        #expect(changed.title == "Checked 1 of 2 passwords")
+        #expect(changed.title == "Checked only 1 of 2 passwords")
         #expect(changed.message == "1 password is not checked and may be exposed.")
         #expect(changed.buttonTitle == "Check 1 Password")
     }
@@ -57,10 +58,33 @@ import Testing
         let running = status(good, answers: answers, progress: .init(total: 2))
         #expect(running.message == "Until the check is over, you see the results from before.")
 
-        let failed = status(good, answers: answers, problem: .offline)
-        #expect(failed.kind == .incomplete)
-        #expect(failed.title == "The new check is not complete")
-        #expect(failed.message.contains("not connected") && failed.message.contains("1 login has an exposed password."))
+        #expect(status(good, answers: [good[0]: 0, good[1]: 0], progress: .init(total: 2)).nothingFound?.title
+            == "No weak or reused passwords")
+    }
+
+    /// With and without a reason: it failed, or it was cancelled or left.
+    @Test(arguments: [PasswordChecker.Problem.offline, nil])
+    func anIncompleteCheckAgainNeverLooksComplete(problem: PasswordChecker.Problem?) {
+        let answers = [good[0]: 0, good[1]: 0]
+        let some = status(good, answers: answers, outdated: 1, problem: problem)
+        #expect(some.kind == .incomplete)
+        #expect(some.title == "Checked only 1 of 2 passwords again")
+        #expect(some.message.contains("not connected") == (problem != nil))
+        #expect(some.message.contains("1 result is from before."))
+        #expect(some.nothingFound?.title == "No weak or reused passwords")
+        #expect(some.buttonTitle == "Check 1 Password")
+
+        let none = status(good, answers: answers, outdated: 2, problem: problem)
+        #expect(none.kind == .incomplete)
+        #expect(none.title == "No password was checked again")
+        #expect(none.message.contains("You see the results from before."))
+        #expect(none.nothingFound?.title == "No weak or reused passwords")
+
+        // And a login was added since.
+        let added = status(good + ["abc"], answers: answers, outdated: 1, problem: problem)
+        #expect(added.title == "Checked only 1 of 3 passwords again")
+        #expect(added.message.contains("1 password is not checked and may be exposed. 1 result is from before."))
+        #expect(added.buttonTitle == "Check 2 Passwords")
     }
 
     @Test func theTimeIsTrueForEveryResult() {

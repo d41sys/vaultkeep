@@ -24,10 +24,12 @@ public struct PasswordCheck: Sendable {
     public let unchecked: Int
 
     /// `answers` says of passwords, as their UTF-8 bytes, how often each was seen in breaches: 0 for never.
+    /// In a cancelled task it stops early, and what it has then is not to be used.
     public init(_ logins: [Credential], answers: [Data: Int] = [:]) {
         var groups: [Data: Int] = [:], grouped: [[Credential]] = []
         var exposed: [Exposed] = [], weak: [Weak] = [], unchecked = 0
         for login in logins where !login.password.value.isEmpty {
+            if Task.isCancelled { break }
             let password = Data(login.password.value.utf8), count = answers[password]
             if let group = groups[password] {
                 grouped[group].append(login)

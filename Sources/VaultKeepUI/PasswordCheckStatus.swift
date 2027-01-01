@@ -20,58 +20,61 @@ struct PasswordCheckStatus {
     /// What to say in place of a list where there is nothing to list. Nil if there is.
     let nothingFound: (title: String, message: String)?
 
-    init(findings: PasswordCheck, progress: PasswordChecker.Progress?, problem: PasswordChecker.Problem?,
+    /// `outdated` passwords have an answer, but not yet from the last "Check Again".
+    init(findings: PasswordCheck, outdated: Int = 0, progress: PasswordChecker.Progress?, problem: PasswordChecker.Problem?,
          checkedAt: ClosedRange<Date>?, now: Date = .now) {
-        let checked = findings.total - findings.unchecked
+        let open = findings.unchecked + outdated, checked = findings.total - open
         let unchecked = findings.unchecked == 1 ? "1 password is not checked and may be exposed."
             : "\(findings.unchecked.formatted()) passwords are not checked and may be exposed."
+        let exposed = switch findings.exposed.count {
+        case 0: "None is in a breach that Have I Been Pwned knows."
+        case 1: "1 login has an exposed password. Change it first."
+        case let count: "\(count.formatted()) logins have an exposed password. Change these first."
+        }
+        let time = checkedAt.map {
+            let first = Self.time($0.lowerBound, now: now)
+            return $0.lowerBound == $0.upperBound ? "Last checked \(first)." : "The oldest result was found \(first)."
+        }
+        let parts: [String?]
         if let progress {
             kind = .checking
             title = "Checked \(progress.checked.formatted()) of \(Self.passwords(progress.total))"
-            message = findings.unchecked == 0 ? "Until the check is over, you see the results from before."
-                : "Exposed passwords are listed when the check is over."
-            buttonTitle = nil
-        } else if findings.unchecked == 0 {
-            let result = switch findings.exposed.count {
-            case 0: "None is in a breach that Have I Been Pwned knows."
-            case 1: "1 login has an exposed password. Change it first."
-            case let count: "\(count.formatted()) logins have an exposed password. Change these first."
-            }
-            let time = checkedAt.map {
-                let first = Self.time($0.lowerBound, now: now)
-                return $0.lowerBound == $0.upperBound ? " Last checked \(first)." : " The oldest result was found \(first)."
-            } ?? ""
-            if let problem {
-                kind = .incomplete
-                title = "The new check is not complete"
-                message = "\(problem.text) \(result)\(time)"
+            parts = [findings.unchecked == 0 ? "Until the check is over, you see the results from before."
+                : "Exposed passwords are listed when the check is over."]
+        } else if outdated > 0 {
+            kind = .incomplete
+            title = checked == 0 ? "No password was checked again"
+                : "Checked only \(checked.formatted()) of \(Self.passwords(findings.total)) again"
+            let before = checked == 0 && findings.unchecked == 0 ? "You see the results from before."
+                : outdated == 1 ? "1 result is from before." : "\(outdated.formatted()) results are from before."
+            parts = [problem?.text, findings.unchecked > 0 ? unchecked : nil, before, time]
+        } else if open > 0 {
+            kind = problem == nil && checked == 0 ? .notChecked : .incomplete
+            if kind == .notChecked {
+                title = "Exposed passwords are not checked yet"
+                parts = ["Find out which passwords are in known breaches. Nothing is sent until you press the button."]
             } else {
-                kind = .done
-                title = "Checked \(Self.passwords(findings.total))"
-                message = result + time
-            }
-            buttonTitle = "Check Again"
-        } else {
-            buttonTitle = "Check \(Self.passwords(findings.unchecked, capitalized: true))"
-            if let problem {
-                kind = .incomplete
                 title = checked == 0 ? "No password was checked"
                     : "Checked only \(checked.formatted()) of \(Self.passwords(findings.total))"
-                message = "\(problem.text) \(unchecked)"
-            } else if checked > 0 {
-                kind = .incomplete
-                title = "Checked \(checked.formatted()) of \(Self.passwords(findings.total))"
-                message = unchecked
-            } else {
-                kind = .notChecked
-                title = "Exposed passwords are not checked yet"
-                message = "Find out which passwords are in known breaches. Nothing is sent until you press the button."
+                parts = [problem?.text, unchecked]
             }
+        } else {
+            kind = .done
+            title = "Checked \(Self.passwords(findings.total))"
+            parts = [exposed, time]
+        }
+        message = parts.compactMap(\.self).joined(separator: " ")
+        buttonTitle = switch kind {
+        case .checking: nil
+        case .done: "Check Again"
+        case .notChecked, .incomplete: "Check \(Self.passwords(open, capitalized: true))"
         }
         nothingFound = if !findings.exposed.isEmpty || !findings.reused.isEmpty || !findings.weak.isEmpty {
             nil
-        } else if findings.unchecked == 0 {
+        } else if kind == .done {
             ("No problems found", "No password is weak, reused or in a breach that Have I Been Pwned knows.")
+        } else if findings.unchecked == 0 {
+            ("No weak or reused passwords", "The new check for exposed ones is not complete.")
         } else {
             ("No weak or reused passwords", "Whether any is exposed is not known until all are checked.")
         }

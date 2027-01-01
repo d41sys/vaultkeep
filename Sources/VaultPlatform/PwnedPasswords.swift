@@ -45,10 +45,11 @@ final class PwnedPasswords: Sendable {
     /// Ends what is running and lets go of the connection. Call it once the check is over.
     func close() { session.invalidateAndCancel() }
 
-    /// One question for each different prefix.
+    /// One question for each different prefix. In a cancelled task not all of them.
     static func questions(for passwords: [Data]) -> [Question] {
         var questions: [String: Question] = [:]
         for password in passwords {
+            if Task.isCancelled { break }
             let hash = Insecure.SHA1.hash(data: password).map { String(format: "%02X", $0) }.joined()
             let prefix = String(hash.prefix(5))
             questions[prefix, default: Question(prefix: prefix, passwords: [:])].passwords[String(hash.dropFirst(5))] = password

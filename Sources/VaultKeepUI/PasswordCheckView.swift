@@ -167,8 +167,8 @@ private struct PasswordCheckStatusView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let status = PasswordCheckStatus(findings: findings, progress: checker.progress, problem: checker.problem,
-                                         checkedAt: checker.checkedAt)
+        let status = PasswordCheckStatus(findings: findings, outdated: checker.outdated, progress: checker.progress,
+                                         problem: checker.problem, checkedAt: checker.checkedAt)
         VStack(spacing: 0) {
             question(status)
             if let nothing = status.nothingFound {
