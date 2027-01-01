@@ -23,7 +23,9 @@ import Testing
         // At hosts where everybody can take a name, one of which a login is saved for, and under endings of countries.
         ("https://paypal-login.pages.dev", "paypal.com"), ("https://paypal.com.evil.pages.dev", "paypal.com"),
         ("https://paypa1.github.io", "paypal.com"), ("https://paypal-login.ne.jp", "paypal.com"),
-        ("https://secure-paypal.go.id", "paypal.com"), ("https://paypal-login.evil.example", "paypal.com"),
+        ("https://secure-paypal.go.id", "paypal.com"), ("https://northwind-shop.myshopify.com", "northwind.co.uk"),
+        // Also a short name, if all of it is there.
+        ("https://hsbc.com.evil.net", "hsbc.com"), ("https://ebay.com.signin.example", "ebay.com"),
     ])
     func aNameThatLooksLikeASavedOneIsFound(address: String, original: String) {
         // Foundation may give the saved name in its ASCII spelling.
@@ -36,6 +38,8 @@ import Testing
         "https://paypal.com", "http://pay.paypal.com:8080", "https://login.northwind.co.uk",
         // The same company, a customer of a service, and names of others.
         "https://google.de", "https://google.co.uk", "https://northwind.slack.com", "https://gitlab.com",
+        "https://northwind-dev.slack.com", "https://northwind-team.okta.com", "https://northwind-it.atlassian.net",
+        "https://paypal-login.company.example",
         "https://shop.pages.dev/cart", "https://other.pages.dev",
         "https://channel5.example", "https://example.com",
         // Too short to tell.

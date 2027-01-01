@@ -35,8 +35,6 @@ struct LookalikeSites {
         let shape: [Character]
         /// The same of all that stands before the ending of the address, its parts between dots.
         let wholeShape: String
-        /// The same of each of these parts that has a hyphen.
-        let hyphenated: [String]
         /// The same of `domain`.
         let domainShape: String
 
@@ -52,7 +50,6 @@ struct LookalikeSites {
             label = Self.readable(parts[parts.count - ending - 1])
             shape = Array(Self.shape(label))
             wholeShape = Self.parted(parts.dropLast(ending))
-            hyphenated = parts.dropLast(ending).filter { $0.contains("-") }.map { Self.parted([$0]) }
             domainShape = Self.parted(parts.suffix(ending + 1)[...])
         }
 
@@ -60,12 +57,11 @@ struct LookalikeSites {
         func hasShape(of other: Name) -> Bool { other.shape.count >= 4 && shape == other.shape }
 
         /// paypal.com.login.example and paypal-login.example. A name that is only one part in front, as in
-        /// northwind.slack.com, is what many services give their customers.
+        /// northwind.slack.com and northwind-dev.slack.com, is what many services give their customers.
         func contains(_ other: Name) -> Bool {
-            guard other.shape.count >= 5 else { return false }
             if wholeShape.contains(other.domainShape) { return true }
-            let name = Self.parted([other.label])
-            return hyphenated.contains { $0.contains(name) }
+            // Shorter ones are also words in the names of others.
+            return other.shape.count >= 5 && label.contains("-") && Self.parted([label]).contains(Self.parted([other.label]))
         }
 
         /// One letter is another one, too many, missing or has changed places with the next.
