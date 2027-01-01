@@ -17,6 +17,7 @@ For VaultKeep 0.2 on macOS 15 or later. See the [README](README.md#command-line)
 | `totp <login>` | Prints the current one-time code | yes | yes |
 | `copy <item>` | Copies a field to the clipboard | yes | no |
 | `run -- <command>` | Starts a command with values from the vault as environment variables | yes | yes |
+| `inject` | Puts values from the vault into a file with placeholders | yes | yes |
 | `add` | Saves a new login, secure note or card | yes | no |
 | `edit <item>` | Changes a login, secure note or card | yes | no |
 | `archive <item>...` | Puts items in the archive | yes | no |
@@ -38,7 +39,7 @@ The command and the app of version 0.1 do not work with those of 0.2: the comman
 
 `<login>` or `<item>` is the full title, ignoring case, or the identifier. Partial titles work only with `list`. If two logins share a title, add `--username <username>`, which ignores case and spaces around the name, or use the identifier. When more than one login matches, the command fails with code 14 and lists the matches, with identifiers, on standard error.
 
-`run` takes secure notes only by their identifier, and a card by its title only for a field that just a card has.
+`run` and `inject` take secure notes only by their identifier, and a card by its title only for a field that just a card has.
 
 With `get` and `copy`, a login goes before a secure note or card of the same title, so a script that reads a login keeps getting that login. Use `--kind note` or `--kind card` for the other one. `copy` and `get --field` always need `--kind` to take a secure note or card by its title: if the login a script means is gone, they fail with code 13 and do not take another secret. An identifier needs no `--kind`. Items in the archive are found only with `--archived`. `totp` and `edit` find only logins that are not in the archive; `edit` takes a secure note or card with `--kind`. `archive`, `unarchive` and `delete` put no kind before another.
 
@@ -162,6 +163,38 @@ DB_USER:username=Database
 All values are read before the command starts, and you approve them once. If one is missing, or a title fits more than one item, nothing is started and the exit code is the one `get` uses. Otherwise `vaultkeep` becomes the command: input, Ctrl-C and the exit code are those of the command. If it cannot be started, the code is 127 when it is not found and 126 for any other reason. With `--password-stdin` the command gets no input, because the password was read from there.
 
 **What this does not protect.** The values are never in an argument, and your shell does not get them. The command does, everything it starts does, and other programs that run as you can read them while it runs. `vaultkeep` does not hide a secret that the command prints.
+
+## inject
+
+```sh
+vaultkeep inject -i app.yml.tpl -o app.yml
+vaultkeep inject -i app.yml.tpl -o app.yml --force
+vaultkeep inject < app.yml.tpl | kubectl apply -f -
+```
+
+Makes a file from one that has placeholders where its secrets belong. The one with the placeholders has no secrets, so you can keep it with your project:
+
+```yaml
+# app.yml.tpl
+database:
+  user: {{ vaultkeep:Database/username }}
+  password: "{{ vaultkeep:Database }}"
+github: {{ vaultkeep:GitHub/custom:Token }}
+```
+
+`{{ vaultkeep:<item> }}` is the password of a login. `{{ vaultkeep:<item>/<field> }}` is another field, with the names that `get --field` takes. The spaces beside the braces can be left out. Everything else stays byte for byte, also placeholders of other programs.
+
+| Option | Meaning |
+|---|---|
+| `-i`, `--input <file>` | The file with the placeholders. Without it, standard input |
+| `-o`, `--output <file>` | The file to write. Without it, standard output |
+| `--force` | Replace the output file if there is one. Without it that is an error, with code 1 |
+
+You approve all values at once. If one is missing, a title fits more than one item, or you do not approve, nothing is written and an old file stays as it was. The message names the placeholder and its line, and the exit code is the one `get` uses. A placeholder that is not complete is wrong usage (code 64).
+
+Values are put in as they are: put quotes around a placeholder if the format needs them. A value with more than one line gives a warning.
+
+The new file can be read only by you (`0600`), and holds the secrets in plain text. Keep it out of version control, and delete it when it is no longer needed. Where a program takes its secrets from environment variables, `run` leaves no file behind.
 
 ## add
 

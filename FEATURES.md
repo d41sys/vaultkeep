@@ -126,7 +126,8 @@ Priority: **P0** first release · **P1** next · **P2** later · **Skip** does n
 | SSH agent with per-use approval and Git signing | Strongbox, KeePassXC, 1Password, Bitwarden | P2 |
 | CLI: read and copy logins, secure notes and cards; TOTP, generate, add and edit logins | KeePassXC, 1Password, Bitwarden | P0 |
 | CLI: run a command with secrets from the vault as environment variables | 1Password | P2 |
-| CLI: templates, secret references in files, hiding secrets in output | 1Password | P2 |
+| CLI: fill secrets into a settings file with placeholders | 1Password | P2 |
+| CLI: hiding secrets in output | 1Password | P2 |
 | Find plaintext passwords, `.env` files and SSH keys on disk | 1Password | P1 |
 | AI-agent sign-in without exposing secrets | 1Password, Bitwarden (alpha) | Skip for now |
 
