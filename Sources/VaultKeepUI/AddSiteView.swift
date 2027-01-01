@@ -53,7 +53,7 @@ struct AddSitePrompt: View {
                 Spacer()
                 // Not a bare Return: one already on its way must not add anything.
                 Button("Add site") { answer(chosen?.id) }
-                    .keyboardShortcut(.return, modifiers: .command)
+                    .vkShortcut(.return, for: chosen?.id)
                     .help("Add this site to the chosen login (⌘↵)")
                     .disabled(chosen == nil || refused)
             }
