@@ -485,9 +485,7 @@ public final class UnlockedVault {
     public func removeExpired(at now: Date = .now) -> Bool {
         let expired = records.values.filter { $0.isInTrash && $0.removalDate <= now }
         for var c in expired {
-            // Dated back to when it was deleted: an item put back or edited on another device, which this one has not
-            // heard of yet, stays there and comes back here. Every device also gets the same record.
-            c.markRemoved(stamp: c.trashed.stamp)
+            c.expire()
             store(c)
         }
         return !expired.isEmpty

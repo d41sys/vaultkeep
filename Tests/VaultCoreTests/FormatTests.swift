@@ -207,14 +207,17 @@ private func makeVault() throws -> UnlockedVault { try .create(password: "pw", k
 
     /// The edit was made on a device that had not heard of the deletion. Nobody decided to lose it, so it must be there
     /// whoever that device meets first, also once the item is put back.
-    @Test(arguments: [false, true])
-    func anEditTheRemovalNeverSawIsNotLost(meetsTheRemovalFirst: Bool) throws {
+    @Test(arguments: [false, true], [false, true])
+    func anEditTheRemovalNeverSawIsNotLost(meetsTheRemovalFirst: Bool, isBeforeIt: Bool) throws {
         let (a, b, id) = try pair()
         let c = UnlockedVault.join(a.identity)
         c.merge(a.changes(since: 0))
+        if isBeforeIt { try edit(c, id) { $0.password = "two" } }
+        usleep(2000)
         try a.delete(id)
         sync(a, b)
-        try edit(c, id) { $0.password = "two" }
+        usleep(2000)
+        if !isBeforeIt { try edit(c, id) { $0.password = "two" } }
         try b.restore(id)
         #expect(a.removeExpired(at: later))
 
@@ -228,15 +231,72 @@ private func makeVault() throws -> UnlockedVault { try .create(password: "pw", k
         #expect(a[id] == b[id] && b[id] == c[id])
     }
 
-    /// The same without anyone putting it back: it comes back to where it can be seen.
-    @Test func anItemEditedElsewhereComesBackAfterItsTimeWasUp() throws {
+    /// An edit made later than the deletion keeps the item, and the order of meeting does not matter.
+    @Test(arguments: [false, true])
+    func anItemEditedAfterItWasDeletedElsewhereStays(removedFirst: Bool) throws {
         let (a, b, id) = try pair()
         try a.delete(id)
-        try edit(b, id) { $0.notes = "new" }
+        usleep(2000)
+        try edit(b, id) { $0.password = "two" }
+        if removedFirst { #expect(a.removeExpired(at: later)) }
+        sync(a, b)
+        #expect(!a.removeExpired(at: later) && !b.removeExpired(at: later))
+        #expect(a[id] == b[id] && a[id]?.password.value == "two" && a.recentlyDeleted.isEmpty)
+        #expect(a.credentials.map(\.id) == [id])
+        // And can be deleted again.
+        try a.delete(id)
+        #expect(a.recentlyDeleted.map(\.id) == [id])
+    }
+
+    /// B put it back after A had removed it for good, and deleted it again: that is a new 30 days.
+    @Test func whatWasPutBackAfterTheRemovalIsKeptWhenDeletedAgain() throws {
+        let (a, b, id) = try pair()
+        try a.delete(id)
+        sync(a, b)
+        a.remove([id])
+        usleep(2000)
+        try b.restore(id)
+        try edit(b, id) { $0.password = "two" }
+        try b.delete(id)
+        sync(a, b)
+        #expect(a.recentlyDeleted == b.recentlyDeleted && a.recentlyDeleted.map(\.password.value) == ["two"])
         #expect(a.removeExpired(at: later))
         sync(a, b)
-        #expect(a[id] == b[id] && a[id]?.notes.value == "new" && a[id]?.password.value == "one")
+        #expect(a.changes(since: 0) == b.changes(since: 0) && b.recentlyDeleted.isEmpty)
+    }
+
+    /// The user's removal is not forgotten when the same item also ran out of time on another device.
+    @Test func aRemovalByTheUserOutlastsOneByTime() throws {
+        let (a, b, id) = try pair()
+        let c = UnlockedVault.join(a.identity)
+        c.merge(a.changes(since: 0))
+        try a.delete(id)
+        a.remove([id])
+        try edit(c, id) { $0.password = "two" }
+        try b.delete(id)
+        #expect(b.removeExpired(at: later))
+        sync(a, b)
+        sync(a, c)
+        sync(b, c)
+        for device in [a, b, c] { #expect(device.items.isEmpty && device.recentlyDeleted.isEmpty) }
+        #expect(a.changes(since: 0) == c.changes(since: 0))
+    }
+
+    /// The same without anyone putting it back: a deletion made after the edit still counts, so the item does not come
+    /// back into use.
+    @Test func anEditFromBeforeTheDeletionDoesNotUndoIt() throws {
+        let (a, b, id) = try pair()
+        try edit(b, id) { $0.notes = "new" }
+        usleep(2000)
+        try a.delete(id)
+        #expect(a.removeExpired(at: later))
+        sync(a, b)
+        #expect(a.items.isEmpty && b.items.isEmpty)
+        #expect(a.recentlyDeleted.map(\.notes.value) == ["new"] && a.recentlyDeleted == b.recentlyDeleted)
         #expect(a.merge(b.changes(since: 0)).isEmpty && b.merge(a.changes(since: 0)).isEmpty)
+        #expect(b.removeExpired(at: later))
+        sync(a, b)
+        #expect(a.recentlyDeleted.isEmpty && a.changes(since: 0) == b.changes(since: 0))
     }
 
     /// B deletes what A has already removed for good. That is no wish to have it back.

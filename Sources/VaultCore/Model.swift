@@ -156,10 +156,14 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
     /// Only a card has it.
     public private(set) var card: Card?
     public private(set) var archived: Versioned<Bool>
-    /// In Recently Deleted since the time of the stamp, with every value.
+    /// Moved to Recently Deleted at the time of the stamp, with every value.
     public private(set) var trashed: Versioned<Bool>
-    /// Tombstone: removed for good. The record stays in the vault, without its values, so that the removal reaches
-    /// other devices. Of a record that is not removed, the stamp is that of its creation.
+    /// When it was last put back from there.
+    private(set) var restored: Stamp?
+    /// Its time in Recently Deleted was up, and its values are gone.
+    private(set) var expired: Bool
+    /// Tombstone: the user removed it for good. The record stays in the vault, without its values, so that the removal
+    /// reaches other devices. Of a record that is not removed, the stamp is that of its creation.
     public private(set) var deleted: Versioned<Bool>
 
     init(id: UUID, draft: CredentialDraft, stamp s: Stamp) {
@@ -178,6 +182,7 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
         card = draft.kind == .card ? Card(draft.card, stamp: s) : nil
         archived = .init(value: draft.archived, stamp: s)
         trashed = .init(value: false, stamp: s)
+        expired = false
         deleted = .init(value: false, stamp: s)
     }
 
@@ -204,6 +209,8 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
         self.deleted = deleted
         archived = try c.decodeIfPresent(Versioned<Bool>.self, forKey: .archived) ?? .init(value: false, stamp: deleted.stamp)
         trashed = try c.decodeIfPresent(Versioned<Bool>.self, forKey: .trashed) ?? .init(value: false, stamp: deleted.stamp)
+        restored = try c.decodeIfPresent(Stamp.self, forKey: .restored)
+        expired = try c.decodeIfPresent(Bool.self, forKey: .expired) ?? false
         // Merging and editing count on it.
         card = kind == .card ? try c.decode(Card.self, forKey: .card) : nil
     }
@@ -215,7 +222,7 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
         passwordHistory = source.passwordHistory
     }
 
-    public var lastModified: Stamp { (valueStamps + [trashed.stamp, deleted.stamp]).max()! }
+    public var lastModified: Stamp { (valueStamps + [trashed.stamp, restored ?? deleted.stamp, deleted.stamp]).max()! }
 
     /// Of everything a user can edit, always in the same order.
     private var valueStamps: [Stamp] {
@@ -223,30 +230,27 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
          customFields.stamp, tags.stamp, favorite.stamp, archived.stamp] + (card?.stamps ?? [])
     }
 
-    /// Removed for good, without values.
-    var isRemoved: Bool { deleted.value }
+    /// Gone for good, without values.
+    var isRemoved: Bool { expired || Self.isRemoval(deleted, after: restored) }
 
-    /// Removed because its time in Recently Deleted was up, which `UnlockedVault.removeExpired` dates back to when it got
-    /// there, and not because the user said so.
-    private var isExpired: Bool { isRemoved && trashed.value && deleted.stamp == trashed.stamp }
-
-    /// Whether this record, which has its values, takes the place of `removed`, which lost them. What the user removed
-    /// for good comes back only if it was put back later. What was removed because its time was up also comes back if it
-    /// was deleted anew later, or if it holds an edit from a device that had not heard of the deletion: nobody decided to
-    /// lose that. What is left of a removed record still has the stamps of the values it had.
-    private func outlives(_ removed: Credential) -> Bool {
-        let isLater = trashed.stamp > removed.deleted.stamp
-        guard removed.isExpired else { return isLater && !trashed.value }
-        return isLater || zip(valueStamps, removed.valueStamps).contains { $0 > $1 }
+    /// Whether the user removed the item and has not put it back since, on any device.
+    private static func isRemoval(_ deleted: Versioned<Bool>, after restored: Stamp?) -> Bool {
+        deleted.value && restored.map { $0 < deleted.stamp } ?? true
     }
 
-    public var isInTrash: Bool { trashed.value && !isRemoved }
+    /// An edit made later, on a device that had not heard of the deletion, keeps the item out.
+    public var isInTrash: Bool { trashed.value && !isRemoved && !valueStamps.contains { $0 > trashed.stamp } }
+
+    /// Whether this has anything that `expired` had not when its values went: what is left of it still has the stamps.
+    private func hasNews(for expired: Credential) -> Bool {
+        trashed.stamp > expired.trashed.stamp || zip(valueStamps, expired.valueStamps).contains { $0 > $1 }
+    }
 
     /// When Recently Deleted lets go of it. Only for an item that is in there.
     public var removalDate: Date { trashed.stamp.date.addingTimeInterval(Double(Self.daysInTrash) * 86_400) }
 
     /// Whether it may be filled in, suggested or listed where only logins in use belong.
-    public var isLoginInUse: Bool { kind == .login && !archived.value && !trashed.value && !isRemoved }
+    public var isLoginInUse: Bool { kind == .login && !archived.value && !isInTrash && !isRemoved }
 
     /// Applies a local edit. Only changed fields get the new stamp, so concurrent edits to other fields survive.
     /// Returns whether anything changed. A username or password in another Unicode spelling is a change, which `==`
@@ -276,6 +280,13 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
     /// Moves the item to Recently Deleted or back.
     mutating func setInTrash(_ isInTrash: Bool, stamp: Stamp) {
         trashed = .init(value: isInTrash, stamp: stamp)
+        if !isInTrash { restored = stamp }
+    }
+
+    /// Lets go of an item whose time in Recently Deleted is up. Every device makes the same record of it.
+    mutating func expire() {
+        expired = true
+        wipe()
     }
 
     /// Tombstones the record and wipes every secret, including history.
@@ -284,7 +295,7 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
         wipe()
     }
 
-    /// Clears values but keeps stamps. Applied after every merge that ends deleted, so an edit made
+    /// Clears values but keeps stamps. Applied after every merge that ends removed, so an edit made
     /// concurrently with the deletion on another device cannot leave its secret inside the tombstone.
     private mutating func wipe() {
         title.value = ""; urls.value = []; username.value = ""; password.value = ""; notes.value = ""
@@ -328,14 +339,28 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
         passwordHistory = Self.normalizedHistory(passwordHistory + [PasswordHistoryEntry(password: old.value, stamp: old.stamp)])
     }
 
-    /// Field-wise last-writer-wins, history as a set union. Commutative and idempotent, and associative except for a
-    /// removed record, so devices converge regardless of sync order or repeated syncs.
+    /// Field-wise last-writer-wins, history as a set union. Commutative and idempotent, so devices that keep meeting
+    /// end up with the same. Associative except for a record whose time in Recently Deleted was up.
+    ///
+    /// What the user removed for good comes back only if it was put back later. What went because its time was up, which
+    /// nobody decided, comes back if another device knows more of it than this record did: into use if that is later than
+    /// the deletion, or else into Recently Deleted until the vault is next unlocked.
     public func merged(with other: Credential) -> Credential {
         precondition(id == other.id, "merging different records")
-        // Only one side has the values then, and the emptied ones must not count as edits.
-        if other.isRemoved, !isRemoved, outlives(other) { return self }
-        if isRemoved, !other.isRemoved, other.outlives(self) { return other }
+        let restored = [restored, other.restored].compactMap(\.self).max()
+        if isRemoved != other.isRemoved,
+           !Self.isRemoval(deleted.merged(with: other.deleted), after: restored) {
+            var (kept, gone) = isRemoved ? (other, self) : (self, other)
+            // With its own values: the emptied ones must not count as edits.
+            if !gone.expired || kept.hasNews(for: gone) {
+                kept.restored = restored
+                kept.trashed = trashed.merged(with: other.trashed)
+                return kept
+            }
+        }
         var m = self
+        m.restored = restored
+        m.expired = expired || other.expired
         m.title = title.merged(with: other.title)
         m.urls = urls.merged(with: other.urls)
         m.username = username.merged(with: other.username)

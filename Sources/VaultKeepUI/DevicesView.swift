@@ -338,6 +338,9 @@ struct PairingContent: View {
             case .idle, .hosting, .joining: break
             }
         }
+        .onChange(of: model.sync.hasMetOtherVersion) { _, met in
+            if met { announce(SyncCoordinator.differentVersions) }
+        }
         .errorAlert($errorMessage)
     }
 
@@ -353,6 +356,12 @@ struct PairingContent: View {
 
     @ViewBuilder
     private func hosting(_ invite: PairingInvite) -> some View {
+        if model.sync.hasMetOtherVersion {
+            Section {
+                Label(SyncCoordinator.differentVersions, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(VKTextColor.warning)
+            }
+        }
         Section {
             VStack(spacing: VKSpace.sm) {
                 QRCodeView(text: invite.encoded)
