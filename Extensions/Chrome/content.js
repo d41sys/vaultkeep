@@ -1,4 +1,4 @@
-// Content script: finds login, sign-up and one-time-code fields (including inside open shadow roots), offers an
+// Content script: finds login, sign-up, one-time-code and card fields (including inside open shadow roots), offers an
 // inline menu, fills with native input events, and offers submitted passwords to the app. Secrets are requested
 // from the background only at fill time and are never logged or written into the page outside the target fields.
 
@@ -7,6 +7,7 @@
   globalThis.__vaultkeepContent = true;
 
   const F = globalThis.VaultKeepForms;
+  const Cards = globalThis.VaultKeepCards;
   const Guard = globalThis.VaultKeepUIGuard;
 
   function sameOriginAsTop() {
@@ -21,12 +22,14 @@
   if (!sameOriginAsTop() || !['https:', 'http:'].includes(location.protocol)) return;
 
   const FILLABLE_TYPES = new Set(['', 'text', 'email', 'tel', 'number', 'password']);
+  /** Fields that only a card goes into. */
+  const CARD_ONLY_TYPES = new Set(['month', 'select-one']);
 
   // MARK: Field discovery
 
   /** Group of related inputs (one form, or the formless inputs of one document or shadow root). */
   let groups = [];
-  /** input -> { group, kind: 'username' | 'password' | 'new-password' | 'otp' } */
+  /** input -> { group, kind: 'username' | 'password' | 'new-password' | 'otp' | 'card' } */
   let roles = new WeakMap();
   const observedRoots = new WeakSet();
 
@@ -47,8 +50,8 @@
   function collectInputs(root, out) {
     forEachRoot(root, (r) => {
       observeRoot(r);
-      for (const el of r.querySelectorAll('input')) {
-        if (FILLABLE_TYPES.has(el.type) && !el.disabled && !el.readOnly) out.push(el);
+      for (const el of r.querySelectorAll('input, select')) {
+        if ((FILLABLE_TYPES.has(el.type) || CARD_ONLY_TYPES.has(el.type)) && !el.disabled && !el.readOnly) out.push(el);
       }
     });
     return out;
@@ -83,6 +86,10 @@
       maxLength: el.maxLength,
       inputMode: el.inputMode || el.getAttribute('inputmode') || '',
       visible: isVisible(el),
+      // Read only if the form turns out to be one for a card: a list of countries is long.
+      get options() {
+        return el.options && Array.from(el.options, (o) => ({ text: o.text, value: o.value }));
+      },
     };
   }
 
@@ -95,8 +102,20 @@
     }
     groups = [];
     roles = new WeakMap();
-    for (const [owner, inputs] of byOwner) {
-      const c = F.classify(inputs.map(describe));
+    for (const [owner, fields] of byOwner) {
+      const described = fields.map(describe);
+      const card = Cards.classify(described);
+      // A security code is neither a password to save nor a one-time code, also where no card is offered.
+      const isOfCard = new Set(Object.values(card ?? {}));
+      if (card && location.protocol === 'https:') {
+        const group = { owner, username: null, passwords: [], newPasswords: [], otp: [], card, fields };
+        for (const i of isOfCard) {
+          if (i >= 0 && !CARD_ONLY_TYPES.has(fields[i].type)) roles.set(fields[i], { group, kind: 'card' });
+        }
+      }
+      const isForLogin = (_, i) => !isOfCard.has(i) && !CARD_ONLY_TYPES.has(fields[i].type);
+      const inputs = fields.filter(isForLogin);
+      const c = F.classify(described.filter(isForLogin));
       if (c.username < 0 && !c.passwords.length && !c.otp.length) continue;
       const group = {
         owner,
@@ -170,6 +189,21 @@
     }
   }
 
+  function choose(list, index) {
+    list.focus({ preventScroll: true });
+    list.selectedIndex = index;
+    for (const type of ['input', 'change']) list.dispatchEvent(new Event(type, { bubbles: true, composed: true }));
+  }
+
+  function fillCard({ card: found, fields }, card) {
+    const language = document.documentElement.lang || 'en';
+    for (const [i, { option, value }] of Cards.values(fields.map(describe), found, card, language)) {
+      if (option === undefined) setValue(fields[i], value); else choose(fields[i], option);
+    }
+    // What is left to type, if anything.
+    (fields[card.code ? found.number : found.code] ?? fields[found.number]).focus({ preventScroll: true });
+  }
+
   async function ask(message) {
     try {
       return (await chrome.runtime.sendMessage(message)) ?? { ok: false, error: 'extension-unavailable' };
@@ -188,6 +222,16 @@
     'host-not-installed': 'Click Connect Chrome in VaultKeep’s Settings, Browser.',
     'not-found': 'That login is no longer available.',
     'save-failed': 'VaultKeep could not save the password, so none was generated.',
+  };
+
+  const CARD_MESSAGES = {
+    ...MESSAGES,
+    'app-not-running': 'Open VaultKeep to fill a card.',
+    'locked': 'Unlock VaultKeep to fill a card.',
+    'not-found': 'That card is no longer available.',
+    'busy': 'Answer the window that is open in VaultKeep first.',
+    // An app that does not know the request.
+    'bad-request': 'Update VaultKeep to fill cards.',
   };
 
   const supportsPopover = typeof HTMLElement.prototype.showPopover === 'function';
@@ -374,15 +418,15 @@
     return li;
   }
 
-  function failure(response) {
-    return MESSAGES[response.error] ?? 'VaultKeep is unavailable right now.';
+  function failure(response, messages = MESSAGES) {
+    return messages[response.error] ?? 'VaultKeep is unavailable right now.';
   }
 
   async function openMenu() {
     const target = current;
     ui.menu.hidden = false;
     note('Loading…');
-    const list = await ask({ type: 'list' });
+    const list = await ask({ type: target.kind === 'card' ? 'list-cards' : 'list' });
     if (current !== target) return;
     const items = [];
     if (target.kind === 'new-password') {
@@ -412,7 +456,11 @@
       }));
     }
     if (!list.ok) {
-      if (!items.length) return note(failure(list));
+      if (!items.length) return note(failure(list, target.kind === 'card' ? CARD_MESSAGES : MESSAGES));
+    } else if (target.kind === 'card') {
+      for (const { id, title, lastDigits } of list.result.cards) {
+        items.push(item(title, lastDigits && `•••• ${lastDigits}`, () => fillCardFromVault(target.group, id)));
+      }
     } else if (target.kind === 'otp') {
       for (const login of list.result.logins.filter((l) => l.hasTOTP)) {
         items.push(item(login.title, login.username, async (visible) => {
@@ -428,7 +476,9 @@
         items.push(item(login.title, login.username, (visible) => fillFromVault(target.group, login.id, visible)));
       }
     }
-    if (!items.length) return note(target.kind === 'otp' ? 'No one-time codes saved for this site.' : 'No saved logins for this site.');
+    if (!items.length) {
+      return note({ otp: 'No one-time codes saved for this site.', card: 'No saved cards.' }[target.kind] ?? 'No saved logins for this site.');
+    }
     promote();
     ui.menu.replaceChildren(...items);
     menuShownAt = performance.now();
@@ -439,6 +489,19 @@
     if (!r.ok) return note(failure(r));
     if (!visible()) return;
     fillLogin(group, r.result);
+    hide();
+  }
+
+  /**
+   * The user's yes to this site in the app's own window stands in for the second look at our menu that a login gets:
+   * that window takes the focus from Chrome, which closes the menu.
+   */
+  async function fillCardFromVault(group, id) {
+    note('Answer in VaultKeep.');
+    const code = group.fields[group.card.code];
+    const r = await ask({ type: 'fill-card', id, asksForCode: Boolean(code && isVisible(code)) });
+    if (!r.ok) return note(failure(r, CARD_MESSAGES));
+    if (r.result.card && isVisible(group.fields[group.card.number])) fillCard(group, r.result.card);
     hide();
   }
 

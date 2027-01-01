@@ -4,6 +4,7 @@ import LocalAuthentication
 import Synchronization
 import Testing
 @testable import VaultBrowser
+import VaultCore
 @testable import VaultPlatform
 
 /// Stands in for the system's authentication dialog.
@@ -55,7 +56,7 @@ final class Dialog: AuthenticationContext, Sendable {
         let browser: BrowserCoordinator
         /// One per prompt that started its timer: cancelling a wait ends its stream.
         private var timers: [AsyncStream<Void>.Continuation] = []
-        private let key = Data(repeating: 9, count: 32)
+        let key = Data(repeating: 9, count: 32)
 
         init(_ behaviour: Dialog.Behaviour = .confirms) async throws {
             let dialog = Dialog(behaviour)
@@ -249,6 +250,27 @@ final class Dialog: AuthenticationContext, Sendable {
         #expect(await add.response.value.error == .locked)
     }
 
+    /// The window shows which card it is, and a yes given later must not reach a page that asked before.
+    @Test func lockingClosesTheWindowThatAsksAboutACard() async throws {
+        let app = try await App()
+        let response = try await app.connect()
+        await app.approve()
+        _ = await response.value
+        let vault = try #require(app.session.vault)
+        let id = vault.add(CredentialDraft(title: "Everyday", kind: .card, card: CardDetails(number: "5555555555554444"))).id
+
+        let request = try BrowserRequest.signed(
+            .fillCard, clientID: "client-001", key: app.key,
+            payload: BrowserPayload.FillCard(id: id, url: "https://shop.example/pay", asksForCode: true))
+        let service = try #require(app.browser.service)
+        let fill = Task { await service.handle(request) }
+        while app.browser.pendingCard == nil { await Task.yield() }
+        let asked = try #require(app.browser.pendingCard?.id)
+        app.session.lock()
+        #expect(app.browser.pendingCard == nil)
+        app.browser.answerCard(asked, .fill(includingCode: true))
+        #expect(await fill.value.error == .locked)
+    }
 
     /// A window that opens is the user at work, so the vault does not lock under it at once. Any program of the user
     /// can ask to be connected, so that must not keep the vault open.

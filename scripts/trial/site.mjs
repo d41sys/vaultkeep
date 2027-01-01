@@ -1,4 +1,4 @@
-// A made-up web site with login, sign-up and one-time-code pages. It answers for every host name, on http and https, and
+// A made-up web site with login, sign-up, one-time-code and payment pages. It answers for every host name, on http and https, and
 // remembers what was submitted.
 
 import { execFileSync } from 'node:child_process';
@@ -10,6 +10,11 @@ const field = (name, type, autocomplete) =>
   `<p><label>${name} <input name="${name}" type="${type}" autocomplete="${autocomplete}"></label></p>`;
 const form = (fields, button) => `<form method="post" action="/done">${fields.join('')}<button>${button}</button></form>`;
 
+const list = (name, options) =>
+  `<p><label>${name} <select name="${name}"><option value="">–</option>${options.map((o) => `<option>${o}</option>`).join('')}</select></label></p>`;
+const months = Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0'));
+const years = Array.from({ length: 12 }, (_, i) => new Date().getFullYear() + i);
+
 const pages = {
   '/login': form([field('username', 'text', 'username'), field('password', 'password', 'current-password')], 'Sign in'),
   '/signup': form([field('email', 'email', 'email'), field('password', 'password', 'new-password'),
@@ -17,6 +22,11 @@ const pages = {
   '/limited': form([`<p><label>password <input name="password" type="password" autocomplete="new-password" maxlength="12"
     passwordrules="required: lower; required: digit; allowed: lower, digit;"></label></p>`], 'Create account'),
   '/code': form([field('code', 'text', 'one-time-code')], 'Continue'),
+  '/pay': form([field('holder', 'text', 'cc-name'), field('number', 'text', 'cc-number'), field('expiry', 'text', 'cc-exp'),
+    field('cvc', 'text', 'cc-csc')], 'Pay'),
+  // Says with labels alone what its fields are for.
+  '/pay-lists': form(['<p><label>Card number <input name="number"></label></p>', list('month', months), list('year', years),
+    '<p><label>Security code <input name="cvc" type="password"></label></p>'], 'Pay'),
   // Submits by itself, as no user asked it to.
   '/self-submitting': `${form([field('username', 'text', 'username'), field('password', 'password', 'current-password')], 'Sign in')}
     <script>setTimeout(() => {

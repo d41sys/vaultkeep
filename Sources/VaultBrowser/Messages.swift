@@ -27,6 +27,8 @@ public enum BrowserAction: String, Codable, Sendable, CaseIterable {
     case generatePassword = "generate-password"
     case copy
     case addSite = "add-site"
+    case getCards = "get-cards"
+    case fillCard = "fill-card"
     /// Brings the open window to the front, if there is one.
     case showPrompt = "show-prompt"
 }
@@ -207,6 +209,24 @@ public enum BrowserPayload {
         public init(url: String) { self.url = url }
     }
 
+    /// `get-cards`. Full https URL of the frame with the payment form.
+    public struct Cards: Codable, Equatable, Sendable {
+        public var url: String
+        public init(url: String) { self.url = url }
+    }
+
+    /// `fill-card`.
+    public struct FillCard: Codable, Equatable, Sendable {
+        public var id: UUID
+        /// Full https URL of the frame with the payment form.
+        public var url: String
+        /// The form has a field for the security code.
+        public var asksForCode: Bool
+        public init(id: UUID, url: String, asksForCode: Bool) {
+            self.id = id; self.url = url; self.asksForCode = asksForCode
+        }
+    }
+
     /// What the new-password fields of a page say about the password, as the page wrote it. Not to be trusted.
     public struct PageRules: Codable, Equatable, Sendable {
         /// The longest `passwordRules` taken, in UTF-16 units, as the page counts them.
@@ -296,6 +316,34 @@ public enum BrowserResult {
         public var result: Outcome
         /// Nil when the user declined: the answer then says nothing about the vault.
         public var login: Summary?
+    }
+
+    /// `get-cards`: what tells the cards apart, and nothing a shop could charge.
+    public struct Cards: Codable, Equatable, Sendable {
+        public struct Summary: Codable, Equatable, Sendable {
+            public var id: UUID
+            public var title: String
+            /// The last four digits, or empty for a number too short to show part of.
+            public var lastDigits: String
+        }
+        public var cards: [Summary]
+    }
+
+    public struct FillCard: Codable, Equatable, Sendable {
+        public struct Card: Codable, Equatable, Sendable {
+            /// Digits only.
+            public var number: String
+            /// Nil for what the card does not have.
+            public var holder: String?
+            /// Two digits. Nil, as the year, if the saved expiry date is none.
+            public var month: String?
+            /// Four digits.
+            public var year: String?
+            /// Only if the user said so this time.
+            public var code: String?
+        }
+        /// Nil when the user declined.
+        public var card: Card?
     }
 
     public struct GeneratedPassword: Codable, Equatable, Sendable {

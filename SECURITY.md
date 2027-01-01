@@ -64,6 +64,8 @@ Reading a file with `--vault` does not use the app or an approval. It needs the 
 
 The extension asks only for logins saved for the site of the page, so a web page cannot ask for another site's logins. The app cannot see the page: it trusts an approved browser to say which site that is. A tampered extension, or a program that got hold of its key, could ask for one site after another. Before you approve a browser, compare the six digits in the browser and in VaultKeep. A preview build keeps the approval only until VaultKeep quits.
 
+A card belongs to no site, so nothing in the vault says which page may have it. That is why VaultKeep asks you each time, in its own window, and shows the address of the page there. Before you answer, the extension gets only the titles and the last four digits of your cards, and the page itself gets nothing. The number, name and expiry date go out after you click Fill card, the security code only if you ticked its box, and the PIN never. Cards are filled on `https` pages only, and not in a frame from another origin. A name in other letters than a to z is shown in its technical form, which starts with `xn--`, because some of them look the same. Read the address before you click: a page that looks like a shop can be anyone's, and what you fill there is theirs.
+
 ## The network
 
 Three things can make VaultKeep use the network, and none starts by itself:
