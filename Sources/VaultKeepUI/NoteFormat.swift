@@ -199,7 +199,10 @@ struct NoteFormat: Equatable {
         return runs
     }
 
-    private static func isSpace(_ sign: Unicode.Scalar) -> Bool { sign.properties.isWhitespace }
+    private static func isSpace(_ sign: Unicode.Scalar) -> Bool {
+        // Looking up the properties takes much longer.
+        sign.isASCII ? sign == " " || (0x09...0x0D).contains(sign.value) : sign.properties.isWhitespace
+    }
 
     /// A sign inside a word or a password starts nothing.
     private static func opens(after sign: Unicode.Scalar) -> Bool {
