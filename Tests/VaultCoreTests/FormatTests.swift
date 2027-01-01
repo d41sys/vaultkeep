@@ -303,7 +303,7 @@ private func makeVault() throws -> UnlockedVault { try .create(password: "pw", k
     @Test func deletingAfterwardsDoesNotBringBackWhatWasRemovedForGood() throws {
         let (a, b, id) = try pair()
         try a.delete(id)
-        try a.remove([id])
+        a.remove([id])
         try edit(b, id) { $0.notes = "new" }
         try b.delete(id)
         sync(a, b)

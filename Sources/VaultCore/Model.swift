@@ -340,7 +340,8 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
     }
 
     /// Field-wise last-writer-wins, history as a set union. Commutative and idempotent, so devices that keep meeting
-    /// end up with the same. Associative except for a record whose time in Recently Deleted was up.
+    /// end up with the same. Not associative for a removed record: an edit that meets the
+    /// removal before it meets a later putting back is gone with the rest of the values.
     ///
     /// What the user removed for good comes back only if it was put back later. What went because its time was up, which
     /// nobody decided, comes back if another device knows more of it than this record did: into use if that is later than
