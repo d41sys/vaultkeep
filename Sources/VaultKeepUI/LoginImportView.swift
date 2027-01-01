@@ -263,7 +263,7 @@ struct ImportPreviewList: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Text(match.completes ? "Adds \(differs)\(choice == .update ? keptTitle(match) : "")"
-                     : match.isBlocked ? "The saved login cannot take \(untaken(match))"
+                     : match.isBlocked ? "The saved item cannot take \(untaken(match))"
                      : match.canUpdate ? "Different \(differs)" : "Different \(differs) · can only be added: \(reason(match))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -300,7 +300,7 @@ extension ImportPreviewList {
     private func reason(_ conflict: ImportPreview.Match) -> String {
         if conflict.differences.contains(.title) { return "an update keeps the saved title" }
         if !conflict.updateChanges { return "an update would change nothing" }
-        return "the file has more for this login"
+        return "the file has more for this item"
     }
 }
 
@@ -514,7 +514,7 @@ private struct OmissionRows: View {
         case .oldPasswords(let count): unfit(count)
         case .fields(let count):
             (count == 1 ? "1 custom field does not fit" : "\(count) custom fields do not fit")
-                + ": a login takes \(LoginImport.fieldLimit.formatted()) from files"
+                + ": an item takes \(LoginImport.fieldLimit.formatted()) from files"
         case .title(let title): "The title “\(title)” is not kept"
         case .skipped: "Skipped by your choice"
         case .unreadable: names.isEmpty ? "Has more or fewer cells than there are columns" : "Cannot be read"

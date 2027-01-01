@@ -168,6 +168,15 @@ extension UnlockedVault {
         return Self.byCloseness(found, to: draft.username).flatMap(\.self)
     }
 
+    /// The logins that version 0.1 made of a secure note or card, which is `draft` as such a login: they have all its
+    /// values. A tag or favorite mark can have been taken off since.
+    public func logins(madeOf draft: CredentialDraft) -> [Credential] {
+        let draft = (try? draft.cleaned()) ?? draft
+        return duplicates(of: draft).filter {
+            FilledLogin($0).lacks(draft).allSatisfy { $0 == .tags || $0 == .favorite }
+        }
+    }
+
     /// `duplicates` in groups: those with this very username, those that differ only in the spaces around it, and the
     /// others, in another case or Unicode spelling. In each, those in the archive come last. No group is empty.
     static func byCloseness(_ duplicates: [Credential], to username: String) -> [[Credential]] {

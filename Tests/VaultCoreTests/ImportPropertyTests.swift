@@ -394,7 +394,7 @@ private struct Example: CustomStringConvertible {
         let read = Self.contents(of: file, isOwnFile: false)
         return LoginImport(sourceName: read.sourceName, isOwnFile: false, rows: read.rows.map { row in
             var draft = (read.asLogins[row.number] ?? row).draft
-            if draft.archived, read.asLogins[row.number] == nil { draft.tags.append("archived") }
+            if draft.archived { draft.tags.append("archived") }
             draft.archived = false
             return .init(number: row.number, draft: draft, history: row.history,
                          madeUpTitle: (read.asLogins[row.number] ?? row).madeUpTitle)

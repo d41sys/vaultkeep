@@ -423,7 +423,7 @@ extension LoginImport {
                 duplicates = candidates.items(like: row.draft)
                 if duplicates.isEmpty, let login = asLogins[row.number] {
                     duplicates = candidates.duplicates(of: login.draft).sorted { $0.precedes($1) }
-                        .filter { $0.canBe(row.draft.kind) }
+                        .filter { $0.isMade(of: login.draft, as: row.draft.kind) }
                     // An update leaves it a login, so it gets what a login would.
                     if !duplicates.isEmpty {
                         asItems[row.number] = row
@@ -705,10 +705,10 @@ private struct DuplicateIndex {
 }
 
 private extension Credential {
-    /// Whether this login can be a secure note or card that version 0.1 imported: it has the tag for it, or no more than
-    /// such an item has.
-    func canBe(_ kind: ItemKind) -> Bool {
+    /// Whether this is a login that version 0.1 made of a secure note or card: it has the tag for it, and no one-time code
+    /// but that of `draft`, the item as such a login.
+    func isMade(of draft: CredentialDraft, as kind: ItemKind) -> Bool {
         OnePasswordItem.tag(of: kind).map(tags.value.contains) == true
-            || username.value.isEmpty && password.value.isEmpty && urls.value.isEmpty
+            && (totpSecret.value.isEmpty || totpSecret.value.isSameCode(as: draft.totpSecret))
     }
 }

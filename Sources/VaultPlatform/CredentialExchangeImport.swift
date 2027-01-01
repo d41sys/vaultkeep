@@ -10,7 +10,7 @@ import VaultCore
 @available(iOS 26.0, macOS 26.0, *)
 public enum CredentialExchangeImport {
     public struct Mapping: Sendable {
-        public var drafts: [CredentialDraft]
+        public var candidates: [Candidate]
         /// Passkeys cannot be stored yet.
         public var skippedPasskeys: Int
         /// SSH keys and item references, which have no field representation.
@@ -19,8 +19,8 @@ public enum CredentialExchangeImport {
 
     public struct Candidate: Sendable {
         public var draft: CredentialDraft
-        /// Existing logins this draft would duplicate (`UnlockedVault.duplicates(of:)`).
-        public var duplicates: [Credential]
+        /// What version 0.1 made of a secure note or card, for finding that (`UnlockedVault.logins(madeOf:)`).
+        public var asLogin: CredentialDraft?
     }
 
     public struct Preview: Sendable {
@@ -40,38 +40,32 @@ public enum CredentialExchangeImport {
         return value as? UUID ?? (value as? String).flatMap(UUID.init(uuidString:))
     }
 
-    /// Fetches the exported data (the system shows its own consent UI) and maps it against `vault`.
+    /// Fetches the exported data (the system shows its own consent UI) and maps it.
     @MainActor
-    public static func preview(_ activity: NSUserActivity, against vault: UnlockedVault) async throws -> Preview {
+    public static func preview(_ activity: NSUserActivity) async throws -> Preview {
         guard let token = token(from: activity) else { throw Failure.notAnImportActivity }
         let data = try await ASCredentialImportManager().importCredentials(token: token)
-        let mapping = map(data, against: vault)
-        return Preview(candidates: mapping.drafts.map { Candidate(draft: $0, duplicates: vault.duplicates(of: $0)) },
+        let mapping = map(data)
+        return Preview(candidates: mapping.candidates,
                        skippedPasskeys: mapping.skippedPasskeys, skippedOther: mapping.skippedOther,
                        exporterDisplayName: data.exporterDisplayName)
     }
 
-    public static func map(_ data: ASExportedCredentialData, against vault: UnlockedVault) -> Mapping {
-        var mapping = Mapping(drafts: [], skippedPasskeys: 0, skippedOther: 0)
+    public static func map(_ data: ASExportedCredentialData) -> Mapping {
+        var mapping = Mapping(candidates: [], skippedPasskeys: 0, skippedOther: 0)
         for account in data.accounts {
-            for item in account.items { map(item, as: kind(of: item, in: vault), into: &mapping) }
+            for item in account.items { map(item, into: &mapping) }
         }
         return mapping
     }
 
-    /// A card or note that version 0.1 saved as a login stays one, so that it is found and not added a second time.
-    private static func kind(of item: ASImportableItem, in vault: UnlockedVault) -> ItemKind {
-        let kind = kind(of: item)
-        guard kind != .login else { return kind }
-        func saved(as kind: ItemKind) -> [Credential] {
-            var mapping = Mapping(drafts: [], skippedPasskeys: 0, skippedOther: 0)
-            map(item, as: kind, into: &mapping)
-            return mapping.drafts.flatMap { vault.duplicates(of: $0) }
-        }
-        let isOld = saved(as: kind).isEmpty && saved(as: .login).contains {
-            $0.username.value.isEmpty && $0.password.value.isEmpty && $0.urls.value.isEmpty
-        }
-        return isOld ? .login : kind
+    public static func map(_ item: ASImportableItem, into mapping: inout Mapping) {
+        let kind = kind(of: item), count = mapping.candidates.count
+        map(item, as: kind, into: &mapping)
+        guard kind != .login, mapping.candidates.count > count else { return }
+        var old = Mapping(candidates: [], skippedPasskeys: 0, skippedOther: 0)
+        map(item, as: .login, into: &old)
+        mapping.candidates[count].asLogin = old.candidates.first?.draft
     }
 
     /// One draft per item, from its title, scope URLs, tags and favourite flag. The first login, TOTP and
@@ -79,7 +73,7 @@ public enum CredentialExchangeImport {
     /// everything else (identity documents, Wi-Fi, notes, extra TOTPs...) becomes custom fields or notes. An item that is
     /// a card or a note, and nothing else but fields of the user's own, is a card or a secure note.
     /// Items that end up with no content (e.g. passkey only) produce no draft.
-    static func map(_ item: ASImportableItem, as kind: ItemKind, into mapping: inout Mapping) {
+    private static func map(_ item: ASImportableItem, as kind: ItemKind, into mapping: inout Mapping) {
         var base = CredentialDraft(title: item.title, urls: item.scope?.urls.map(\.absoluteString) ?? [],
                                    tags: item.tags, favorite: item.favorite, kind: kind)
         var extraLogins: [CredentialDraft] = []
@@ -182,11 +176,11 @@ public enum CredentialExchangeImport {
         if let subtitle = item.subtitle, !subtitle.isEmpty { notes.insert(subtitle, at: 0) }
         base.notes = notes.joined(separator: "\n\n")
         let hasContent = !base.isEmpty || !base.card.isEmpty || !base.notes.isEmpty || !base.customFields.isEmpty
-        if hasContent { mapping.drafts.append(base) }
-        mapping.drafts += extraLogins
+        if hasContent { mapping.candidates.append(Candidate(draft: base)) }
+        mapping.candidates += extraLogins.map { Candidate(draft: $0) }
     }
 
-    static func kind(of item: ASImportableItem) -> ItemKind {
+    private static func kind(of item: ASImportableItem) -> ItemKind {
         var hasCard = false, hasNote = false
         for credential in item.credentials {
             switch credential {

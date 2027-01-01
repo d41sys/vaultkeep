@@ -22,9 +22,16 @@ final class DraftItem: Identifiable {
     /// Identifies the run of failed saves this login was added in.
     private var failingSince: Date?
 
-    init(_ draft: CredentialDraft) {
+    /// What version 0.1 made of this secure note or card, if it is from a file it could read.
+    private let asLogin: CredentialDraft?
+
+    init(_ draft: CredentialDraft, asLogin: CredentialDraft? = nil) {
         self.draft = draft
+        self.asLogin = asLogin
     }
+
+    /// The logins that version 0.1 made of this item. They have all it came with, so there is nothing to update.
+    func oldLogins(in vault: UnlockedVault) -> [Credential] { asLogin.map(vault.logins(madeOf:)) ?? [] }
 
     /// Call right after adding or updating the login in the vault.
     func settle(_ outcome: Outcome, in session: VaultSession) {
@@ -55,7 +62,9 @@ struct DraftCard: View {
 
     private var duplicates: [Credential] {
         _ = model.session.revision
-        return model.session.vault?.duplicates(ofPasted: item.draft) ?? []
+        guard let vault = model.session.vault else { return [] }
+        let same = vault.duplicates(ofPasted: item.draft)
+        return same.isEmpty ? item.oldLogins(in: vault) : same
     }
 
     private var previewTitle: String {
@@ -197,6 +206,7 @@ struct DraftCard: View {
             }
             .padding(.top, VKSpace.hair)
         } else {
+            let canUpdate = duplicates[0].kind == item.draft.kind
             VStack(alignment: .leading, spacing: VKSpace.xs) {
                 Label {
                     VStack(alignment: .leading, spacing: VKSpace.xxs) {
@@ -214,7 +224,7 @@ struct DraftCard: View {
                         .foregroundStyle(.orange)
                 }
                 .font(.callout)
-                if duplicates.count > 1 {
+                if canUpdate, duplicates.count > 1 {
                     Picker("Update", selection: Binding(
                         get: { item.updateTarget ?? duplicates[0].id },
                         set: { item.updateTarget = $0 })) {
@@ -223,14 +233,16 @@ struct DraftCard: View {
                         }
                     }
                 }
-                if let note = codeNote(updating: target(among: duplicates)) {
+                if canUpdate, let note = codeNote(updating: target(among: duplicates)) {
                     Text(note)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 VKButtonRow { fillsWidth in
-                    Button("Update existing") { update(duplicates) }
-                        .buttonStyle(.vk(isPrimary: true, fillsWidth: fillsWidth))
+                    if canUpdate {
+                        Button("Update existing") { update(duplicates) }
+                            .buttonStyle(.vk(isPrimary: true, fillsWidth: fillsWidth))
+                    }
                     Button("Save as new", action: saveNew)
                         .buttonStyle(.vk(isPrimary: false, fillsWidth: fillsWidth))
                     Button("Discard", action: discard)
@@ -301,10 +313,16 @@ struct SaveAllNewButton: View {
     @State private var errorMessage: String?
     @State private var isSaving = false
 
+    /// Without those that version 0.1 has saved as logins.
+    private var open: [DraftItem] {
+        guard let vault = model.session.vault else { return [] }
+        return items.filter { $0.outcome == nil && $0.oldLogins(in: vault).isEmpty }
+    }
+
     private var newItems: [DraftItem] {
         _ = model.session.revision
         guard let vault = model.session.vault else { return [] }
-        let open = items.filter { $0.outcome == nil }
+        let open = open
         return vault.newLogins(among: open.map(\.draft)).map { open[$0] }
     }
 
@@ -314,7 +332,7 @@ struct SaveAllNewButton: View {
             Button(isSaving ? "Saving…" : "Save all \(pending.count) new items") {
                 isSaving = true
                 // All of them or none: a second try then adds no login twice.
-                let open = items.filter { $0.outcome == nil }
+                let open = open
                 for item in open { item.isSaving = true }
                 Task {
                     defer {
@@ -599,7 +617,7 @@ struct PasteChatView: View {
             conversation.isParsing = false
             conversation.entries.append(.init(kind: result.drafts.isEmpty
                 ? .nothingFound
-                : .parsed(result.drafts.map(DraftItem.init), result.source)))
+                : .parsed(result.drafts.map { DraftItem($0) }, result.source)))
         }
     }
 }

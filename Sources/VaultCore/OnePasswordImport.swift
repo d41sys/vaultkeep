@@ -297,7 +297,6 @@ extension LoginImport {
         var tags = item.tags.flatMap(\.lines)
         if kind == .login, let type = item.type { tags.append(type) }
         if let vault = item.vault { tags += vault.lines }
-        if item.archived, kind != item.kind { tags.append("archived") }
         draft.tags = unique(tags)
 
         var fields = item.fields

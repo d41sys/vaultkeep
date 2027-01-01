@@ -263,6 +263,25 @@ import Testing
         #expect(preview.added.map(\.draft.kind) == [.note])
     }
 
+    /// Without the tag that version 0.1 gave, or with a code of its own, a login of that name is not the note.
+    @Test(arguments: [CredentialDraft(title: "Home", notes: "mine"), CredentialDraft(title: "Home", totpSecret: "JBSWY3DPEHPK3PXP"),
+                      CredentialDraft(title: "Home", tags: ["wireless router"]),
+                      CredentialDraft(title: "Home", totpSecret: "JBSWY3DPEHPK3PXP", tags: ["secure note"])])
+    func aSecureNoteIsNotPutIntoALoginWithoutAPassword(login: CredentialDraft) throws {
+        let preview = try preview([File.item(category: "003", title: "Home", url: "", details: #""notesPlain":"codes""#)], vault([login]))
+
+        #expect(preview.added.map(\.draft.kind) == [.note])
+        #expect(preview.completions.isEmpty && preview.conflicts.isEmpty)
+    }
+
+    /// The archive is not a tag, and the user keeps the item where it is.
+    @Test func archivingANoteInTheFileDoesNotTagItsOldLogin() throws {
+        let vault = try vault([CredentialDraft(title: "Home", notes: "codes", tags: ["secure note"])])
+        let item = File.item(category: "003", title: "Home", url: "", state: "archived", details: #""notesPlain":"codes""#)
+
+        #expect(try preview([item], vault).alreadySaved == [1])
+    }
+
     @Test func twoNotesOfOneTitleAreBothKeptAndAChangedOneIsAConflict() throws {
         func note(_ text: String) -> String { File.item(category: "003", title: "Code", url: "", details: #""notesPlain":"\#(text)""#) }
         let vault = try vault()
@@ -584,7 +603,7 @@ import Testing
         #expect(reversed.items.count == 2)
 
         // Also when both could complete a card that has no number yet.
-        let bare = try self.vault([CredentialDraft(title: "Visa", tags: ["Credit Card"])])
+        let bare = try self.vault([CredentialDraft(title: "Visa", tags: ["credit card"])])
         bare.apply(try preview(cards, bare).batch(choices: [:]))
         #expect(bare.items.count == 2)
     }
