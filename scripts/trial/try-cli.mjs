@@ -73,7 +73,8 @@ const everything = [
 ].join('');
 
 const noSuchItem = 'No item matches. Name one by its full title or its identifier.\n';
-const needsKind = 'No login matches, but a secure note or card does. Use --kind note or --kind card for it.\n';
+const needsKind = 'No login matches, but a secure note or card does. Name it by its identifier, or '
+  + 'with --kind note or --kind card where the command takes that.\n';
 const done = (output = '', errors = '') => ({ output, errors, code: 0 });
 const fails = (exitCode, errors) => ({ output: '', errors, code: exitCode });
 
@@ -293,7 +294,7 @@ async function approving() {
       await app.click('Allow…');
     });
     await promptCloses();
-    expect(await app.asked(), ['let this terminal session read your items, including notes and cards, and change your logins'],
+    expect(await app.asked(), ['let this terminal session read your items, including notes and cards, and change them'],
       'what the system was asked to confirm');
     await check(mine, 'vaultkeep status', done('Vault: unlocked\nTerminal approved: yes\n'));
     await settings();
