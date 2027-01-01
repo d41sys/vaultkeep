@@ -49,3 +49,23 @@ enum ItemChange: Equatable {
         try session.update(id, to: draft)
     }
 }
+
+extension ItemEdits {
+    /// Said once they are made.
+    var message: String {
+        guard !ids.isEmpty else {
+            return if case .addTag(let tag) = change { "All of them have “\(tag)” already" } else { "Nothing to change" }
+        }
+        let items = "\(ids.count) item\(ids.count == 1 ? "" : "s")"
+        return switch change {
+        case .setFavorite(true): "Added \(items) to favorites"
+        case .setFavorite(false): "Removed \(items) from favorites"
+        case .setArchived(true): "Moved \(items) to the archive"
+        case .setArchived(false): "Took \(items) out of the archive"
+        case .setDeleted(true): "Moved \(items) to Recently Deleted"
+        case .setDeleted(false): "Put back \(items)"
+        case .addTag(let tag): "Added “\(tag)” to \(items)"
+        case .removeTag(let tag): "Removed “\(tag)” from \(items)"
+        }
+    }
+}

@@ -618,15 +618,18 @@ struct URLListEditor: View {
 }
 
 struct TagEditor: View {
-    @Binding var tags: [String]
+    let tags: [String]
     /// What is typed and not added yet. The form owns it, so that saving does not lose it.
     @Binding var newTag: String
+    /// Receives what was typed, as it was typed.
+    let onAdd: (String) -> Void
+    let onRemove: (String) -> Void
 
     var body: some View {
         if !tags.isEmpty {
             TagFlowLayout(spacing: VKSpace.xxs) {
                 ForEach(tags, id: \.self) { tag in
-                    Button { tags.removeAll { $0 == tag } } label: {
+                    Button { onRemove(tag) } label: {
                         TagPill(text: tag, systemImage: "xmark")
                     }
                     .buttonStyle(.plain)
@@ -648,8 +651,16 @@ struct TagEditor: View {
     }
 
     private func add() {
-        tags.addTag(newTag)
+        onAdd(newTag)
         newTag = ""
+    }
+}
+
+extension TagEditor {
+    /// For the tags of one item.
+    init(tags: Binding<[String]>, newTag: Binding<String>) {
+        self.init(tags: tags.wrappedValue, newTag: newTag, onAdd: { tags.wrappedValue.addTag($0) },
+                  onRemove: { tag in tags.wrappedValue.removeAll { $0 == tag } })
     }
 }
 
