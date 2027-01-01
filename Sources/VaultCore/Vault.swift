@@ -39,7 +39,13 @@ public struct LoginBatch: Sendable {
         /// All the values of the login from now on.
         public var draft: CredentialDraft
         /// The old passwords to add.
-        public var oldPasswords: [PasswordHistoryEntry] = []
+        public var oldPasswords: [PasswordHistoryEntry]
+
+        public init(id: UUID, draft: CredentialDraft, oldPasswords: [PasswordHistoryEntry] = []) {
+            self.id = id
+            self.draft = draft
+            self.oldPasswords = oldPasswords
+        }
     }
 
     public var added: [New]
