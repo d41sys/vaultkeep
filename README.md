@@ -134,7 +134,7 @@ Cards are offered on `https` pages only, and not in a payment form that the shop
 A login can make the codes a website asks for in two-factor authentication. When the website sets this up, give VaultKeep what it shows, in one of these ways:
 
 - **A setup key or link.** Edit the login and type or paste it as the one-time code.
-- **A QR code on the screen.** Choose File, Scan Code on Screen, and click the browser window that shows it. macOS gives VaultKeep a picture of that one window, which is read in memory and dropped. Then choose a login or make a new one.
+- **A QR code on the screen.** Choose File, Scan Code on Screen, point at the browser window that shows it, and click Share This Window, as macOS calls it. macOS gives VaultKeep a picture of that one window, which is read in memory and dropped. Then choose a login or make a new one.
 - **A picture of a QR code.** Edit the login, then drop or paste an image of the QR code, or choose the file.
 - **A setup link you can click** (it starts with `otpauth:`). The Mac app opens, asks you to unlock if it is locked, and shows the service and account from the link. Choose a login or make a new one. Nothing is saved until you do. A login that has another code is replaced only after you agree. VaultKeep forgets a link that you have not used after 10 minutes.
 
