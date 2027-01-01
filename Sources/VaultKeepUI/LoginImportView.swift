@@ -225,14 +225,20 @@ struct ImportPreviewList: View {
                     matches(preview.conflicts, all: "All conflicts")
                 }
             }
-            if !omitted.isEmpty {
+            if omitted.contains(where: \.what.isImported) {
+                Section("Check these") {
+                    OmissionRows(omitted: omitted, areImported: true, names: preview.names, usernames: preview.usernames,
+                                 alike: preview.alikeItems, source: preview.itemSource)
+                }
+            }
+            if !omitted.allSatisfy(\.what.isImported) {
                 Section("Not imported") {
                     if preview.attachedFiles > 0 {
                         explanation("Save the attached files from \(preview.sourceName ?? "the other app") before you leave it."
                             + (preview.attachments.isEmpty ? "" : " Each item keeps the names of its files."))
                     }
                     PasskeyRow(omitted: omitted, source: preview.itemSource)
-                    OmissionRows(omitted: omitted, names: preview.names, usernames: preview.usernames,
+                    OmissionRows(omitted: omitted, areImported: false, names: preview.names, usernames: preview.usernames,
                                  alike: preview.alikeItems, source: preview.itemSource)
                 }
             }
@@ -459,7 +465,9 @@ struct ImportReportForm: View {
                         file
                     }
                     if canStillDelete, !report.notImported.isEmpty {
-                        Label("Not everything in the file is in your vault: see the list below. Delete the file only once you no longer need what is in it.",
+                        Label(report.notImported.allSatisfy(\.what.isImported)
+                              ? "Compare the items below with \(report.sourceName ?? "the other app") before you delete the file."
+                              : "Not everything in the file is in your vault: see the list below. Delete the file only once you no longer need what is in it.",
                               systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(VKTextColor.warning)
                             .fixedSize(horizontal: false, vertical: true)
@@ -468,10 +476,16 @@ struct ImportReportForm: View {
                 // One matter: what is said of the file, and its button.
                 .listRowSeparator(.hidden)
             }
-            if !report.notImported.isEmpty {
+            if report.notImported.contains(where: \.what.isImported) {
+                Section("Check these") {
+                    OmissionRows(omitted: report.notImported, areImported: true, names: report.names, usernames: report.usernames,
+                                 alike: report.alikeItems, source: report.itemSource)
+                }
+            }
+            if !report.notImported.allSatisfy(\.what.isImported) {
                 Section("Not in your vault") {
                     PasskeyRow(omitted: report.notImported, source: report.itemSource)
-                    OmissionRows(omitted: report.notImported, names: report.names, usernames: report.usernames,
+                    OmissionRows(omitted: report.notImported, areImported: false, names: report.names, usernames: report.usernames,
                                  alike: report.alikeItems, source: report.itemSource)
                 }
             }
@@ -544,10 +558,11 @@ private func unfit(_ count: Int) -> String {
     count == 1 ? "1 old password does not fit" : "\(count) old passwords do not fit"
 }
 
-/// One row for each thing of the file that the vault does not get, however many there are: a list makes only those on
-/// screen.
+/// One row for each thing of the file that the vault does not get, or for each it has that should be looked at, however
+/// many there are: a list makes only those on screen.
 private struct OmissionRows: View {
     let omitted: [Omission]
+    let areImported: Bool
     let names: [Int: String]
     let usernames: [Int: String]
     /// Items of the file that would read the same are told apart by their numbers, also if only one is left out.
@@ -556,7 +571,7 @@ private struct OmissionRows: View {
 
     var body: some View {
         // Not the indices as they are: a list takes rows with equal ids for one, and the matches have numbers as theirs.
-        return ForEach(omitted.indices, id: \.omissionID) { index in
+        return ForEach(omitted.indices.filter { omitted[$0].what.isImported == areImported }, id: \.omissionID) { index in
             row(omitted[index], isAlone: omitted[index].number.map { !alike.contains($0) } ?? true)
         }
     }

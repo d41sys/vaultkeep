@@ -69,6 +69,9 @@ public struct Omission: Sendable, Equatable {
         /// A column of the file that the user left out.
         case column(String)
 
+        /// Whether the value is in the vault all the same, and only has to be looked at.
+        public var isImported: Bool { self == .htmlEscape }
+
         /// The place of this kind in a list of omissions: what only the file may still hold comes first.
         public var rank: Int {
             switch self {
