@@ -133,7 +133,7 @@ struct BackupCheckView: View {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(VKTextColor.success)
                 }
                 LabeledContent("Last change", value: summary.lastChange.backupTitle)
-                LabeledContent("Logins", value: summary.loginCount.formatted())
+                LabeledContent("Items", value: summary.itemCount.formatted())
             }
         }
     }

@@ -115,7 +115,7 @@ extension UnlockedVault {
     /// The login of a suggestion the system was given for `address`, if it still exists and still has that address.
     /// The system does not say which page asked, so this is all that can be checked.
     public func login(_ id: UUID, suggestedFor address: String) -> Credential? {
-        guard let site = URLMatcher.site(address), let login = self[id],
+        guard let site = URLMatcher.site(address), let login = self[id], login.isLoginInUse,
               login.urls.value.contains(where: { URLMatcher.site($0) == site })
         else { return nil }
         return login
@@ -150,9 +150,10 @@ extension UnlockedVault {
     /// Existing logins a new draft would duplicate: same username (whatever its case and the spaces around it) on an
     /// overlapping site. Of a draft without a site the title counts instead: it is the login's title, its host or a
     /// part of the host ("GitHub" for github.com), but not the last part. A login with all the same values is one too.
-    /// An update goes to the first one if nobody chooses, so those with the closest username come first.
+    /// An update goes to the first one if nobody chooses, so those with the closest username come first. Logins in the
+    /// archive count, or each of them would be added a second time.
     public func duplicates(of draft: CredentialDraft) -> [Credential] {
-        Self.byCloseness(Self.duplicates(of: (try? draft.cleaned()) ?? draft, among: credentials), to: draft.username)
+        Self.byCloseness(Self.duplicates(of: (try? draft.cleaned()) ?? draft, among: items), to: draft.username)
             .flatMap(\.self)
     }
 
@@ -162,7 +163,7 @@ extension UnlockedVault {
         var found: [Credential] = []
         for draft in ((try? draft.cleaned()) ?? draft).pastedEitherWay {
             let known = Set(found.map(\.id))
-            found += Self.duplicates(of: draft, among: credentials).filter { !known.contains($0.id) }
+            found += Self.duplicates(of: draft, among: items).filter { !known.contains($0.id) }
         }
         return Self.byCloseness(found, to: draft.username).flatMap(\.self)
     }
@@ -188,14 +189,15 @@ extension UnlockedVault {
     /// The indices of the drafts that adding them all in order, as `pastedAsNew()`, would save: they can be saved, and
     /// duplicate neither a login of the vault nor one of the drafts before them.
     public func newLogins(among drafts: [CredentialDraft]) -> [Int] {
-        let byUser = Dictionary(grouping: credentials) { $0.username.value.usernameKey }
+        let byUser = Dictionary(grouping: items) { $0.username.value.usernameKey }
         var added: [String: [CredentialDraft]] = [:]
         return drafts.indices.filter { i in
             guard let eitherWay = try? drafts[i].cleaned().pastedEitherWay, let draft = eitherWay.last else { return false }
             let user = draft.username.usernameKey, hosts = Self.hosts(of: draft.urls)
             guard eitherWay.allSatisfy({ Self.duplicates(of: $0, among: byUser[user] ?? []).isEmpty }),
                   !added[user, default: []].contains(where: {
-                      Self.hasSameValues($0, draft) || Self.isSame(draft, at: hosts, title: $0.title, username: $0.username, urls: $0.urls)
+                      Self.hasSameValues($0, draft)
+                          || $0.kind == draft.kind && Self.isSame(draft, at: hosts, title: $0.title, username: $0.username, urls: $0.urls, card: $0.card)
                   })
             else { return false }
             added[user, default: []].append(draft)
@@ -203,10 +205,10 @@ extension UnlockedVault {
         }
     }
 
-    /// Ids of the logins in `others`, e.g. from a backup, that this vault still has: the same record, or one that
-    /// adding it would duplicate.
+    /// Ids of the items in `others`, e.g. from a backup, that this vault still has outside Recently Deleted: the same
+    /// record, or one that adding it would duplicate.
     public func stillHas(_ others: [Credential]) -> Set<UUID> {
-        let byUser = Dictionary(grouping: credentials) { $0.username.value.usernameKey }
+        let byUser = Dictionary(grouping: items) { $0.username.value.usernameKey }
         return Set(others.filter { other in
             if self[other.id] != nil { return true }
             var candidates = byUser[other.username.value.usernameKey] ?? []
@@ -219,24 +221,32 @@ extension UnlockedVault {
     static func duplicates(of draft: CredentialDraft, among credentials: [Credential]) -> [Credential] {
         let hosts = hosts(of: draft.urls)
         return credentials.filter {
-            if isSame(draft, at: hosts, title: $0.title.value, username: $0.username.value, urls: $0.urls.value) { return true }
+            guard $0.kind == draft.kind else { return false }
+            if isSame(draft, at: hosts, title: $0.title.value, username: $0.username.value, urls: $0.urls.value,
+                      card: $0.card?.details ?? CardDetails()) { return true }
             return $0.username.value.usernameKey == draft.username.usernameKey && hasSameValues(CredentialDraft($0), draft)
         }
     }
 
-    /// Whether all values are the same, but for the case of the username and the spaces around it.
+    /// Whether all values are the same, but for the case of the username, the spaces around it and the archive.
     private static func hasSameValues(_ a: CredentialDraft, _ b: CredentialDraft) -> Bool {
         guard a.username.usernameKey == b.username.usernameKey else { return false }
         var a = a
         a.username = b.username
+        a.archived = b.archived
         return a == b
     }
 
     private static func hosts(of urls: [String]) -> Set<String> { Set(urls.addresses.compactMap { URLMatcher.site($0)?.host }) }
 
-    /// Whether `draft`, whose websites have the hosts `draftHosts`, is the login with this title, username and websites.
-    private static func isSame(_ draft: CredentialDraft, at draftHosts: Set<String>, title: String, username: String, urls: [String]) -> Bool {
+    /// Whether `draft`, whose websites have the hosts `draftHosts`, is the item of its kind with this title, username,
+    /// websites and card. Of two cards with a number each, the number tells; a secure note goes by its title.
+    private static func isSame(_ draft: CredentialDraft, at draftHosts: Set<String>, title: String, username: String,
+                               urls: [String], card: CardDetails) -> Bool {
         guard username.usernameKey == draft.username.usernameKey else { return false }
+        if draft.kind == .card, !draft.card.number.isEmpty, !card.number.isEmpty {
+            return CardNumber(draft.card.number) == CardNumber(card.number)
+        }
         let hosts = hosts(of: urls)
         guard draftHosts.isEmpty else {
             return hosts.contains { h in draftHosts.contains { $0 == h || $0.hasSuffix("." + h) || h.hasSuffix("." + $0) } }

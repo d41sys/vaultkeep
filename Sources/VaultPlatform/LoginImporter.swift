@@ -168,7 +168,7 @@ public final class LoginImporter {
         while generation == self.generation, !isSaving, let contents, let vault = session.vault {
             if case .preview = phase, revision == session.revision { return }
             let revision = session.revision
-            let preview = await Self.preview(contents, against: vault.credentials)
+            let preview = await Self.preview(contents, against: vault.items)
             guard generation == self.generation, revision == session.revision else { continue }
             // A choice was made for one login. It does not carry over to another, or to a row that can no longer do it.
             if case .preview(let shown) = phase {
@@ -198,7 +198,7 @@ public final class LoginImporter {
         do {
             // Compared again with what the file holds: another process may have saved some of these logins.
             let done = try await session.apply { vault -> (LoginBatch, Counts)? in
-                let preview = contents.preview(against: vault.credentials)
+                let preview = contents.preview(against: vault.items)
                 guard preview.saysTheSame(as: shown) else { return nil }
                 let batch = preview.batch(choices: choices)
                 let completed = preview.completions.count {

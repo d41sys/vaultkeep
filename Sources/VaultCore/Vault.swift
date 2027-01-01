@@ -5,7 +5,10 @@ import Foundation
 /// passwords there are (from the length of their box) are readable without the key; every credential field and
 /// generated password is inside an AES-GCM box.
 struct VaultFile: Codable {
-    static let currentFormat = 1
+    /// 2 added the kind, the archive, Recently Deleted and cards. A version that knows only 1 would drop them, so it must
+    /// not open such a file.
+    static let currentFormat = 2
+    static let readableFormats = 1...currentFormat
     var format: Int
     var vaultID: UUID
     var passwordKey: Versioned<PasswordWrappedKey>
@@ -57,10 +60,11 @@ public struct VaultIdentity: Codable, Sendable {
     public var passwordKey: Versioned<PasswordWrappedKey>
 }
 
-/// What a user can check a vault file by: the last change, by its own time stamps, and the number of logins.
+/// What a user can check a vault file by: the last change, by its own time stamps, and the number of items outside
+/// Recently Deleted.
 public struct VaultSummary: Equatable, Sendable {
     public let lastChange: Date
-    public let loginCount: Int
+    public let itemCount: Int
 }
 
 /// A decrypted vault held in memory. Mutations stamp each changed field with this device's clock.
@@ -172,14 +176,14 @@ public final class UnlockedVault {
     }
 
     /// The wrapping of the vault key in a file, which is stored in clear, without reading the records. Throws for a
-    /// file of another format, which may mean something else by it.
+    /// file of an unknown format, which may mean something else by it.
     static func passwordKey(in data: Data) throws -> Versioned<PasswordWrappedKey> {
         struct Header: Decodable {
             var format: Int
             var passwordKey: Versioned<PasswordWrappedKey>
         }
         let header = try JSONDecoder().decode(Header.self, from: data)
-        guard header.format == VaultFile.currentFormat else { throw VaultError.unsupportedFormat(header.format) }
+        guard VaultFile.readableFormats.contains(header.format) else { throw VaultError.unsupportedFormat(header.format) }
         return header.passwordKey
     }
 
@@ -248,7 +252,7 @@ public final class UnlockedVault {
             throw VaultError.damaged
         }
         guard file.format <= VaultFile.currentFormat else { throw VaultError.unsupportedFormat(file.format) }
-        guard file.format == VaultFile.currentFormat else { throw VaultError.damaged }
+        guard VaultFile.readableFormats.contains(file.format) else { throw VaultError.damaged }
         return file
     }
 
@@ -397,13 +401,26 @@ public final class UnlockedVault {
 
     // MARK: Credentials
 
-    /// Live (not deleted) credentials, sorted by title and username: every process gives the same order.
+    /// The logins in use, sorted by title and username: every process gives the same order. Secure notes, cards, the
+    /// archive and Recently Deleted are left out, so that whatever fills in or suggests logins cannot offer them.
     public var credentials: [Credential] {
-        records.values.filter { !$0.deleted.value }
-            .sorted { $0.precedes($1) }
+        records.values.filter(\.isLoginInUse).sorted { $0.precedes($1) }
     }
 
-    public subscript(id: UUID) -> Credential? { records[id].flatMap { $0.deleted.value ? nil : $0 } }
+    /// Everything outside Recently Deleted, of every kind and with the archive, in the order of `credentials`.
+    public var items: [Credential] {
+        records.values.filter { !$0.isRemoved && !$0.isInTrash }.sorted { $0.precedes($1) }
+    }
+
+    /// The newest first.
+    public var recentlyDeleted: [Credential] {
+        records.values.filter(\.isInTrash).sorted {
+            $0.trashed.stamp == $1.trashed.stamp ? $0.precedes($1) : $0.trashed.stamp > $1.trashed.stamp
+        }
+    }
+
+    /// One of `items`.
+    public subscript(id: UUID) -> Credential? { records[id].flatMap { $0.isRemoved || $0.isInTrash ? nil : $0 } }
 
     @discardableResult
     public func add(_ draft: CredentialDraft) -> Credential {
@@ -437,11 +454,41 @@ public final class UnlockedVault {
         if c.apply(draft, stamp: clock.now()) { store(c) }
     }
 
-    /// Tombstones the record and wipes its secrets; the tombstone syncs to other devices.
+    /// Moves an item to Recently Deleted.
     public func delete(_ id: UUID) throws {
         guard var c = self[id] else { throw VaultError.unknownRecord(id) }
-        c.markDeleted(stamp: clock.now())
+        c.setInTrash(true, stamp: clock.now())
         store(c)
+    }
+
+    /// Puts an item in Recently Deleted back.
+    public func restore(_ id: UUID) throws {
+        guard var c = records[id], c.isInTrash else { throw VaultError.unknownRecord(id) }
+        c.setInTrash(false, stamp: clock.now())
+        store(c)
+    }
+
+    /// Removes items in Recently Deleted for good; those that are not in there are left alone. What stays of them has no
+    /// values, and brings the removal to other devices.
+    public func remove(_ ids: some Sequence<UUID>) {
+        let stamp = clock.now()
+        for id in ids {
+            guard var c = records[id], c.isInTrash else { continue }
+            c.markRemoved(stamp: stamp)
+            store(c)
+        }
+    }
+
+    /// Removes what has been in Recently Deleted for `Credential.daysInTrash`. Returns whether there was any.
+    public func removeExpired(at now: Date = .now) -> Bool {
+        let expired = records.values.filter { $0.isInTrash && $0.removalDate <= now }
+        for var c in expired {
+            // Dated back to when it was deleted: an item put back since then on another device, which this one has not
+            // heard of yet, stays there and comes back here. Every device also gets the same record.
+            c.markRemoved(stamp: c.trashed.stamp)
+            store(c)
+        }
+        return !expired.isEmpty
     }
 
     private func store(_ c: Credential) {
@@ -519,7 +566,7 @@ public final class UnlockedVault {
     public var lastChange: Date { generatedPasswords.reduce(newestStamp) { max($0, $1.stamp) }.date }
 
     /// Opening a file decodes every login in it, so this is what there is in one that opened.
-    public var summary: VaultSummary { VaultSummary(lastChange: lastChange, loginCount: credentials.count) }
+    public var summary: VaultSummary { VaultSummary(lastChange: lastChange, itemCount: items.count) }
 
     private var newestStamp: Stamp { records.values.reduce(passwordKey.stamp) { max($0, $1.lastModified) } }
 

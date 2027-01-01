@@ -412,8 +412,13 @@ public final class SyncCoordinator {
         state.pairedDevices.values.sorted { $0.pairedAt < $1.pairedAt }
     }
 
+    /// An older version answers a newer one only that it broke the protocol.
+    public nonisolated static let differentVersions =
+        "The other device has another version of VaultKeep. Update VaultKeep on both devices."
+
     static func describe(_ error: any Error) -> String {
         switch error {
+        case SyncError.unsupportedVersion, SyncError.rejectedByPeer(.protocolViolation): differentVersions
         case SyncError.inviteExpired: "The pairing code expired. Show a new one."
         case SyncError.authenticationFailed, SyncError.rejectedByPeer(.authenticationFailed):
             "The devices could not verify each other. Scan the code again."

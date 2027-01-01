@@ -279,6 +279,7 @@ final class AutoFillModel {
             if let existing = existingLogin(for: draft) {
                 var updated = CredentialDraft(existing)
                 updated.password = draft.password
+                updated.archived = false
                 try session.update(existing.id, to: updated)
             } else {
                 try session.add(draft.credentialDraft)
