@@ -3,6 +3,7 @@
 //
 //   node scripts/trial/try-vault.mjs, in the root of the repository
 
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { App } from './app.mjs';
 import { Trial, expect, invented, pause } from './trial.mjs';
@@ -102,6 +103,8 @@ await trial.run(async () => {
     for (const wanted of ['Ngân hàng Sông Hồng', `${invented(0)}-2`, invented(9)]) expect(text.includes(wanted), true, `"${wanted}" is in it`);
     expect(text.includes(`${invented(0)}-1`), false, 'an earlier password is in it');
     await app.click('Done');
+    // A menu command is ignored while a sheet is open.
+    await gone('Export Finished');
   });
 
   await step('An image of a QR code is pasted into a new login', async () => {
@@ -169,8 +172,12 @@ await trial.run(async () => {
   await step('A link waits for a locked vault', async () => {
     await app.menu('Lock Vault');
     await app.find('Master password', { role: 'AXTextField', window: 'VaultKeep' });
-    await app.closeWindow('VaultKeep');
-    await closed('VaultKeep');
+    // Right after locking, the window sometimes ignores the first `performClose:` of the driver.
+    await until(async () => {
+      if (!(await windows()).includes('VaultKeep')) return true;
+      await app.closeWindow('VaultKeep');
+      return false;
+    }, 'the window "VaultKeep" is still open');
     await app.link(codeLink('Harbor', 'maitran'));
     await app.click('Unlock VaultKeep…', { window: setup });
     await until(async () => await app.keyWindow() === 'VaultKeep', 'the window to unlock in does not have the keyboard');
@@ -180,6 +187,54 @@ await trial.run(async () => {
     await look('link-unlocked');
     await app.click('Cancel', { window: setup });
     await closed(setup);
+  });
+
+  await step('Screenshots leave the app out until that is turned off', async () => {
+    // The only switch on that page of a Mac without Touch ID.
+    const flip = (from) => app.click(from, { role: 'AXCheckBox', window: 'General' });
+    await app.menu('Settings…');
+    await app.click('General');
+    await app.find('Lock vault automatically');
+    await look('capture-setting');
+    const missing = async () => {
+      await pause(1);
+      execFileSync('/usr/sbin/screencapture', ['-x', '-m', `${files}/screen.png`]);
+      return app.missingFromScreenshot(`${files}/screen.png`);
+    };
+    const isLeftOut = async (what) => {
+      await app.letHide(true);
+      const difference = await missing();
+      if (difference < 0.2) throw new Error(`${what} is in a screenshot (${difference.toFixed(3)})`);
+    };
+    await app.rememberWindow();
+    const difference = await missing();
+    if (difference > 0.1) {
+      const problem = `a screenshot does not show the window (${difference.toFixed(3)}): may whatever runs this record the screen?`;
+      if (process.env.CI) throw new Error(problem);
+      console.log(`      not tried: ${problem}`);
+      return;
+    }
+    try {
+      await isLeftOut('Settings');
+      await flip('1');
+      const shown = await missing();
+      if (shown > 0.1) throw new Error(`Settings is not in a screenshot after turning that off (${shown.toFixed(3)})`);
+      await flip('0');
+      await isLeftOut('Settings, after turning it on again,');
+      // A sheet is a window of its own.
+      await app.letHide(false);
+      await app.closeWindow('General');
+      await app.menu('New Login');
+      await app.find('One-time code secret', { role: 'AXTextField' });
+      await pause(1);
+      await app.rememberWindow();
+      const sheet = await missing();
+      if (sheet > 0.1) throw new Error(`a screenshot does not show the sheet (${sheet.toFixed(3)})`);
+      await isLeftOut('The sheet');
+    } finally {
+      await app.letHide(false);
+    }
+    await app.click('Cancel');
   });
 
   await step('A backup folder gets a copy at once', async () => {
