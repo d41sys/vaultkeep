@@ -109,6 +109,12 @@ public struct KeePassFile: Sendable {
     public static let maxBytes = 256 << 20
     /// What is in the file can be a thousand times its size once unpacked.
     static let maxUnpackedBytes = 512 << 20
+    /// The list that describes the key derivation has a few hundred bytes.
+    private static let maxKDFBytes = 16 << 10
+    /// KeePass programs write pieces of 1 MB.
+    static let maxBlocks = 65_536
+    /// Inside the encrypted data: two that say how values are protected, and one for each attached file.
+    static let maxInnerFields = 200_000
 
     private enum Cipher { case aes, chaCha20 }
 
@@ -178,7 +184,7 @@ public struct KeePassFile: Sendable {
             // The start of the data, and at least one block.
             guard data.count - headerEnd >= 48, (data.count - headerEnd) % 16 == 0 || cipher == .chaCha20 else { throw .damaged }
         } else {
-            guard let parameters = fields[11] else { throw .damaged }
+            guard let parameters = fields[11], parameters.count <= Self.maxKDFBytes else { throw .damaged }
             kdf = try Self.kdf(parameters)
             try reader.skip(32)
             // Walked now, so that a file cut short is told from one with another password.
@@ -187,6 +193,7 @@ public struct KeePassFile: Sendable {
                 try reader.skip(32)
                 let count = Int(try reader.number(4))
                 guard count <= Int(Int32.max) else { throw .damaged }
+                guard blocks.count < Self.maxBlocks else { throw .tooManyParts }
                 blocks.append((hmac, reader.position..<reader.position + count))
                 try reader.skip(count)
                 if count == 0 { break }
@@ -253,7 +260,8 @@ public struct KeePassFile: Sendable {
 
     func contents(password: String, keyFile: KeePassKeyFile?, _ cancellation: CancellationFlag) throws -> KeePassContents {
         // As typed, and then composed: a Mac and the program that made the file can write "ậ" in two ways.
-        let typed = Array(password.utf8), composed = Array(password.precomposedStringWithCanonicalMapping.utf8)
+        var typed = Array(password.utf8), composed = Array(password.precomposedStringWithCanonicalMapping.utf8)
+        defer { typed.wipe(); composed.wipe() }
         do {
             return try contents(password: typed, keyFile: keyFile, cancellation)
         } catch KeePassFileError.wrongKey where composed != typed {
@@ -262,8 +270,6 @@ public struct KeePassFile: Sendable {
     }
 
     private func contents(password: [UInt8], keyFile: KeePassKeyFile?, _ cancellation: CancellationFlag) throws -> KeePassContents {
-        var password = password
-        defer { password.wipe() }
         // With a key file, no password and an empty one are not the same, and an empty one is hardly ever meant.
         var parts = password.isEmpty && keyFile != nil ? [] : Array(SHA256.hash(data: password))
         parts += keyFile?.key ?? []
@@ -276,15 +282,10 @@ public struct KeePassFile: Sendable {
         var plain = try legacy == nil ? openedBlocks(secret: secret, cipherKey: cipherKey, cancellation)
             : openedLegacy(cipherKey: cipherKey, cancellation)
         defer { plain.wipe() }
-        var content: Data
-        if isPacked {
-            content = try GZip.unpack(plain, limit: Self.maxUnpackedBytes, cancellation)
-            plain.wipe()
-        } else {
-            content = Data(plain)
-        }
-        defer { content.resetBytes(in: content.startIndex..<content.endIndex) }
-        return try read(content, cancellation)
+        if isPacked { return try read(GZip.unpack(plain, limit: Self.maxUnpackedBytes, cancellation), cancellation) }
+        let content = SecretBytes(capacity: plain.count)
+        content.append(plain)
+        return try read(content.data, cancellation)
     }
 
     /// The data of version 4, each piece checked before anything is decrypted.
@@ -311,7 +312,7 @@ public struct KeePassFile: Sendable {
             else { throw KeePassFileError.damaged }
             sealed += content
         }
-        guard var plain = decrypted(sealed, key: cipherKey), cipher != .aes || AES256CBC.removePadding(&plain) else {
+        guard var plain = try decrypted(sealed, key: cipherKey, cancellation), cipher != .aes || AES256CBC.removePadding(&plain) else {
             throw KeePassFileError.damaged
         }
         return plain
@@ -319,12 +320,16 @@ public struct KeePassFile: Sendable {
 
     /// The data of version 3.1, which only tells by what comes out whether the key is right.
     private func openedLegacy(cipherKey: [UInt8], _ cancellation: CancellationFlag) throws -> [UInt8] {
-        guard let legacy, var plain = decrypted(Array(data[at: headerEnd..<data.count]), key: cipherKey),
+        guard let legacy, var plain = try decrypted(Array(data[at: headerEnd..<data.count]), key: cipherKey, cancellation),
               plain.starts(with: legacy.start)
         else { throw KeePassFileError.wrongKey }
         defer { plain.wipe() }
         guard cipher != .aes || AES256CBC.removePadding(&plain) else { throw KeePassFileError.damaged }
-        var reader = ByteReader(Data(plain)), content: [UInt8] = []
+        let bytes = SecretBytes(capacity: plain.count)
+        bytes.append(plain)
+        var reader = ByteReader(bytes.data), content: [UInt8] = []
+        // So that it never moves and leaves a copy behind.
+        content.reserveCapacity(plain.count)
         try reader.skip(legacy.start.count)
         var number: UInt64 = 0
         while true {
@@ -341,12 +346,15 @@ public struct KeePassFile: Sendable {
         }
     }
 
-    private func decrypted(_ sealed: [UInt8], key: [UInt8]) -> [UInt8]? {
+    private func decrypted(_ sealed: [UInt8], key: [UInt8], _ cancellation: CancellationFlag) throws -> [UInt8]? {
         switch cipher {
         case .aes: return AES256CBC.decrypt(sealed, count: sealed.count, key: key, iv: iv)
         case .chaCha20:
             var plain = sealed, cipher = StreamCipher(.chaCha20, key: key, nonce: iv)
-            cipher.apply(to: &plain)
+            for start in stride(from: 0, to: plain.count, by: 1 << 20) {
+                try cancellation.check()
+                cipher.apply(to: &plain, in: start..<min(start + 1 << 20, plain.count))
+            }
             return plain
         }
     }
@@ -356,12 +364,18 @@ public struct KeePassFile: Sendable {
             return try KeePassXML.read(content, stream: Self.salsa20(legacy.streamKey),
                                        headerHash: Data(SHA256.hash(data: data.prefix(headerEnd))), cancellation)
         }
-        var reader = ByteReader(content), stream: UInt64?, key: [UInt8] = []
+        var reader = ByteReader(content), stream: UInt64?, key: [UInt8] = [], fields = 0
         while true {
+            try cancellation.check()
+            fields += 1
+            guard fields <= Self.maxInnerFields else { throw KeePassFileError.tooManyParts }
             let id = try reader.number(1), count = Int(try reader.number(4))
             switch id {
             case 1 where count == 4: stream = try reader.number(4)
-            case 2: key = Array(try reader.bytes(count))
+            case 2:
+                // It has 32 or 64 bytes.
+                guard count <= 1024 else { throw KeePassFileError.damaged }
+                key = Array(try reader.bytes(count))
             // Among others an attached file, which is not imported.
             default: try reader.skip(count)
             }

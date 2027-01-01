@@ -129,7 +129,7 @@ A CSV file can be at most 20 MB and 20,000 rows. A `.1pux` file can be at most 4
 - **Not imported:** passkeys, attached files, entries in the Recycle Bin, and the notes of groups and of the file. VaultKeep names each of these entries, files and groups. Auto-Type and URL override settings are listed too. Icons, colors, what plugins store, and what earlier versions of an entry had besides the password are left out without a word.
 - **Passkeys:** on each site where you use one, create a new passkey elsewhere or set a password before you leave KeePass.
 - **Cannot be opened:** files that need a YubiKey or another security key, files encrypted with Twofish, `.kdb` files of KeePass 1, and files whose key takes more than 2 GB of memory or far more time than usual. VaultKeep says what to change in your KeePass app.
-- **Limits:** one import takes up to 20,000 entries and 20,000 groups, and from all entries together 1,000,000 fields, 400,000 earlier versions and 200,000 websites and attached files. VaultKeep refuses a file with more, and one with very long group names, tags or notes.
+- **Limits:** one import takes up to 20,000 entries and 20,000 groups, and from all entries together 1,000,000 fields, 400,000 earlier versions and 200,000 websites and attached files. One entry can have up to 1,000 websites. VaultKeep refuses a file with more, and one with very long names, tags, usernames, passwords or notes.
 - VaultKeep only reads the file. It does not change it, offer to delete it, or keep its password.
 
 You can also add logins one at a time, or paste text on the Paste & Parse screen and check what VaultKeep read before you save it. Updating a saved login from pasted text never replaces its one-time code. A different code is kept as a secret field.

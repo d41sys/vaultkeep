@@ -4,8 +4,8 @@ import CryptoKit
 import Foundation
 import zlib
 
-/// What ends long work early: a lock, or Cancel.
-public final class CancellationFlag: @unchecked Sendable {
+/// What ends long work early: a lock, or Cancel. Not final, so that tests can see how often it is looked at.
+public class CancellationFlag: @unchecked Sendable {
     private let lock = NSLock()
     private var isRaised = false
 
@@ -17,8 +17,45 @@ public final class CancellationFlag: @unchecked Sendable {
 }
 
 extension [UInt8] {
-    /// Overwrites the bytes before they are given back.
+    /// Overwrites the bytes before they are given back. Only where nothing else holds the array: else Swift makes a copy,
+    /// and overwrites that.
     mutating func wipe() { withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+}
+
+/// Bytes that grow, and are overwritten wherever they have been once nothing uses them, also as `Data`.
+final class SecretBytes {
+    private var start: UnsafeMutableRawPointer
+    private var capacity: Int
+    private(set) var count = 0
+
+    init(capacity: Int) {
+        self.capacity = max(capacity, 1)
+        start = .allocate(byteCount: self.capacity, alignment: 1)
+    }
+
+    deinit { release() }
+
+    func append(_ bytes: some ContiguousBytes) {
+        bytes.withUnsafeBytes { bytes in
+            guard let from = bytes.baseAddress else { return }
+            if bytes.count > capacity - count {
+                let larger = max(2 * capacity, count + bytes.count), new = UnsafeMutableRawPointer.allocate(byteCount: larger, alignment: 1)
+                new.copyMemory(from: start, byteCount: count)
+                release()
+                (start, capacity) = (new, larger)
+            }
+            (start + count).copyMemory(from: from, byteCount: bytes.count)
+            count += bytes.count
+        }
+    }
+
+    /// Without a copy. Nothing is appended after it.
+    var data: Data { Data(bytesNoCopy: start, count: count, deallocator: .custom { _, _ in withExtendedLifetime(self) {} }) }
+
+    private func release() {
+        memset_s(start, count, 0, count)
+        start.deallocate()
+    }
 }
 
 /// A key stream that is applied piece by piece, each piece going on where the last one ended: ChaCha20 as RFC 8439
@@ -50,12 +87,14 @@ struct StreamCipher {
     }
 
     /// Encrypts or decrypts, which is the same.
-    mutating func apply(to bytes: inout [UInt8]) {
+    mutating func apply(to bytes: inout [UInt8]) { apply(to: &bytes, in: 0..<bytes.count) }
+
+    mutating func apply(to bytes: inout [UInt8], in range: Range<Int>) {
         bytes.withUnsafeMutableBufferPointer { bytes in
-            var index = 0
-            while index < bytes.count {
+            var index = range.lowerBound
+            while index < range.upperBound {
                 if position % 64 == 0 { makeBlock(position / 64) }
-                let count = min(64 - position % 64, bytes.count - index)
+                let count = min(64 - position % 64, range.upperBound - index)
                 block.withUnsafeBufferPointer { block in
                     for offset in 0..<count { bytes[index + offset] ^= block[position % 64 + offset] }
                 }
@@ -63,6 +102,12 @@ struct StreamCipher {
                 position += count
             }
         }
+    }
+
+    /// Goes on as if `count` bytes had been decrypted.
+    mutating func skip(_ count: Int) {
+        position += count
+        if position % 64 != 0 { makeBlock(position / 64) }
     }
 
     private mutating func makeBlock(_ number: Int) {
@@ -186,19 +231,21 @@ enum KeePassKDF: Equatable, Sendable {
     /// Each half of the key is encrypted `rounds` times. Encrypting zeros in CBC mode does just that, as each block is
     /// mixed with the one before it, and is many times faster than a call for each round.
     private static func aes(_ key: [UInt8], seed: [UInt8], rounds: UInt64, _ cancellation: CancellationFlag) throws -> [UInt8] {
-        let halves = [Array(key[0..<16]), Array(key[16..<32])]
         let lock = NSLock()
         nonisolated(unsafe) var results: [[UInt8]?] = [nil, nil]
+        defer { for index in results.indices { results[index]?.wipe() } }
         DispatchQueue.concurrentPerform(iterations: 2) { index in
-            let result = repeated(halves[index], seed: seed, rounds: rounds, cancellation)
+            var half = Array(key[16 * index..<16 * index + 16])
+            defer { half.wipe() }
+            let result = repeated(half, seed: seed, rounds: rounds, cancellation)
             lock.withLock { results[index] = result }
         }
         try cancellation.check()
-        guard var first = results[0], var second = results[1] else { throw KeePassFileError.damaged }
-        defer { first.wipe(); second.wipe() }
         var hash = SHA256()
-        hash.update(data: first)
-        hash.update(data: second)
+        for result in results {
+            guard let result else { throw KeePassFileError.damaged }
+            hash.update(data: result)
+        }
         return Array(hash.finalize())
     }
 
@@ -217,7 +264,7 @@ enum KeePassKDF: Equatable, Sendable {
             let count = Int(min(left, UInt64(step / 16))) * 16
             var written = 0
             guard CCCryptorUpdate(cryptor, zeros, count, &out, step, &written) == kCCSuccess, written == count else { return nil }
-            last = Array(out[count - 16..<count])
+            last.replaceSubrange(0..<16, with: out[count - 16..<count])
             left -= UInt64(count / 16)
         }
         return last
@@ -227,20 +274,19 @@ enum KeePassKDF: Equatable, Sendable {
 enum GZip {
     /// Unpacks a GZip file, and stops as soon as there is more than `limit`.
     static func unpack(_ packed: [UInt8], limit: Int, _ cancellation: CancellationFlag) throws -> Data {
-        var packed = packed
-        defer { packed.wipe() }
         var stream = z_stream()
         // 16 for the header and checksum of GZip, 15 for its largest window.
         guard inflateInit2_(&stream, 16 + 15, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else {
             throw KeePassFileError.damaged
         }
         defer { inflateEnd(&stream) }
-        var data = Data()
+        let data = SecretBytes(capacity: min(4 * packed.count, limit))
         var buffer = [UInt8](repeating: 0, count: 1 << 20)
         defer { buffer.wipe() }
-        try packed.withUnsafeMutableBufferPointer { packed in
+        try packed.withUnsafeBufferPointer { packed in
             guard let count = UInt32(exactly: packed.count) else { throw KeePassFileError.tooLarge }
-            stream.next_in = packed.baseAddress
+            // zlib only reads from it.
+            stream.next_in = UnsafeMutablePointer(mutating: packed.baseAddress)
             stream.avail_in = count
             while true {
                 try cancellation.check()
@@ -251,12 +297,12 @@ enum GZip {
                     return (status, buffer.count - Int(stream.avail_out))
                 }
                 guard produced <= limit - data.count else { throw KeePassFileError.tooLarge }
-                data.append(contentsOf: buffer[0..<produced])
+                data.append(buffer[0..<produced])
                 if status == Z_STREAM_END { return }
                 // Without output there is no more input either: the data is cut short.
                 guard status == Z_OK, produced > 0 else { throw KeePassFileError.damaged }
             }
         }
-        return data
+        return data.data
     }
 }

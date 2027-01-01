@@ -156,9 +156,11 @@ import Testing
     /// Each login stands for the next one twice: followed to the end, the texts would fill any memory.
     @Test(.timeLimit(.minutes(5))) func referencesThatGrowWithoutEndStop() throws {
         let many = (1...200).map { number in
-            KeePassFiles.entry(number, [("Title", "Login \(number)"), ("Password", String(repeating: "{REF:P@I:\(KeePassFiles.reference(number + 1))}", count: 50))])
-        }.joined() + KeePassFiles.entry(201, [("Title", "End"), ("Password", String(repeating: "x", count: 1000))])
+            KeePassFiles.entry(number, [("Title", "Login \(number)"), ("Notes", String(repeating: "{REF:N@I:\(KeePassFiles.reference(number + 1))}", count: 50))])
+        }.joined() + KeePassFiles.entry(201, [("Title", "End"), ("Notes", String(repeating: "x", count: 1000))])
         #expect(try drafts(many).count == 201)
+        // A password that grows like this is none.
+        #expect(throws: KeePassFileError.tooManyParts) { try drafts(many.replacing("Notes", with: "Password").replacing("REF:N", with: "REF:P")) }
     }
 
     // MARK: One-time codes
@@ -266,7 +268,8 @@ import Testing
             #expect(try drafts(root(time)).first?.customFields == [.init(name: "Expires", value: text)], "\(time)")
             #expect(try omissions(root(time)).isEmpty)
         }
-        for time in ["soon", "", "2023-02-31T00:00:00Z", encoded(3_652_059 * day), encoded(.max)] {
+        for time in ["soon", "", "2023-02-31T00:00:00Z", "10000-01-01T00:00:00Z", "9999-12-31T23:30:00-01:00",
+                     "2147484000-01-01T00:00:00Z", "9999999999-01-01T00:00:00Z", "0000-01-01T00:00:00+00:00", encoded(3_652_059 * day), encoded(.max)] {
             #expect(try drafts(root(time)).first?.customFields == [], "\(time)")
             #expect(try omissions(root(time)) == [.init(1, .expiry)], "\(time)")
             #expect(try omissions(root(time, expires: "False")).isEmpty)

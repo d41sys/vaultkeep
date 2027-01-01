@@ -42,22 +42,128 @@ import Testing
 
     /// Searches that look through more than a limit find nothing, rather than a wrong entry.
     @Test func searchesOfReferencesEnd() throws {
-        let notes = KeePassFiles.entry(2, [("Title", "Long"), ("UserName", "lan"), ("Notes", text("b ", 8 << 20))])
-        func row(_ username: String) throws -> (String, [Omission]) {
-            let read = try within { try logins(root: KeePassFiles.entry(1, [("Title", "One"), ("UserName", username)]) + notes) }
-            return (read.rows[0].draft.username, read.preview(against: []).notImported(choices: [:]))
+        let notes = KeePassFiles.entry(2, [("Title", "Long"), ("UserName", "lan"), ("Notes", text("b ", 7 << 20))])
+        func row(_ value: String) throws -> (String?, [Omission]) {
+            let read = try within { try logins(root: KeePassFiles.entry(1, [("Title", "One"), ("Link", value)]) + notes) }
+            return (read.rows[0].draft.customFields.first?.value, read.preview(against: []).notImported(choices: [:]))
         }
         #expect(try row("{REF:U@N:b}").0 == "lan")
         let many = "{REF:U@N:\(text("b ", 1_000_000))}"
         let (kept, omitted) = try row(many)
-        #expect(kept == many && omitted == [.init(1, .reference("UserName"))])
-        // 16 MB for each of 900 searches.
+        #expect(kept == many && omitted == [.init(1, .reference("Link"))])
+        // 14 MB for each of 900 searches.
         let searches = (0..<900).map { "{REF:U@N:none\($0)}" }.joined() + "{REF:U@N:b}"
         #expect(try row(searches).0 == searches)
     }
 
+    /// The parser says nothing while it reads these, so they never reach it.
+    @Test func markupThatTheParserReadsInOneGoIsRefused() throws {
+        func isDamaged(_ xml: String) -> Bool {
+            within { do { _ = try logins(xml); return false } catch { return error as? KeePassFileError == .damaged } }
+        }
+        let good = KeePassFiles.xml(root: KeePassFiles.entry(1, [("Title", "One")]))
+        let attributes = (0..<300_000).map { " a\($0)=\"\"" }.joined()
+        #expect(isDamaged(KeePassFiles.xml(root: "<a\(attributes)/>")))
+        #expect(isDamaged(KeePassFiles.xml(root: "<a b=\"\(text(">", 5000))\"/>")))
+        #expect(isDamaged(KeePassFiles.xml(root: "<!--\(text("a", 2 << 20))-->")))
+        #expect(isDamaged(KeePassFiles.xml(root: "<a><![CDATA[\(text("a", 2 << 20))]]></a>")))
+        #expect(isDamaged("<!DOCTYPE KeePassFile>" + good))
+        #expect(isDamaged("<?xml version=\"1.0\" encoding=\"UTF-7\"?>" + good))
+        #expect(isDamaged("\0" + good) && isDamaged("<") && isDamaged("\u{FEFF}"))
+        for start in ["", "\u{FEFF}", "\n", "<?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\"?>\n", "<!-- > -->"] {
+            #expect(try logins(start + good).rows.count == 1, "\(start)")
+        }
+    }
+
+    /// It takes its part of the key stream all the same.
+    @Test(arguments: [0, 1, 2, 3, 63, 64, 65, 1000, 6 << 20]) func aProtectedValueThatIsNotUsedIsPassed(_ count: Int) throws {
+        var bytes = [UInt8](repeating: 0, count: count) + Array("secret".utf8)
+        var stream = StreamCipher(.chaCha20, key: Array(0..<32), nonce: Array(0..<12))
+        stream.apply(to: &bytes)
+        func base64(_ bytes: ArraySlice<UInt8>) -> String { Data(bytes).base64EncodedString() }
+        let xml = KeePassFiles.xml(
+            root: "<Entry><String><Key>Password</Key><Value Protected=\"True\">\(base64(bytes[count...]))</Value></String></Entry>",
+            meta: "<Binaries><Binary Protected=\"True\">\n\(base64(bytes[..<count]))\n</Binary></Binaries>")
+        #expect(try within { try logins(xml).rows[0].draft.password } == "secret")
+    }
+
+    @Test func aContainerWithTooManyPartsIsRefused() throws {
+        func error(_ body: () throws -> Void) -> KeePassFileError? {
+            within { do { try body(); return nil } catch { return error as? KeePassFileError } }
+        }
+        let xml = KeePassFiles.xml(root: "")
+        let blocks = try KeePassFiles.file(xml + text(" ", 70_000), blockSize: 1)
+        #expect(error { _ = try KeePassFile(blocks) } == .tooManyParts)
+        let fields = [[UInt8]](repeating: [3, 0, 0, 0, 0], count: 200_001).flatMap { $0 }
+        let inner = try KeePassFiles.file(xml, inner: fields + KeePassFiles.innerHeader)
+        #expect(error { _ = try KeePassFiles.open(inner, password: "pw") } == .tooManyParts)
+        let longKey = try KeePassFiles.file(xml, inner: [2] + KeePassFiles.little(2000, 4) + [UInt8](repeating: 0, count: 2000) + KeePassFiles.innerHeader)
+        #expect(error { _ = try KeePassFiles.open(longKey, password: "pw") } == .damaged)
+        let longKDF = try KeePassFiles.file(xml, moreKDFBytes: 20_000)
+        #expect(error { _ = try KeePassFile(longKDF) } == .damaged)
+    }
+
+    @Test func namesOfSitesWithoutEndCostNothing() throws {
+        for host in [text("www.", 250_000) + "example.com", text("a.", 250_000) + "example.com", text("a", 300)] {
+            #expect(within(seconds: 5) { URLMatcher.site("https://\(host)/") } == nil)
+            #expect(within(seconds: 5) { URLMatcher.withoutWWW(host) } == host)
+        }
+        // As long as a name can be.
+        let longest = text("a.", 121) + "example.com"
+        #expect(longest.count == 253 && URLMatcher.match(saved: "http://example.com", requested: "http://\(longest)/") == .subdomain)
+        #expect(URLMatcher.site("https://example.com/\(text("a", 20_000))")?.host == "example.com")
+
+        let site = "http://" + text("a.", 120) + "example.com"
+        let fields = (0..<1000).map { "<String><Key>KP2A_URL_\($0)</Key><Value>\(site):\($0 + 1)</Value></String>" }.joined()
+        let read = try within { try logins(root: text("<Entry>\(fields)</Entry>", 20)) }
+        _ = within { read.preview(against: []) }
+        #expect(read.rows[0].draft.urls.count == 1000)
+        #expect(isRefused("<Entry>\(fields)<String><Key>URL</Key><Value>a.example</Value></String></Entry>"))
+    }
+
+    @Test func aWebsiteLongerThanAnyIsKeptAsAField() throws {
+        let long = "https://a.example/" + text("a", 10_000), short = "https://b.example/"
+        let kept = [CustomField(name: "Website", value: long)]
+        let keePass = try logins(root: KeePassFiles.entry(1, [("Title", "One"), ("URL", long), ("KP2A_URL", short)]))
+        let onePassword = LoginImport(items: [ImportItem(title: "One", urls: [long, short])], from: .onePassword, check: {})
+        let csv = try LoginImport(Data("name,url,username,password,note\nOne,\(long),mai,pw,\n".utf8))
+        for row in [keePass.rows[0], onePassword.rows[0]] {
+            #expect(row.draft.urls == [short] && row.draft.customFields == kept)
+        }
+        #expect(csv.rows[0].draft.urls.isEmpty && csv.rows[0].draft.customFields == kept)
+    }
+
+    @Test func notesAreLookedForInOnePass() {
+        #expect(!within(seconds: 20) { text("a", 2_000_000).holdsNotes(text("a", 1_000_000) + "b") })
+        #expect("one\n\ntwo\n\nthree".holdsNotes("two") && !"one\n\ntwo b".holdsNotes("two") && "\u{E9}\n\nb".holdsNotes("e\u{301}"))
+        // All texts of up to six of two letters, in one another.
+        let texts = (0...6).flatMap { count in (0..<1 << count).map { bits in (0..<count).map { UInt8(bits >> $0 & 1) } } }
+        for whole in texts {
+            for part in texts {
+                let isIn = part.isEmpty || whole.indices.contains { whole[$0...].starts(with: part) }
+                #expect(whole.holds(part) == isIn)
+            }
+        }
+    }
+
+    @Test func anEntryHasALimitOfText() throws {
+        func value(_ key: String, _ count: Int) -> String { "<String><Key>\(key)</Key><Value>\(text("a", count))</Value></String>" }
+        #expect(isRefused("<Entry>\(value("One", 9 << 20))\(value("Two", 9 << 20))</Entry>"))
+        #expect(isRefused(text("<Entry>\(value("Notes", 15 << 20))</Entry>", 9)))
+        for key in ["Title", "UserName", "Password"] { #expect(isRefused("<Entry>\(value(key, 17_000))</Entry>")) }
+        #expect(isRefused("<Entry>\(value(text("a", 1001), 1))</Entry>"))
+        // By way of a reference too.
+        #expect(isRefused(KeePassFiles.entry(1, [("Title", "{REF:N@I:\(KeePassFiles.reference(2))}")]) + KeePassFiles.entry(2, [("Title", "two"), ("Notes", text("a", 17_000))])))
+    }
+
+    @Test func aReferenceInAFieldWithoutANameIsListed() throws {
+        let read = try logins(root: KeePassFiles.entry(1, [("Title", "One"), ("", "{REF:P@T:none}")]))
+        #expect(read.rows[0].draft.customFields == [.init(name: "Field", value: "{REF:P@T:none}")])
+        #expect(read.preview(against: []).notImported(choices: [:]) == [.init(1, .reference("Field"))])
+    }
+
     @Test func anIDIsReadOnce() throws {
-        let long = Data(repeating: 1, count: 6 << 20).base64EncodedString()
+        let long = Data(repeating: 1, count: 12 << 10).base64EncodedString()
         func fields(_ id: String) throws -> CredentialDraft {
             let other = "<Entry><UUID>\(id)</UUID><String><Key>Title</Key><Value>x</Value></String></Entry>"
             let root = KeePassFiles.entry(1, [("Title", "One"), ("Notes", text("{REF:I@T:x}", 100_000))]) + other

@@ -381,6 +381,7 @@ extension LoginImport {
         var saved = HeldValues<UUID>(titleCounts: false), read = HeldValues<Int>(titleCounts: true), candidates = DuplicateIndex()
         // In a set order, so that of several logins that have a row the same one is taken every time.
         for login in logins.sorted(by: { $0.precedes($1) }) {
+            try check()
             saved.insert(FilledLogin(login), as: login.id)
             candidates.insert(login)
         }
@@ -502,7 +503,7 @@ private struct MatchedRows {
         let first = rows[0], all = rows + repeats
         var login = self.login ?? saved
         if self.login == nil, canUpdate, !isBlocked { login.take(first, replacing: true) }
-        if completes || canUpdate { login.remember(rows, replacingPasswordOf: existing) }
+        if completes || canUpdate { try login.remember(rows, replacingPasswordOf: existing, check: check) }
         var gained = login.draft
         if login.hasMadeUpTitle { gained.title = "" }
         // Of rows that complete a login, only what it gets.
@@ -514,15 +515,19 @@ private struct MatchedRows {
             otherTitles: Dictionary(uniqueKeysWithValues: all.compactMap { row in
                 row.title.flatMap { $0 == existing.title.value ? nil : (row.number, $0) }
             }),
-            updated: outcome(of: login, for: all), new: new(for: all, check: check),
-            differences: differences, oldPasswordsLeftOut: login.missingPasswords(of: rows).count,
+            updated: outcome(of: login, for: all, check: check), new: new(for: all, check: check),
+            differences: differences, oldPasswordsLeftOut: login.missingPasswords(of: rows, check: check).count,
             isBlocked: isBlocked, updateChanges: changes, completes: completes,
             canUpdate: completes || canUpdate && changes && !differences.contains(.title))
     }
 
-    private func outcome(of login: FilledLogin, for rows: [ImportPreview.Addition]) -> ImportPreview.Match.Outcome {
-        .init(draft: login.draft, oldPasswords: login.addedPasswords,
-              leftOut: rows.flatMap { row in login.leftOut(of: row).map { .init(row.number, $0) } })
+    private func outcome(of login: FilledLogin, for rows: [ImportPreview.Addition],
+                         check: () throws -> Void) rethrows -> ImportPreview.Match.Outcome {
+        let leftOut = try rows.flatMap { row in
+            try check()
+            return login.leftOut(of: row).map { Omission(row.number, $0) }
+        }
+        return .init(draft: login.draft, oldPasswords: login.addedPasswords, leftOut: leftOut)
     }
 
     private func new(for all: [ImportPreview.Addition], check: () throws -> Void) rethrows -> ImportPreview.Match.Outcome {
@@ -533,8 +538,8 @@ private struct MatchedRows {
             try check()
             login.take(row)
         }
-        login.remember(rows)
-        var outcome = outcome(of: login, for: all)
+        try login.remember(rows, check: check)
+        var outcome = try outcome(of: login, for: all, check: check)
         let titles = all.compactMap { row in
             row.title.flatMap { $0 == login.draft.title ? nil : Omission(row.number, .title($0)) }
         }
@@ -584,6 +589,10 @@ private struct HeldValues<ID: Hashable> {
         }
     }
 
+    /// How many that share every indexed value with a row are compared with it. In a file made so that all of them do,
+    /// each row would be compared with all before it. One that is not found counts as another login: nothing is lost.
+    private let maxCandidates = 1000
+
     /// The first that has every value of `row`, or the first of those that has its title too.
     func holder(of row: ImportPreview.Addition, check: () throws -> Void) rethrows -> (id: ID, title: String)? {
         let draft = row.compared
@@ -595,7 +604,7 @@ private struct HeldValues<ID: Hashable> {
         if titleCounts || draft.isCard, !draft.title.isEmpty { values.append(.title(draft.title)) }
         let candidates = values.map { byValue[$0] ?? [] }.min { $0.count < $1.count } ?? Array(entries.indices)
         var first: (id: ID, title: String)?
-        for index in candidates {
+        for index in candidates.prefix(maxCandidates) {
             try check()
             let (id, login) = entries[index]
             guard first == nil || login.draft.title == draft.title else { continue }

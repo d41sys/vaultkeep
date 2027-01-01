@@ -224,7 +224,7 @@ extension Thread {
 
     @Test func aFileThatUnpacksWithoutEndIsRefused() throws {
         // 600 MB of zeros, in the size of a picture.
-        let packed = try gzip(megabytes: 600)
+        let packed = try Self.gzip(megabytes: 600)
         #expect(packed.count < 1 << 20)
         let file = try KeePassFiles.file("", packed: packed)
         #expect(error { try KeePassFiles.open(file, password: "pw") } == .tooLarge)
@@ -232,7 +232,7 @@ extension Thread {
         #expect(error { try KeePassFiles.open(cut, password: "pw") } == .damaged)
     }
 
-    private func gzip(megabytes: Int) throws -> Data {
+    static func gzip(megabytes: Int) throws -> Data {
         var stream = z_stream(), out = [UInt8](repeating: 0, count: 1 << 20), zeros = [UInt8](repeating: 0, count: 1 << 20)
         try #require(deflateInit2_(&stream, 9, Z_DEFLATED, 31, 9, Z_DEFAULT_STRATEGY, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK)
         defer { deflateEnd(&stream) }
@@ -303,7 +303,7 @@ extension Thread {
         try Data("from another file".utf8).write(to: other)
         let data = try KeePassFiles.file("<!DOCTYPE a [<!ENTITY x SYSTEM \"\(other.absoluteString)\">]>"
             + KeePassFiles.xml(root: KeePassFiles.entry(1, [("Title", "Login &x;"), ("Password", "pw")])))
-        #expect(try !String(reflecting: KeePassFiles.open(data, password: "pw")).contains("from another file"))
+        #expect(error { try KeePassFiles.open(data, password: "pw") } == .damaged)
     }
 
     @Test func readingEndsWhenCancelled() throws {

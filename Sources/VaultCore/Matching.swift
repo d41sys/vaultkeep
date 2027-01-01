@@ -25,10 +25,15 @@ public enum URLMatcher {
               let scheme = comps.scheme?.lowercased(), scheme == "https" || scheme == "http"
         else { return nil }
         if host.hasSuffix(".") { host.removeLast() }
+        guard !isTooLong(host) else { return nil }
         host = withoutWWW(host)
         let isSecure = scheme == "https"
         return Site(host: host, isSecure: isSecure, port: comps.port == (isSecure ? 443 : 80) ? nil : comps.port)
     }
+
+    /// More than the 253 characters a host name can have. Only a file made to cost time has one, in which each part is
+    /// looked at again and again.
+    private static func isTooLong(_ host: String) -> Bool { host.unicodeScalars.count > 253 }
 
     /// Names under which a country's sites are registered, as in "co.uk".
     static let secondLevelNames: Set<Substring> = ["co", "com", "net", "org", "gov", "edu", "ac"]
@@ -36,6 +41,7 @@ public enum URLMatcher {
     /// `host` without "www." in front, as far as what remains is still a site of its own: "com" and "co.uk" are not,
     /// and a login saved for one would fill on every site under it.
     static func withoutWWW(_ host: String) -> String {
+        guard !isTooLong(host) else { return host }
         var rest = Substring(host)
         while rest.hasPrefix("www.") {
             let shorter = rest.dropFirst(4), labels = shorter.split(separator: ".")

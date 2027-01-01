@@ -217,6 +217,16 @@ extension [String] {
         if allSatisfy({ !$0.unicodeScalars.contains(where: isBreak) && !isBlank($0) }) { return self }
         return flatMap { $0.unicodeScalars.split(whereSeparator: isBreak).map { String($0) } }.filter { !isBlank($0) }
     }
+
+    /// The `addresses` of a file that another program wrote. What is longer than any real one is apart, to be kept as
+    /// a field: each is taken apart many times while the file is compared with the vault.
+    var importedAddresses: (websites: [String], tooLong: [String]) {
+        let all = addresses
+        func isTooLong(_ address: String) -> Bool { address.utf8.count > 10_000 }
+        // Nearly always so.
+        guard all.contains(where: isTooLong) else { return (all, []) }
+        return (all.filter { !isTooLong($0) }, all.filter(isTooLong))
+    }
 }
 
 extension String {
@@ -243,7 +253,35 @@ extension String {
 
     /// Whether these notes are `other`, or contain it as a paragraph of its own, as `applied(to:)` adds it.
     func holdsNotes(_ other: String) -> Bool {
-        other.isEmpty || self == other || "\n\n\(self)\n\n".contains("\n\n\(other)\n\n")
+        if other.isEmpty || self == other { return true }
+        // Two Unicode spellings of a letter are the same here, as they are to `==`.
+        func bytes(_ text: String) -> [UInt8] {
+            let isASCII = text.utf8.allSatisfy { $0 < 0x80 }
+            return Array("\n\n\(isASCII ? text : text.precomposedStringWithCanonicalMapping)\n\n".utf8)
+        }
+        return bytes(self).holds(bytes(other))
+    }
+}
+
+extension [UInt8] {
+    /// Whether `part` is in these bytes, each of which is looked at twice at most. `contains` of a string starts over at
+    /// every place: with two notes of one letter, 40 KB long, that takes half a minute.
+    func holds(_ part: [UInt8]) -> Bool {
+        guard !part.isEmpty, part.count <= count else { return part.isEmpty }
+        // How much of the start of `part` also ends at each of its places: where to go on after a difference.
+        var starts = [Int32](repeating: 0, count: part.count), length = 0
+        for index in part.indices.dropFirst() {
+            while length > 0, part[index] != part[length] { length = Int(starts[length - 1]) }
+            if part[index] == part[length] { length += 1 }
+            starts[index] = Int32(length)
+        }
+        length = 0
+        for byte in self {
+            while length > 0, byte != part[length] { length = Int(starts[length - 1]) }
+            if byte == part[length] { length += 1 }
+            if length == part.count { return true }
+        }
+        return false
     }
 }
 

@@ -17,7 +17,7 @@ extension LoginImport {
         for (index, group) in contents.groups.enumerated() where !groups.isTrashed[index] {
             let path = groups.paths[index]
             if !group.notes.isEmpty {
-                // The outermost group has no path, and its name can be of any length.
+                // The outermost group has no path, and its name can be long.
                 let name = path.isEmpty ? String(group.name.prefix(100)) : path
                 outside.append(.init(nil, .outsideItems("Group “\(name)”", key: nil)))
             }
@@ -34,7 +34,9 @@ extension LoginImport {
             }
             let item = try Self.item(entry, at: index, tags: groups.given[entry.group], references, cancellation)
             // A website of several lines is as many.
-            parts += item.attachments.count + item.omitted.count + item.urls.reduce(0) { $0 + 1 + breaks(in: $1) }
+            let websites = item.urls.reduce(0) { $0 + 1 + breaks(in: $1) }
+            guard websites <= KeePassXML.maxWebsites else { throw KeePassFileError.tooManyParts }
+            parts += item.attachments.count + item.omitted.count + websites
             lines += breaks(in: item.notes)
             guard parts <= Self.maxKeePassParts, lines <= Self.maxKeePassNoteLines else { throw KeePassFileError.tooManyParts }
             items.append(item)
@@ -49,7 +51,7 @@ extension LoginImport {
         func resolved(_ field: KeePassContents.Field, allowsPasswords: Bool) throws -> KeePassReferences.Text {
             try cancellation.check()
             let text = try references.resolve(field.value, in: index, allowsPasswords: allowsPasswords)
-            if text.isBroken, !field.key.isEmpty { item.omitted.append(.reference(field.key)) }
+            if text.isBroken { item.omitted.append(.reference(field.key.isEmpty ? unnamedField : field.key)) }
             return text
         }
         func standard(_ key: String) throws -> String {
@@ -57,6 +59,10 @@ extension LoginImport {
             return try resolved(field, allowsPasswords: key == "Password").value
         }
         (item.title, item.username, item.password) = try (standard("Title"), standard("UserName"), standard("Password"))
+        // A reference can put the longest notes there.
+        guard [item.title, item.username, item.password].allSatisfy({ $0.utf8.count <= KeePassXML.maxLineBytes }) else {
+            throw KeePassFileError.tooManyParts
+        }
         item.notes = try standard("Notes")
         let url = try standard("URL")
         if !url.isEmpty { item.urls.append(url) }
@@ -71,8 +77,8 @@ extension LoginImport {
         }
         item.fields = KeePassCode.fields(from: others)
         if current.expires {
-            if let expiry = current.expiry {
-                item.fields.append(.init(title: "Expires", value: "\(KeePassXML.text(of: expiry, separator: " ")) UTC"))
+            if let expiry = current.expiry.flatMap({ KeePassXML.text(of: $0, separator: " ") }) {
+                item.fields.append(.init(title: "Expires", value: "\(expiry) UTC"))
             } else {
                 item.omitted.append(.expiry)
             }
@@ -201,7 +207,7 @@ private final class KeePassReferences {
     private static let maxReferenceBytes = 1000
     /// What one field of all entries can have to be searched, as a copy in lowercase is made of it.
     private static let maxSearchedBytes = 64 << 20
-    /// What all searches together look through, each word counted: about a second.
+    /// What all searches together look through, each word counted, and each look a little more: about a second.
     private static let maxReadBytes = 1 << 30
     /// Entries can stand for each other's texts again and again until they fill the memory.
     private static let maxBytes = 64 << 20
@@ -305,14 +311,14 @@ private final class KeePassReferences {
         // KeePass reads quotes and a leading minus in ways of its own. Better no password than another one.
         let words = text.split(whereSeparator: \.isWhitespace)
         guard !words.isEmpty, !text.contains("\""), !words.contains(where: { $0.hasPrefix("-") }),
-              searches.count < Self.maxSearches, let texts = try texts(of: field)
+              searches.count < Self.maxSearches, readBytesLeft > 0, let texts = try texts(of: field)
         else { return nil }
         let wanted = words.map { Array($0.utf8) }
         var match: Int?
         for (index, candidate) in texts.enumerated() {
             guard try wanted.allSatisfy({ word in
                 try cancellation.check()
-                readBytesLeft -= candidate.count
+                readBytesLeft -= candidate.count + 32
                 // Whether another entry matches too is then not known.
                 guard readBytesLeft >= 0 else { return false }
                 return memmem(candidate, candidate.count, word, word.count) != nil

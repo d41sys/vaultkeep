@@ -145,11 +145,13 @@ struct FilledLogin {
 
     /// Adds old passwords to the free places of the history, those of the first row first. Called once every row is
     /// taken: the login's own password needs no place.
-    mutating func remember(_ rows: [ImportPreview.Addition], replacingPasswordOf login: Credential? = nil) {
+    mutating func remember(_ rows: [ImportPreview.Addition], replacingPasswordOf login: Credential? = nil,
+                           check: () throws -> Void) rethrows {
         if let login, !login.password.value.isEmpty, !login.password.value.hasSameBytes(as: draft.password) {
             history = login.historyAfterReplacingPassword()
         }
         for row in rows {
+            try check()
             for old in row.history where history.count < Credential.historyLimit && !holds(old) {
                 history.append(old)
                 addedPasswords.append(old)
@@ -170,8 +172,13 @@ struct FilledLogin {
     }
 
     /// The old passwords of `rows` that this login does not have.
-    func missingPasswords(of rows: [ImportPreview.Addition]) -> Set<[UInt8]> {
-        Set(rows.flatMap(\.history).filter { !holds($0) }.map { Array($0.password.utf8) })
+    func missingPasswords(of rows: [ImportPreview.Addition], check: () throws -> Void) rethrows -> Set<[UInt8]> {
+        var missing: Set<[UInt8]> = []
+        for row in rows {
+            try check()
+            for old in row.history where !holds(old) { missing.insert(Array(old.password.utf8)) }
+        }
+        return missing
     }
 
     private func holds(_ field: CustomField) -> Bool { fields.holds(field) }
@@ -192,23 +199,23 @@ struct FilledLogin {
             sites = Sites()
             for url in urls { sites?.insert(url) }
         }
-        return sites?.bars(url, at: site.host) == true
+        return sites?.bars(site) == true
     }
 
     /// The addresses, by what decides which others are kept out.
     private struct Sites {
         private var hasSecure = false
-        private var openByHost: [String: [String]] = [:]
+        /// The ports of the http addresses of each host. An address covers those of its host, and of the hosts under
+        /// it, with the same port: `URLMatcher.match`.
+        private var openPorts: [String: Set<Int?>] = [:]
 
         mutating func insert(_ url: String) {
             guard let site = URLMatcher.site(url) else { return }
-            if site.isSecure { hasSecure = true } else { openByHost[site.host, default: []].append(url) }
+            if site.isSecure { hasSecure = true } else { openPorts[site.host, default: []].insert(site.port) }
         }
 
-        func bars(_ url: String, at host: String) -> Bool {
-            hasSecure && !([host] + URLMatcher.parents(of: host)).contains {
-                openByHost[$0]?.contains { URLMatcher.match(saved: $0, requested: url) != nil } == true
-            }
+        func bars(_ site: URLMatcher.Site) -> Bool {
+            hasSecure && !([site.host] + URLMatcher.parents(of: site.host)).contains { openPorts[$0]?.contains(site.port) == true }
         }
     }
 }

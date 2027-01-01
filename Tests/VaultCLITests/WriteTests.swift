@@ -59,12 +59,14 @@ private func run(_ app: RunningApp, _ arguments: [String], input: String) async 
 
     @Test func addressesChromeNeverOpensTakeNoRoomInThePrompt() async throws {
         let app = try await appWithSampleLogins()
-        let decoys = (0..<20).flatMap { ["--url", $0 % 2 == 0 ? "ftp://" + String(repeating: "”", count: 294) : "shop.test/\($0)"] }
+        var decoys = (0..<20).flatMap { ["--url", $0 % 2 == 0 ? "ftp://" + String(repeating: "”", count: 294) : "shop.test/\($0)"] }
+        // Longer than the name of any site, so no page matches it.
+        decoys += ["--url", "https://a.test@" + String(repeating: "b.", count: 600) + "test"]
 
         let result = try await app.vaultkeep(["edit", "Bank", "--url", "http://a'b.evil.test"] + decoys + ["--url", "evil.test"])
         #expect(result.exitCode == 0)
         #expect(app.asked.last?.action == "Change the websites of the login “Bank”. New websites: “http://a\\u{27}b.evil.test”, “https://shop.test”, "
-            + "“https://evil.test”, 10 addresses that are no websites")
+            + "“https://evil.test”, 11 addresses that are no websites")
     }
 
     @Test(arguments: [["add", "--title", "Shop", "--generate"], ["edit", "Bank"]])
@@ -78,8 +80,9 @@ private func run(_ app: RunningApp, _ arguments: [String], input: String) async 
         #expect(result.exitCode == 64)
         #expect(result.text == "")
         #expect(app.asked.count == asked)
-        let long = "https://a.test@" + String(repeating: "b.", count: 600) + "test"
-        #expect(try await app.vaultkeep(command + ["--url", long]).exitCode == 64)
+        // Few, but each as long as a name can be.
+        let long = (0..<5).flatMap { ["--url", "https://a.test@\($0)." + String(repeating: "b.", count: 120) + "test"] }
+        #expect(try await app.vaultkeep(command + long).exitCode == 64)
         #expect(try app.titlesOnDisk() == before)
         #expect(try login("Bank", in: app).urls.value.count < 60)
     }

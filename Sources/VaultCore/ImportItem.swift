@@ -48,6 +48,8 @@ struct ImportItem {
 
 extension LoginImport {
     static let attachmentsName = "Attached files"
+    /// What a field without a name is called.
+    static let unnamedField = "Field"
     /// How many custom fields a login gets from files; adding one looks at all before it.
     public static let fieldLimit = 1000
 
@@ -76,9 +78,9 @@ extension LoginImport {
             var told: Set<String> = []
             unknown += item.unknown.filter { told.insert($0).inserted }.map { .init(number, .unknown($0)) }
             unknown += item.omitted.map { .init(number, $0) }
-            var draft = CredentialDraft(title: item.title, urls: Self.unique(item.urls.addresses),
-                                        username: item.username, password: item.password, notes: item.notes,
-                                        favorite: item.favorite)
+            let (websites, longWebsites) = item.urls.importedAddresses
+            var draft = CredentialDraft(title: item.title, urls: Self.unique(websites), username: item.username,
+                                        password: item.password, notes: item.notes, favorite: item.favorite)
             var madeUpTitle = false
             if draft.title.isEmpty, let host = draft.urls.lazy.compactMap({ URLMatcher.site($0)?.host }).first {
                 (draft.title, madeUpTitle) = (host, true)
@@ -96,7 +98,7 @@ extension LoginImport {
             func add(_ field: CustomField) {
                 if let new = fields.insert(field) { draft.customFields.append(new) }
             }
-            for field in item.fields where !field.value.isEmpty {
+            for field in item.fields + longWebsites.map({ .init(title: "Website", value: $0) }) where !field.value.isEmpty {
                 try check()
                 if field.isOneTimeCode {
                     if draft.totpSecret.isEmpty, TOTP(field.value) != nil {
@@ -106,7 +108,7 @@ extension LoginImport {
                     hasOtherCode = true
                 }
                 if field.isUnusableCode { hasOtherCode = true }
-                var name = field.title.isEmpty ? "Field" : field.title
+                var name = field.title.isEmpty ? Self.unnamedField : field.title
                 if titles[field.title, default: 0] > 1, !field.section.isEmpty { name = "\(field.section): \(name)" }
                 guard draft.customFields.count < Self.fieldLimit else {
                     more.append("\(name): \(field.value)")

@@ -51,7 +51,7 @@ enum KeePassFiles {
     /// A file whose values are not protected a second time. Everything in the header can be given.
     static func file(_ xml: String, kdf: Argon2 = .init(), rounds: UInt64? = nil, packed: Data? = nil, inner: [UInt8]? = nil,
                      cipherID: [UInt8] = chaCha20, kdfID: [UInt8]? = nil, version: [UInt8] = [1, 0, 4, 0],
-                     password: String = "pw") throws -> Data {
+                     password: String = "pw", blockSize: Int = .max, moreKDFBytes: Int = 0) throws -> Data {
         let seed = [UInt8](repeating: 7, count: 32), nonce = [UInt8](repeating: 9, count: 12)
         func field(_ id: UInt8, _ value: [UInt8]) -> [UInt8] { [id] + little(UInt64(value.count), 4) + value }
         func named(_ type: UInt8, _ name: String, _ value: [UInt8]) -> [UInt8] {
@@ -64,6 +64,7 @@ enum KeePassFiles {
             parameters += named(0x42, "$UUID", kdfID ?? argon2id) + named(0x04, "V", little(0x13, 4)) + named(0x42, "S", seed)
                 + named(0x05, "M", little(kdf.memory, 8)) + named(0x05, "I", little(kdf.passes, 8)) + named(0x04, "P", little(UInt64(kdf.lanes), 4))
         }
+        if moreKDFBytes > 0 { parameters += named(0x42, "More", [UInt8](repeating: 0, count: moreKDFBytes)) }
         parameters.append(0)
         var file = Data([0x03, 0xD9, 0xA2, 0x9A, 0x67, 0xFB, 0x4B, 0xB5] + version)
         file.append(contentsOf: field(2, cipherID) + field(3, little(packed == nil ? 0 : 1, 4)) + field(4, seed)
@@ -85,7 +86,10 @@ enum KeePassFiles {
         var content = packed.map(Array.init) ?? (inner ?? innerHeader) + Array(xml.utf8)
         var cipher = StreamCipher(.chaCha20, key: Array(SHA256.hash(data: seed + transformed)), nonce: nonce)
         cipher.apply(to: &content)
-        for (number, block) in [content, []].enumerated() {
+        let blocks = stride(from: 0, to: content.count, by: min(blockSize, max(content.count, 1))).map {
+            Array(content[$0..<min($0 + min(blockSize, content.count), content.count)])
+        }
+        for (number, block) in (blocks + [[]]).enumerated() {
             let sized = little(UInt64(block.count), 4) + block
             file.append(contentsOf: hmac(UInt64(number), little(UInt64(number), 8) + sized) + sized)
         }
