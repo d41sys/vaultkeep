@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 @testable import VaultCore
-import VaultPlatform
+@testable import VaultPlatform
 
 /// The files are written by hand with made-up data.
 @MainActor
@@ -90,21 +90,22 @@ import VaultPlatform
         let slow = try file(archive([item]))
         await importer.open(slow)
         await importer.importLogins()
-        // Grown, so that reading it takes a while.
-        let handle = try FileHandle(forWritingTo: slow)
-        try handle.truncate(atOffset: 1 << 29)
-        try handle.close()
+        let hold = DispatchSemaphore(value: 0)
+        importer.beforeDeletion = { hold.wait() }
         let first = Task { await importer.deleteFile() }
         while case .kept = importer.fileState { await Task.yield() }
         guard case .deleting = importer.fileState else { return #expect(Bool(false), "not shown as deleting") }
 
         // Closed, and another file imported, before the first is done.
+        importer.beforeDeletion = {}
         importer.close()
         let url = downloads.appending(path: "second.1pux")
         try archive([item]).write(to: url)
         await importer.open(url)
         await importer.importLogins()
         await importer.deleteFile()
+        #expect(exists(slow))
+        hold.signal()
         await first.value
 
         #expect(!exists(url))
