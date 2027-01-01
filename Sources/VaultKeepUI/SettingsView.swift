@@ -41,6 +41,7 @@ public struct SettingsView: View {
             Tab("General", systemImage: "gearshape", value: SettingsTab.general) {
                 Form {
                     security
+                    QuickSearchKeysSection(panel: model.quickSearch)
                     autoFill
                 }
                 .formStyle(.grouped)

@@ -153,6 +153,7 @@ struct VaultKeepMacApp: App {
                 .presentsCodeLinks(model)
                 .presentsFailedBrowserSaves(model)
                 .presentsMainWindowRequests(model)
+                .presentsQuickSearch(model)
                 .accessibilityLabel(!model.hasSaveNotice
                                     ? (model.session.vault == nil ? "VaultKeep, locked" : "VaultKeep, unlocked")
                                     : model.session.failedSave == nil && model.session.lostChanges == nil

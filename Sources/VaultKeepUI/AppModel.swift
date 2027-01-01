@@ -75,6 +75,7 @@ public final class AppModel {
     let copySaver: EncryptedCopySaver
     /// What the menu bar asked of the main window.
     let windowRequests: MainWindowRequests
+    let quickSearch: QuickSearchPanel
     private(set) var loginCommandRequest: LoginCommandRequest?
     private let captureShield: CaptureShield
     /// Whether screenshots and shared screens leave the app out. Kept in the app's defaults.
@@ -160,6 +161,7 @@ public final class AppModel {
                                    of: UTType(filenameExtension: "vaultkeep") ?? .data)
         }
         windowRequests = MainWindowRequests(session: session)
+        quickSearch = QuickSearchPanel(defaults: defaults)
         folderBackup = FolderBackup(session: session, deviceID: device.id, defaults: defaults)
         backupChecker = BackupChecker(session: session, folder: folderBackup)
         passwordChecker = PasswordChecker(session: session)

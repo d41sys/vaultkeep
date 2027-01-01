@@ -79,6 +79,9 @@ export class App {
 
   async type(text) { await this.#ask('type', text); }
 
+  /** Presses a key as the keyboard does: what listens for keys before the windows do hears it too. */
+  async press(code, flags, characters) { await this.#ask('press', { code, flags, characters }); }
+
   /** Whether something on screen has this text, right now. */
   async shows(text) { return (await this.read()).some((e) => e.label === text || e.value === text); }
 

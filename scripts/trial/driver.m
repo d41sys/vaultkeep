@@ -132,6 +132,17 @@ static void press(NSString *characters, unsigned short keyCode) {
     }
 }
 
+static void pressKeys(NSDictionary *keys) {
+    for (NSNumber *type in @[@(NSEventTypeKeyDown), @(NSEventTypeKeyUp)]) {
+        [NSApp postEvent:[NSEvent keyEventWithType:type.unsignedIntegerValue location:NSZeroPoint
+                                     modifierFlags:[keys[@"flags"] unsignedIntegerValue]
+                                         timestamp:NSProcessInfo.processInfo.systemUptime
+                                      windowNumber:NSApp.keyWindow.windowNumber context:nil characters:keys[@"characters"]
+                       charactersIgnoringModifiers:keys[@"characters"] isARepeat:NO
+                                           keyCode:[keys[@"code"] unsignedShortValue]] atStart:NO];
+    }
+}
+
 static void type(NSString *text) {
     [text enumerateSubstringsInRange:NSMakeRange(0, text.length) options:NSStringEnumerationByComposedCharacterSequences
                           usingBlock:^(NSString *character, NSRange a, NSRange b, BOOL *stop) {
@@ -278,6 +289,7 @@ static id perform(NSString *command, id argument) {
     if ([command isEqual:@"click"]) return @(click([argument integerValue]));
     if ([command isEqual:@"hover"]) { hover([argument integerValue]); return @YES; }
     if ([command isEqual:@"type"]) { type(argument); return @YES; }
+    if ([command isEqual:@"press"]) { pressKeys(argument); return @YES; }
     if ([command isEqual:@"menu"]) return @(choose(NSApp.mainMenu, argument));
     if ([command isEqual:@"tickedMenus"]) { NSMutableArray *found = [NSMutableArray new]; ticks(NSApp.mainMenu, found); return found; }
     if ([command isEqual:@"copyQR"]) return @(copyQR(argument));

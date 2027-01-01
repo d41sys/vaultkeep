@@ -26,7 +26,7 @@ The Mac app follows a launcher: one window, one search field that keeps the keyb
 | `ActionBar.swift` | Mac: `VKActionBar` along the bottom of every page and custom sheet |
 | `Status.swift` | `VKStatus`: “Copied password”, with `isFailure` “Could not copy”, and with an undo “Moved to Recently Deleted” beside an Undo button. Mac: `VKStatusSwitcher` in the action bar. iPhone and iPad: `.vkStatusBanner` at the bottom |
 | `ActionPanel.swift` | Mac: `VKActionPanel`, every action for the selected item, opened with `⌘K` |
-| `KeyCaps.swift` | `KeyCaps`: a shortcut drawn as one cap per key |
+| `KeyCaps.swift` | `KeyCaps`: a shortcut drawn as one cap per key, also one the user chose |
 | `MetadataRow.swift` | `VKMetadataRow`, `VKRowDivider`: on the Mac a column of labels, a column of values, and the buttons at the trailing edge; `VKPageScroll` for every page that scrolls; `.vkPageWidth()` keeps a page of them readable in a wide window |
 | `Field.swift` | `.vkField("Name")`: filled text field, with an optional button inside its trailing edge; VoiceOver says the name, and it scrolls into view when it gets the keyboard |
 | `Buttons.swift` | `.vkPrimary`, `.vkSecondary`, `VKButtonRow` (side by side, or stacked where the words do not fit), `VKBarButtonStyle`, `VKIconButton`, `VKIconMenu` (the same button with a menu), `RevealButton` |

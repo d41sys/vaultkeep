@@ -4,7 +4,7 @@
 //   node scripts/trial/try-vault.mjs, in the root of the repository
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { App } from './app.mjs';
 import { Trial, expect, invented, pause } from './trial.mjs';
 import { until } from './until.mjs';
@@ -294,6 +294,68 @@ await trial.run(async () => {
     await app.find('Made in the app');
     await look('generated-list');
     await app.click('Back');
+  });
+
+  await step('The quick search opens over another app and leaves it the keyboard', async () => {
+    const script = (text) => execFileSync('osascript', ['-e', `tell application "System Events" to ${text}`],
+      { timeout: 20_000, encoding: 'utf8' }).trim();
+    const space = 49, option = 1 << 19, command = 1 << 20;
+    await app.menu('Settings…');
+    await app.click('General');
+    await app.click('Set the shortcut for quick search');
+    await app.press(8, command, 'c');
+    await app.find('Hold two of ⌃, ⌥, ⇧ and ⌘ with a key, one of them ⌃ or ⌘. Or use ⌥ and the space bar, or a function key.');
+    await app.press(space, option, ' ');
+    await app.find('Shortcut for quick search: Option space. Change');
+    await look('quick-keys');
+
+    // The keys are still set after a restart, and need no window.
+    await trial.tidy();
+    for (const title of await windows()) await app.closeWindow(title);
+    const note = `${directory}/typed.txt`;
+    writeFileSync(note, '');
+    execFileSync('open', ['-a', 'TextEdit', note]);
+    const front = () => script('name of first process whose frontmost is true');
+    await until(async () => front() === 'TextEdit', 'TextEdit is not in front');
+    const typed = () => script('value of text area 1 of scroll area 1 of window 1 of process "TextEdit"');
+    const press = () => script(`key code ${space} using option down`);
+
+    await press();
+    await app.find('Search logins', { window: 'Quick Search' });
+    await look('quick-search');
+    expect(front(), 'TextEdit', 'the app in front');
+    script('keystroke "northwind"');
+    await app.find('Northwind Mail');
+    await look('quick-search-results');
+    script(`key code 36`);
+    await closed('Quick Search');
+    expect((await app.clipboard()).startsWith('Made-up-'), true, 'the password was copied');
+    script('keystroke "one "');
+    await until(async () => typed() === 'one ', () => `TextEdit got "${typed()}"`);
+
+    // Escape and a second press close it too.
+    await press();
+    await app.find('Search logins', { window: 'Quick Search' });
+    script('key code 53');
+    await closed('Quick Search');
+    await press();
+    await app.find('Search logins', { window: 'Quick Search' });
+    await press();
+    await closed('Quick Search');
+    script('keystroke "two"');
+    await until(async () => typed() === 'one two', () => `TextEdit got "${typed()}"`);
+
+    await press();
+    await app.find('Search logins', { window: 'Quick Search' });
+    await app.menu('Lock Vault');
+    await app.find('VaultKeep is locked', { window: 'Quick Search' });
+    await look('quick-search-locked');
+    execFileSync('killall', ['-9', 'TextEdit']);
+    await trial.tidy();
+    await app.menu('Settings…');
+    await app.click('Remove the shortcut');
+    await app.find('Set the shortcut for quick search');
+    await trial.tidy();
   });
 
   await step('An archived login leaves the list until that is undone', async () => {

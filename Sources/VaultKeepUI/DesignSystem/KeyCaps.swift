@@ -2,11 +2,14 @@ import SwiftUI
 
 /// A keyboard shortcut drawn as one small cap per key.
 struct KeyCaps: View {
-    let shortcut: KeyboardShortcut
+    let names: [String]
+
+    init(names: [String]) { self.names = names }
+    init(shortcut: KeyboardShortcut) { names = shortcut.keyNames }
 
     var body: some View {
         HStack(spacing: VKLayout.keyCapGap) {
-            ForEach(shortcut.keyNames, id: \.self) { name in
+            ForEach(names, id: \.self) { name in
                 Text(name)
                     .font(.caption.weight(.medium))
                     // Not the hierarchical style: a destructive row would tint it.

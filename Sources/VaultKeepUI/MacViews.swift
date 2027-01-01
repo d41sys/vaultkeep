@@ -107,11 +107,13 @@ struct BrowserRequestPresenter: ViewModifier {
 
 // MARK: Menu bar
 
-/// The menu bar window: search and copy while unlocked, unlock while locked. The same rows, highlight and action bar as
-/// the main window.
+/// The menu bar window, and the one over other apps: search and copy while unlocked, unlock while locked. The same rows,
+/// highlight and action bar as the main window.
 public struct QuickSearchView: View {
     let model: AppModel
-    @Environment(\.openWindow) private var openWindow
+    private let isPanel: Bool
+    private let givenOpenWindow: OpenWindowAction?
+    @Environment(\.openWindow) private var ownOpenWindow
     @State private var query = ""
     @State private var selection: UUID?
     @State private var status = VKStatus()
@@ -121,6 +123,22 @@ public struct QuickSearchView: View {
 
     public init(model: AppModel) {
         self.model = model
+        isPanel = false
+        givenOpenWindow = nil
+    }
+
+    /// For `QuickSearchPanel`, a window of AppKit, where the environment can open no other.
+    init(model: AppModel, over openWindow: OpenWindowAction) {
+        self.model = model
+        isPanel = true
+        givenOpenWindow = openWindow
+    }
+
+    private var openWindow: OpenWindowAction { givenOpenWindow ?? ownOpenWindow }
+
+    private func openMainWindow() {
+        if isPanel { model.quickSearch.close() }
+        showMainWindow(openWindow)
     }
 
     public var body: some View {
@@ -149,15 +167,17 @@ public struct QuickSearchView: View {
             }
         }
         .frame(width: VKLayout.menuBarWidth)
+        // What was searched for says something about the vault too.
+        .onChange(of: model.session.vault == nil) { query = "" }
     }
 
     private var appMenu: some View {
         Menu {
-            Button("Open VaultKeep", systemImage: "macwindow") { showMainWindow(openWindow) }
+            Button("Open VaultKeep", systemImage: "macwindow", action: openMainWindow)
             if model.session.vault != nil {
                 Button("Lock Vault", systemImage: "lock", action: model.lockVault)
             }
-            PasswordGeneratorButton()
+            PasswordGeneratorButton(openWindow)
             Divider()
             Button("Quit VaultKeep", systemImage: "power") { NSApp.terminate(nil) }
         } label: {
@@ -173,7 +193,7 @@ public struct QuickSearchView: View {
     /// What the menu bar shows when only the main window can help.
     private func openApp(_ message: String, symbol: String) -> some View {
         prompt(message, symbol: symbol) {
-            Button("Open VaultKeep") { showMainWindow(openWindow) }
+            Button("Open VaultKeep", action: openMainWindow)
                 .buttonStyle(.vk(isPrimary: true, fillsWidth: true))
         }
     }
@@ -185,7 +205,7 @@ public struct QuickSearchView: View {
                     .buttonStyle(.vk(isPrimary: true, fillsWidth: true))
                     .disabled(isUnlocking)
             }
-            Button("Unlock with Master Password…") { showMainWindow(openWindow) }
+            Button("Unlock with Master Password…", action: openMainWindow)
                 .buttonStyle(.vk(isPrimary: !model.session.isBiometricUnlockEnabled, fillsWidth: true))
         }
     }
@@ -300,7 +320,9 @@ public struct QuickSearchView: View {
 
     private func copy(_ value: String, _ name: String) {
         if model.copy(value) {
-            status.show("Copied \(name)")
+            guard isPanel else { return status.show("Copied \(name)") }
+            announce("Copied \(name)")
+            model.quickSearch.close()
         } else {
             // Said here, so the main window must not bring it up later.
             model.errorMessage = nil
@@ -311,8 +333,12 @@ public struct QuickSearchView: View {
     private func unlockWithBiometrics() {
         isUnlocking = true
         errorMessage = nil
+        if isPanel { model.quickSearch.staysOpen = true }
         Task {
-            defer { isUnlocking = false }
+            defer {
+                isUnlocking = false
+                if isPanel { model.quickSearch.staysOpen = false }
+            }
             do {
                 try await model.session.unlockWithBiometrics(reason: "Unlock your passwords")
             } catch BiometricError.cancelled, VaultSession.SessionError.locked {

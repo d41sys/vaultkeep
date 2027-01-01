@@ -246,13 +246,17 @@ public struct PasswordGeneratorWindow: View {
 
 /// Opens the generator's window.
 public struct PasswordGeneratorButton: View {
-    @Environment(\.openWindow) private var openWindow
+    @Environment(\.openWindow) private var ownOpenWindow
+    private let openWindow: OpenWindowAction?
 
-    public init() {}
+    public init() { openWindow = nil }
+
+    /// For a window of AppKit, where the environment can open none.
+    init(_ openWindow: OpenWindowAction) { self.openWindow = openWindow }
 
     public var body: some View {
         Button("Password Generator…", systemImage: "wand.and.stars") {
-            openWindow(id: MacWindowID.passwordGenerator)
+            (openWindow ?? ownOpenWindow)(id: MacWindowID.passwordGenerator)
             NSApp.activate()
         }
     }
