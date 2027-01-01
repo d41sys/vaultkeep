@@ -218,6 +218,26 @@ import Testing
         #expect(try drafts(root).count == 4)
     }
 
+    @Test func aBinThatIsTurnedOffIsAGroupLikeAnyOther() throws {
+        let root = KeePassFiles.group(12, "Bin", KeePassFiles.entry(1, [("Title", "Login"), ("Password", "pw")]))
+        let bin = "<RecycleBinUUID>\(KeePassFiles.id(12))</RecycleBinUUID>"
+        func enabled(_ value: String) -> String { "<RecycleBinEnabled>\(value)</RecycleBinEnabled>" }
+        for meta in [enabled("False") + bin, bin + enabled("False")] {
+            #expect(try drafts(root, meta: meta).map(\.tags) == [["Bin"]])
+            #expect(try omissions(root, meta: meta).isEmpty)
+        }
+        #expect(try omissions(root, meta: enabled("True") + bin) == [.init(1, .trashed)])
+    }
+
+    /// The file lists the earlier versions from the oldest on.
+    @Test func ofOldPasswordsWithoutTimesTheNewestAreKept() throws {
+        let earlier = (1...60).map { KeePassFiles.entry(1, [("Password", "old \($0)")]) }.joined()
+        let root = KeePassFiles.entry(1, [("Title", "Login"), ("Password", "now")], more: "<History>\(earlier)</History>")
+        let row = try #require(try KeePassFiles.logins(root: root).rows.first)
+        #expect(row.history.map(\.password) == (11...60).reversed().map { "old \($0)" })
+        #expect(try omissions(root) == [.init(1, .oldPasswords(10))])
+    }
+
     @Test func anEmptyEntryInAGroupIsNoLogin() throws {
         let root = KeePassFiles.group(10, "Home", KeePassFiles.entry(1, [("Title", ""), ("Password", "")]))
         #expect(try drafts(root).isEmpty)

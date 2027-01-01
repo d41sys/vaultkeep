@@ -102,8 +102,11 @@ public final class LoginImporter {
     @ObservationIgnored private var table: CSVTable?
     @ObservationIgnored private var keePass: KeePassFile?
     @ObservationIgnored private var keyFile: KeePassKeyFile?
-    /// Ends the opening of a KeePass file, or the comparison with the vault. Both can take a minute.
-    @ObservationIgnored private var work: CancellationFlag?
+    /// Ends the opening of a KeePass file, or the comparison with the vault, also the one right before the save. Each can
+    /// take a minute.
+    @ObservationIgnored private(set) var work: CancellationFlag?
+    /// Makes the flag of an import. Tests put one here that holds the comparison.
+    @ObservationIgnored var importFlag: () -> CancellationFlag = { CancellationFlag() }
     /// Counts the lists of `notImported`, so that only the newest is shown.
     @ObservationIgnored private var listing = 0
     /// The `session.revision` the preview was made from.
@@ -316,21 +319,23 @@ public final class LoginImporter {
     }
 
     /// Saves what the preview shows, in one batch. Saves nothing if the vault now calls for another preview, which is
-    /// shown instead.
+    /// shown instead, or if `close` or a lock comes before the batch is made.
     public func importLogins() async {
         guard case .preview(let shown) = phase, !isSaving, let contents, revision == session.revision else { return }
-        let generation = generation, choices = choices
+        let generation = generation, choices = choices, flag = importFlag()
+        work = flag
         isSaving = true
         (saveError, vaultChanged) = (nil, false)
         do {
             // Compared again with what the file holds: another process may have saved some of these logins.
             let done = try await session.apply { vault -> (LoginBatch, Counts)? in
-                let preview = contents.preview(against: vault.items)
+                let preview = try contents.preview(against: vault.items, flag)
                 guard preview.saysTheSame(as: shown) else { return nil }
                 let batch = preview.batch(choices: choices)
                 let completed = preview.completions.count {
                     $0.allowed(choices[$0.number] ?? $0.defaultChoice) == .update
                 }
+                try flag.finish()
                 return (batch, Counts(added: batch.added.count, completed: completed,
                                       updated: batch.updated.count - completed))
             }

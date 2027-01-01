@@ -7,12 +7,20 @@ import zlib
 /// What ends long work early: a lock, or Cancel. Not final, so that tests can see how often it is looked at.
 public class CancellationFlag: @unchecked Sendable {
     private let lock = NSLock()
-    private var isRaised = false
+    private var isRaised = false, isDone = false
 
     public init() {}
 
     public func cancel() { lock.withLock { isRaised = true } }
     public var isCancelled: Bool { lock.withLock { isRaised } }
+    public var isFinished: Bool { lock.withLock { isDone } }
+    /// The work is done, and what follows from it can no longer be stopped. Throws if it was cancelled before.
+    public func finish() throws {
+        try lock.withLock {
+            if isRaised, !isDone { throw CancellationError() }
+            isDone = true
+        }
+    }
     func check() throws { if isCancelled { throw CancellationError() } }
 }
 

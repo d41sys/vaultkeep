@@ -121,6 +121,8 @@ extension LoginImport {
             }
             item.history.append(.init(password: version.password, time: next.modified))
         }
+        // Newest first: of those without a time, the first are kept.
+        item.history.reverse()
         if isBroken { item.omitted.append(.oldReference) }
     }
 }
@@ -149,7 +151,7 @@ private struct KeePassGroups {
         }
         for group in contents.groups {
             try cancellation.check()
-            let isBin = !contents.recycleBin.isEmpty && group.id == contents.recycleBin
+            let isBin = contents.usesRecycleBin && !contents.recycleBin.isEmpty && group.id == contents.recycleBin
             var path = "", inherited: [String] = [], size = 0
             if let parent = group.parent {
                 guard group.name.utf8.count <= Self.maxTagBytes else { throw KeePassFileError.tooManyParts }

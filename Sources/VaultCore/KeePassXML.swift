@@ -52,7 +52,8 @@ struct KeePassContents {
 
     var groups: [Group] = []
     var entries: [Entry] = []
-    var recycleBin = ""
+    /// The group that is the bin, unless the file says that it uses none: then it is a group like any other.
+    var recycleBin = "", usesRecycleBin = true
     var description = ""
 }
 
@@ -230,7 +231,7 @@ final class KeePassXML: NSObject, XMLParserDelegate {
         case (.entry, "String"): .string
         case (.entry, "Binary"): .binary
         case (.entry, "AutoType"): .autoType
-        case (.meta, "HeaderHash"), (.meta, "RecycleBinUUID"), (.meta, "DatabaseDescription"),
+        case (.meta, "HeaderHash"), (.meta, "RecycleBinUUID"), (.meta, "RecycleBinEnabled"), (.meta, "DatabaseDescription"),
              (.group, "UUID"), (.group, "Name"), (.group, "Notes"), (.group, "Tags"),
              (.entry, "UUID"), (.entry, "Tags"), (.entry, "OverrideURL"),
              (.times, "LastModificationTime"), (.times, "ExpiryTime"), (.times, "Expires"),
@@ -361,6 +362,7 @@ final class KeePassXML: NSObject, XMLParserDelegate {
             // The only check of the header that version 3.1 has.
             if let headerHash, !text.isEmpty, Data(base64Encoded: text) != headerHash { stop(parser, KeePassFileError.damaged) }
         case (.meta, "RecycleBinUUID"): contents.recycleBin = text
+        case (.meta, "RecycleBinEnabled"): contents.usesRecycleBin = text.lowercased() != "false"
         case (.meta, "DatabaseDescription"): contents.description = text
         case (.group, _):
             guard let group = groups.last else { return }
