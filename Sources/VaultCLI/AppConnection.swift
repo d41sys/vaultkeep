@@ -103,6 +103,8 @@ enum AppConnection {
         case .duplicate(let logins):
             fail("This \(word(logins)) is already saved. Change it with vaultkeep edit, or add another with --allow-duplicate:",
                  candidates: logins, code: 15)
+        case .titleTaken(let logins):
+            fail("There is a login with this title already. Nothing was saved. Choose another title:", candidates: logins, code: 15)
         case .invalidTOTP:
             fail("The one-time-code secret cannot be used. Nothing was changed.", code: 64)
         case .tooManyWebsites:

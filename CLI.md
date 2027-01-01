@@ -19,6 +19,7 @@ For VaultKeep 0.2 on macOS 15 or later. See the [README](README.md#command-line)
 | `run -- <command>` | Starts a command with values from the vault as environment variables | yes | yes |
 | `inject` | Puts values from the vault into a file with placeholders | yes | yes |
 | `check` | Lists logins with a weak or repeated password or an unprotected website | yes | yes |
+| `import-env <file>` | Moves the secrets of an `.env` file into a new login | yes | no |
 | `add` | Saves a new login, secure note or card | yes | no |
 | `edit <item>` | Changes a login, secure note or card | yes | no |
 | `archive <item>...` | Puts items in the archive | yes | no |
@@ -204,6 +205,30 @@ You approve all values at once. If one is missing, a title fits more than one it
 Values are put in as they are: put quotes around a placeholder if the format needs them. A value with more than one line gives a warning.
 
 The new file can be read only by you (`0600`), and holds the secrets in plain text. Keep it out of version control, and delete it when it is no longer needed. Where a program takes its secrets from environment variables, `run` leaves no file behind.
+
+## import-env
+
+```sh
+vaultkeep import-env .env --dry-run
+vaultkeep import-env .env --title "Shop, test" --output deploy.env
+vaultkeep run --env-file deploy.env -- ./deploy.sh
+```
+
+Saves one new login with the title you give. Each variable becomes a secret custom field of it, with the name of the variable. Only the identifier of the login is printed, never a value. VaultKeep asks you first and shows the names.
+
+| Option | Meaning |
+|---|---|
+| `--title <title>` | Required. If a login has this title already, the command exits with 15 and saves nothing |
+| `--only <names>` | Take only these variables, with commas between them |
+| `--output <file>`, `-o` | Also write a file for `run --env-file`, with the names of the fields and no secret |
+| `--force` | Replace that file if there is one |
+| `--dry-run` | Print the names that would be taken, and save nothing |
+
+- It reads `NAME=value` with or without `export`, comments, and values in double, single or back quotes, which can have more than one line. In double quotes, `\n`, `\r`, `\t`, `\"`, `\\` and `\$` are escapes. Without quotes, a `#` starts a comment only after a space. If a name is set twice, the last value counts.
+- A line in any other form stops the command with code 64. Only its number is shown, because it can be a secret.
+- `${NAME}` inside a value is saved as it stands. Some programs put another variable there; `vaultkeep run` does not, and the command names the variables that have one.
+- Variables without a value, and those you leave out with `--only`, are comments in the new file. `run` does not set them, so give them to your program another way.
+- The `.env` file is not changed. It still holds the secrets until you delete it. Copies of it, for example in backups or version control, are not found.
 
 ## check
 

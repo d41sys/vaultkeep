@@ -536,12 +536,12 @@ public final class CommandService {
             case .copy(let name, let field):
                 try await authorize(ApprovalRequest.copying(field, of: titled(name, forValue: true)), from: peer)
                 return try copy(field, of: name)
-            case .add(let changes, let kind, let allowDuplicate):
+            case .add(let changes, let kind, let allowDuplicate, let needsNewTitle):
                 guard changes.fit(kind) else { throw CommandError.badRequest }
                 // Before the user is asked: it needs nothing from the vault.
                 let draft = try changes.applied(to: CredentialDraft(kind: kind))
                 try await authorize(ApprovalRequest.adding(draft), from: peer)
-                return try add(draft, allowDuplicate: allowDuplicate)
+                return try add(draft, allowDuplicate: allowDuplicate, needsNewTitle: needsNewTitle)
             case .edit(let name, let changes):
                 guard changes.fit(name.kind ?? .login) else { throw CommandError.badRequest }
                 let shown = titled(name, onlyLogins: name.kind ?? .login == .login)
@@ -595,8 +595,12 @@ public final class CommandService {
     // Writes change the vault themselves and save it: the session's `add` and `update` count as use of the app. Nothing
     // here waits, so no lock or other change comes between reading the vault and saving it.
 
-    private func add(_ draft: CredentialDraft, allowDuplicate: Bool) throws(CommandError) -> CommandResponse {
+    private func add(_ draft: CredentialDraft, allowDuplicate: Bool, needsNewTitle: Bool) throws(CommandError) -> CommandResponse {
         guard let vault = session.vault else { throw .vaultLocked }
+        if needsNewTitle {
+            let named = vault.credentials.filter { $0.title.value.caseInsensitiveCompare(draft.title) == .orderedSame }
+            guard named.isEmpty else { throw .titleTaken(named.map(CommandLogin.init)) }
+        }
         let duplicates = allowDuplicate ? [] : vault.duplicates(of: draft)
         guard duplicates.isEmpty else {
             // The login may be one whose save failed: it must not pass for saved.

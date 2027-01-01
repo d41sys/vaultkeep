@@ -256,7 +256,7 @@ struct Add: ParsableCommand {
         changes.custom = try fields.read()
         try secrets.read(into: &changes, askPassword: kind == .login)
         if kind == .card { changes.card = try card.read(asks: true) }
-        try report(try AppConnection.send(.add(changes, kind: kind, allowDuplicate: allowDuplicate)), of: kind, changes)
+        try report(try AppConnection.send(.add(changes, kind: kind, allowDuplicate: allowDuplicate, needsNewTitle: false)), of: kind, changes)
     }
 }
 

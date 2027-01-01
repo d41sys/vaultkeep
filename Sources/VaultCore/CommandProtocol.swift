@@ -55,7 +55,8 @@ public enum CommandRequest: Codable, Equatable, Sendable {
     /// in an item of its kind.
     case copy(LoginName, LoginField?)
     /// A new item of this kind, which `changes` must name. `allowDuplicate` saves it also if it is already saved.
-    case add(LoginChanges, kind: ItemKind, allowDuplicate: Bool)
+    /// With `needsNewTitle` no login may have its title, by which commands then find it.
+    case add(LoginChanges, kind: ItemKind, allowDuplicate: Bool, needsNewTitle: Bool)
     /// A login, unless the name has another kind.
     case edit(LoginName, LoginChanges)
     /// Each of these items, all or none. See `UnlockedVault.item(_:toMoveTo:)`.
@@ -204,6 +205,8 @@ public enum CommandError: Error, Codable, Equatable, Sendable {
     case copyFailed
     /// These logins are the same as the one that was to be added.
     case duplicate([CommandLogin])
+    /// These logins have the title that the new one was to have alone.
+    case titleTaken([CommandLogin])
     /// A change is only in memory, because the vault could not be written.
     case saveFailed
     /// The one-time-code secret given cannot be used.
