@@ -156,9 +156,11 @@ await trial.run(async () => {
     await search('Recently Deleted\r');
     await until(async () => (await app.read()).some((e) => e.label.includes('30 days left')), 'the days left are not shown');
     await look('recently-deleted');
+    await app.hover('Delete Now…', { role: 'AXButton' });
+    await look('recently-deleted-hovered');
     await app.click('Put Back');
     // The title and the sentence below it are one element.
-    await until(async () => (await app.read()).some((e) => e.label.startsWith('Nothing deleted')), 'the page is not empty');
+    await until(async () => (await app.read()).some((e) => (e.label || e.value).startsWith('Nothing deleted')), 'the page is not empty');
     await app.click('Back');
     await search('Old Forum');
     await app.find(forum);
@@ -173,6 +175,34 @@ await trial.run(async () => {
     await look('archived-undo');
     await app.click('Undo');
     await app.find(forum);
+  });
+
+  await step('A KeePass file opens with its password and key file', async () => {
+    const samples = `${process.cwd()}/Tests/KeePass`;
+    await app.picks(`${samples}/both.kdbx`);
+    await app.menu('Import…');
+    await app.find('Enter the file’s password');
+    await app.click('Password', { role: 'AXTextField' });
+    await app.type('both');
+    await app.click('Open');
+    await until(async () => (await app.read()).some((e) => (e.label || e.value).startsWith('Wrong password or key file')),
+      async () => `no word of a wrong key, but: ${await app.text()}`);
+    await look('keepass-wrong');
+    await app.picks(`${samples}/both.keyx`);
+    await app.click('Choose Key File…');
+    await app.find('both.keyx');
+    await app.click('Open');
+    await app.find('Import 1 Item');
+    await look('keepass-preview');
+    await app.click('Import 1 Item');
+    await app.click('Done');
+    await gone('Done');
+  });
+
+  await step('The row under the pointer stands out', async () => {
+    await search('mai');
+    await app.hover(forum);
+    await look('row-hovered');
   });
 
   await step('The number of a new card is copied with Return, without its gaps', async () => {
