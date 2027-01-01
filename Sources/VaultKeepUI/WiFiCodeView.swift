@@ -61,7 +61,7 @@ struct WiFiCodeView: View {
                     LabeledContent("Network") {
                         TextField("Network", text: $name, prompt: Text("Name of the network"))
                             .labelsHidden()
-                            .textFieldStyle(.roundedBorder)
+                            .vkField("Name of the network")
                             .autocorrectionDisabled()
                             .focused($isNaming)
                     }

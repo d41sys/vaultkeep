@@ -67,6 +67,11 @@ public struct VaultIdentity: Codable, Sendable {
     public var vaultID: UUID
     public var vaultKey: Data
     public var passwordKey: Versioned<PasswordWrappedKey>
+
+    /// Throws `wrongPasswordOrCorrupted` if `password` is not the master password. Slow: it derives the key.
+    public func check(password: String) throws {
+        guard try passwordKey.value.unwrap(password: password).rawData == vaultKey else { throw VaultError.wrongPasswordOrCorrupted }
+    }
 }
 
 /// What a user can check a vault file by: the last change, by its own time stamps, and the number of items outside
@@ -392,8 +397,7 @@ public final class UnlockedVault {
     /// the main actor.
     public static func passwordChange(of identity: VaultIdentity, from current: String, to new: String,
                                       kdf: KDFParams = .standard()) throws -> PasswordChange {
-        guard try identity.passwordKey.value.unwrap(password: current).rawData == identity.vaultKey
-        else { throw VaultError.wrongPasswordOrCorrupted }
+        try identity.check(password: current)
         let replica = join(identity)
         try replica.changePassword(to: new, kdf: kdf)
         return PasswordChange(replacing: identity.passwordKey, new: replica.passwordKey)

@@ -110,6 +110,10 @@ struct MainView: View {
             .sheet(isPresented: isImporting, onDismiss: focusSearch) {
                 LoginImportView(importer: model.loginImport, session: model.session)
             }
+            .sheet(isPresented: isMakingSheet, onDismiss: focusSearch) {
+                EmergencySheetView(sheet: model.emergencySheet, items: model.items)
+                    .privacyCover()
+            }
             .sheet(isPresented: isTransferringCodes, onDismiss: focusSearch) {
                 CodeTransferView(transfer: model.codeTransfer, session: model.session, logins: model.credentials)
             }
@@ -131,12 +135,17 @@ struct MainView: View {
     }
 
     private var hasOpenSheet: Bool { editor != nil || large != nil || wifi != nil || managesTags || isPairing || isPickingImport || isImporting.wrappedValue
-        || isExporting.wrappedValue || model.codeTransfer.isOpen || model.copySaver.isChoosing }
+        || isExporting.wrappedValue || model.codeTransfer.isOpen || model.emergencySheet.isOpen
+        || model.copySaver.isChoosing }
 
     private var isImporting: Binding<Bool> {
         Binding(get: {
             if case .idle = model.loginImport.phase { false } else { true }
         }, set: { if !$0 { model.loginImport.close() } })
+    }
+
+    private var isMakingSheet: Binding<Bool> {
+        Binding(get: { model.emergencySheet.isOpen }, set: { if !$0 { model.emergencySheet.close() } })
     }
 
     private var isTransferringCodes: Binding<Bool> {
@@ -189,6 +198,10 @@ struct MainView: View {
         case .exportFile(let format):
             showsActions = false
             model.itemExport.start(format)
+        case .emergencySheet:
+            showsActions = false
+            model.emergencySheet.open(computer: model.sync.device.name, folder: model.folderBackup.state?.path,
+                                      paper: NSPrintInfo.shared.paperSize)
         case .saveCopy:
             showsActions = false
             // Where the bar says that it is saved.
@@ -468,6 +481,7 @@ struct MainView: View {
             Button("Codes from Google Authenticator…", systemImage: "qrcode", action: model.requestCodeTransfer)
             Button("Export as CSV…", systemImage: "square.and.arrow.up") { model.requestExport(.csv) }
             Button("Export to KeePass…", systemImage: "square.and.arrow.up") { model.requestExport(.keePass) }
+            Button("Emergency Sheet…", systemImage: "printer", action: model.requestEmergencySheet)
             Button("Save an Encrypted Copy…", systemImage: "lock.doc", action: model.requestEncryptedCopy)
             Button("Settings…", systemImage: "gearshape") { openSettings() }
             Button("Lock Vault", systemImage: "lock", action: model.lockVault)

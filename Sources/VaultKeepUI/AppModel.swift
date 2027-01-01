@@ -72,6 +72,7 @@ public final class AppModel {
     public let codeLinks: CodeLinkRequests
     let loginImport: LoginImporter
     let codeTransfer: CodeTransferImport
+    let emergencySheet: EmergencySheet
     let itemExport: ItemExporter
     let copySaver: EncryptedCopySaver
     /// What the menu bar asked of the main window.
@@ -162,6 +163,7 @@ public final class AppModel {
                                    of: UTType(filenameExtension: "vaultkeep") ?? .data)
         }
         codeTransfer = CodeTransferImport(session: session)
+        emergencySheet = EmergencySheet(session: session)
         windowRequests = MainWindowRequests(session: session)
         quickSearch = QuickSearchPanel(defaults: defaults)
         folderBackup = FolderBackup(session: session, deviceID: device.id, defaults: defaults)
@@ -220,6 +222,8 @@ public final class AppModel {
     public func requestImport() { windowRequests.make(.importFile) }
 
     public func requestCodeTransfer() { windowRequests.make(.importCodes) }
+
+    public func requestEmergencySheet() { windowRequests.make(.emergencySheet) }
 
     func requestTags() { windowRequests.make(.manageTags) }
 

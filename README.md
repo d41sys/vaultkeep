@@ -249,6 +249,12 @@ Any backup from `Backups` works the same way. VaultKeep offers this only while t
 
 The file is encrypted, so it is safe to carry, and only as safe as your master password. Delete it once you no longer need it. It does not follow a later change of the master password.
 
+### Emergency sheet
+
+Choose File, Emergency Sheet to print one page that tells you, or someone you trust, how to open your vault: where the vault and its backups are, what to install, and a line for the master password. Write the password by hand: VaultKeep does not know it and never prints it. You see the page before you print it.
+
+Nothing on the page is secret until you add to it. After you type the master password again you can put up to ten items on it in full, such as your email account. The page goes to the printer only. "Save as PDF" in the print window is part of macOS, and such a file is not encrypted; a printer or its queue may also keep a copy.
+
 ## Command line
 
 The tool is inside the app. Put it on your `PATH` with a symbolic link:

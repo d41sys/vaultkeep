@@ -19,6 +19,17 @@ extension VaultSession {
         noteActivity()
     }
 
+    /// Throws `VaultError.wrongPasswordOrCorrupted` if `password` is not the master password, and `SessionError.locked` if
+    /// the vault was locked meanwhile.
+    public func checkMasterPassword(_ password: String) async throws {
+        noteActivity()
+        guard let vault else { throw SessionError.locked }
+        let lockCountAtStart = lockCount
+        try await Self.check(password, of: vault.identity)
+        guard lockCount == lockCountAtStart else { throw SessionError.locked }
+        noteActivity()
+    }
+
     /// Makes a backup, and once it has proven to open with `password`, the master password, deletes the backups of
     /// this vault that do not hold the current wrapping of the key. If this throws before that, no backup was deleted.
     /// Returns how many were deleted.
@@ -46,6 +57,10 @@ extension VaultSession {
     private nonisolated static func passwordChange(of identity: VaultIdentity, from current: String, to new: String,
                                                    kdf: KDFParams) async throws -> PasswordChange {
         try UnlockedVault.passwordChange(of: identity, from: current, to: new, kdf: kdf)
+    }
+
+    private nonisolated static func check(_ password: String, of identity: VaultIdentity) async throws {
+        try identity.check(password: password)
     }
 
     private nonisolated static func prove(_ backup: VaultStore.Backup, opensWith password: String) async throws {

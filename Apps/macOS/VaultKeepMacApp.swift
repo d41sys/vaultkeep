@@ -64,6 +64,9 @@ struct VaultKeepMacApp: App {
                 Button("Export to KeePass…") {
                     model.requestExport(.keePass)
                 }
+                Button("Emergency Sheet…") {
+                    model.requestEmergencySheet()
+                }
                 Button("Save an Encrypted Copy…") {
                     model.requestEncryptedCopy()
                 }
