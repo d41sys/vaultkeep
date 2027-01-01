@@ -56,6 +56,9 @@ struct VaultKeepMacApp: App {
                 Button("Import…") {
                     model.requestImport()
                 }
+                Button("Scan Code on Screen…") {
+                    model.scanCodeOnScreen()
+                }
                 Button("Codes from Google Authenticator…") {
                     model.requestCodeTransfer()
                 }

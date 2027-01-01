@@ -480,6 +480,7 @@ struct MainView: View {
             }
             Divider()
             Button("Import…", systemImage: "square.and.arrow.down", action: model.requestImport)
+            Button("Scan Code on Screen…", systemImage: "qrcode.viewfinder", action: model.scanCodeOnScreen)
             Button("Codes from Google Authenticator…", systemImage: "qrcode", action: model.requestCodeTransfer)
             Button("Export as CSV…", systemImage: "square.and.arrow.up") { model.requestExport(.csv) }
             Button("Export to KeePass…", systemImage: "square.and.arrow.up") { model.requestExport(.keePass) }

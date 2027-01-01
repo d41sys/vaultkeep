@@ -601,12 +601,14 @@ struct CredentialEditorView: View {
 /// The codes of an image that holds more than one.
 struct CodeChoices: View {
     let codes: [CodeSetup]
+    var explanation = "This image holds several codes. Choose the one for this login."
+    var cancelKey: KeyboardShortcut?
     let choose: (CodeSetup) -> Void
     let cancel: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: VKSpace.xs) {
-            Text("This image holds several codes. Choose the one for this login.")
+            Text(explanation)
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -635,6 +637,7 @@ struct CodeChoices: View {
             .padding(VKSpace.xxs)
             .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.field))
             Button("Cancel", action: cancel)
+                .keyboardShortcut(cancelKey)
                 .buttonStyle(.vkSecondary)
         }
     }

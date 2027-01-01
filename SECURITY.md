@@ -83,6 +83,8 @@ VaultKeep keeps no cookies or cache for these requests and does not follow redir
 
 Change Password on Website asks the website of that login for two addresses: `/.well-known/change-password`, which [websites can offer for this](https://w3c.github.io/webappsec-change-password-url/), and one that cannot exist, to see whether its answers mean anything. It sends the name of the website, and nothing else of the saved address, no username and no cookies. The website sees your IP address and that VaultKeep asks. Only `https` is used, and a redirect is followed only between `example.com` and `www.example.com`. After at most 5 seconds your browser opens the page, or the saved website if none was found.
 
+Open Instructions, in the two-factor part of Password Check, hands an address from a list that came with the app to your browser. VaultKeep itself sends nothing for it, and the list is not updated over the network.
+
 ## The preview build
 
 The download is signed ad hoc and not notarized. Apple has not checked it, and the signature does not say who built it. The SHA-256 checksum shows that your download matches the file on the releases page, not that the file is safe. If you prefer, build from source.

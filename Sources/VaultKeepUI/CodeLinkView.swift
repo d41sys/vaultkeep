@@ -37,7 +37,23 @@ private struct CodeLinkPresenter: ViewModifier {
     }
 }
 
-/// The window for the set-up link the user clicked. Closing it drops the link.
+extension AppModel {
+    /// Lets the user pick a window, and takes the one-time code it shows. The picture is read in memory and dropped.
+    public func scanCodeOnScreen() {
+        guard codeLinks.mayScan() else { return }
+        Task {
+            do {
+                guard let picture = try await WindowPicker.shared.picture() else { return }
+                let texts = await Task.detached(priority: .userInitiated) { try? QRImage.picture(picture).texts() }.value
+                codeLinks.receiveScan(texts)
+            } catch {
+                codeLinks.receiveScan(nil)
+            }
+        }
+    }
+}
+
+/// The window for the set-up link the user clicked, or the code found on the screen. Closing it drops the code.
 public struct CodeLinkView: View {
     let model: AppModel
     @Environment(\.openWindow) private var openWindow
@@ -72,14 +88,18 @@ public struct CodeLinkView: View {
     @ViewBuilder private func content(_ pending: CodeLinkRequests.Pending) -> some View {
         let cancel = { model.codeLinks.cancel(pending.id) }
         switch pending.content {
-        case .failure(let refusal):
+        case .refused(let refusal) where pending.origin == .link:
             CodeLinkRefusal(refusal: refusal, close: cancel)
-        case .success(let code):
-            if model.session.vault == nil {
-                CodeLinkLocked(cancel: cancel) { showMainWindow(openWindow) }
-            } else {
-                CodeLinkChoice(model: model, id: pending.id, code: code)
-            }
+        case .refused(let refusal):
+            CodeScanRefusal(refusal: refusal, close: cancel, scan: model.scanCodeOnScreen)
+        case .noPicture:
+            CodeScanRefusal(refusal: nil, close: cancel, scan: model.scanCodeOnScreen)
+        case _ where model.session.vault == nil:
+            CodeLinkLocked(origin: pending.origin, cancel: cancel) { showMainWindow(openWindow) }
+        case .code(let code):
+            CodeLinkChoice(model: model, id: pending.id, code: code)
+        case .choice(let codes):
+            CodeScanChoice(codes: codes, choose: { model.codeLinks.choose($0, for: pending.id) }, cancel: cancel)
         }
     }
 }
@@ -139,12 +159,14 @@ private struct CodeLinkChoice: View {
 }
 /// The link arrived while the vault is locked, or before there is one.
 struct CodeLinkLocked: View {
+    let origin: CodeLinkRequests.Pending.Origin
     let cancel: () -> Void
     let unlock: () -> Void
 
     var body: some View {
         CodeLinkNotice(symbol: "lock.fill", title: "VaultKeep is locked",
-                       message: "Unlock it to set up the one-time code of the link you clicked.") {
+                       message: origin == .link ? "Unlock it to set up the one-time code of the link you clicked."
+                           : "Unlock it to set up the one-time code from the window you chose.") {
             Button("Cancel", role: .cancel, action: cancel)
                 .keyboardShortcut(.cancelAction)
                 .buttonStyle(.vkSecondary)
@@ -170,8 +192,65 @@ struct CodeLinkRefusal: View {
         }
     }
 
+    private var message: String { refusal.message }
+}
+
+/// The window the user picked has no code that can be used. `refusal` is nil if there was no picture of it.
+struct CodeScanRefusal: View {
+    let refusal: CodeSetup.Refusal?
+    let close: () -> Void
+    let scan: () -> Void
+
+    var body: some View {
+        CodeLinkNotice(symbol: "exclamationmark.triangle.fill", title: title, message: message) {
+            Button("Close", role: .cancel, action: close)
+                .keyboardShortcut(.cancelAction)
+                .buttonStyle(.vkSecondary)
+            Spacer()
+            Button("Choose Another Window…", action: scan)
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.vkPrimary)
+        }
+    }
+
+    private var title: String {
+        switch refusal {
+        case nil: "No picture of the window"
+        case .notACode: "No code in this window"
+        default: "VaultKeep cannot use this code"
+        }
+    }
+
     private var message: String {
         switch refusal {
+        case nil: "macOS did not give VaultKeep a picture of the window you chose."
+        case .notACode: "VaultKeep found no QR code for a one-time code. Scroll until the page shows the whole code, then choose the window again."
+        case let refusal?: refusal.message
+        }
+    }
+}
+
+/// The codes of a window that shows more than one.
+struct CodeScanChoice: View {
+    let codes: [CodeSetup]
+    let choose: (CodeSetup) -> Void
+    let cancel: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: VKSpace.xs) {
+            Text("Choose a one-time code")
+                .font(.title3.bold())
+            CodeChoices(codes: codes, explanation: "The window shows several codes. You choose the login next.",
+                        cancelKey: .cancelAction, choose: choose, cancel: cancel)
+        }
+        .padding(VKSpace.lg)
+    }
+}
+
+private extension CodeSetup.Refusal {
+    /// Goes after a title that says what "it" is.
+    var message: String {
+        switch self {
         case .notACode: "It does not set up a one-time code."
         case .unreadable: "It is damaged or incomplete."
         case .unsupported: "It asks for an algorithm or a number of digits that VaultKeep cannot make codes with."
@@ -324,7 +403,7 @@ struct CodeLinkPrompt: View {
             return "This login has a one-time code already. You will be asked before it is replaced."
         }
         let warning = "Add the code only if you asked a website for it just now."
-        if !hasSuggestions && !logins.isEmpty { return "No login matches this link. " + warning }
+        if !hasSuggestions && !logins.isEmpty { return "No login matches this code. " + warning }
         return warning
     }
 }

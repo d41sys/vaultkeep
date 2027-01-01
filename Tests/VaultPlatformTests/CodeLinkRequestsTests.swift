@@ -37,7 +37,7 @@ import VaultCore
         #expect(requests.pending == pending)
         try await unlock()
         #expect(session.vault?.credentials.count == 1)
-        #expect(try requests.pending?.content.get().issuer == "Example")
+        #expect(requests.pending?.content == .code(try CodeSetup(link.absoluteString)))
     }
 
     @Test func nothingIsSavedUntilALoginIsChosen() async throws {
@@ -151,7 +151,7 @@ import VaultCore
         requests.receive(URL(string: "https://example.com")!)
         #expect(requests.pending == nil)
         requests.receive(URL(string: "otpauth://hotp/a?secret=\(Self.secret)&counter=1")!)
-        #expect(requests.pending?.content == .failure(.counterBased))
+        #expect(requests.pending?.content == .refused(.counterBased))
     }
 
     @Test func onlyTheMacAppAsksForSetUpLinks() throws {
@@ -164,5 +164,50 @@ import VaultCore
         }
         #expect(try schemes("macOS") == ["otpauth"])
         #expect(try !schemes("iOS").contains("otpauth"))
+    }
+
+    // MARK: A window on the screen
+
+    @Test func aCodeInTheWindowIsSavedToTheChosenLogin() async throws {
+        try await unlock()
+        requests.receiveScan(["https://example.com", link.absoluteString])
+        let pending = try #require(requests.pending)
+        #expect(pending.origin == .screen && requests.showsWindow)
+        #expect(code(of: login.id) == "")
+        #expect(try requests.add(pending.id, to: login.id) == .saved(login.id, isOnDisk: true))
+        #expect(code(of: login.id) == link.absoluteString)
+    }
+
+    @Test func ofSeveralCodesOneIsChosenFirst() async throws {
+        try await unlock()
+        let second = "otpauth://totp/Other:bob?secret=\(Self.other)"
+        requests.receiveScan([link.absoluteString, second])
+        let id = try #require(requests.pending?.id)
+        #expect(try requests.add(id, to: login.id) == .gone)
+        #expect(code(of: login.id) == "")
+        requests.choose(try CodeSetup("otpauth://totp/Not:shown?secret=KRSXG5DINFXGOIDP"), for: id)
+        #expect(try requests.add(id, to: login.id) == .gone)
+        requests.choose(try CodeSetup(second), for: id)
+        #expect(try requests.add(id, to: login.id) == .saved(login.id, isOnDisk: true))
+        #expect(code(of: login.id) == second)
+    }
+
+    @Test func aWindowWithoutACodeCanBeFollowedByAnother() {
+        requests.receiveScan([])
+        #expect(requests.pending?.content == .refused(.notACode))
+        #expect(requests.mayScan() && requests.pending == nil)
+        requests.receiveScan(nil)
+        #expect(requests.pending?.content == .noPicture)
+        requests.receiveScan([link.absoluteString])
+        #expect(requests.pending?.content == .code(try! CodeSetup(link.absoluteString)))
+    }
+
+    /// A page cannot swap what the user is about to confirm, and neither can a scan.
+    @Test func aWaitingCodeIsNotReplacedByAScan() throws {
+        requests.receive(link)
+        let pending = requests.pending
+        #expect(!requests.mayScan() && requests.askedAgainCount == 1)
+        requests.receiveScan(["otpauth://totp/Other:bob?secret=\(Self.other)"])
+        #expect(requests.pending == pending)
     }
 }

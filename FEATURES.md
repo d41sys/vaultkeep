@@ -39,7 +39,7 @@ Priority: **P0** first release · **P1** next · **P2** later · **Skip** does n
 | Login with several URLs, custom fields, tags, favorites | all | P0 |
 | Password history, including values that lost a sync conflict | Apple 26, NordPass, KeePass | P0 |
 | TOTP codes (otpauth URIs, Steam) | Strongbox, Apple, Proton | P0 |
-| Set up a code from an image of its QR code, or from an `otpauth` link clicked in a browser | Apple, 1Password | P1 |
+| Set up a code from a window on the screen, an image of its QR code, or an `otpauth` link clicked in a browser | Apple, 1Password | P1 |
 | Passkeys: create, store, sign in | all modern | P1 |
 | Secure notes (plain text) and cards | Dashlane, Secrets, Strongbox | P1 |
 | A password or other secret in large, numbered characters | 1Password | P1 |
@@ -124,7 +124,7 @@ Priority: **P0** first release · **P1** next · **P2** later · **Skip** does n
 | CLI: read and copy logins, secure notes and cards; TOTP, generate, add and edit logins | KeePassXC, 1Password, Bitwarden | P0 |
 | CLI: run a command with secrets from the vault as environment variables | 1Password | P2 |
 | CLI: templates, secret references in files, hiding secrets in output | 1Password | P2 |
-| Find plaintext `.env` files and SSH keys on disk | 1Password | P2 |
+| Find plaintext passwords, `.env` files and SSH keys on disk | 1Password | P1 |
 | AI-agent sign-in without exposing secrets | 1Password, Bitwarden (alpha) | Skip for now |
 
 ## 9. Sharing
