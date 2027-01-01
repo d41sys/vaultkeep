@@ -32,6 +32,11 @@ import Testing
         #expect(look(#"{"encrypted": false, "items": [{"name": "A", "type": 1}]}"#, "b.json")?.export == .bitwarden)
         #expect(look("<?xml version=\"1.0\"?>\n<KeePassFile><Meta/></KeePassFile>", "k.xml")?.export == .keePass)
         #expect(FileSecrets(of: Data([0x50, 0x4B, 0x03, 0x04]), name: "e.1pux", passwords: patterns())?.export == .onePassword)
+        #expect(look(#"{"version": "1", "vaults": {"s": {"name": "A", "items": [{"data": {"type": "note"}}]}}}"#, "p.json")?.export == .protonPass)
+        func archive(_ name: String) -> Data { Zip.archive([.init(name, Data("{}".utf8))]).prefix(64) }
+        #expect(FileSecrets(of: archive("Proton Pass/data.json"), name: "e.zip", passwords: patterns())?.export == .protonPass)
+        #expect(FileSecrets(of: archive("Proton Pass/data.pgp"), name: "e.zip", passwords: patterns()) == nil)
+        #expect(FileSecrets(of: archive("holiday.txt"), name: "e.zip", passwords: patterns()) == nil)
     }
 
     @Test(arguments: [

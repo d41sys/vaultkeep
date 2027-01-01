@@ -77,7 +77,7 @@ enum ErrorText {
             case .noItems: return "No item in this .1pif file can be read. \(again)"
             case .noDataFile: return "This folder has no data.1pif file in it. Pick the .1pif file or folder 1Password 7 exported."
             case .encrypted: return "This file is encrypted. VaultKeep imports the .1pux file as 1Password exports it, without a password."
-            case .notAnExport: return "This ZIP file has no 1Password data in it. Pick the .1pux file 1Password exported. From Bitwarden, export a .json file. From Safari, open the ZIP file and pick Passwords.csv in it."
+            case .notAnExport: return "This ZIP file has no data of 1Password or Proton Pass in it. Pick the .1pux file 1Password exported, or the .zip file of Proton Pass. From Bitwarden, export a .json file. From Safari, open the ZIP file and pick Passwords.csv in it."
             case .damagedData: return "The data in this file is damaged. \(again)"
             case .tooLarge:
                 return "This file is too large. The limit is \(LoginImport.onePasswordDataLimit / 1_048_576) MB of data, not counting attached files."
@@ -90,9 +90,20 @@ enum ErrorText {
             switch error {
             case .encrypted:
                 return "This Bitwarden export is encrypted. Export again and choose .json as the file format, not .json (Encrypted). That file shows your passwords to anyone who opens it, so delete it after the import."
-            case .damaged: return "This .json file is damaged or cut short. Export it from Bitwarden again."
-            case .notAnExport: return "This .json file has no Bitwarden items in it. Pick the .json file Bitwarden exported."
+            case .damaged: return "This .json file is damaged or cut short. Export it again."
+            case .notAnExport: return "This .json file has no items of Bitwarden or Proton Pass in it. Pick the file the program exported."
             case .tooLarge: return "This file is too large. The limit is \(LoginImport.bitwardenDataLimit / 1_048_576) MB."
+            case .tooManyItems:
+                return "This file has too many items. The limit is \(LoginImport.rowLimit.formatted())."
+            }
+        case let error as ProtonPassFileError:
+            switch error {
+            case .encrypted:
+                return "This Proton Pass export is encrypted. Export again and choose ZIP without encryption as the file format. That file shows your passwords to anyone who opens it, so delete it after the import."
+            case .damaged: return "This file is damaged or cut short. Export it from Proton Pass again."
+            case .noItems: return "This Proton Pass export has no items in it. Choose at least one vault with items when you export."
+            case .tooLarge:
+                return "This file is too large. The limit is \(LoginImport.protonPassDataLimit / 1_048_576) MB of data, not counting attached files."
             case .tooManyItems:
                 return "This file has too many items. The limit is \(LoginImport.rowLimit.formatted())."
             }
@@ -120,7 +131,7 @@ enum ErrorText {
             case .keyFileTooLarge: return "This key file is too large. The limit is \(KeePassKeyFile.maxBytes / 1_048_576) MB."
             }
         case let error as ImportError:
-            let supported = "VaultKeep imports KeePass’s .kdbx files, 1Password’s .1pux and .1pif files, Bitwarden’s .json file, the CSV file exported by \(ImportSource.all.map(\.name).formatted(.list(type: .or))), and other CSV files whose first row names the columns."
+            let supported = "VaultKeep imports KeePass’s .kdbx files, 1Password’s .1pux and .1pif files, Bitwarden’s .json file, Proton Pass’s .zip and .json files, the CSV file exported by \(ImportSource.all.map(\.name).formatted(.list(type: .or))), and other CSV files whose first row names the columns."
             switch error {
             case .tooLarge, .tooManyRows:
                 return "This file is too large. \(supported) The limit is \(LoginImport.byteLimit / 1_048_576) MB and \(LoginImport.rowLimit.formatted()) rows."

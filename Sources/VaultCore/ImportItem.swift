@@ -2,18 +2,19 @@ import Foundation
 
 /// The other password manager that a file with items is from, as against one with columns.
 public enum ItemSource: Sendable {
-    case onePassword, keePass, bitwarden
+    case onePassword, keePass, bitwarden, protonPass
 
     public var name: String {
         switch self {
         case .onePassword: "1Password"
         case .keePass: "KeePass"
         case .bitwarden: "Bitwarden"
+        case .protonPass: "Proton Pass"
         }
     }
 }
 
-/// One item of a 1Password or Bitwarden export or one entry of a KeePass file, as the reader of the format hands it on.
+/// One item of a 1Password, Bitwarden or Proton Pass export or one entry of a KeePass file, as the reader of the format hands it on.
 struct ImportItem {
     struct Field {
         var section = ""

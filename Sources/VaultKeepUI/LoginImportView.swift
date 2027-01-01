@@ -380,6 +380,9 @@ private struct MissingNotice: View {
         } else if itemSource == .bitwarden {
             ImportNotice(text: "Attached files are not in this file. Save them from Bitwarden before you leave it.",
                          systemImage: "paperclip", color: .orange)
+        } else if itemSource == .protonPass {
+            ImportNotice(text: "Vaults that others share with you are not in this file. Copy what you need from them before you leave Proton Pass.",
+                         systemImage: "person.2", color: .orange)
         } else if sourceName == ImportSource.apple.name {
             passkeys(ImportSource.apple.name)
         } else if sourceName == ImportSource.lastPass.name {

@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import VaultCore
 
-/// One import of a CSV, 1Password, Bitwarden or KeePass file, from the picked file to the question whether to delete it. A lock
+/// One import of a CSV, 1Password, Bitwarden, Proton Pass or KeePass file, from the picked file to the question whether to delete it. A lock
 /// ends it.
 @MainActor
 @Observable
@@ -462,12 +462,14 @@ public final class LoginImporter {
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
         let file: File
         if isArchive {
-            file = .logins(try LoginImport(onePux: data))
+            file = .logins(try LoginImport(archive: data))
         } else if isPif {
             let found = isFolder ? try folderFiles(picked) : nil
             file = .logins(try LoginImport(onePif: data, attached: found?.attached, beside: found?.beside ?? []))
         } else if isJSON {
-            file = .logins(try LoginImport(bitwarden: data))
+            file = .logins(try LoginImport(json: data))
+        } else if LoginImport.isPGPMessage(data) {
+            throw ProtonPassFileError.encrypted
         } else {
             let table = try CSVTable(data)
             file = table.source == nil ? .columns(table) : .logins(try LoginImport(table))

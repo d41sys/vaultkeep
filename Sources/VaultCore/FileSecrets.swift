@@ -61,7 +61,7 @@ public struct PasswordPatterns: Sendable {
 /// What a file holds that should not lie around in plain text. Only kinds and numbers, never a value.
 public struct FileSecrets: Equatable, Sendable {
     public enum Export: Equatable, Sendable {
-        case onePassword, bitwarden, keePass
+        case onePassword, bitwarden, protonPass, keePass
         /// A table with a column of passwords, and the app it is from, if VaultKeep knows.
         case table(app: String?, rows: Int)
     }
@@ -83,6 +83,7 @@ public struct FileSecrets: Equatable, Sendable {
     public static func bytesToRead(name: String, size: Int) -> Int? {
         // An archive, with the logins in it in plain text. Its name and its first bytes tell.
         if name.lowercased().hasSuffix(".1pux") { return 4 }
+        if name.lowercased().hasSuffix(".zip") { return 64 }
         return size > 0 && size <= byteLimit ? size : nil
     }
 
@@ -92,6 +93,11 @@ public struct FileSecrets: Equatable, Sendable {
         if name.hasSuffix(".1pux") {
             guard data.starts(with: [0x50, 0x4B, 0x03, 0x04]) else { return nil }
             self.init(export: .onePassword)
+            return
+        }
+        if name.hasSuffix(".zip") {
+            guard LoginImport.isProtonPassArchive(data) else { return nil }
+            self.init(export: .protonPass)
             return
         }
         guard let text = Self.text(data) else { return nil }
@@ -112,9 +118,11 @@ public struct FileSecrets: Equatable, Sendable {
     private static func export(_ text: Data, name: String) -> Export? {
         if LoginImport.startsAsJSON(text) {
             if LoginImport.isOnePif(text) { return .onePassword }
-            guard text.range(of: Data("\"encrypted\"".utf8)) != nil,
-                  let root = (try? JSONSerialization.jsonObject(with: text)) as? [String: Any],
-                  (root["encrypted"] as? NSNumber)?.boolValue == false, (root["items"] as? [Any])?.isEmpty == false
+            guard text.range(of: Data("\"encrypted\"".utf8)) != nil || text.range(of: Data("\"vaults\"".utf8)) != nil,
+                  let root = (try? JSONSerialization.jsonObject(with: text)) as? [String: Any]
+            else { return nil }
+            if LoginImport.isProtonPass(root) { return (try? LoginImport(protonPass: root)) == nil ? nil : .protonPass }
+            guard (root["encrypted"] as? NSNumber)?.boolValue == false, (root["items"] as? [Any])?.isEmpty == false
             else { return nil }
             return .bitwarden
         }

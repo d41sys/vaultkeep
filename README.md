@@ -11,7 +11,7 @@ VaultKeep 0.2 is a preview. It has not had an independent security audit. Read [
 | Mac app, macOS 15 or later | Supported |
 | Chrome extension, loaded unpacked, Chrome 127 or later | Supported. Other Chromium browsers are not tested |
 | Secure notes, cards, an archive and Recently Deleted | Supported. See [What you can save](#what-you-can-save) |
-| CSV, 1Password (`.1pux`, `.1pif`), Bitwarden (`.json`) and KeePass (`.kdbx`) import in the Mac app | Supported. See [Import your logins](#import-your-logins) |
+| CSV, 1Password (`.1pux`, `.1pif`), Bitwarden (`.json`), Proton Pass (`.zip`) and KeePass (`.kdbx`) import in the Mac app | Supported. See [Import your logins](#import-your-logins) |
 | CSV and KeePass (`.kdbx`) export in the Mac app | Supported. See [Export your logins](#export-your-logins) |
 | Encrypted copy, and starting from it on a new Mac | Supported. See [Move to a new Mac](#move-to-a-new-mac) |
 | Password Check: exposed, reused and weak passwords, in the Mac app | Supported. See [Check your passwords](#check-your-passwords) |
@@ -162,13 +162,14 @@ To see every code at once, type One-Time Codes in the search of the Mac app and 
 
 ## Import your logins
 
-VaultKeep imports the `.1pux` file of 1Password 8, the `.1pif` file of 1Password 7, the `.json` file of Bitwarden, the `.kdbx` file of KeePass apps and CSV files. A CSV file is UTF-8 text with commas between the values. It recognises its own export and those of Chrome, Apple Passwords, Safari, Firefox and LastPass by their column names, not by their file names.
+VaultKeep imports the `.1pux` file of 1Password 8, the `.1pif` file of 1Password 7, the `.json` file of Bitwarden, the `.zip` file of Proton Pass, the `.kdbx` file of KeePass apps and CSV files. A CSV file is UTF-8 text with commas between the values. It recognises its own export and those of Chrome, Apple Passwords, Safari, Firefox and LastPass by their column names, not by their file names.
 
 | File from | State |
 |---|---|
 | 1Password 8, `.1pux` ([how to export](https://support.1password.com/export/)) | Read as [1Password describes it](https://support.1password.com/1pux-format/). Not yet confirmed with a real export |
 | 1Password 7, `.1pif` file or folder | 1Password does not describe it; read as open-source converters show it. Not yet confirmed with a real export |
 | Bitwarden, `.json` ([how to export](https://bitwarden.com/help/export-your-data/)) | Read as [Bitwarden describes it](https://bitwarden.com/help/condition-bitwarden-import/). Not yet confirmed with a real export |
+| Proton Pass, `.zip` ([how to export](https://proton.me/support/pass-export)) | Proton does not describe what is in it; read as [Proton's open-source apps](https://github.com/ProtonMail/WebClients) write it. Not yet confirmed with a real export |
 | KeePass, KeePassXC and other KeePass apps, `.kdbx` | Versions 3.1, 4.0 and 4.1. Tested with files saved by KeePassXC 2.8, not with other apps. A file that VaultKeep exported gives back every item as it was |
 | VaultKeep ([Export your logins](#export-your-logins)) | Recognised. Every field is read back, with secure notes, cards and what is in the archive |
 | Chrome ([how to export](https://support.google.com/chrome/answer/95606)) | Recognised. Confirmed with an export from Chrome 159 on a Mac |
@@ -199,7 +200,7 @@ Completing and updating never clear anything. An update takes the file's values:
 
 Secure notes are compared by title and text, and cards by number, or by title if one has no number. A note whose text has changed is a conflict, and two notes of one title are both kept. What is saved stays where it is, in use or in the archive, wherever the file has it.
 
-A CSV file can be at most 20 MB and 20,000 rows. A `.1pux` file can be at most 4 GB, with at most 200 MB of data besides attached files, and 20,000 items. A `.1pif` file or a Bitwarden `.json` file can be at most 200 MB and 20,000 items. A `.kdbx` file can be at most 256 MB, 512 MB once unpacked, with 20,000 entries and 20,000 groups.
+A CSV file can be at most 20 MB and 20,000 rows. A `.1pux` or Proton Pass `.zip` file can be at most 4 GB, with at most 200 MB of data besides attached files, and 20,000 items. A `.1pif` file or a Bitwarden `.json` file can be at most 200 MB and 20,000 items. A `.kdbx` file can be at most 256 MB, 512 MB once unpacked, with 20,000 entries and 20,000 groups.
 
 ### From 1Password
 
@@ -216,6 +217,15 @@ Choose `.json` as the file format, not `.json (Encrypted)`: VaultKeep cannot ope
 - **Websites:** VaultKeep fills a login on its saved websites and their subdomains. How Bitwarden matches a website is not imported. One that is a regular expression, or that Bitwarden never fills on, becomes a custom field, so VaultKeep does not fill there.
 - **Not imported:** passkeys, attached files, Sends, items in the trash, and the settings for asking for the master password again and for filling when a page loads. VaultKeep lists the logins with a passkey. It cannot list attached files, because the file does not name them: save those from Bitwarden before you leave it.
 - **Passkeys:** on each site where you use one, create a new passkey elsewhere or set a password before you leave Bitwarden.
+
+### From Proton Pass
+
+Choose ZIP without encryption as the file format: VaultKeep cannot open the encrypted one and says so. The `.json` file in the ZIP file can be imported too.
+
+- **Imported:** logins with websites, username, email, password, note, one-time code and extra fields. Notes become secure notes, and cards become cards. An alias becomes a secure note with its address, tagged `alias`. Identities, Wi-Fi networks, SSH keys and custom items become secure notes with a field for each value, tagged with their type. A pinned item is a favorite. The path of an item's folders becomes a tag. With more than one vault, the vault's name is a tag.
+- **Websites:** how Proton Pass matches a website is not imported. One that it never fills on, or that is a pattern, becomes a custom field, so VaultKeep does not fill there.
+- **Not imported:** passkeys, attached files, items in the trash, the descriptions of vaults, and links to Android apps. VaultKeep lists the logins with a passkey and names each attached file. Vaults that others share with you are not in the file at all.
+- **Passkeys:** on each site where you use one, create a new passkey elsewhere or set a password before you leave Proton Pass.
 
 ### From KeePass
 
@@ -249,7 +259,7 @@ A password that is in none of the lists can still be known to someone. The check
 
 Open Passwords in Files from the search and choose a folder, such as Downloads. VaultKeep looks only in that folder and lists the files that hold passwords in plain text:
 
-- exports of 1Password, Bitwarden, KeePass, Chrome and other tables with a column of passwords
+- exports of 1Password, Bitwarden, Proton Pass, KeePass, Chrome and other tables with a column of passwords
 - files with a password that is in your vault, if it has 8 characters or more and is not one of the most common ones
 - `.env` files with values for names such as `TOKEN` or `SECRET`
 

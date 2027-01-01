@@ -28,6 +28,17 @@ enum ZipArchive {
         }
     }
 
+    /// Whether the archive has a file called `name`, whatever its state.
+    static func hasFile(_ name: String, in archive: Data) -> Bool {
+        do {
+            _ = try file(name, in: archive, limit: 0)
+            return true
+        } catch {
+            if case .missing = error { return false }
+            return true
+        }
+    }
+
     /// Little-endian numbers from anywhere in the archive; an offset outside it is damage.
     private struct Bytes {
         let all: UnsafeRawBufferPointer

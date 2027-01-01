@@ -33,7 +33,13 @@ extension LoginImport {
     private static func isJSONSpace(_ byte: UInt8) -> Bool { [0x20, 0x09, 0x0A, 0x0D].contains(byte) }
 
     public init(bitwarden data: Data) throws(BitwardenFileError) {
-        let file = try Bitwarden.items(in: data)
+        guard let json = try? JSONSerialization.jsonObject(with: data) else { throw .damaged }
+        guard let root = json as? [String: Any] else { throw .notAnExport }
+        try self.init(bitwarden: root)
+    }
+
+    init(bitwarden root: [String: Any]) throws(BitwardenFileError) {
+        let file = try Bitwarden.items(in: root)
         self.init(items: file.items, from: .bitwarden, outsideItems: file.outside, check: {})
     }
 }
@@ -41,13 +47,11 @@ extension LoginImport {
 /// Reads the JSON. A value that is not as described is kept as it is, in a secret field, rather than dropped; a key
 /// beyond what is described is told by its name.
 private struct Bitwarden {
-    private typealias Object = [String: Any]
+    typealias Object = [String: Any]
 
     private var item = ImportItem()
 
-    static func items(in data: Data) throws(BitwardenFileError) -> (items: [ImportItem?], outside: [Omission]) {
-        guard let json = try? JSONSerialization.jsonObject(with: data) else { throw .damaged }
-        guard let root = json as? Object else { throw .notAnExport }
+    static func items(in root: Object) throws(BitwardenFileError) -> (items: [ImportItem?], outside: [Omission]) {
         if (root["encrypted"] as? NSNumber)?.boolValue == true { throw .encrypted }
         guard let list = root["items"] as? [Any], !list.isEmpty else { throw .notAnExport }
         guard list.count <= LoginImport.rowLimit else { throw .tooManyItems }
