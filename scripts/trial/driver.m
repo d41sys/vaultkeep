@@ -133,14 +133,71 @@ static BOOL choose(NSMenu *menu, NSString *title) {
     return NO;
 }
 
-/// Pictures of the app's own windows, front to back. macOS allows an app that much without a permission.
-static NSArray *pictures(NSString *path) {
+/// A picture of a window of the app. macOS allows an app that much without a permission. The app may keep the window out
+/// of pictures: it sets that again by itself.
+static CGImageRef takePicture(NSWindow *window) {
     CGImageRef (*capture)(CGRect, uint32_t, uint32_t, uint32_t) = dlsym(RTLD_DEFAULT, "CGWindowListCreateImage");
+    if (!capture) return NULL;
+    NSWindowSharingType type = window.sharingType;
+    if (type == NSWindowSharingNone) {
+        window.sharingType = NSWindowSharingReadOnly;
+        usleep(100000);
+    }
+    CGImageRef image = capture(CGRectNull, kCGWindowListOptionIncludingWindow, (uint32_t)window.windowNumber,
+                               kCGWindowImageBoundsIgnoreFraming);
+    window.sharingType = type;
+    return image;
+}
+
+/// `image`, or the part of it in `part`, as 24 by 24 gray dots.
+static NSData *dots(CGImageRef image, CGRect part) {
+    NSMutableData *data = [NSMutableData dataWithLength:24 * 24];
+    CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
+    CGContextRef context = CGBitmapContextCreate(data.mutableBytes, 24, 24, 8, 24, gray, (CGBitmapInfo)kCGImageAlphaNone);
+    CGImageRef cut = CGImageCreateWithImageInRect(image, part);
+    CGContextDrawImage(context, CGRectMake(0, 0, 24, 24), cut);
+    CGImageRelease(cut); CGContextRelease(context); CGColorSpaceRelease(gray);
+    return data;
+}
+
+/// How far a screenshot is from the front window where that window is: 0 if it shows the window, up to 1. Nil without the
+/// permission to take one.
+static NSNumber *missingFromScreenshot(void) {
+    if (!CGPreflightScreenCaptureAccess()) return nil;
+    NSWindow *window;
+    for (NSWindow *one in NSApp.orderedWindows) if (one.isVisible && one.frame.size.height > 60) { window = one; break; }
+    CGImageRef own = window ? takePicture(window) : NULL;
+    if (!own) return nil;
+    usleep(300000);
+    NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    NSTask *task = [NSTask new];
+    task.executableURL = [NSURL fileURLWithPath:@"/usr/sbin/screencapture"];
+    task.arguments = @[@"-x", @"-m", @"-t", @"png", path];
+    [task launchAndReturnError:nil];
+    [task waitUntilExit];
+    NSData *file = [NSData dataWithContentsOfFile:path];
+    CGImageRef screen = file ? [[NSBitmapImageRep alloc] initWithData:file].CGImage : NULL;
+    [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+    if (!screen) { CGImageRelease(own); return nil; }
+    NSRect all = NSScreen.screens.firstObject.frame, frame = window.frame;
+    CGFloat scale = CGImageGetWidth(screen) / all.size.width;
+    CGRect place = CGRectMake(frame.origin.x * scale, (NSMaxY(all) - NSMaxY(frame)) * scale,
+                              frame.size.width * scale, frame.size.height * scale);
+    const uint8_t *a = dots(own, CGRectMake(0, 0, CGImageGetWidth(own), CGImageGetHeight(own))).bytes;
+    const uint8_t *b = dots(screen, place).bytes;
+    double sum = 0;
+    // Not the edge, where the window has round corners.
+    for (int y = 2; y < 22; y++) for (int x = 2; x < 22; x++) sum += abs(a[y * 24 + x] - b[y * 24 + x]) / 255.0;
+    CGImageRelease(own);
+    return @(sum / 400);
+}
+
+/// Pictures of the app's own windows, front to back.
+static NSArray *pictures(NSString *path) {
     NSMutableArray *written = [NSMutableArray new];
     for (NSWindow *window in NSApp.orderedWindows) {
-        if (!capture || !window.isVisible || window.frame.size.height <= 60) continue;
-        CGImageRef image = capture(CGRectNull, kCGWindowListOptionIncludingWindow, (uint32_t)window.windowNumber,
-                                   kCGWindowImageBoundsIgnoreFraming);
+        if (!window.isVisible || window.frame.size.height <= 60) continue;
+        CGImageRef image = takePicture(window);
         if (!image) continue;
         NSString *file = written.count ? [NSString stringWithFormat:@"%@-%lu.png", path, written.count + 1]
                                        : [path stringByAppendingString:@".png"];
@@ -215,6 +272,7 @@ static id perform(NSString *command, id argument) {
         return @YES;
     }
     if ([command isEqual:@"pictures"]) return pictures(argument);
+    if ([command isEqual:@"missingFromScreenshot"]) return missingFromScreenshot() ?: @(-1);
     return nil;
 }
 

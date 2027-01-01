@@ -182,6 +182,29 @@ await trial.run(async () => {
     await closed(setup);
   });
 
+  await step('Screenshots leave the app out until that is turned off', async () => {
+    const hide = 'Hide VaultKeep in screenshots and shared screens';
+    await app.menu('Settings…');
+    await app.click('General');
+    await app.find('Lock vault automatically');
+    await pause(1);
+    const hidden = await app.missingFromScreenshot();
+    await look('capture-setting');
+    if (hidden < 0) {
+      console.log('      not tried: whatever runs this may not record the screen');
+      return;
+    }
+    await app.pick(hide);
+    await pause(1);
+    const shown = await app.missingFromScreenshot();
+    await app.pick(hide);
+    await pause(1);
+    const again = await app.missingFromScreenshot();
+    console.log(`      difference from the window: hidden ${hidden.toFixed(3)}, shown ${shown.toFixed(3)}, hidden again ${again.toFixed(3)}`);
+    if (shown > 0.03) throw new Error('the window is not in a screenshot after turning that off');
+    if (Math.min(hidden, again) < Math.max(0.05, shown * 3)) throw new Error('the window is in a screenshot');
+  });
+
   await step('A backup folder gets a copy at once', async () => {
     await app.menu('Settings…');
     await app.click('Backups');

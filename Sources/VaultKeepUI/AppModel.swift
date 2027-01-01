@@ -75,6 +75,15 @@ public final class AppModel {
     /// What the menu bar asked of the main window.
     let windowRequests: MainWindowRequests
     private(set) var loginCommandRequest: LoginCommandRequest?
+    private let captureShield: CaptureShield
+    /// Whether screenshots and shared screens leave the app out. Kept in the app's defaults.
+    var hidesFromCaptures: Bool {
+        didSet {
+            captureShield.isOn = hidesFromCaptures
+            defaults.set(hidesFromCaptures, forKey: Self.hidesFromCapturesKey)
+        }
+    }
+    private static let hidesFromCapturesKey = "VaultKeepHidesFromCaptures"
     #else
     /// Shows the question before a lock that would lose changes.
     var asksBeforeLocking = false
@@ -142,6 +151,9 @@ public final class AppModel {
         commands = CommandCoordinator(session: session, socketPath: SocketLocation.path(
             CommandProtocol.socketFileName, override: CommandProtocol.socketPathEnvironmentKey,
             appGroup: configuration.appGroup), defaults: defaults)
+        let hides = defaults.object(forKey: Self.hidesFromCapturesKey) as? Bool ?? true
+        hidesFromCaptures = hides
+        captureShield = CaptureShield(isOn: hides)
         #endif
         if let seconds = defaults.object(forKey: Self.autoLockKey) as? Int {
             autoLockInterval = seconds > 0 ? .seconds(seconds) : nil

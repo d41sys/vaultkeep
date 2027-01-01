@@ -143,6 +143,9 @@ export class App {
 
   async dark(on) { await this.#ask('dark', on); }
 
+  /** How much a screenshot differs from the front window in its place, from 0 (it shows it) to 1; -1 if none can be taken. */
+  async missingFromScreenshot() { return this.#ask('missingFromScreenshot'); }
+
   async pictures(path) { return this.#ask('pictures', path); }
 
   async quit() {
