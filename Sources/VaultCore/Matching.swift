@@ -169,7 +169,7 @@ extension UnlockedVault {
     }
 
     /// `duplicates` in groups: those with this very username, those that differ only in the spaces around it, and the
-    /// others, in another case or Unicode spelling. No group is empty.
+    /// others, in another case or Unicode spelling. In each, those in the archive come last. No group is empty.
     static func byCloseness(_ duplicates: [Credential], to username: String) -> [[Credential]] {
         let trimmed = username.trimmingCharacters(in: .whitespacesAndNewlines)
         var exact: [Credential] = [], spaced: [Credential] = [], others: [Credential] = []
@@ -184,6 +184,7 @@ extension UnlockedVault {
             }
         }
         return [exact, spaced, others].filter { !$0.isEmpty }
+            .map { group in group.filter { !$0.archived.value } + group.filter(\.archived.value) }
     }
 
     /// The indices of the drafts that adding them all in order, as `pastedAsNew()`, would save: they can be saved, and

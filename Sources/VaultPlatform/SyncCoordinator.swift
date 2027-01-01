@@ -61,6 +61,8 @@ public final class SyncCoordinator {
     public private(set) var pairedDevices: [PairedDevice] = []
     public private(set) var peers: [UUID: PeerStatus] = [:]
     public private(set) var pairingStatus = PairingStatus.idle
+    /// A device with another version of VaultKeep tried the code on show. The code stays valid: anyone nearby can send that.
+    public private(set) var hasMetOtherVersion = false
     /// Set when the Keychain could not be read or written.
     public private(set) var storageError: String?
 
@@ -158,6 +160,7 @@ public final class SyncCoordinator {
         guard session.vault != nil else { throw VaultSession.SessionError.locked }
         let invite = PairingInvite(inviter: device)
         activeInvite = invite
+        hasMetOtherVersion = false
         pairingStatus = .hosting(invite)
         transport.setPairingMode(.hosting)
     }
@@ -290,7 +293,9 @@ public final class SyncCoordinator {
         } catch {
             // The device that claimed the invite did not finish: this code is used up, so say so, unless the user
             // withdrew it.
-            if claimed, pairingStatus == .hosting(invite) { failPairing(error) }
+            if pairingStatus == .hosting(invite) {
+                if claimed { failPairing(error) } else if case SyncError.unsupportedVersion = error { hasMetOtherVersion = true }
+            }
             throw error
         }
     }
