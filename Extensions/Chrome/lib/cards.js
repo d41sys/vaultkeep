@@ -20,7 +20,7 @@
   const MONTH_HINT = /month|monat|mois|tháng|(^|[^a-z])(mm|mes|mês|mese)([^a-z]|$)/i;
   const YEAR_HINT = /year|jahr|ann[eé]e|año|năm|(^|[^a-z])(yy|yyyy|jj|jjjj|aa|aaaa|ano|anno)([^a-z]|$)/i;
   /** What a field that says it is for something else says. */
-  const OTHER_PURPOSE = /^(username|email|tel|.*-password|one-time-code|bday|.*postal.*|.*address.*|country.*|given-name|family-name|organization)$/;
+  const OTHER_PURPOSE = /^(username|email|tel|.*-password|one-time-code|bday.*|.*postal.*|.*address.*|country.*|given-name|family-name|organization)$/;
 
   const join = (...parts) => parts.filter(Boolean).join(' ');
   const ownHints = (d) => join(d.name, d.id, d.placeholder);
@@ -95,6 +95,14 @@
     let expiry = byToken('cc-exp');
     let month = expiry < 0 ? byToken('cc-exp-month') : -1;
     let year = expiry < 0 ? byToken('cc-exp-year') : -1;
+    if ((month < 0) !== (year < 0)) {
+      // The page named only one of the two: the other is right beside it.
+      const at = visible.findIndex(({ i }) => i === Math.max(month, year));
+      const other = month < 0 ? 'month' : 'year';
+      const found = take([visible[at + 1], visible[at - 1]]
+        .find((field) => field && !taken.has(field.i) && unnamed.includes(field) && expiryPart(field.d) === other));
+      if (month < 0) month = found; else year = found;
+    }
     if (expiry < 0 && month < 0 && year < 0) {
       // Those after the number: a date before it is about something else.
       const after = unnamed.filter(({ i }) => i > number && !taken.has(i)).map((field) => ({
@@ -105,7 +113,9 @@
       const pair = (fits) => {
         for (const [k, a] of after.entries()) {
           const b = after[k + 1];
-          if (a.part === 'month' && b?.part === 'year' && fits(a, b)) return [take(a), take(b)];
+          if (!b || !fits(a, b)) continue;
+          if (a.part === 'month' && b.part === 'year') return [take(a), take(b)];
+          if (a.part === 'year' && b.part === 'month') return [take(b), take(a)];
         }
         return undefined;
       };

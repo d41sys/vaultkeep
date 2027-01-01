@@ -46,6 +46,22 @@ test('separate month and year, as text and as lists', () => {
     list(['Year', ...years], { autocomplete: 'cc-exp-year' })]), ['5555555555554444', '04', '2031']);
 });
 
+test('the year may stand before the month', () => {
+  const number = field({ label: 'Card number' });
+  assert.deepEqual(fill([number, list(years, { name: 'y' }), list(months.map(pad), { name: 'm' })]), ['5555555555554444', '2031', '04']);
+  assert.deepEqual(fill([number, field({ label: 'Expiry year' }), field({ label: 'Expiry month' })]), ['5555555555554444', '2031', '04']);
+});
+
+test('a page that names only the month, or only the year, has the other beside it', () => {
+  const number = field({ autocomplete: 'cc-number' });
+  const month = list(months.map(pad), { autocomplete: 'cc-exp-month' });
+  assert.deepEqual(fill([number, month, list(years, { name: 'y' })]), ['5555555555554444', '04', '2031']);
+  assert.deepEqual(fill([number, field({ label: 'Month' }), field({ autocomplete: 'cc-exp-year' })]), ['5555555555554444', '04', '2031']);
+  // Not one further away, nor one for something else.
+  assert.deepEqual(fill([number, month, field({ label: 'Coupon' }), list(years, { name: 'y' })]), ['5555555555554444', '04', undefined, undefined]);
+  assert.deepEqual(fill([number, month, list(years, { autocomplete: 'bday-year' })]), ['5555555555554444', '04', undefined]);
+});
+
 test('lists of months are read by what they show, not by a value counted from 0', () => {
   const number = field({ label: 'Card number' });
   const year = list(years, { name: 'year' });
