@@ -125,7 +125,7 @@ struct ChangeMasterPasswordView: View {
             .onSubmit(change)
             .disabled(isWorking)
             if !password.isEmpty {
-                StrengthMeter(password: password)
+                StrengthMeter(strength: PasswordStrength(password))
             }
         } footer: {
             Group {

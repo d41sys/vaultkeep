@@ -26,6 +26,7 @@ A Backup Folder gets encrypted copies of the vault file. Whoever can read the fo
 - **Malware running as your user.** It can do what you can do: imitate the app, read what you type and what a terminal shows, read the clipboard, or replace the app.
 - **A changed or older vault file.** Someone who can write the file can remove logins or put back an earlier version, and VaultKeep does not notice.
 - **An unlocked, unattended Mac.** Anyone there can read your logins in the app. Lock the screen, which also locks VaultKeep.
+- **Programs that record the screen.** VaultKeep asks macOS to leave its windows out of screenshots, recordings and shared screens, unless you turn that off in Settings. It guards against showing a password by accident, not against malware. Apple does not promise that it works: on macOS 26 and 27 it did in our tests, while on macOS 15 a running screen share could show the window after you changed what you share. It does nothing against a camera, and does not cover the windows that macOS shows for AutoFill.
 - **The clipboard.** While a copied password is on it, other programs can read it. VaultKeep clears it after 90 seconds, when it locks and when it quits, and keeps it off your other devices. Programs that record clipboard history may ignore the marks that ask them not to.
 - **A forgotten master password.** There is no recovery.
 
@@ -49,7 +50,19 @@ The extension asks only for logins saved for the site of the page, so a web page
 
 ## The network
 
-VaultKeep does not use the network unless you turn on device sync or join a vault from another device. Both are experimental.
+Two things can make VaultKeep use the network, and neither starts by itself:
+
+- **Device sync,** once you turn it on, and joining a vault from another device. Both are experimental.
+- **Password Check,** when you press its button to look for exposed passwords. Opening the page sends nothing, and there is no check on a timer or at unlock.
+
+Password Check asks the Pwned Passwords service of Have I Been Pwned, at `https://api.pwnedpasswords.com/range/`. For each different password it sends the first 5 of the 40 characters of its SHA-1 hash. The service answers with every hash it knows that begins that way, and VaultKeep compares them on your Mac. It sends no password, no whole hash, and no title, username or website.
+
+What others can learn from a check:
+
+- The service sees your IP address, that VaultKeep asks, and the 5 characters for each password. Very many passwords share the same 5 characters, but they narrow down a guess for someone who has other information about you.
+- Someone watching your connection sees that you contact the service and roughly how many passwords you check. The connection is encrypted, and the answers are padded so that their size does not tell which one it is.
+
+VaultKeep keeps no cookies or cache for these requests and does not follow redirects. The results are kept in memory until the vault locks or VaultKeep quits, and are not written to disk or to a log.
 
 ## The preview build
 

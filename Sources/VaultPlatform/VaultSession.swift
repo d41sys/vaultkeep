@@ -390,6 +390,14 @@ public final class VaultSession {
         return credential
     }
 
+    /// Changes nothing else, whatever an older copy of the login says.
+    public func setFavorite(_ isFavorite: Bool, for id: UUID) throws {
+        guard let login = vault?[id], login.favorite.value != isFavorite else { return }
+        var draft = CredentialDraft(login)
+        draft.favorite = isFavorite
+        try update(id, to: draft)
+    }
+
     public func update(_ id: UUID, to draft: CredentialDraft) throws {
         try unlockedVault().update(id, to: draft)
         noteActivity()

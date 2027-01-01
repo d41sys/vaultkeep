@@ -185,7 +185,7 @@ struct CredentialEditorView: View {
                     .buttonStyle(.vkSecondary)
                     .accessibilityLabel("Generate a password")
             }
-            if !draft.password.isEmpty { StrengthMeter(password: draft.password) }
+            if !draft.password.isEmpty { StrengthMeter(strength: PasswordStrength(draft)) }
         }
         Divider()
         row("Websites") { URLListEditor(urls: $draft.urls) }
@@ -422,7 +422,7 @@ struct CredentialEditorView: View {
                 .accessibilityLabel("Generate a password")
             }
             if !draft.password.isEmpty {
-                StrengthMeter(password: draft.password)
+                StrengthMeter(strength: PasswordStrength(draft))
             }
         }
 
@@ -657,7 +657,7 @@ struct PasswordGeneratorView: View {
                         Label(problem, systemImage: "exclamationmark.triangle")
                             .foregroundStyle(VKTextColor.warning)
                     } else {
-                        StrengthMeter(password: generated)
+                        StrengthMeter(strength: PasswordStrength(generated))
                     }
                 }
 

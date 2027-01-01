@@ -125,6 +125,12 @@ public struct SettingsView: View {
 
     #if os(macOS)
     private static let alwaysLocks = "VaultKeep always locks when the Mac locks or sleeps."
+    /// See `CaptureShield` for what was measured.
+    private static let captureNote = if #available(macOS 26, *) {
+        "You still see it. Turn this off to take a picture of VaultKeep."
+    } else {
+        "You still see it. On this version of macOS, an app that shares your screen can sometimes show it anyway."
+    }
     #else
     private static let alwaysLocks = "VaultKeep always locks when the device locks or VaultKeep leaves the screen."
     #endif
@@ -155,6 +161,12 @@ public struct SettingsView: View {
                     .disabled(!isUnlocked)
             }
             AutoLockPicker(model: model)
+            #if os(macOS)
+            Toggle(isOn: Binding(get: { model.hidesFromCaptures }, set: { model.hidesFromCaptures = $0 })) {
+                Text("Hide VaultKeep in screenshots and shared screens")
+                Text(Self.captureNote)
+            }
+            #endif
             LabeledContent("Vault state") {
                 Button("Lock Vault", action: model.lockVault)
                     .disabled(!isUnlocked)

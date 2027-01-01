@@ -70,7 +70,10 @@ struct MainView: View {
                     case .new(let kind):
                         CredentialEditorView(model: model, existing: nil, prefill: CredentialDraft(kind: kind), onSaved: show)
                     case .generated(let draft): CredentialEditorView(model: model, existing: nil, prefill: draft) { _ in }
-                    case .edit(let credential): CredentialEditorView(model: model, existing: credential, onSaved: show)
+                    case .edit(let credential): CredentialEditorView(model: model, existing: credential) {
+                        // A page it was opened from stays.
+                        if tool == nil { show($0) }
+                    }
                     }
                 }
                 .privacyCover()
@@ -118,6 +121,8 @@ struct MainView: View {
             case nil: searchPage
             case .paste: PasteChatView(model: model, conversation: pasteConversation, onBack: goBack)
             case .generated: GeneratedPasswordsView(model: model, onBack: goBack, onSave: { editor = .generated($0) })
+            case .check: PasswordCheckView(model: model, status: status, onBack: goBack, onShow: show, action: action,
+                                           isCovered: hasOpenSheet)
             case .devices: DevicesView(model: model, onBack: goBack, isPairing: $isPairing)
             case .deleted: RecentlyDeletedView(model: model, status: status, onBack: goBack, isCovered: hasOpenSheet)
             }
@@ -339,7 +344,7 @@ struct MainView: View {
         switch item {
         case .login(let credential):
             CredentialDetailView(model: model, id: credential.id, onEdit: { editor = .edit(credential) },
-                                 onToggleFavorite: { toggleFavorite(credential) },
+                                 onToggleFavorite: { setFavorite(!credential.favorite.value, for: credential.id) },
                                  onToggleArchive: { make(.setArchived(credential.id, !credential.archived.value)) },
                                  onCopy: confirmCopy)
                 .id(credential.id)
@@ -428,37 +433,40 @@ struct MainView: View {
         return actions
     }
 
-    /// Nil when the item has nothing for the command to work on.
+    /// Nil when the item has nothing for the command to work on. `credential` may be older than what the vault has: when
+    /// the action runs, it takes the item as it is then, and does nothing if it is gone.
     private func action(_ command: LoginCommand, for credential: Credential) -> VKAction? {
-        let perform: @MainActor () -> Void
+        let perform: @MainActor (Credential) -> Void
         switch command {
         case .copyMain, .copyName, .copyCode, .copyExpiry, .copyPIN:
-            guard let source = command.source(in: credential) else { return nil }
-            perform = { copy(source.value(), source.name) }
+            guard command.source(in: credential) != nil else { return nil }
+            perform = { if let source = command.source(in: $0) { copy(source.value(), source.name) } }
         case .openWebsite:
-            guard credential.kind == .login,
-                  let url = credential.urls.value.lazy.compactMap(openableURL).first else { return nil }
+            func url(_ item: Credential) -> URL? { item.urls.value.lazy.compactMap(openableURL).first }
+            guard credential.kind == .login, url(credential) != nil else { return nil }
             perform = {
+                guard let url = url($0) else { return }
                 model.session.noteActivity()
                 openURL(url)
             }
         case .edit:
-            perform = { editor = .edit(credential) }
+            perform = { editor = .edit($0) }
         case .toggleFavorite:
-            perform = { toggleFavorite(credential) }
+            perform = { setFavorite(!credential.favorite.value, for: $0.id) }
         case .toggleArchive:
-            perform = { make(.setArchived(credential.id, !credential.archived.value)) }
+            perform = { make(.setArchived($0.id, !credential.archived.value)) }
         case .delete:
             perform = {
                 // The next item is selected at once. Holding the keys must not delete that one too.
-                if !NSEvent.isHeldKey { make(.delete(credential.id)) }
+                if !NSEvent.isHeldKey { make(.delete($0.id)) }
             }
         case .putBack, .showActions:
             return nil
         }
         return VKAction(title: command.title(for: credential), systemImage: command.systemImage(for: credential),
-                        shortcut: command.shortcut, group: command.group, isDestructive: command == .delete,
-                        perform: perform)
+                        shortcut: command.shortcut, group: command.group, isDestructive: command == .delete) {
+            if let item = model.credential(credential.id), !item.isInTrash { perform(item) }
+        }
     }
 
     private func run(_ command: LoginCommand, on item: VaultItem?) {
@@ -508,11 +516,9 @@ struct MainView: View {
         if let name { status.show("Copied \(name)") } else { status.clear() }
     }
 
-    private func toggleFavorite(_ credential: Credential) {
-        selection = .login(credential.id)
-        var draft = CredentialDraft(credential)
-        draft.favorite.toggle()
-        reportingErrors(to: $errorMessage) { try model.session.update(credential.id, to: draft) }
+    private func setFavorite(_ isFavorite: Bool, for id: UUID) {
+        selection = .login(id)
+        reportingErrors(to: $errorMessage) { try model.session.setFavorite(isFavorite, for: id) }
     }
 
     /// The status line says what was done and offers to undo it.

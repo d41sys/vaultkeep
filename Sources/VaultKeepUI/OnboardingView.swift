@@ -147,7 +147,7 @@ struct CreateVaultView: View {
                             .textContentType(.newPassword)
                             .onSubmit(create)
                             .vkField("Confirm master password")
-                        if !password.isEmpty { StrengthMeter(password: password) }
+                        if !password.isEmpty { StrengthMeter(strength: PasswordStrength(password)) }
                         if !password.isEmpty, password.count < Self.minimumLength {
                             Text("Use at least \(Self.minimumLength) characters. A few unrelated words make a strong, memorable password.")
                                 .font(.callout)
@@ -198,7 +198,7 @@ struct CreateVaultView: View {
                     .textContentType(.newPassword)
                     .onSubmit(create)
                 if !password.isEmpty {
-                    StrengthMeter(password: password)
+                    StrengthMeter(strength: PasswordStrength(password))
                 }
                 if !password.isEmpty, password.count < Self.minimumLength {
                     Text("Use at least \(Self.minimumLength) characters. A few unrelated words make a strong, memorable password.")

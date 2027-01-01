@@ -15,7 +15,7 @@ settings:
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.1.0"
+    MARKETING_VERSION: "0.2.0"
     CURRENT_PROJECT_VERSION: "1"
     VAULTKEEP_BUNDLE_PREFIX: dev.vaultkeep
     VAULTKEEP_APP_GROUP: group.dev.vaultkeep
@@ -35,8 +35,10 @@ targets:
     sources:
       - path: Apps/iOS
         excludes: ["Info.plist", "*.entitlements"]
-      # The licence of the list of site rules that is built into the app.
+      # The licences of the lists of site rules and common passwords that are built into the app.
       - path: Sources/VaultCore/PasswordRulesList-LICENSE.txt
+        buildPhase: resources
+      - path: Sources/VaultCore/CommonPasswordsList-LICENSE.txt
         buildPhase: resources
     settings:
       base:
@@ -75,6 +77,8 @@ targets:
       - path: Apps/macOS
         excludes: ["Info.plist", "*.entitlements"]
       - path: Sources/VaultCore/PasswordRulesList-LICENSE.txt
+        buildPhase: resources
+      - path: Sources/VaultCore/CommonPasswordsList-LICENSE.txt
         buildPhase: resources
     settings:
       base:
