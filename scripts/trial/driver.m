@@ -109,8 +109,14 @@ static void click(NSInteger index) {
 static void hover(NSInteger index) {
     NSRect frame = [lastElements[index][0] accessibilityFrame];
     CGFloat height = NSMaxY(NSScreen.screens.firstObject.frame);
-    for (int step = 3; step >= 0; step--)
-        CGWarpMouseCursorPosition(CGPointMake(NSMidX(frame) + step, height - NSMidY(frame)));
+    for (int step = 3; step >= 0; step--) {
+        CGPoint point = CGPointMake(NSMidX(frame) + step, height - NSMidY(frame));
+        CGWarpMouseCursorPosition(point);
+        // Typing hides the pointer until the mouse moves, and being put elsewhere is no move.
+        CGEventRef moved = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, point, kCGMouseButtonLeft);
+        CGEventPost(kCGHIDEventTap, moved);
+        CFRelease(moved);
+    }
 }
 
 static void press(NSString *characters, unsigned short keyCode) {
