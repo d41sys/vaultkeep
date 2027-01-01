@@ -14,16 +14,29 @@
   /** Smallest width and height, in CSS pixels, a clickable control may have. */
   const MIN_SIZE = 12;
 
+  const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const isFiniteNumber = (v) => typeof v === 'number' && Number.isFinite(v);
   const isNone = (v) => v === undefined || v === '' || v === 'none';
+
+  /** True only for a finite numeric opacity strictly equal to 1 (rejecting booleans, arrays, objects, blanks). */
+  function isFullOpacity(value) {
+    if (typeof value === 'number') return Number.isFinite(value) && value === 1;
+    if (typeof value !== 'string') return false;
+    const trimmed = value.trim();
+    if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(trimmed)) return false;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) && parsed === 1;
+  }
 
   /**
    * Why `style` (a computed style of the control or one of its ancestors) could hide or disguise it, or null.
    * Any filter, clip, mask, blend mode or transform is refused: each can make the element invisible or move it.
    */
   function styleProblem(style) {
+    if (!isObject(style)) return 'invalid-style';
     if (style.display === 'none') return 'display';
     if (style.visibility !== 'visible') return 'visibility';
-    if (Number(style.opacity) !== 1) return 'opacity';
+    if (!isFullOpacity(style.opacity)) return 'opacity';
     if (!isNone(style.filter)) return 'filter';
     if (!isNone(style.clipPath)) return 'clip-path';
     if (style.clip !== undefined && style.clip !== '' && style.clip !== 'auto') return 'clip';
@@ -36,12 +49,35 @@
 
   /** Why `rect` is not fully inside the `viewport` ({ width, height }) at a usable size, or null. */
   function rectProblem(rect, viewport) {
-    if (!(rect.width >= MIN_SIZE && rect.height >= MIN_SIZE)) return 'too-small';
+    if (!isObject(viewport) || !isFiniteNumber(viewport.width) || !isFiniteNumber(viewport.height)
+        || viewport.width <= 0 || viewport.height <= 0) {
+      return 'invalid-viewport';
+    }
+    if (!isObject(rect)) return 'invalid-rect';
+    if (!isFiniteNumber(rect.left) || !isFiniteNumber(rect.top)
+        || !isFiniteNumber(rect.right) || !isFiniteNumber(rect.bottom)
+        || !isFiniteNumber(rect.width) || !isFiniteNumber(rect.height)) {
+      return 'invalid-rect';
+    }
+    if (rect.right <= rect.left || rect.bottom <= rect.top || rect.width <= 0 || rect.height <= 0) {
+      return 'invalid-rect';
+    }
+    if (rect.width < MIN_SIZE || rect.height < MIN_SIZE
+        || (rect.right - rect.left) < MIN_SIZE || (rect.bottom - rect.top) < MIN_SIZE) {
+      return 'too-small';
+    }
     if (rect.left < 0 || rect.top < 0 || rect.right > viewport.width || rect.bottom > viewport.height) return 'off-screen';
     return null;
   }
 
   function contains(rect, x, y) {
+    if (!isObject(rect)) return false;
+    if (!isFiniteNumber(x) || !isFiniteNumber(y)) return false;
+    if (!isFiniteNumber(rect.left) || !isFiniteNumber(rect.right)
+        || !isFiniteNumber(rect.top) || !isFiniteNumber(rect.bottom)) {
+      return false;
+    }
+    if (rect.right <= rect.left || rect.bottom <= rect.top) return false;
     return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
   }
 
@@ -57,15 +93,18 @@
    * Returns null if visible, else a short reason.
    */
   function visibilityProblem(state) {
-    if (!state.connected) return 'detached';
-    if (!state.inTopLayer) return 'not-top-layer';
-    if (state.topLayerChanged) return 'top-layer-changed';
-    if (state.styles.length === 0) return 'no-styles';
+    if (!isObject(state)) return 'invalid-state';
+    if (state.connected !== true) return 'detached';
+    if (state.inTopLayer !== true) return 'not-top-layer';
+    if (state.topLayerChanged !== false) return 'top-layer-changed';
+    if (!Array.isArray(state.styles) || state.styles.length === 0) return 'no-styles';
+    if (!isObject(state.styles[0])) return 'invalid-style';
     if (state.styles[0].pointerEvents === 'none') return 'pointer-events';
     for (const style of state.styles) {
       const problem = styleProblem(style);
       if (problem) return problem;
     }
+    if (!Array.isArray(state.rects) || state.rects.length === 0) return 'no-rects';
     for (const rect of state.rects) {
       const problem = rectProblem(rect, state.viewport);
       if (problem) return problem;
@@ -80,8 +119,15 @@
   function clickProblem(state, click, shownAt) {
     const problem = visibilityProblem(state);
     if (problem) return problem;
-    if (!(click.time - shownAt >= MIN_VISIBLE_MS)) return 'too-soon';
-    if (!state.rects.every((rect) => contains(rect, click.x, click.y))) return 'outside-control';
+    if (!isObject(click)) return 'invalid-click';
+    if (!isFiniteNumber(click.time) || !isFiniteNumber(shownAt)) return 'invalid-time';
+    const elapsed = click.time - shownAt;
+    if (!Number.isFinite(elapsed)) return 'invalid-time';
+    if (elapsed < MIN_VISIBLE_MS) return 'too-soon';
+    if (!isFiniteNumber(click.x) || !isFiniteNumber(click.y)) return 'invalid-click';
+    for (const rect of state.rects) {
+      if (!contains(rect, click.x, click.y)) return 'outside-control';
+    }
     return null;
   }
 
