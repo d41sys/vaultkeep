@@ -203,9 +203,7 @@ await trial.run(async () => {
     await app.find('Copied code of “Northwind Mail”');
     await until(async () => /^[0-9]{6}$/.test(await app.clipboard()), 'no code was copied');
     // Esc empties the search, then leaves the page.
-    await app.type('\u001b');
     await app.find('Harbor Code');
-    await app.type('\u001b');
     await app.find('Search items and tools', { role: 'AXTextField' });
   });
 
@@ -265,7 +263,6 @@ await trial.run(async () => {
     await look('generator-pin');
     await app.click('Copy');
     await app.find('Copied and listed');
-    await app.type('\u001b');
     await app.menu('Close');
     await search('Generated Passwords');
     await app.type('\r');
