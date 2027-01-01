@@ -55,6 +55,9 @@ struct VaultKeepMacApp: App {
                 Button("Import…") {
                     model.requestImport()
                 }
+                Button("Codes from Google Authenticator…") {
+                    model.requestCodeTransfer()
+                }
                 Button("Export as CSV…") {
                     model.requestExport(.csv)
                 }

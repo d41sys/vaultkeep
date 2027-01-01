@@ -177,7 +177,7 @@ struct CodeLinkRefusal: View {
         case .unsupported: "It asks for an algorithm or a number of digits that VaultKeep cannot make codes with."
         case .counterBased: "It is for counter-based codes. VaultKeep makes only codes that change with time."
         case .transfer:
-            "It is a transfer code from Google Authenticator. Use the setup link or QR code from the website instead."
+            "It is a transfer code from Google Authenticator. Choose File, Codes from Google Authenticator, and add a picture of it."
         }
     }
 }

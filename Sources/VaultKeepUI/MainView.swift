@@ -104,6 +104,9 @@ struct MainView: View {
             .sheet(isPresented: isImporting, onDismiss: focusSearch) {
                 LoginImportView(importer: model.loginImport, session: model.session)
             }
+            .sheet(isPresented: isTransferringCodes, onDismiss: focusSearch) {
+                CodeTransferView(transfer: model.codeTransfer, session: model.session, logins: model.credentials)
+            }
             .sheet(isPresented: isExporting, onDismiss: focusSearch) {
                 ExportView(exporter: model.itemExport)
                     .privacyCover()
@@ -122,12 +125,16 @@ struct MainView: View {
     }
 
     private var hasOpenSheet: Bool { editor != nil || large != nil || managesTags || isPairing || isPickingImport || isImporting.wrappedValue
-        || isExporting.wrappedValue || model.copySaver.isChoosing }
+        || isExporting.wrappedValue || model.codeTransfer.isOpen || model.copySaver.isChoosing }
 
     private var isImporting: Binding<Bool> {
         Binding(get: {
             if case .idle = model.loginImport.phase { false } else { true }
         }, set: { if !$0 { model.loginImport.close() } })
+    }
+
+    private var isTransferringCodes: Binding<Bool> {
+        Binding(get: { model.codeTransfer.isOpen }, set: { if !$0 { model.codeTransfer.close() } })
     }
 
     private var isExporting: Binding<Bool> {
@@ -170,6 +177,9 @@ struct MainView: View {
         case .importFile:
             showsActions = false
             isPickingImport = true
+        case .importCodes:
+            showsActions = false
+            model.codeTransfer.open()
         case .exportFile(let format):
             showsActions = false
             model.itemExport.start(format)
@@ -449,6 +459,7 @@ struct MainView: View {
             }
             Divider()
             Button("Import…", systemImage: "square.and.arrow.down", action: model.requestImport)
+            Button("Codes from Google Authenticator…", systemImage: "qrcode", action: model.requestCodeTransfer)
             Button("Export as CSV…", systemImage: "square.and.arrow.up") { model.requestExport(.csv) }
             Button("Export to KeePass…", systemImage: "square.and.arrow.up") { model.requestExport(.keePass) }
             Button("Save an Encrypted Copy…", systemImage: "lock.doc", action: model.requestEncryptedCopy)

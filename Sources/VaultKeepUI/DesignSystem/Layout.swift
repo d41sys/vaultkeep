@@ -63,6 +63,8 @@ enum VKLayout {
     static let editorWidth: CGFloat = 580
     /// Low enough to stay inside a window of `MacWindowSize.initial`.
     static let editorHeight: CGFloat = 500
+    /// The menu that says where a code from Google Authenticator goes.
+    static let codeTargetWidth: CGFloat = 220
 
     static let macControlHitArea: CGFloat = 28
     #if os(macOS)

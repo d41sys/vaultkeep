@@ -652,7 +652,7 @@ extension CodeImageImport.Problem {
         case .noCode(.counterBased):
             "This QR code is for counter-based codes. VaultKeep makes only codes that change with time."
         case .noCode(.transfer):
-            "This is a transfer code from Google Authenticator. Use the setup QR code from the website instead."
+            "This is a transfer code from Google Authenticator. Choose File, Codes from Google Authenticator, to take it over."
         }
     }
 }

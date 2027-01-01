@@ -125,6 +125,8 @@ A login can make the codes a website asks for in two-factor authentication. When
 - **A QR code.** Edit the login, then drop or paste an image of the QR code, or choose the file.
 - **A setup link you can click** (it starts with `otpauth:`). The Mac app opens, asks you to unlock if it is locked, and shows the service and account from the link. Choose a login or make a new one. Nothing is saved until you do. A login that has another code is replaced only after you agree. VaultKeep forgets a link that you have not used after 10 minutes.
 
+**From Google Authenticator.** In that app, choose Transfer accounts, then Export accounts, and take a picture of each QR code it shows. In VaultKeep for Mac, choose File, Codes from Google Authenticator, and drop, paste or choose the pictures. VaultKeep lists every account with the login it fits; you can choose another one, make a new login or leave it out. It says when a picture is missing. Saving makes a backup first, and a login that has another code is replaced only after you agree. Codes that count up with each use cannot be taken over. Then delete the pictures, also on your phone: who has one can make your codes.
+
 Any web page can send such a link, so add the code only if you asked the website for it. Another app on your Mac may also open `otpauth:` links, and then macOS decides which app gets them.
 
 To see every code at once, type One-Time Codes in the search of the Mac app and press Return. Favorites come first. Type to find a login, press Return or click to copy its code, and press Command-Return to open the login. In its last 5 seconds a code turns red, with the next one beside it. Logins in the archive are not listed.

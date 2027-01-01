@@ -71,6 +71,7 @@ public final class AppModel {
     /// The one-time-code set-up link the user clicked.
     public let codeLinks: CodeLinkRequests
     let loginImport: LoginImporter
+    let codeTransfer: CodeTransferImport
     let itemExport: ItemExporter
     let copySaver: EncryptedCopySaver
     /// What the menu bar asked of the main window.
@@ -160,6 +161,7 @@ public final class AppModel {
             await chooseFileToSave(named: "VaultKeep Copy.vaultkeep",
                                    of: UTType(filenameExtension: "vaultkeep") ?? .data)
         }
+        codeTransfer = CodeTransferImport(session: session)
         windowRequests = MainWindowRequests(session: session)
         quickSearch = QuickSearchPanel(defaults: defaults)
         folderBackup = FolderBackup(session: session, deviceID: device.id, defaults: defaults)
@@ -216,6 +218,8 @@ public final class AppModel {
     public func requestOpenPaste() { windowRequests.make(.paste) }
 
     public func requestImport() { windowRequests.make(.importFile) }
+
+    public func requestCodeTransfer() { windowRequests.make(.importCodes) }
 
     func requestTags() { windowRequests.make(.manageTags) }
 
