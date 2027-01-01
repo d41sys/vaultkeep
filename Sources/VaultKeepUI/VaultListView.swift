@@ -7,13 +7,13 @@ import VaultPlatform
 struct MainView: View {
     let model: AppModel
 
-    private enum Screen: Hashable { case passwords, paste, devices, settings }
+    private enum Screen: Hashable { case items, paste, devices, settings }
 
-    @State private var screen = Screen.passwords
+    @State private var screen = Screen.items
 
     var body: some View {
         TabView(selection: $screen) {
-            Tab("Passwords", systemImage: "key.fill", value: Screen.passwords) {
+            Tab("Items", systemImage: "key.fill", value: Screen.items) {
                 VaultListView(model: model)
             }
             Tab("Paste", systemImage: "text.bubble.fill", value: Screen.paste) {
@@ -34,40 +34,36 @@ struct VaultListView: View {
     let model: AppModel
 
     private enum EditorTarget: Identifiable {
-        case new
+        case new(ItemKind)
         case edit(Credential)
 
         var id: String {
             switch self {
-            case .new: "new"
+            case .new(let kind): kind.rawValue
             case .edit(let credential): credential.id.uuidString
             }
         }
     }
 
     @State private var search = ""
-    @State private var tagFilter: String?
+    @State private var filter = VaultFilter.all
     @State private var selection: UUID?
     @State private var editor: EditorTarget?
-    @State private var pendingDelete: Credential?
     @State private var errorMessage: String?
+    @State private var status = VKStatus()
 
-    private var allTags: [String] {
-        Set(model.credentials.flatMap(\.tags.value)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-    }
+    private var allTags: [String] { VaultFilter.tags(of: model.items) }
 
     private var filtered: [Credential] {
         let query = SearchQuery(search)
-        return model.credentials.ordered(by: model.loginOrder).filter { credential in
-            (tagFilter.map { credential.tags.value.contains($0) } ?? true) && credential.matches(query)
-        }
+        return model.items.filter { filter.includes($0) && $0.matches(query) }.ordered(by: model.loginOrder)
     }
 
     var body: some View {
         NavigationSplitView {
             list
                 .searchable(text: $search, prompt: "Title, username, website or tag")
-                .navigationTitle("Passwords")
+                .navigationTitle(filter.title)
                 .toolbar { toolbar }
         } detail: {
             if let selection, model.credential(selection) != nil {
@@ -75,36 +71,35 @@ struct VaultListView: View {
                     editor = model.credential(selection).map(EditorTarget.edit)
                 }, onToggleFavorite: {
                     if let credential = model.credential(selection) { toggleFavorite(credential) }
+                }, onToggleArchive: {
+                    if let credential = model.credential(selection) { toggleArchive(credential) }
+                }, onDelete: {
+                    make(.delete(selection))
                 })
                 .id(selection)
             } else {
-                ContentUnavailableView("No login selected", systemImage: "key",
-                                       description: Text("Choose a login to see its details."))
+                ContentUnavailableView("No item selected", systemImage: "key",
+                                       description: Text("Choose an item to see its details."))
             }
         }
+        .vkStatusBanner(status)
         .onChange(of: search) { model.session.noteActivity() }
         .onChange(of: model.loginOrder) { model.session.noteActivity() }
         .onChange(of: selection) { model.session.noteActivity() }
         .onChange(of: allTags) { _, tags in
-            if let tagFilter, !tags.contains(tagFilter) { self.tagFilter = nil }
+            if case .tag(let tag) = filter, !tags.contains(tag) { filter = .all }
         }
+        .onChange(of: filter) { model.session.noteActivity() }
         .sheet(item: $editor) { target in
             Group {
                 switch target {
-                case .new:
-                    CredentialEditorView(model: model, existing: nil) { selection = $0 }
+                case .new(let kind):
+                    CredentialEditorView(model: model, existing: nil, prefill: CredentialDraft(kind: kind), onSaved: show)
                 case .edit(let credential):
-                    CredentialEditorView(model: model, existing: credential) { selection = $0 }
+                    CredentialEditorView(model: model, existing: credential, onSaved: show)
                 }
             }
             .privacyCover()
-        }
-        .confirmationDialog("Delete “\(pendingDelete?.displayTitle ?? "")”?",
-                            isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
-                            titleVisibility: .visible, presenting: pendingDelete) { credential in
-            Button("Delete", role: .destructive) { delete(credential) }
-        } message: { _ in
-            Text("The login is also removed from your paired devices.")
         }
         .errorAlert($errorMessage)
     }
@@ -121,22 +116,26 @@ struct VaultListView: View {
                 }
             }
             if !others.isEmpty {
-                Section(favorites.isEmpty ? "Logins" : "Other logins") {
+                Section(favorites.isEmpty ? "Items" : "Other items") {
                     ForEach(others) { row($0) }
                 }
             }
         }
         .overlay {
-            if model.credentials.isEmpty {
+            if model.items.isEmpty {
                 ContentUnavailableView {
-                    Label("No passwords yet", systemImage: "key")
+                    Label("No items yet", systemImage: "key")
                 } description: {
-                    Text("Add a login, or paste one in the Paste tab.")
+                    Text("Add a login, a secure note or a card, or paste a login in the Paste tab.")
                 } actions: {
-                    Button("Add login") { editor = .new }
+                    Button("New Login") { editor = .new(.login) }
                 }
             } else if items.isEmpty {
-                ContentUnavailableView.search(text: search)
+                if search.allSatisfy(\.isWhitespace) {
+                    ContentUnavailableView(filter.emptyTitle, systemImage: filter.systemImage)
+                } else {
+                    ContentUnavailableView.search(text: search)
+                }
             }
         }
     }
@@ -147,11 +146,18 @@ struct VaultListView: View {
         }
         .swipeActions(edge: .trailing) {
             Button {
-                pendingDelete = credential
+                make(.delete(credential.id))
             } label: {
                 Label("Delete", systemImage: "trash")
             }
             .tint(.red)
+            Button {
+                toggleArchive(credential)
+            } label: {
+                Label(credential.archived.value ? "Unarchive" : "Archive",
+                      systemImage: credential.archived.value ? "tray.and.arrow.up" : "archivebox")
+            }
+            .tint(.purple)
             Button {
                 toggleFavorite(credential)
             } label: {
@@ -161,66 +167,61 @@ struct VaultListView: View {
             .tint(.yellow)
         }
         .swipeActions(edge: .leading) {
-            if !credential.password.value.isEmpty {
-                Button {
-                    model.copy(credential.password.value)
-                } label: {
-                    Label("Copy password", systemImage: "key")
+            ForEach(ItemCopy.allCases.prefix(2), id: \.self) { copy in
+                if let source = copy.source(in: credential) {
+                    Button("Copy \(source.name)", systemImage: copy.systemImage(for: credential.kind)) {
+                        model.copy(source.value())
+                    }
+                    .tint(copy == .main ? .blue : .indigo)
                 }
-                .tint(.blue)
-            }
-            if !credential.username.value.isEmpty {
-                Button {
-                    model.copy(credential.username.value)
-                } label: {
-                    Label("Copy username", systemImage: "person")
-                }
-                .tint(.indigo)
             }
         }
         .contextMenu {
-            if !credential.username.value.isEmpty {
-                Button("Copy username", systemImage: "person") { model.copy(credential.username.value) }
-            }
-            if !credential.password.value.isEmpty {
-                Button("Copy password", systemImage: "key") { model.copy(credential.password.value) }
-            }
-            if let totp = credential.totp {
-                Button("Copy one-time code", systemImage: "clock") { model.copy(totp.code()) }
+            ForEach(ItemCopy.allCases, id: \.self) { copy in
+                if let source = copy.source(in: credential) {
+                    Button("Copy \(source.name)", systemImage: copy.systemImage(for: credential.kind)) {
+                        model.copy(source.value())
+                    }
+                }
             }
             Divider()
             Button(credential.favorite.value ? "Remove from favorites" : "Add to favorites",
                    systemImage: credential.favorite.value ? "star.slash" : "star") { toggleFavorite(credential) }
             Button("Edit", systemImage: "pencil") { editor = .edit(credential) }
-            Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = credential }
+            Button(credential.archived.value ? "Unarchive" : "Archive",
+                   systemImage: credential.archived.value ? "tray.and.arrow.up" : "archivebox") { toggleArchive(credential) }
+            Button("Delete", systemImage: "trash", role: .destructive) { make(.delete(credential.id)) }
         }
     }
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
-            Button {
-                editor = .new
-            } label: {
-                Label("Add login", systemImage: "plus")
+            Menu("New item", systemImage: "plus") {
+                ForEach(ItemKind.allCases, id: \.self) { kind in
+                    Button("New \(kind.title)", systemImage: kind.systemImage) { editor = .new(kind) }
+                        .keyboardShortcut(kind.newShortcut)
+                }
             }
-            .keyboardShortcut("n", modifiers: .command)
         }
         ToolbarItem {
             Menu {
-                Picker("Tag", selection: $tagFilter) {
-                    Text("All logins").tag(String?.none)
-                    ForEach(allTags, id: \.self) { tag in
-                        Text(tag).tag(String?.some(tag))
-                    }
+                Picker("Show", selection: $filter) {
+                    ForEach(VaultFilter.fixed, id: \.self) { Label($0.title, systemImage: $0.systemImage).tag($0) }
                 }
                 .pickerStyle(.inline)
+                if !allTags.isEmpty {
+                    Picker("Tags", selection: $filter) {
+                        ForEach(allTags, id: \.self) { Label($0, systemImage: "tag").tag(VaultFilter.tag($0)) }
+                    }
+                    .pickerStyle(.inline)
+                }
                 LoginOrderPicker(order: Bindable(model).loginOrder)
                     .pickerStyle(.inline)
             } label: {
-                Label(tagFilter ?? "Filter and sort",
-                      systemImage: tagFilter == nil ? "line.3.horizontal.decrease.circle"
-                                                    : "line.3.horizontal.decrease.circle.fill")
+                Label(filter == .all ? "Filter and sort" : filter.title,
+                      systemImage: filter == .all ? "line.3.horizontal.decrease.circle"
+                                                  : "line.3.horizontal.decrease.circle.fill")
             }
         }
         ToolbarItem {
@@ -234,11 +235,25 @@ struct VaultListView: View {
         reportingErrors(to: $errorMessage) { try model.session.update(credential.id, to: draft) }
     }
 
-    private func delete(_ credential: Credential) {
+    private func toggleArchive(_ credential: Credential) {
+        make(.setArchived(credential.id, !credential.archived.value))
+    }
+
+    /// The banner says what was done and offers to undo it.
+    private func make(_ change: ItemChange) {
         reportingErrors(to: $errorMessage) {
-            try model.session.delete(credential.id)
-            if selection == credential.id { selection = nil }
+            try change.make(in: model.session)
+            if case .delete(let id) = change, selection == id { selection = nil }
+            status.show(change.message) {
+                reportingErrors(to: $errorMessage) { try change.undo(in: model.session) }
+            }
         }
+    }
+
+    /// Shows an item that was just saved, whatever the filter was.
+    private func show(_ id: UUID) {
+        if let item = model.credential(id) { filter = filter.showing(item) }
+        selection = id
     }
 }
 
@@ -246,41 +261,50 @@ struct VaultListView: View {
 
 struct CredentialRow: View {
     let credential: Credential
-
-    private var subtitle: String? {
-        if !credential.username.value.isEmpty { return credential.username.value }
-        return credential.primaryHost
-    }
+    /// At the end of the row, in place of the marks.
+    var note: String?
 
     var body: some View {
+        let subtitle = credential.subtitle
         HStack(spacing: 11) {
-            MonogramAvatar(title: credential.displayTitle, seed: credential.avatarSeed, size: .medium)
+            MonogramAvatar(credential, size: .medium)
             VStack(alignment: .leading, spacing: 2) {
                 Text(credential.displayTitle)
                     .font(.body.weight(.medium))
                     .lineLimit(1)
-                if let subtitle {
-                    Text(subtitle)
+                if !subtitle.text.isEmpty {
+                    Text(subtitle.text)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .accessibilityLabel(subtitle.spoken)
                 }
             }
             Spacer(minLength: 4)
-            HStack(spacing: 6) {
-                if credential.totp != nil {
-                    Image(systemName: "clock")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .help("Has one-time code")
-                        .accessibilityLabel("Has one-time code")
-                }
-                if credential.favorite.value {
-                    Image(systemName: "star.fill")
-                        .font(.caption)
-                        .foregroundStyle(.yellow)
-                        .accessibilityLabel("Favorite")
-                }
+            if let note {
+                Text(note)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } else {
+                marks
+            }
+        }
+    }
+
+    private var marks: some View {
+        HStack(spacing: 6) {
+            if credential.totp != nil {
+                Image(systemName: "clock")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .help("Has one-time code")
+                    .accessibilityLabel("Has one-time code")
+            }
+            if credential.favorite.value {
+                Image(systemName: "star.fill")
+                    .font(.caption)
+                    .foregroundStyle(.yellow)
+                    .accessibilityLabel("Favorite")
             }
         }
     }

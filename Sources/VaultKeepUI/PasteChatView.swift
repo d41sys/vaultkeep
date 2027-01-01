@@ -185,7 +185,7 @@ struct DraftCard: View {
                             .fontWeight(.medium)
                             .foregroundStyle(VKTextColor.warning)
                         if duplicates.count == 1 {
-                            Text(label(for: duplicates[0]))
+                            Text(duplicates[0].choiceLabel)
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -199,7 +199,7 @@ struct DraftCard: View {
                         get: { item.updateTarget ?? duplicates[0].id },
                         set: { item.updateTarget = $0 })) {
                         ForEach(duplicates) { duplicate in
-                            Text(label(for: duplicate)).tag(duplicate.id)
+                            Text(duplicate.choiceLabel).tag(duplicate.id)
                         }
                     }
                 }
@@ -218,11 +218,6 @@ struct DraftCard: View {
                 }
             }
         }
-    }
-
-    private func label(for credential: Credential) -> String {
-        credential.username.value.isEmpty ? credential.displayTitle
-                                          : "\(credential.displayTitle) · \(credential.username.value)"
     }
 
     private func target(among duplicates: [Credential]) -> Credential {

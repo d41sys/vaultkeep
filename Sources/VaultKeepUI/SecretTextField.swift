@@ -25,6 +25,95 @@ struct SecretTextField: View {
 #if os(macOS)
 import AppKit
 
+/// Several lines of text that may be a secret: the text of a secure note, the notes of a login. Copy and Cut work as in
+/// `SecretTextField`. It is as high as its text, and at least as high as `minHeight`. Without a binding it is read only.
+struct SecretTextArea: View {
+    let text: String
+    var edit: ((String) -> Void)?
+    var minHeight: CGFloat = 0
+    let onCopy: (String) -> Bool
+
+    init(text: String, onCopy: @escaping (String) -> Bool) {
+        self.text = text
+        self.onCopy = onCopy
+    }
+
+    init(text: Binding<String>, minHeight: CGFloat, onCopy: @escaping (String) -> Bool) {
+        self.text = text.wrappedValue
+        edit = { text.wrappedValue = $0 }
+        self.minHeight = minHeight
+        self.onCopy = onCopy
+    }
+
+    var body: some View {
+        MacSecretTextArea(text: text, edit: edit, minHeight: minHeight, onCopy: onCopy)
+            // The first line stands where that of a `Text` would.
+            .alignmentGuide(.firstTextBaseline) { _ in MacSecretTextArea.font.ascender.rounded() }
+    }
+}
+
+private struct MacSecretTextArea: NSViewRepresentable {
+    static let font = NSFont.preferredFont(forTextStyle: .body)
+
+    let text: String
+    let edit: ((String) -> Void)?
+    let minHeight: CGFloat
+    let onCopy: (String) -> Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> SecretFieldEditor {
+        let view = SecretFieldEditor(isFieldEditor: false)
+        view.isEditable = edit != nil
+        view.font = Self.font
+        view.textColor = .labelColor
+        // `vkField` draws the surface and the ring.
+        view.drawsBackground = false
+        view.focusRingType = .none
+        // SwiftUI sets its height. Resizing itself, it would leave the top of a tall field empty.
+        view.isVerticallyResizable = false
+        view.textContainerInset = .zero
+        view.textContainer?.lineFragmentPadding = 0
+        view.textContainer?.widthTracksTextView = true
+        view.onCopy = { [coordinator = context.coordinator] in coordinator.parent.onCopy($0) }
+        view.string = text
+        view.delegate = context.coordinator
+        return view
+    }
+
+    func updateNSView(_ view: SecretFieldEditor, context: Context) {
+        context.coordinator.parent = self
+        guard view.string != text else { return }
+        view.string = text
+        // The recorded edits belong to the replaced text.
+        view.undoHistory.removeAllActions()
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: SecretFieldEditor, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
+        // An empty last line has no height of its own.
+        let measured = text.isEmpty || text.last?.isNewline == true ? text + " " : text
+        let height = (measured as NSString).boundingRect(
+            with: CGSize(width: width, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: Self.font]).height
+        return CGSize(width: width, height: max(height.rounded(.up), minHeight))
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: MacSecretTextArea
+
+        init(_ parent: MacSecretTextArea) { self.parent = parent }
+
+        func textDidChange(_ notification: Notification) {
+            guard let view = notification.object as? NSTextView else { return }
+            parent.edit?(view.string)
+            // Once the view has grown by the new line, which is out of sight until then.
+            Task { view.scrollRangeToVisible(view.selectedRange()) }
+        }
+    }
+}
+
 private struct MacSecretTextField: NSViewRepresentable {
     let title: String
     @Binding var text: String
@@ -62,8 +151,15 @@ private struct MacSecretTextField: NSViewRepresentable {
 
     func updateNSView(_ field: NSTextField, context: Context) {
         context.coordinator.parent = self
-        guard field.stringValue != text else { return }
+        let old = field.stringValue
+        guard old != text else { return }
+        let caret = field.currentEditor()?.selectedRange.location
         field.stringValue = text
+        // A card number is grouped anew while it is typed.
+        if let caret {
+            field.currentEditor()?.selectedRange = NSRange(location: CardNumberText.caret(after: caret, in: old, movedTo: text),
+                                                           length: 0)
+        }
         // The recorded edits belong to the replaced text.
         (field.cell as? SecretFieldCell)?.editor.undoHistory.removeAllActions()
     }
@@ -142,9 +238,24 @@ private final class SecretFieldEditor: NSTextView {
         return true
     }
 
-    convenience init() {
+    // On its own, not as the editor of a field, Tab and Esc leave it as they leave a field. Option-Tab types a tab.
+    override func insertTab(_ sender: Any?) {
+        if isFieldEditor { super.insertTab(sender) } else { window?.selectNextKeyView(self) }
+    }
+
+    override func insertBacktab(_ sender: Any?) {
+        if isFieldEditor { super.insertBacktab(sender) } else { window?.selectPreviousKeyView(self) }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        // While a letter is being composed, Esc ends that.
+        let isEscape = event.charactersIgnoringModifiers == "\u{1b}"
+        if isEscape, !isFieldEditor, !hasMarkedText() { nextResponder?.keyDown(with: event) } else { super.keyDown(with: event) }
+    }
+
+    convenience init(isFieldEditor: Bool = true) {
         self.init(frame: .zero)
-        isFieldEditor = true
+        self.isFieldEditor = isFieldEditor
         isRichText = false
         allowsUndo = true
         isAutomaticSpellingCorrectionEnabled = false

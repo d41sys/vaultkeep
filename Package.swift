@@ -55,6 +55,6 @@ let package = Package(
         .testTarget(name: "VaultSyncTests", dependencies: ["VaultSync"]),
         .testTarget(name: "VaultBrowserTests", dependencies: ["VaultBrowser", "LocalTransport"]),
         .testTarget(name: "VaultPlatformTests", dependencies: ["VaultPlatform"]),
-        .testTarget(name: "VaultKeepUITests", dependencies: ["VaultKeepUI", "VaultCore"]),
+        .testTarget(name: "VaultKeepUITests", dependencies: ["VaultKeepUI", "VaultCore", "VaultPlatform"]),
     ]
 )

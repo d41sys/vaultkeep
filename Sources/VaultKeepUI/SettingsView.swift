@@ -107,6 +107,11 @@ public struct SettingsView: View {
                 } label: {
                     Label("Backups", systemImage: "clock.arrow.circlepath")
                 }
+                NavigationLink {
+                    RecentlyDeletedView(model: model)
+                } label: {
+                    Label("Recently Deleted", systemImage: "trash")
+                }
             }
         }
         .formStyle(.grouped)
@@ -289,18 +294,18 @@ public struct SettingsView: View {
     private var shortcuts: some View {
         Section {
             shortcutRow("Move through the list", .init(.upArrow, modifiers: []), .init(.downArrow, modifiers: []))
-            shortcutRow("Copy the selected password", .init(.return, modifiers: []))
-            shortcutRow("Copy the selected username", .init(.return, modifiers: .command))
+            shortcutRow("Copy the password, card number or text", .init(.return, modifiers: []))
+            shortcutRow("Copy the username or name on card", .init(.return, modifiers: .command))
             shortcutRow("Show all actions", .init("k", modifiers: .command))
-            shortcutRow("New Login", .init("n", modifiers: .command))
-            shortcutRow("Find Logins", .init("f", modifiers: .command))
+            ForEach(ItemKind.allCases, id: \.self) { shortcutRow("New \($0.title)", $0.newShortcut) }
+            shortcutRow("Find Items", .init("f", modifiers: .command))
             shortcutRow("Paste & Parse", .init("p", modifiers: [.shift, .command]))
             shortcutRow("Lock Vault", .init("l", modifiers: [.control, .command]))
             shortcutRow("Settings", .init(",", modifiers: .command))
         } header: {
             Text("Keyboard Shortcuts")
         } footer: {
-            Text("The Login menu in the menu bar lists every action for the selected login.")
+            Text("The Item menu in the menu bar lists every action for the selected item.")
                 .vkFooter()
         }
     }

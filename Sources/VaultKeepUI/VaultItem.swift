@@ -4,7 +4,7 @@ import VaultCore
 
 /// A page of the main window besides the search, listed there like a login.
 enum VaultTool: CaseIterable, Identifiable {
-    case paste, generated, devices
+    case paste, generated, devices, deleted
 
     var id: Self { self }
 
@@ -13,6 +13,7 @@ enum VaultTool: CaseIterable, Identifiable {
         case .paste: "Paste & Parse"
         case .generated: "Generated Passwords"
         case .devices: "Devices & Sync"
+        case .deleted: "Recently Deleted"
         }
     }
 
@@ -21,6 +22,7 @@ enum VaultTool: CaseIterable, Identifiable {
         case .paste: "text.bubble"
         case .generated: "wand.and.stars"
         case .devices: "laptopcomputer.and.iphone"
+        case .deleted: "trash"
         }
     }
 
@@ -29,28 +31,7 @@ enum VaultTool: CaseIterable, Identifiable {
         case .paste: "Turn notes, messages or exports into logins. Everything is read on this Mac."
         case .generated: "Passwords generated in Chrome, also when the login was never saved."
         case .devices: "Sync directly between your own devices. Nothing passes through a server."
-        }
-    }
-}
-
-/// Which logins the search looks through.
-enum VaultFilter: Hashable {
-    case all, favorites
-    case tag(String)
-
-    var title: String {
-        switch self {
-        case .all: "All Logins"
-        case .favorites: "Favorites"
-        case .tag(let tag): tag
-        }
-    }
-
-    func includes(_ credential: Credential) -> Bool {
-        switch self {
-        case .all: true
-        case .favorites: credential.favorite.value
-        case .tag(let tag): credential.tags.value.contains(tag)
+        case .deleted: "Put back what you deleted in the last \(Credential.daysInTrash) days."
         }
     }
 }
@@ -79,7 +60,15 @@ enum VaultItem: Identifiable {
         }
     }
 
-    /// Favorites, other logins and tools; while searching, one list of logins with the best matches first.
+    /// What to select once `id` leaves the list: the saved item after it, or else the one before it. Never a tool,
+    /// which the next Return would open.
+    static func selection(afterRemoving id: ID, from items: [VaultItem]) -> ID? {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return nil }
+        func isSaved(_ item: VaultItem) -> Bool { if case .login = item { true } else { false } }
+        return (items[(index + 1)...].first(where: isSaved) ?? items[..<index].last(where: isSaved))?.id
+    }
+
+    /// Favorites, other items and tools; while searching, one list of items with the best matches first.
     static func sections(_ credentials: [Credential], filter: VaultFilter, order: LoginOrder,
                          search: String) -> [VKRowSection<VaultItem>] {
         let query = SearchQuery(search)
@@ -91,7 +80,7 @@ enum VaultItem: Identifiable {
         }
         if filter == .all, query.isEmpty {
             add("Favorites", logins.filter(\.favorite.value).map(VaultItem.login))
-            add("Logins", logins.filter { !$0.favorite.value }.map(VaultItem.login))
+            add("Items", logins.filter { !$0.favorite.value }.map(VaultItem.login))
         } else {
             add(query.isEmpty ? filter.title : "Results", logins.map(VaultItem.login))
         }
@@ -167,7 +156,7 @@ private struct TitleAndAccount: Layout {
     }
 }
 
-/// A login on one line: monogram, title with its marks, the account, and what the caller adds at the end.
+/// An item on one line: its picture, title with its marks, what tells it apart, and what the caller adds at the end.
 struct LoginRow<Marks: View, Trailing: View>: View {
     let credential: Credential
     /// At the trailing edge the accounts of a list end in one line. Beside the title they stay where they are when
@@ -177,16 +166,17 @@ struct LoginRow<Marks: View, Trailing: View>: View {
     @ViewBuilder let trailing: Trailing
 
     var body: some View {
-        let account = credential.username.value.isEmpty ? credential.primaryHost ?? "" : credential.username.value
+        let account = credential.subtitle
         HStack(spacing: VKSpace.xs) {
-            MonogramAvatar(title: credential.displayTitle, seed: credential.avatarSeed, size: .small)
+            MonogramAvatar(credential, size: .small)
             Group {
-                if account.isEmpty || account == credential.displayTitle {
+                if account.text.isEmpty || account.text == credential.displayTitle {
                     title(spoken: credential.displayTitle)
                 } else {
                     TitleAndAccount(accountAlignment: accountAlignment) {
                         title(spoken: credential.displayTitle)
-                        Text(account)
+                        Text(account.text)
+                            .accessibilityLabel(account.spoken)
                             .fontWeight(.regular)
                             .foregroundStyle(.secondary)
                             .truncationMode(.middle)

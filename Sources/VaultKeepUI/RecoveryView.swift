@@ -147,7 +147,7 @@ struct BackupRecoveryForm: View {
 
     private var opener: some View {
         VStack(spacing: VKSpace.sm) {
-            explanation("Open a backup to get your logins back. Nothing is replaced until you confirm it.")
+            explanation("Open a backup to get your items back. Nothing is replaced until you confirm it.")
             HStack {
                 Text("Backup")
                 Spacer(minLength: VKSpace.xs)
@@ -208,11 +208,11 @@ struct BackupRecoveryForm: View {
             }
             .multilineTextAlignment(.center)
             if opened.logins.isEmpty {
-                Text("This backup has no logins.")
+                Text("This backup has no items.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             } else {
-                List(opened.logins) { LoginSummary(login: $0) }
+                List(opened.logins) { ItemSummary(item: $0) }
                     .scrollContentBackground(.hidden)
                     .frame(height: VKLayout.recoveryListHeight)
                     .background(VKSurface.subtle)
@@ -233,7 +233,7 @@ struct BackupRecoveryForm: View {
             Button("Cancel", role: .cancel) {}
             Button("Replace Vault", role: .destructive, action: replace)
         } message: {
-            Text("Backup from \(opened.date.backupTitle), with \(opened.logins.count == 1 ? "1 login" : "\(opened.logins.count) logins").\n"
+            Text("Backup from \(opened.date.backupTitle), with \(opened.logins.count == 1 ? "1 item" : "\(opened.logins.count) items").\n"
                  + currentFile(opened)
                  + (opened.currentFileDate == nil ? "" : "\nThe current file is kept as a copy."))
         }

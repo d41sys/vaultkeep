@@ -86,7 +86,7 @@ struct CommandApprovalPrompt: View {
             .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.md))
 
             Text(request.coversSession
-                 ? "Everything started in this terminal session can read and change your logins until the approval ends."
+                 ? "Everything started in this terminal session can read your items and change your logins until the approval ends."
                  : "This program does not run in a terminal session of its own, so the approval is for this command only.")
                 .font(.callout)
                 .foregroundStyle(.secondary)

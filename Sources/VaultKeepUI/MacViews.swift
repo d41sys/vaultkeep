@@ -280,9 +280,11 @@ public struct QuickSearchView: View {
     }
 
     private func copyActions(_ credential: Credential) -> [VKAction] {
-        [LoginCommand.copyPassword, .copyUsername, .copyCode].compactMap { command in
+        [LoginCommand.copyMain, .copyName, .copyCode].compactMap { command in
             command.source(in: credential).map { source in
-                VKAction(title: command.title, systemImage: command.systemImage) { copy(source.value(), source.name) }
+                VKAction(title: command.title(for: credential), systemImage: command.systemImage(for: credential)) {
+                    copy(source.value(), source.name)
+                }
             }
         }
     }
@@ -482,9 +484,7 @@ struct SavePrompt: View {
                             Text("Choose a login").tag(UUID?.none)
                         }
                         ForEach(request.duplicates) { credential in
-                            Text(credential.username.value.isEmpty ? credential.displayTitle
-                                                                   : "\(credential.displayTitle) · \(credential.username.value)")
-                                .tag(UUID?.some(credential.id))
+                            Text(credential.choiceLabel).tag(UUID?.some(credential.id))
                         }
                     }
                     Text("The submitted username and password replace the selected login's; its old password stays in its history.")

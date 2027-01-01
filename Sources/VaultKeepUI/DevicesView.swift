@@ -51,7 +51,7 @@ struct DevicesView: View {
                     model.session.noteActivity()
                 }
             } message: { _ in
-                Text("The devices stop syncing. Logins already on that device stay there.")
+                Text("The devices stop syncing. Items already on that device stay there.")
             }
         #else
         iosBody
@@ -195,7 +195,7 @@ struct DevicesView: View {
                     model.session.noteActivity()
                 }
             } message: { _ in
-                Text("The devices stop syncing. Logins already on that device stay there.")
+                Text("The devices stop syncing. Items already on that device stay there.")
             }
         }
     }
