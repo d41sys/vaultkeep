@@ -924,8 +924,9 @@ import Testing
                              details: File.login(username: "bob", password: "pw"))
         vault.apply(try preview([item], vault).batch(choices: [1: .add]))
 
-        #expect(vault.credentials.map(\.urls.value).sorted { $0[0] < $1[0] }
-            == [["http://nas.example.com"], ["https://example.com"]])
+        let addresses: [String] = vault.credentials.flatMap(\.urls.value)
+        #expect(addresses.sorted() == ["http://nas.example.com", "https://example.com"])
+        #expect(vault.credentials.count == 2)
         #expect(try preview([item], vault).alreadySaved == [1])
     }
 

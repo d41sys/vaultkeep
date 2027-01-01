@@ -247,6 +247,19 @@ private struct MarkedFile {
         return item
     }
 
+    /// Every text of a row. Added part by part: older compilers give up on one long sum.
+    private static func texts(of row: ImportPreview.Addition) -> [String] {
+        let draft = row.draft, card = draft.card
+        var texts = [draft.title, draft.username, draft.password, draft.notes, draft.totpSecret]
+        texts += draft.urls
+        texts += draft.tags
+        texts += [card.holder, card.number, card.expiry, card.code, card.pin]
+        texts.append(card.expiry.split(separator: "/").reversed().joined(separator: "-"))
+        for field in draft.customFields { texts += [field.name, field.value] }
+        texts += row.history.map(\.password)
+        return texts
+    }
+
     /// The values that are neither in their login nor listed.
     func missing() throws -> [String] {
         let contents = try LoginImport(onePif: Data(text.utf8), attached: attached)
@@ -263,13 +276,7 @@ private struct MarkedFile {
                     // The month and year beside the sections of a card can be its date.
                     || name.hasPrefix("expiry_") && draft?.card.expiry.contains(value) == true
             case .value(let value):
-                let all = draft.map {
-                    [$0.title, $0.username, $0.password, $0.notes, $0.totpSecret] + $0.urls + $0.tags
-                        + [$0.card.holder, $0.card.number, $0.card.expiry, $0.card.expiry.split(separator: "/").reversed().joined(separator: "-"),
-                           $0.card.code, $0.card.pin]
-                        + $0.customFields.flatMap { [$0.name, $0.value] } + row!.history.map(\.password)
-                } ?? []
-                isThere = all.contains { $0.contains(value) }
+                isThere = row.map(Self.texts)?.contains { $0.contains(value) } == true
             case .listed(let value):
                 isThere = omitted.contains { $0.number == number && "\($0.what)".contains(value) }
             }

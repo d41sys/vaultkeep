@@ -59,6 +59,8 @@ struct KeePassPasswordStep: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                // The name of the field takes the place of the text.
+                .accessibilityValue(keyFileName)
                 .vkField("Key file") {
                     VKIconButton(title: "Remove key file", systemImage: "minus.circle", action: onRemoveKeyFile)
                 }
