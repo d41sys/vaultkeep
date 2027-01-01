@@ -37,11 +37,15 @@ const pages = {
   // Fields that say nothing about what they are for.
   '/odd': form(['<p>A <input name="a1"></p>', '<p>B <input name="a2"></p>', '<p>C <input name="a3" type="password"></p>'], 'Go'),
   '/odd-frame': '<iframe src="/odd" width="600" height="300"></iframe>',
+  '/private': '<p>Signed in</p>',
+  '/picture': '<p>A picture</p><img src="https://mail.northwind.example/private">',
   '/done': '<p id="done">Thank you</p>',
 };
 
 export async function openSite(folder) {
   const submitted = [];
+  const signIns = [];
+  let signInAs;
   const answer = async (request, response) => {
     if (request.method === 'POST') {
       let body = '';
@@ -49,6 +53,16 @@ export async function openSite(folder) {
       submitted.push(Object.fromEntries(new URLSearchParams(body)));
     }
     const { pathname } = new URL(request.url, 'http://site');
+    // Has Chrome itself ask who it is, with its own window.
+    if (pathname === '/private') {
+      const given = request.headers.authorization?.replace('Basic ', '');
+      const who = given && Buffer.from(given, 'base64').toString();
+      signIns.push(who ?? '');
+      if (who !== signInAs) {
+        response.writeHead(401, { 'www-authenticate': 'Basic realm="Trial", charset="UTF-8"', 'content-type': 'text/html' });
+        return response.end('<p>Refused</p>');
+      }
+    }
     const page = pages[pathname];
     response.writeHead(page ? 200 : 404, { 'content-type': 'text/html; charset=utf-8' });
     response.end(`<!doctype html><title>Trial site</title><meta name="color-scheme" content="light dark">
@@ -68,6 +82,10 @@ export async function openSite(folder) {
     securePort,
     /** What was submitted since the last call: one object of fields for each form. */
     submitted: () => submitted.splice(0),
+    /** Opens /private to `who` ("username:password") only. */
+    letIn: (who) => { signInAs = who; },
+    /** Who asked for /private since the last call, in order; empty for a request that said nothing. */
+    signIns: () => signIns.splice(0),
     close: () => { for (const server of servers) { server.close(); server.closeAllConnections(); } },
   };
 }

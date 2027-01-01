@@ -30,6 +30,7 @@ public enum BrowserAction: String, Codable, Sendable, CaseIterable {
     case checkSite = "check-site"
     case getCards = "get-cards"
     case fillCard = "fill-card"
+    case signIn = "sign-in"
     /// Brings the open window to the front, if there is one.
     case showPrompt = "show-prompt"
 }
@@ -234,6 +235,13 @@ public enum BrowserPayload {
         }
     }
 
+    /// `sign-in`.
+    public struct SignIn: Codable, Equatable, Sendable {
+        /// Full URL of the page or frame for which the browser itself would ask for a username and password.
+        public var url: String
+        public init(url: String) { self.url = url }
+    }
+
     /// What the new-password fields of a page say about the password, as the page wrote it. Not to be trusted.
     public struct PageRules: Codable, Equatable, Sendable {
         /// The longest `passwordRules` taken, in UTF-16 units, as the page counts them.
@@ -371,6 +379,15 @@ public enum BrowserResult {
         }
         /// Nil when the user declined.
         public var card: Card?
+    }
+
+    public struct SignIn: Codable, Equatable, Sendable {
+        public struct Login: Codable, Equatable, Sendable {
+            public var username: String
+            public var password: String
+        }
+        /// Nil when the user chose none.
+        public var login: Login?
     }
 
     public struct GeneratedPassword: Codable, Equatable, Sendable {

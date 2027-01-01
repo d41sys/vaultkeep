@@ -144,6 +144,15 @@ extension ID shown in `chrome://extensions` (`chrome-extension://jnpmkdcgfenmdid
   password goes into a field that shows its text, the page's menu asks. The same site rules apply as for any fill, also
   in frames, and only your choice in Chrome's menu starts it, not a page. Needs the `contextMenus` permission, for which
   Chrome shows no warning.
+- **Sign in where Chrome itself asks for a password**, a switch in the popup that is off at first. Routers, test servers
+  and some company pages have no login form; Chrome opens a window of its own instead. With the switch on, VaultKeep asks
+  first: it shows the address, warns if the connection is not encrypted, and lists the logins that fit. Choose one, or
+  click **Cancel** and Chrome's window opens as before. Chrome's window also comes at once when no login fits, when the app
+  is closed or locked or has another question open, for a proxy, for a tab that is not in front, and when the site refuses
+  the login you chose. Only the page and frames of its own origin get a login, never a picture or a script. This needs
+  the permissions `webRequest`, by which Chrome tells the extension about such a page, and `webRequestAuthProvider`, which
+  lets it answer. Chrome gives neither without access to all sites (`host_permissions`), which the extension's buttons in
+  login forms need as well, so the warning Chrome shows stays the same. The extension listens to no other request.
 - When you submit a form with a password VaultKeep does not have, the app asks whether to save it or update an
   existing login. It asks only after you click or press Enter; a page that submits a form by itself does not count.
 - **Never for this site** in that prompt stops the offers on exactly that scheme, host and port: the `http` page, another

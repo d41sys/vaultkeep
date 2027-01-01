@@ -84,10 +84,15 @@ export class Chrome {
 
   has(targetId) { return this.#targets.has(targetId); }
 
+  /** Opens `url` in a new tab, in front, and does not wait for it: Chrome may have a question first. */
+  async start(url) {
+    const { targetId } = await this.send('Target.createTarget', { url });
+    return this.#attach(targetId);
+  }
+
   /** Opens `url` in a new tab, in front, and waits until the extension's script has run there. */
   async tab(url) {
-    const { targetId } = await this.send('Target.createTarget', { url });
-    const page = await this.#attach(targetId);
+    const page = await this.start(url);
     await until(() => page.eval('document.readyState === "complete" && location.href !== "about:blank"'), `${url} did not load`);
     await page.send('Page.bringToFront');
     // The content script starts once the page is idle and says nothing about it.

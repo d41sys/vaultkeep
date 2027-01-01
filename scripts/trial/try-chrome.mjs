@@ -515,6 +515,64 @@ async function steps() {
     await fillAndSubmit(also);
   });
 
+  await step('Where Chrome itself asks for a password, the app is asked only once the popup turns that on', async () => {
+    const start = async (url) => {
+      await page?.close();
+      site.signIns();
+      page = await chrome.start(`${url}/private`);
+    };
+    const turn = async () => {
+      await visit(`${forum.url}/login`);
+      const popup = await chrome.popup();
+      await popup.sees('Sign in where Chrome itself asks for a password');
+      await popup.clickField('sign-in');
+      await pause(0.3);
+      await popup.close();
+    };
+    const signedInAs = ({ username, password }) => `${username}:${password}`;
+    site.letIn(signedInAs(forum));
+    await start(forum.url);
+    await noPrompt();
+    expect(site.signIns(), [''], 'what the site was told while this is off');
+
+    await turn();
+    await start(forum.url);
+    await app.find(`Sign in with “${forum.title}”?`);
+    await app.find(forum.url);
+    await until(async () => (await app.text()).includes('not encrypted'), 'the app does not warn of http');
+    await look('sign-in');
+    expect(site.signIns(), [''], 'what the site was told before the answer');
+    await app.click('Sign in');
+    await promptCloses();
+    await page.sees('Signed in');
+    expect(site.signIns(), [signedInAs(forum)], 'what the site was told');
+
+    // A saved login that the site refuses: then it is Chrome's turn, and the app is not asked again.
+    site.letIn('someone:else');
+    await start(mail.url);
+    await app.click('Sign in');
+    await promptCloses();
+    await noPrompt();
+    expect(site.signIns(), ['', signedInAs(mail)], 'what the site was told of a wrong login');
+
+    // Several logins: none is chosen. Closing the tab takes the window down.
+    await start('https://code.harbor.example');
+    await app.find('Choose a login to sign in with');
+    await look('sign-in-several');
+    await page.close();
+    await promptCloses();
+
+    // A picture from another site gets nothing.
+    site.signIns();
+    page = await chrome.start(`${shop.url}/picture`);
+    await noPrompt();
+    expect(site.signIns(), [''], 'what the site of the picture was told');
+
+    await turn();
+    await start('https://code.harbor.example');
+    await noPrompt();
+  });
+
   await step('While the vault is locked, the page says so and an unsaved login is reported without its password', async () => {
     await app.menu('Lock Vault');
     await visit(`${shop.url}/login`);

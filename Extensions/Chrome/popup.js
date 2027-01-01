@@ -21,6 +21,7 @@ const MESSAGES = {
   'copy-failed': 'VaultKeep could not put it on the clipboard. Copy it in the app.',
   'not-found': 'That login is no longer saved for this site.',
   'storage-failed': 'Chrome could not change this setting. Saving is still off for this site.',
+  'sign-in-failed': 'Chrome could not change this setting.',
   'page-changed': 'Nothing was changed: the tab shows another site now. Open this window again.',
 };
 
@@ -269,7 +270,7 @@ async function load() {
     if (status.state === 'locked') return say('locked');
     // Only now: before this the app could not generate anything.
     $('footer').hidden = false;
-    await showShortcut();
+    await Promise.all([showShortcut(), showSignIn()]);
     const result = await list();
     $('search').focus();
     if (result.notice ?? field) say(result.notice ?? 'choose-login');
@@ -287,6 +288,24 @@ async function showShortcut() {
     : 'No shortcut is set for filling. To set one, open chrome://extensions/shortcuts.';
   $('shortcut').hidden = false;
 }
+
+/** Chrome's setting, not the app's: without an answer there is no switch, and the popup works as ever. */
+async function showSignIn() {
+  const setting = await ask({ type: 'sign-in' }).catch(() => undefined);
+  if (!setting) return;
+  $('sign-in-on').checked = setting.on === true;
+  $('sign-in').hidden = false;
+}
+
+$('sign-in-on').addEventListener('change', async () => {
+  const wanted = $('sign-in-on').checked;
+  try {
+    await ask({ type: 'sign-in', on: wanted });
+  } catch {
+    $('sign-in-on').checked = !wanted;
+    say('sign-in-failed');
+  }
+});
 
 // Approving happens in the app, which takes the focus and would close this popup: a small window of its own stays.
 $('connect').addEventListener('click', async () => {

@@ -43,17 +43,33 @@ async function isAssociated() {
 // Earlier builds kept the key on disk.
 chrome.runtime.onInstalled.addListener(() => { chrome.storage.local.remove(['key', 'associated']); });
 
+/** Hands one request to the browser host. */
+const send = (request) => chrome.runtime.sendNativeMessage(HOST_NAME, request);
+
+/** `send` over a native port of its own, so that aborting `signal` takes the request back. */
+function sendUntil(signal, request) {
+  return new Promise((resolve, reject) => {
+    const failed = () => reject(new VaultKeepError('host-not-installed'));
+    if (signal.aborted) return failed();
+    const native = chrome.runtime.connectNative(HOST_NAME);
+    signal.addEventListener('abort', () => { native.disconnect(); failed(); });
+    native.onMessage.addListener((response) => { native.disconnect(); resolve(response); });
+    native.onDisconnect.addListener(failed);
+    native.postMessage(request);
+  });
+}
+
 /**
  * Sends one signed request to the app and returns its verified result. Throws VaultKeepError: `unknown-client`,
  * without contacting the app, when the app has not approved this session's key yet.
  */
-async function call(action, payload) {
+async function call(action, payload, deliver = send) {
   const { clientID, key } = await identity();
   if (!(await isAssociated())) throw new VaultKeepError('unknown-client');
   const request = await signRequest(key, action, clientID, payload);
   let response;
   try {
-    response = await chrome.runtime.sendNativeMessage(HOST_NAME, request);
+    response = await deliver(request);
   } catch {
     throw new VaultKeepError('host-not-installed');
   }
@@ -66,32 +82,21 @@ async function call(action, payload) {
 }
 
 /**
- * Asks the app to approve this browser session's key, for the connect window at the other end of `page`. The request
- * has a native port of its own, so that closing the window takes it back.
+ * Asks the app to approve this browser session's key, for the connect window at the other end of `page`. Closing the
+ * window takes the request back.
  */
 async function connect(page) {
-  let closed = false;
-  let native;
-  page.onDisconnect.addListener(() => {
-    closed = true;
-    native?.disconnect();
-  });
-  const tell = (message) => { if (!closed) page.postMessage(message); };
+  const closing = new AbortController();
+  page.onDisconnect.addListener(() => closing.abort());
+  const tell = (message) => { if (!closing.signal.aborted) page.postMessage(message); };
   try {
     const { clientID, key } = await identity();
     tell({ code: await connectCode(key, clientID) });
     const brand = navigator.userAgentData?.brands?.find((b) => !/not.?a.?brand|chromium/i.test(b.brand))?.brand ?? 'Chromium';
     const request = await signRequest(key, 'associate', clientID, { key: bytesToBase64(key), name: `${brand} extension` });
-    if (closed) return;
-    const response = await new Promise((resolve, reject) => {
-      native = chrome.runtime.connectNative(HOST_NAME);
-      native.onMessage.addListener(resolve);
-      native.onDisconnect.addListener(() => reject(new VaultKeepError('host-not-installed')));
-      native.postMessage(request);
-    });
-    native.disconnect();
+    const response = await sendUntil(closing.signal, request);
     await verifyResponse(key, request.nonce, response);
-    if (closed) return;
+    if (closing.signal.aborted) return;
     await chrome.storage.session.set({ associated: true });
     tell({ connected: true });
   } catch (error) {
@@ -344,6 +349,43 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (MENU.has(info.menuItemId) && tab) return fillByMenu(info.menuItemId, { frameId: 0, ...info }, tab);
 });
 
+/** The requests it is about: a page or a frame, and never a picture or a script. */
+const PAGES = { urls: ['https://*/*', 'http://*/*'], types: ['main_frame', 'sub_frame'] };
+
+/** Off until the user turns it on. */
+const isSignInOn = async () => (await chrome.storage.local.get('signIn')).signIn === true;
+
+/** The requests that were answered once. A site that asks again about one has refused the login. */
+const signedIn = new Set();
+
+/**
+ * Has the app ask which login goes to a page or frame that Chrome itself would ask about. An empty answer leaves it to
+ * Chrome, at once whenever the app cannot help.
+ */
+async function signIn({ requestId, url, frameId, tabId, isProxy, documentLifecycle }) {
+  if (isProxy || documentLifecycle === 'prerender' || signedIn.has(requestId)) return {};
+  signedIn.add(requestId);
+  const ended = new AbortController();
+  const end = (request) => { if (request.requestId === requestId) ended.abort(); };
+  // Closing the tab or stopping the page takes the window in the app down.
+  chrome.webRequest.onErrorOccurred.addListener(end, { ...PAGES, tabId });
+  try {
+    if (!await isSignInOn()) return {};
+    const tab = await chrome.tabs.get(tabId);
+    // Nothing comes to the front for a page that is not there itself.
+    if (!tab.active) return {};
+    const { login: chosen } = await call('sign-in', { url: frameURL({ tab, frameId, url }) },
+      (request) => sendUntil(ended.signal, request));
+    return chosen ? { authCredentials: { username: chosen.username, password: chosen.password } } : {};
+  } catch {
+    return {};
+  } finally {
+    chrome.webRequest.onErrorOccurred.removeListener(end);
+  }
+}
+
+chrome.webRequest.onAuthRequired.addListener((details, answer) => { signIn(details).then(answer); }, PAGES, ['asyncBlocking']);
+
 const handlers = {
   // From the popup.
   'status': () => status(),
@@ -383,6 +425,11 @@ const handlers = {
     } catch {
       throw new VaultKeepError('storage-failed');
     }
+  },
+  /** Whether Chrome's own question for a password comes to VaultKeep first, after turning that on or off as `m.on` says. */
+  'sign-in': async (m) => {
+    if (typeof m.on === 'boolean') await chrome.storage.local.set({ signIn: m.on });
+    return { on: await isSignInOn() };
   },
   // From the popup and content scripts. The app stores the password with the page it is for, if that is a web page.
   'generate': async (m, sender) => {
@@ -430,7 +477,7 @@ const handlers = {
 };
 
 const popupOnly = new Set(['status', 'popup-list', 'popup-copy', 'popup-fill', 'unsaved-list', 'unsaved-dismiss',
-  'never-state', 'never-remove', 'add-site', 'add-site-answer', 'password-choices',
+  'never-state', 'never-remove', 'add-site', 'add-site-answer', 'password-choices', 'sign-in',
   'lookalike', 'trust-site', 'trust-remove']);
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {

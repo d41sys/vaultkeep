@@ -69,6 +69,9 @@ footer { display: flex; justify-content: space-between; align-items: center; gap
 #choices [type=number] { width: 56px; box-sizing: border-box; padding: 4px 6px; border: 0; border-radius: 6px; background: var(--fill); color: inherit; font: inherit; text-align: right; }
 #choices [type=number]:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 #choices [type=checkbox] { margin: 0; accent-color: var(--accent); }
+#sign-in { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+#sign-in input { margin: 0; flex: none; accent-color: var(--accent); }
+#sign-in input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 #toast { color: var(--muted); }
 #shortcut { color: var(--muted); font-size: 12px; margin: 0; }
 body.connect { width: auto; padding: 20px; text-align: center; }

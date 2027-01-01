@@ -6,9 +6,9 @@ import Security
 import VaultBrowser
 import VaultCore
 
-/// Mac only: serves the Chrome extension through a `LocalSocketServer` and turns its association, save, add-site and
-/// card requests into prompts the UI answers (`pendingAssociation`, `pendingSave`, `pendingAddSite`, `pendingCard`). Approved
-/// extension keys are kept in the Keychain.
+/// Mac only: serves the Chrome extension through a `LocalSocketServer` and turns its association, save, add-site, card
+/// and sign-in requests into prompts the UI answers (`pendingAssociation`, `pendingSave`, `pendingAddSite`, `pendingCard`,
+/// `pendingSignIn`). Approved extension keys are kept in the Keychain.
 @MainActor
 @Observable
 public final class BrowserCoordinator: BrowserVaultProvider {
@@ -44,10 +44,17 @@ public final class BrowserCoordinator: BrowserVaultProvider {
         fileprivate let reply: CheckedContinuation<BrowserCardDecision, Never>
     }
 
+    public struct PendingSignIn: Identifiable {
+        public let id: UUID
+        public let request: BrowserSignInRequest
+        fileprivate let reply: CheckedContinuation<UUID?, Never>
+    }
+
     public private(set) var pendingAssociation: PendingAssociation?
     public private(set) var pendingAddSite: PendingAddSite?
     public private(set) var pendingSave: PendingSave?
     public private(set) var pendingCard: PendingCard?
+    public private(set) var pendingSignIn: PendingSignIn?
     public private(set) var clients: [BrowserClient] = []
     /// Counts the times the browser asked again while a window was open, so the UI can bring it forward.
     public private(set) var askedAgainCount = 0
@@ -100,6 +107,7 @@ public final class BrowserCoordinator: BrowserVaultProvider {
                 self.session.noteActivity()
                 return await withCheckedContinuation { self.pendingCard = .init(request: request, reply: $0) }
             },
+            chooseSignIn: { [weak self] request in await self?.ask(request) },
             showPrompt: { [weak self] in self?.askedAgainCount += 1 },
             clientsDidChange: { [weak self] clients in self?.persist(clients) })
         session.onLock { [weak self] in
@@ -107,6 +115,7 @@ public final class BrowserCoordinator: BrowserVaultProvider {
             // Their windows show what is in the vault.
             if let pending = pendingAddSite { answerAddSite(pending.id, login: nil) }
             if let pending = pendingCard { answerCard(pending.id, .decline) }
+            if let pending = pendingSignIn { answerSignIn(pending.id, login: nil) }
             if let pending = pendingAssociation { finish(pending.id, approved: false) }
         }
     }
@@ -222,6 +231,24 @@ public final class BrowserCoordinator: BrowserVaultProvider {
         guard let pending = pendingCard, pending.id == id else { return }
         pendingCard = nil
         pending.reply.resume(returning: decision)
+    }
+
+    /// Shows the logins until the user answers, the vault locks or the browser stops waiting. Not counted as activity: a
+    /// page asks this, and one that asks again and again must not keep the vault open.
+    private func ask(_ request: BrowserSignInRequest) async -> UUID? {
+        let id = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { pendingSignIn = .init(id: id, request: request, reply: $0) }
+        } onCancel: {
+            Task { @MainActor in self.answerSignIn(id, login: nil) }
+        }
+    }
+
+    /// The login to sign in with, or nil to leave it to the browser. An answer to a window that has closed does nothing.
+    public func answerSignIn(_ id: PendingSignIn.ID, login: UUID?) {
+        guard let pending = pendingSignIn, pending.id == id else { return }
+        pendingSignIn = nil
+        pending.reply.resume(returning: login)
     }
 
     public func revoke(_ clientID: String) {
