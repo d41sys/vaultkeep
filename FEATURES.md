@@ -43,7 +43,8 @@ Priority: **P0** first release · **P1** next · **P2** later · **Skip** does n
 | Passkeys: create, store, sign in | all modern | P1 |
 | Secure notes (plain text) and cards | Dashlane, Secrets, Strongbox | P1 |
 | A password or other secret in large, numbered characters | 1Password | P1 |
-| Markdown in secure notes, identities, bank accounts | Dashlane, Secrets, Strongbox | P2 |
+| Headings, lists, links and code in notes, from a small part of Markdown | 1Password, Dashlane, Secrets, Strongbox | P2 |
+| Identities, bank accounts | Dashlane, Secrets, Strongbox | P2 |
 | Wi-Fi item shown as a QR code | Dashlane, Apple | P1 |
 | Expiry dates, reminder at unlock | KeePassXC | P1 |
 | File attachments | most paid tiers | P2 |

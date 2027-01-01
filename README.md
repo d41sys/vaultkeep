@@ -72,7 +72,7 @@ Screenshots and shared screens leave VaultKeep out, so that a password is not sh
 ## What you can save
 
 - **Logins**, with websites, username, password, one-time code, notes and custom fields. Filled in on their websites.
-- **Secure notes**, a text under a title.
+- **Secure notes**, a text under a title. A long one can have headings, lists, links and code; see below.
 - **Cards**, with the name on the card, number, expiry date, security code and PIN. Chrome fills them in on payment pages; see [Pay with a card](#pay-with-a-card).
 
 Each can have custom fields, tags and a favorite mark.
@@ -96,6 +96,20 @@ Each can have custom fields, tags and a favorite mark.
 **Tags of the whole vault.** In the Mac app, choose Manage Tags in the menu beside the search to rename a tag or remove it from every item at once, also from those in the archive and in Recently Deleted. Give it the name of another tag and, after a question, the two become one. Undo takes it back.
 
 **A username of its own.** Click Generate beside the username of a login to get random words with a number, your own address with a tag, such as `ada+k3v9xq@example.com`, or a new name at a domain of yours. No two websites then have the same one, and an unwanted mail shows which of them passed it on. A tag only works if your mail provider supports it. VaultKeep offers the address that most of your logins use.
+
+**Notes with headings and lists.** Notes are plain text. VaultKeep shows these signs in them as what they stand for:
+
+| Typed | Shown |
+|---|---|
+| `# Router`, `## Steps` | A heading |
+| `**bold**`, `*italic*` | Bold and italic words |
+| `- cable`, `1. Turn it off` | A list. Two spaces before it put it one step in |
+| `- [ ] call`, `- [x] call` | A list to tick off. Change the tick in the editor |
+| `> do not reset` | A quote |
+| `` `code` ``, or lines between two lines of ` ``` ` | Code. A block of it has its own copy button |
+| `https://example.org`, `[the settings](http://192.168.1.1)` | A link, with its address behind it if the words say something else |
+
+Only `https`, `http` and `mailto` links open, and no picture is loaded. Signs inside a password, such as `pass*word*1`, `*Xk9!*` or `#1`, stay as they are. To see a note exactly as typed, click Show as plain text beside it; VaultKeep then shows all notes on this Mac that way until you change it back. Copying, searching, exports and the command line always use the text as typed.
 
 **Archive.** Put an item there that you no longer use but want to keep. It is not listed with the others, filled in or suggested, until you take it out again.
 

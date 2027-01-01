@@ -259,30 +259,8 @@ struct CredentialDetailView: View {
             // The text of a secure note is what the other kinds have notes beside.
             let label = c.kind == .note ? "Text" : "Notes"
             VKRowDivider()
-            #if os(macOS)
-            VKMetadataRow(label: label) {
-                SecretTextArea(text: c.notes.value) { copy($0, "selected text") }
-            } accessory: {
-                copyButton(label.lowercased(), c.notes.value)
-            }
-            #else
-            VStack(alignment: .leading, spacing: 0) {
-                VKMetadataRow(label: label) {
-                    Color.clear.frame(height: 0)
-                } accessory: {
-                    copyButton(label.lowercased(), c.notes.value)
-                }
-                // Not selectable: the system's Copy would share the text with other devices and never clear it.
-                Text(c.notes.value)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .contextMenu {
-                        Button("Copy \(label)", systemImage: "doc.on.doc") { _ = copy(c.notes.value, label.lowercased()) }
-                    }
-                    .padding(.horizontal, VKSpace.sm)
-                    .padding(.bottom, VKSpace.xs)
-            }
-            #endif
+            NoteRow(label: label, note: c.notes.value, defaults: model.defaults, onActivity: model.session.noteActivity,
+                    onCopy: copy)
         }
     }
 
