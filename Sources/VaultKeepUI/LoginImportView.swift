@@ -609,7 +609,7 @@ private struct OmissionRows: View {
         case .oldReference: "An old password refers to another entry, so it is not kept"
         case .reference(let field): "“\(field)” refers to another entry. VaultKeep keeps the reference as text, not what it stands for"
         case .repeated(let field): "“\(field)” is in the entry more than once. VaultKeep imports only the last"
-        case .htmlEscape: "Has a sign written like “&amp;”. VaultKeep keeps it as it is, but it may stand for “&”: compare it with \(ImportSource.lastPass.name)"
+        case .htmlEscape: "Imported as it is, with a sign like “&amp;” that may stand for “&”: compare it with \(ImportSource.lastPass.name)"
         case .expiry: "Its expiry date cannot be read, so it is not imported"
         case .setting(let name): "\(name) settings are not imported"
         case .unknown(let key): "Holds “\(key)”, which VaultKeep does not know"
