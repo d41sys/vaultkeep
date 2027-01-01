@@ -23,6 +23,7 @@ public struct SettingsView: View {
 
     @State private var selectedTab: SettingsTab
     @State private var pendingRevoke: BrowserClient?
+    @State private var loginItem = LoginItem()
     #endif
 
     private let biometryAvailable = BiometricKeyStore.isBiometryAvailable
@@ -41,6 +42,7 @@ public struct SettingsView: View {
             Tab("General", systemImage: "gearshape", value: SettingsTab.general) {
                 Form {
                     security
+                    LoginItemSection(item: loginItem, errorMessage: $errorMessage)
                     QuickSearchKeysSection(panel: model.quickSearch)
                     autoFill
                 }

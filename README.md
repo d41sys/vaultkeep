@@ -65,6 +65,8 @@ Create a vault and choose a master password of at least 8 characters. A few unre
 
 VaultKeep locks after 5 minutes without use, which you can change in Settings, and when your Mac sleeps or the screen locks. Closing the window does not lock it. A copied password is cleared from the clipboard after 90 seconds, when VaultKeep locks and when it quits.
 
+Turn on Open at Login in Settings to have VaultKeep in the menu bar after every restart, so that Chrome can reach it. It starts without a window and stays locked until you unlock it. macOS keeps this switch too, in System Settings, General, Login Items. Move VaultKeep to the Applications folder first.
+
 Screenshots and shared screens leave VaultKeep out, so that a password is not shown by accident in a call. To take a picture of the app, turn this off in Settings. On macOS 15 a screen share can sometimes show it anyway; see [SECURITY.md](SECURITY.md#what-vaultkeep-does-not-protect-against).
 
 ## What you can save
