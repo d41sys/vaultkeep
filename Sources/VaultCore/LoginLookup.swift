@@ -143,6 +143,18 @@ public struct CardChanges: Codable, Equatable, Sendable {
     }
 }
 
+/// A custom field a command sets. Its keys are what `--fields-stdin` takes, and those that `get --json` prints.
+public struct NewField: Codable, Equatable, Sendable {
+    public var name: String
+    public var value: String
+    /// For a field that is new, which is secret if this is nil. One that is there stays as it is.
+    public var secret: Bool?
+
+    public init(name: String, value: String, secret: Bool? = nil) {
+        self.name = name; self.value = value; self.secret = secret
+    }
+}
+
 /// The values a command gives an item. A nil one is left as it is, and empty in a new item.
 public struct LoginChanges: Codable, Equatable, Sendable {
     public var title: String?
@@ -153,6 +165,9 @@ public struct LoginChanges: Codable, Equatable, Sendable {
     public var notes: String?
     public var totpSecret: String?
     public var card: CardChanges?
+    /// Each name once, and none that is in `removedFields`.
+    public var custom: [NewField]?
+    public var removedFields: [String]?
 
     public init(title: String? = nil, username: String? = nil, urls: [String]? = nil, tags: [String]? = nil,
                 password: String? = nil, notes: String? = nil, totpSecret: String? = nil, card: CardChanges? = nil) {
@@ -161,14 +176,14 @@ public struct LoginChanges: Codable, Equatable, Sendable {
         self.card = card
     }
 
-    /// The fields that are given, in the order they are named to the user.
+    /// The fields that are given and stay, in the order they are named to the user.
     public var fields: [LoginField] {
         let given: [LoginField?] = [
             title.map { _ in .title }, username.map { _ in .username }, password.map { _ in .password },
             urls.map { _ in .urls }, tags.map { _ in .tags },
         ] + CardChanges.fields.map { field in card?[keyPath: field.new].map { _ in field.name } } + [
             notes.map { _ in .notes }, totpSecret.map { _ in .totpSecret },
-        ]
+        ] + (custom ?? []).map { .custom($0.name) }
         return given.compactMap(\.self)
     }
 
@@ -176,7 +191,7 @@ public struct LoginChanges: Codable, Equatable, Sendable {
     public func fit(_ kind: ItemKind) -> Bool {
         fields.allSatisfy { field in
             switch field {
-            case .title, .tags, .notes: true
+            case .title, .tags, .notes, .custom: true
             default: kind == (field.isOfCard ? .card : .login)
             }
         }
@@ -194,6 +209,17 @@ public struct LoginChanges: Codable, Equatable, Sendable {
         if let totpSecret { changed.totpSecret = totpSecret }
         for field in CardChanges.fields {
             if let value = card?[keyPath: field.new] { changed.card[keyPath: field.saved] = value }
+        }
+        for field in custom ?? [] {
+            if let index = try changed.customFields.place(of: field.name) {
+                changed.customFields[index].value = field.value
+            } else {
+                changed.customFields.append(CustomField(name: field.name, value: field.value, isSecret: field.secret ?? true))
+            }
+        }
+        for name in removedFields ?? [] {
+            guard let index = try changed.customFields.place(of: name) else { throw .noValue }
+            changed.customFields.remove(at: index)
         }
         let clean: CredentialDraft
         do {
@@ -218,6 +244,15 @@ public struct LoginChanges: Codable, Equatable, Sendable {
             throw .emptyLogin
         }
         return changed
+    }
+}
+
+private extension [CustomField] {
+    /// The one of this name, or nil. Which of two is meant cannot be told.
+    func place(of name: String) throws(CommandError) -> Int? {
+        let named = indices.filter { self[$0].name == name }
+        guard named.count <= 1 else { throw .severalFields }
+        return named.first
     }
 }
 

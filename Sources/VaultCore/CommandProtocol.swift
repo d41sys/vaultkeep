@@ -6,7 +6,7 @@ public enum CommandProtocol {
     public static let name = "vaultkeep-cli"
     /// 2 added secure notes, cards and the archive. An app that knows only 1 would leave out what it was asked to filter
     /// by, and answer with other logins than were meant. 3 added new secure notes and cards: an app that knows only 2
-    /// would save them as logins. It also added archiving and deleting.
+    /// would save them as logins. It also added archiving, deleting and custom fields.
     public static let version = 3
     /// The tool's socket, next to the browser's.
     public static let socketFileName = "cli.sock"
@@ -208,6 +208,8 @@ public enum CommandError: Error, Codable, Equatable, Sendable {
     case tooManyWebsites
     /// Nor all the items.
     case tooManyItems
+    /// Nor all the custom fields.
+    case tooManyFields
     /// The change would leave no title, username or password.
     case emptyLogin
 }

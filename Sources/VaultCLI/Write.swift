@@ -106,12 +106,75 @@ struct CardOptions: ParsableArguments {
     }
 }
 
+/// The options of `add` and `edit` that set custom fields. Their values are never arguments either.
+struct FieldOptions: ParsableArguments {
+    @Option(help: ArgumentHelp("Set this custom field. Its value is typed, and not shown, or comes from --stdin.", valueName: "name"))
+    var field: String?
+
+    @Flag(help: "Read the value of --field from standard input.")
+    var stdin = false
+
+    @Flag(help: "Show the value of --field without asking, if the field is new. Otherwise a new one is secret.")
+    var visible = false
+
+    @Flag(help: "Read custom fields from standard input, as JSON: [{\"name\": \"…\", \"value\": \"…\", \"secret\": true}].")
+    var fieldsStdin = false
+
+    var isGiven: Bool { field != nil || fieldsStdin }
+    var readsStandardInput: Bool { stdin || fieldsStdin }
+
+    func validate() throws {
+        if field == nil, stdin || visible { throw ValidationError("--stdin and --visible need --field.") }
+        if field != nil, fieldsStdin { throw ValidationError("Only one of --field and --fields-stdin can be given.") }
+        if let field { _ = try Self.name(field, for: "--field") }
+    }
+
+    /// The name of a custom field, also with the "custom:" that `get --field` needs. The name of any other field is
+    /// refused: who writes `--field password` most likely means the password.
+    static func name(_ text: String, for option: String) throws -> String {
+        let name: String
+        switch LoginField(text) {
+        case nil: name = text
+        case .custom(let custom)?: name = custom
+        case _?: throw ValidationError("\(option) is for custom fields. If there is one called \(text), write custom:\(text).")
+        }
+        guard !isBlank(name) else { throw ValidationError("\(option) is empty.") }
+        return name
+    }
+
+    /// The fields that were asked for. Call it before anything is typed for another option.
+    func read() throws -> [NewField]? {
+        if let field {
+            let value = try SecretInput.read("Value: ", fromStandardInput: stdin, what: "value", noTerminal: "Pass it with --stdin.")
+            guard !value.isEmpty else { throw ValidationError("No value was typed. Nothing was changed.") }
+            return [NewField(name: try Self.name(field, for: "--field"), value: value, secret: !visible)]
+        }
+        guard fieldsStdin else { return nil }
+        let text = try SecretInput.standardInput("list of fields", capacity: 1 << 20)
+        guard let fields = try? JSONDecoder().decode([NewField].self, from: Data(text.utf8)), !fields.isEmpty,
+              fields.allSatisfy({ !isBlank($0.name) }) else {
+            throw ValidationError("Standard input is not a JSON array of fields with the texts name and value, and secret, which is true or false and can be left out.")
+        }
+        guard Set(fields.map(\.name)).count == fields.count else {
+            throw ValidationError("Two of the fields on standard input have the same name. Nothing was changed.")
+        }
+        return fields
+    }
+}
+
 /// Refuses options that do not belong to an item of `kind`.
 private func check(_ kind: ItemKind, hasLoginOptions: Bool, hasCardOptions: Bool) throws {
     if kind != .login, hasLoginOptions {
         throw ValidationError("A \(kind == .note ? "secure note" : "card") has no username, website, password or one-time code.")
     }
     if kind != .card, hasCardOptions { throw ValidationError("The options of a card need --kind card.") }
+}
+
+/// Refuses two options that read standard input, one of them for custom fields.
+private func check(_ fields: FieldOptions, _ secrets: SecretOptions, _ card: CardOptions) throws {
+    if fields.readsStandardInput, secrets.passwordStdin || secrets.totpStdin || secrets.notesStdin || card.cardStdin {
+        throw ValidationError("Only one option can read standard input.")
+    }
 }
 
 /// Whether saving would trim `text` to nothing.
@@ -173,6 +236,8 @@ struct Add: ParsableCommand {
 
     @OptionGroup var card: CardOptions
 
+    @OptionGroup var fields: FieldOptions
+
     @Flag(help: "Save it even if it is already saved.")
     var allowDuplicate = false
 
@@ -183,10 +248,12 @@ struct Add: ParsableCommand {
         if card.cardStdin, secrets.notesStdin {
             throw ValidationError("Only one of --card-stdin and --notes-stdin can be given.")
         }
+        try check(fields, secrets, card)
     }
 
     func run() throws {
         var changes = LoginChanges(title: title, username: username, urls: url.isEmpty ? nil : url, tags: tag)
+        changes.custom = try fields.read()
         try secrets.read(into: &changes, askPassword: kind == .login)
         if kind == .card { changes.card = try card.read(asks: true) }
         try report(try AppConnection.send(.add(changes, kind: kind, allowDuplicate: allowDuplicate)), of: kind, changes)
@@ -223,6 +290,11 @@ struct Edit: ParsableCommand {
 
     @OptionGroup var card: CardOptions
 
+    @OptionGroup var fields: FieldOptions
+
+    @Option(help: ArgumentHelp("Remove this custom field. Can be repeated.", valueName: "name"))
+    var removeField: [String] = []
+
     @Flag(help: "Type a new number, security code and PIN of a card, which are not shown. Return alone leaves one as it is.")
     var cardPrompt = false
 
@@ -246,7 +318,8 @@ struct Edit: ParsableCommand {
             throw ValidationError("--clear-totp cannot be combined with --totp-stdin.")
         }
         if newTitle == nil, newUsername == nil, url.isEmpty, tag.isEmpty, !passwordPrompt, !secrets.passwordStdin,
-           !secrets.generate, !secrets.totpStdin, !secrets.notesStdin, !clearNotes, !clearTotp, !card.isGiven, !cardPrompt {
+           !secrets.generate, !secrets.totpStdin, !secrets.notesStdin, !clearNotes, !clearTotp, !card.isGiven, !cardPrompt,
+           !fields.isGiven, removeField.isEmpty {
             throw ValidationError("Nothing to change.")
         }
         try check(kind, hasLoginOptions: target.username != nil || newUsername != nil || !url.isEmpty || passwordPrompt
@@ -255,16 +328,26 @@ struct Edit: ParsableCommand {
         if card.cardStdin, secrets.notesStdin || cardPrompt {
             throw ValidationError("Only one of --card-stdin, --card-prompt and --notes-stdin can be given.")
         }
+        try check(fields, secrets, card)
+        let removed = try removedFields()
+        if Set(removed).count < removed.count { throw ValidationError("--remove-field names one field twice.") }
     }
+
+    private func removedFields() throws -> [String] { try removeField.map { try FieldOptions.name($0, for: "--remove-field") } }
 
     func run() throws {
         var changes = LoginChanges(
             title: newTitle, username: newUsername, urls: url.isEmpty ? nil : url, tags: tag.isEmpty ? nil : tag,
             notes: clearNotes ? "" : nil, totpSecret: clearTotp ? "" : nil)
+        changes.custom = try fields.read()
+        changes.removedFields = removeField.isEmpty ? nil : try removedFields()
+        if let both = changes.custom?.first(where: { changes.removedFields?.contains($0.name) == true }) {
+            throw ValidationError("The field \(both.name) cannot be both set and removed. Nothing was changed.")
+        }
         try secrets.read(into: &changes, askPassword: passwordPrompt)
         if kind == .card {
             changes.card = try card.read(asks: cardPrompt)
-            guard !changes.fields.isEmpty else { throw ValidationError("Nothing was typed. Nothing was changed.") }
+            guard !changes.fields.isEmpty || changes.removedFields != nil else { throw ValidationError("Nothing was typed. Nothing was changed.") }
         }
         var name = target.name
         name.kind = kind

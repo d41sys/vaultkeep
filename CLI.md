@@ -29,7 +29,7 @@ For VaultKeep 0.2 on macOS 15 or later. See the [README](README.md#command-line)
 
 `vaultkeep --version` prints the version. `vaultkeep --help` and `vaultkeep help <command>` print help. `vaultkeep` without a command is wrong usage.
 
-There is no command that removes an item for good, puts a deleted one back, unlocks the vault or changes custom fields.
+There is no command that removes an item for good, puts a deleted one back or unlocks the vault.
 
 What is in Recently Deleted is never listed or found.
 
@@ -233,9 +233,9 @@ Prints only the identifier of the new item. No option takes a secret as an argum
 
 If the number does not look like one of a card, the command says so and saves it as it is. A secure note or card takes none of the options for a username, website, password or one-time code.
 
-Only one of `--password-stdin`, `--totp-stdin`, `--notes-stdin` and `--card-stdin` can be used at a time. One newline at the end of standard input is removed. Empty input is wrong usage and nothing changes. An item that is already saved fails with code 15 and lists the existing ones on standard error.
+Only one of `--password-stdin`, `--totp-stdin`, `--notes-stdin`, `--card-stdin`, `--stdin` and `--fields-stdin` can be used at a time. One newline at the end of standard input is removed. Empty input is wrong usage and nothing changes. An item that is already saved fails with code 15 and lists the existing ones on standard error.
 
-When VaultKeep asks you to approve `add` or `edit`, the prompt names every website you give. If there are too many to show, the command exits with 64 and nothing changes. Set them in the app instead.
+When VaultKeep asks you to approve `add` or `edit`, the prompt names every website and custom field you give, and no values. If there are too many to show, the command exits with 64 and nothing changes. Set them in the app instead.
 
 ## edit
 
@@ -265,6 +265,25 @@ Changes only the fields you give and prints the identifier. A replaced password 
 | `--card-prompt` | Ask for the number, security code and PIN of a card. Return alone leaves one as it is |
 | `--clear-notes` | Remove the notes, except the text of a secure note |
 | `--clear-totp` | Remove the one-time-code secret |
+| `--field <name>`, `--stdin`, `--visible`, `--fields-stdin` | Set custom fields. See [Custom fields](#custom-fields) |
+| `--remove-field <name>` | Remove a custom field. Can be repeated |
+
+### Custom fields
+
+```sh
+printf '%s' "$KEY" | vaultkeep edit "Stripe" --field "Secret key" --stdin
+vaultkeep add --title "Stripe" --generate --field Account --visible
+vaultkeep edit "Stripe" --remove-field "Old key"
+vaultkeep get "Old Stripe" --reveal --json | jq .custom | vaultkeep edit "Stripe" --fields-stdin
+```
+
+`add` and `edit` set a custom field of a login, secure note or card with `--field <name>`. The value is never an argument, which other programs could read. You type it, and it is not shown, or you give it on standard input with `--stdin`.
+
+- A field of that name gets the new value and keeps its place. Otherwise a new one is put at the end. The other fields do not change. The old value is not kept, except in backups.
+- A new field is secret unless you add `--visible`. One that is there stays what it is.
+- Names must fit exactly. Two fields of one name cannot be told apart: the command fails with code 14. Removing one that is not there fails with code 13. In both cases nothing is changed.
+- `--field password` and the names of the other built-in fields are refused. For a custom field with such a name, write `custom:password`.
+- `--fields-stdin` sets several at once: a JSON array of objects with `name`, `value` and, if you like, `secret`.
 
 ## archive, unarchive, delete
 
@@ -359,7 +378,7 @@ If no login fits, the vault is locked or you refuse, git asks you as usual. Git 
 | 15 | The login already exists |
 | 16 | Wrong master password, or a damaged or unsupported file (`--vault`) |
 | 126, 127 | The command of `run` could not be started, or was not found. Any other code after the command has started is its own |
-| 64 | Wrong usage, including a one-time-code secret that cannot be used as input, a login left without title, username and password, or too many websites or items to show |
+| 64 | Wrong usage, including a one-time-code secret that cannot be used as input, a login left without title, username and password, or too many websites, items or custom fields to show |
 
 If `add`, `edit`, `archive`, `unarchive` or `delete` cannot save to disk, the change stays in the app and the command exits with 1. See the app.
 

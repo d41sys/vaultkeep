@@ -69,12 +69,20 @@ public struct ApprovalRequest: Equatable, Sendable {
         if !draft.username.isEmpty { action += " with the username \(quoted(draft.username))" }
         // Where Chrome will offer the login.
         if !draft.urls.isEmpty { action += ", for the websites \(try websites(draft.urls))" }
+        if !draft.customFields.isEmpty { action += ", with the \(try customFields(draft.customFields.map(\.name)))" }
         return action
     }
 
     static func editing(_ changes: LoginChanges, of name: LoginName) throws(CommandError) -> String {
+        // The names of custom fields come last, and are only looked at for their number and length here.
+        _ = try customFields((changes.custom ?? []).map(\.name))
         let fields = changes.fields.map { words($0, of: name.kind) }.formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))
-        var action = "Change the \(fields) of \(naming(name))"
+        let removed = changes.removedFields ?? []
+        var action = fields.isEmpty ? "" : "Change the \(fields) of \(naming(name))"
+        if !removed.isEmpty {
+            action += (fields.isEmpty ? "Remove the " : ", and remove the ") + (try customFields(removed))
+                + (fields.isEmpty ? " of \(naming(name))" : "")
+        }
         // Where Chrome will offer the login from now on.
         let urls = (changes.urls ?? []).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         if !urls.isEmpty { action += ". New websites: \(try websites(urls))" }
@@ -91,6 +99,14 @@ public struct ApprovalRequest: Equatable, Sendable {
         case .list: "Take out of the archive: \(items)"
         case .recentlyDeleted: "Delete: \(items)"
         }
+    }
+
+    /// Names them all. Refuses what would not leave the rest of the prompt on screen.
+    private static func customFields(_ names: [String]) throws(CommandError) -> String {
+        guard names.count <= 100 else { throw .tooManyFields }
+        let shown = names.map { quoted($0) }.formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))
+        guard shown.unicodeScalars.count <= 1000 else { throw .tooManyFields }
+        return "custom field\(names.count == 1 ? "" : "s") \(shown)"
     }
 
     private static func words(_ field: LoginField, of kind: ItemKind? = nil) -> String {
