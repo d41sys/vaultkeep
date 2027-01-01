@@ -102,5 +102,16 @@ import Testing
         #expect(sections.map(\.items.count) == [2, 2, 2])
         #expect(Set(sections.flatMap(\.items).map(\.id)).count == 6)
     }
+
+    @Test func eachInsecureAddressOfALoginHasItsRow() {
+        var insecure = login(good[0])
+        insecure.urls.value = ["http://a.example", "http://b.example"]
+        let findings = PasswordCheck([insecure], answers: [Data(good[0].utf8): 0])
+        let sections = PasswordFinding.sections(findings)
+        #expect(sections.map(\.title) == ["Website without a secure connection"])
+        #expect(sections.flatMap(\.items).map(\.detail) == ["http://a.example", "http://b.example"])
+        #expect(Set(sections.flatMap(\.items).map(\.id)).count == 2)
+        #expect(PasswordCheckStatus(findings: findings, progress: nil, problem: nil, checkedAt: nil).nothingFound == nil)
+    }
 }
 #endif

@@ -197,6 +197,7 @@ Open Password Check from the search. It lists:
 - **Exposed:** the password is in a data breach that [Have I Been Pwned](https://haveibeenpwned.com/Passwords) knows.
 - **Reused:** two or more logins have the same password.
 - **Weak:** the password is short or simple, or it is a common password, the username or the site's name with digits, symbols, capitals or swapped letters added. The strength meter uses the same rule.
+- **Website without a secure connection:** the address is saved with `http://`, so others on the network can read or change the page. Addresses in a home network are not listed. Use HTTPS changes one address, and Use HTTPS for All shows the list and changes all but those with a port of their own. Undo brings them back. VaultKeep does not ask the websites, and one may not support https. A login saved with an `https` address is not filled on the `http` page.
 
 Weak and reused passwords are found on your Mac. Exposed ones are looked up only when you press the button. VaultKeep then sends the first 5 characters of each password's SHA-1 hash to `api.pwnedpasswords.com`, and compares the answers on your Mac. It does not send the password, or which login it is for. Besides this, only sync and Change Password on Website use the network, and none of them starts by itself. If a check stops early, VaultKeep says how many passwords were checked. The results are gone when VaultKeep locks or quits.
 

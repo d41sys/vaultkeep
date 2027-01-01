@@ -526,6 +526,15 @@ public final class VaultSession {
         try await apply(backingUp: false) { ($0.undo(join), ()) }
     }
 
+    /// Changes these addresses to https in one save. Nothing is asked of the websites.
+    public func secure(_ websites: [InsecureWebsite]) async throws -> SecuredWebsites {
+        try await apply(backingUp: false) { $0.secure(websites) }?.result ?? SecuredWebsites()
+    }
+
+    public func undo(_ done: SecuredWebsites) async throws {
+        try await apply(backingUp: false) { ($0.undo(done), ()) }
+    }
+
     private struct BatchOutcome<Result: Sendable>: Sendable {
         let result: Result
         let added: [Credential]

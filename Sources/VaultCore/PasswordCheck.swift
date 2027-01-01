@@ -1,6 +1,6 @@
 import Foundation
 
-/// The logins whose password should be changed, and why. A login can be in all three lists. Passwords are compared by
+/// The logins whose password or website should be changed, and why. A login can be in every list. Passwords are compared by
 /// their bytes: another Unicode spelling is another password.
 public struct PasswordCheck: Sendable {
     public struct Exposed: Sendable {
@@ -18,6 +18,8 @@ public struct PasswordCheck: Sendable {
     /// Each group has one password, and at least two logins.
     public let reused: [[Credential]]
     public let weak: [Weak]
+    /// Addresses saved with http, and their logins.
+    public let insecure: [(login: Credential, website: InsecureWebsite)]
     /// How many different passwords the logins have.
     public let total: Int
     /// How many of them have no answer: nothing is known about whether they are exposed.
@@ -27,7 +29,7 @@ public struct PasswordCheck: Sendable {
     /// In a cancelled task it stops early, and what it has then is not to be used.
     public init(_ logins: [Credential], answers: [Data: Int] = [:]) {
         var groups: [Data: Int] = [:], grouped: [[Credential]] = []
-        var exposed: [Exposed] = [], weak: [Weak] = [], unchecked = 0
+        var exposed: [Exposed] = [], weak: [Weak] = [], insecure: [(Credential, InsecureWebsite)] = [], unchecked = 0
         for login in logins where !login.password.value.isEmpty {
             if Task.isCancelled { break }
             let password = Data(login.password.value.utf8), count = answers[password]
@@ -41,9 +43,11 @@ public struct PasswordCheck: Sendable {
             if let count, count > 0 { exposed.append(Exposed(login: login, count: count)) }
             let strength = PasswordStrength(login)
             if strength.level == .weak { weak.append(Weak(login: login, strength: strength)) }
+            insecure += InsecureWebsite.all(of: login).map { (login, $0) }
         }
         self.exposed = exposed
         self.weak = weak
+        self.insecure = insecure
         self.unchecked = unchecked
         reused = grouped.filter { $0.count > 1 }
         total = grouped.count
