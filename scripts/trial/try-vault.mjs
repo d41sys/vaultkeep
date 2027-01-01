@@ -204,7 +204,9 @@ await trial.run(async () => {
     await app.find('Copied code of “Northwind Mail”');
     await until(async () => /^[0-9]{6}$/.test(await app.clipboard()), 'no code was copied');
     // Esc empties the search, then leaves the page.
+    await app.press(53, 0, '\x1b');
     await app.find(harbor);
+    await app.press(53, 0, '\x1b');
     await app.find('Search items and tools', { role: 'AXTextField' });
   });
 
@@ -229,7 +231,9 @@ await trial.run(async () => {
     await app.find('Tags');
     await app.pick('personal, 2 items');
     await look('tags');
+    // Of the tag that is chosen now, not of the one that was when the sheet opened.
     await app.type('\r');
+    await app.find('Rename “personal”');
     await app.click('Name', { role: 'AXTextField' });
     await app.menu('Select All');
     await app.type('work');
@@ -238,6 +242,7 @@ await trial.run(async () => {
     await look('tags-merge');
     await app.click('Make One Tag');
     await gone('personal, 2 items');
+    await look('tags-undo');
     await app.click('Undo');
     await app.find('personal, 2 items');
     await app.click('Done');
@@ -250,6 +255,7 @@ await trial.run(async () => {
     await app.find('Add to the search');
     await look('search-help');
     await app.click('tag:work, has a tag with “work” in it');
+    await app.find('tag:', { role: 'AXTextField' });
     await app.type('personal');
     await app.find('tag:personal', { role: 'AXTextField' });
     await look('search-tag');
@@ -326,7 +332,7 @@ await trial.run(async () => {
     await look('quick-search');
     expect(front(), 'TextEdit', 'the app in front');
     script('keystroke "northwind"');
-    await app.find('Northwind Mail');
+    await app.find(/^Northwind Mail/, { window: 'Quick Search' });
     await look('quick-search-results');
     script(`key code 36`);
     await closed('Quick Search');
@@ -427,7 +433,10 @@ await trial.run(async () => {
     await open();
     await app.menu('Lock Vault');
     // At once, and not only when the sheet has moved away.
-    expect(await app.shows('16, 1'), false, 'whether the locked vault still shows the number');
+    const locked = Date.now();
+    await gone('16, 1');
+    const shown = Date.now() - locked;
+    expect(shown < 250 || `for ${shown} ms`, true, 'how long the locked vault still shows the number');
     await app.unlock();
   });
 

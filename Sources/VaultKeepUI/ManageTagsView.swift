@@ -37,12 +37,17 @@ struct ManageTagsView: View {
         let tags = TagUse.all(in: items)
         let current = tags.first { $0.id == selection }
         VStack(spacing: 0) {
-            Text("Tags")
-                .font(.title3.weight(.semibold))
-                .accessibilityAddTraits(.isHeader)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, VKSpace.lg)
-                .frame(height: VKLayout.headerHeight)
+            HStack(spacing: VKSpace.sm) {
+                Text("Tags")
+                    .font(.title3.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                // Here, because the bar has no room for both tags beside its three actions.
+                VKStatusSwitcher(status: status) {}
+            }
+            .padding(.leading, VKSpace.lg)
+            .padding(.trailing, VKSpace.inset)
+            .frame(height: VKLayout.headerHeight)
             Divider()
             Group {
                 if tags.isEmpty {
@@ -60,9 +65,7 @@ struct ManageTagsView: View {
             VKActionBar(actions: (current.map(actions) ?? []) + [
                 VKAction(title: "Done", systemImage: "checkmark", shortcut: .cancelAction) { dismiss() },
             ]) {
-                VKStatusSwitcher(status: status) {
-                    VKBarTitle(title: tags.count == 1 ? "1 tag" : "\(tags.count) tags", systemImage: "tag")
-                }
+                VKBarTitle(title: tags.count == 1 ? "1 tag" : "\(tags.count) tags", systemImage: "tag")
             }
         }
         .frame(width: VKLayout.tagsWidth, height: VKLayout.tagsHeight)
