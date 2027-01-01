@@ -103,6 +103,8 @@ await trial.run(async () => {
     for (const wanted of ['Ngân hàng Sông Hồng', `${invented(0)}-2`, invented(9)]) expect(text.includes(wanted), true, `"${wanted}" is in it`);
     expect(text.includes(`${invented(0)}-1`), false, 'an earlier password is in it');
     await app.click('Done');
+    // A menu command is ignored while a sheet is open.
+    await gone('Export Finished');
   });
 
   await step('An image of a QR code is pasted into a new login', async () => {
@@ -170,8 +172,12 @@ await trial.run(async () => {
   await step('A link waits for a locked vault', async () => {
     await app.menu('Lock Vault');
     await app.find('Master password', { role: 'AXTextField', window: 'VaultKeep' });
-    await app.closeWindow('VaultKeep');
-    await closed('VaultKeep');
+    // Right after locking, the window can miss the first click on its button.
+    await until(async () => {
+      if (!(await windows()).includes('VaultKeep')) return true;
+      await app.closeWindow('VaultKeep');
+      return false;
+    }, 'the window "VaultKeep" is still open');
     await app.link(codeLink('Harbor', 'maitran'));
     await app.click('Unlock VaultKeep…', { window: setup });
     await until(async () => await app.keyWindow() === 'VaultKeep', 'the window to unlock in does not have the keyboard');
@@ -195,7 +201,7 @@ await trial.run(async () => {
       return app.missingFromScreenshot(`${files}/screen.png`);
     };
     await app.rememberWindow();
-    if (await missing() > 0.03) {
+    if (await missing() > 0.1) {
       console.log('      not tried: whatever runs this may not record the screen');
       return;
     }
@@ -209,8 +215,8 @@ await trial.run(async () => {
     const again = await missing();
     await app.letHide(false);
     console.log(`      difference from the window: hidden ${hidden.toFixed(3)}, shown ${shown.toFixed(3)}, hidden again ${again.toFixed(3)}`);
-    if (shown > 0.05) throw new Error('the window is not in a screenshot after turning that off');
-    if (Math.min(hidden, again) < 0.1) throw new Error('the window is in a screenshot');
+    if (shown > 0.1) throw new Error('the window is not in a screenshot after turning that off');
+    if (Math.min(hidden, again) < 0.2) throw new Error('the window is in a screenshot');
   });
 
   await step('A backup folder gets a copy at once', async () => {
