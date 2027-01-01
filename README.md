@@ -119,7 +119,7 @@ Any web page can send such a link, so add the code only if you asked the website
 
 ## Import your logins
 
-VaultKeep imports the `.1pux` file of 1Password 8, the `.1pif` file of 1Password 7, the `.json` file of Bitwarden, the `.kdbx` file of KeePass apps and CSV files. A CSV file is UTF-8 text with commas between the values. It recognises its own export and a Chrome export by their column names, not by their file names.
+VaultKeep imports the `.1pux` file of 1Password 8, the `.1pif` file of 1Password 7, the `.json` file of Bitwarden, the `.kdbx` file of KeePass apps and CSV files. A CSV file is UTF-8 text with commas between the values. It recognises its own export and those of Chrome, Apple Passwords, Safari, Firefox and LastPass by their column names, not by their file names.
 
 | File from | State |
 |---|---|
@@ -129,9 +129,19 @@ VaultKeep imports the `.1pux` file of 1Password 8, the `.1pif` file of 1Password
 | KeePass, KeePassXC and other KeePass apps, `.kdbx` | Versions 3.1, 4.0 and 4.1. Tested with files saved by KeePassXC 2.8, not with other apps |
 | VaultKeep ([Export your logins](#export-your-logins)) | Recognised. Every field is read back, with secure notes, cards and what is in the archive |
 | Chrome ([how to export](https://support.google.com/chrome/answer/95606)) | Recognised. Confirmed with an export from Chrome 159 on a Mac |
+| Apple Passwords and Safari | Recognised by the columns [Apple describes](https://developer.apple.com/documentation/SafariServices/importing-data-exported-from-safari). Not yet confirmed with a real export |
+| Firefox | Recognised by the columns [Firefox writes](https://github.com/mozilla-firefox/firefox/blob/main/toolkit/components/passwordmgr/LoginExport.sys.mjs). Its dates, ids and form addresses are left out. Not yet confirmed with a real export |
+| LastPass | Recognised. Secure notes become secure notes, and the folder a tag. Empty folders are left out and listed. Forms in notes, such as cards, stay text. Not yet confirmed with a real export |
 | Any other CSV file | You say what each column holds |
 
 To export from Chrome, open Google Password Manager, choose Settings and, next to Export Passwords, Download file.
+
+**Safari** exports a ZIP file. Open it in Finder and choose the `Passwords.csv` in it. The payment cards beside it are not imported.
+
+Some things are not in a file, so get them before you leave the other program:
+
+- **LastPass** [leaves out](https://support.lastpass.com/help/export-your-passwords-and-secure-notes-lp040004) the one-time codes of logins and attached files. Set the codes up again and save the files. LastPass can also write `&amp;` for `&` and `&lt;` for `<`, in passwords too. VaultKeep keeps such a value as it is and lists its row, so that you can compare it with LastPass.
+- **Apple Passwords and Safari** leave out passkeys. On each site where you use one, create a new passkey elsewhere or set a password.
 
 For any other CSV file, the first row must name the columns. You need a column for the password and one for the title or the website. Columns you do not assign are kept as secret custom fields, unless you choose to leave them out. If VaultKeep does not know the names, it asks whether the first row really names the columns.
 
