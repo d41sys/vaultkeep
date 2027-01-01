@@ -18,6 +18,7 @@ For VaultKeep 0.2 on macOS 15 or later. See the [README](README.md#command-line)
 | `copy <item>` | Copies a field to the clipboard | yes | no |
 | `run -- <command>` | Starts a command with values from the vault as environment variables | yes | yes |
 | `inject` | Puts values from the vault into a file with placeholders | yes | yes |
+| `check` | Lists logins with a weak or repeated password or an unprotected website | yes | yes |
 | `add` | Saves a new login, secure note or card | yes | no |
 | `edit <item>` | Changes a login, secure note or card | yes | no |
 | `archive <item>...` | Puts items in the archive | yes | no |
@@ -196,6 +197,36 @@ Values are put in as they are: put quotes around a placeholder if the format nee
 
 The new file can be read only by you (`0600`), and holds the secrets in plain text. Keep it out of version control, and delete it when it is no longer needed. Where a program takes its secrets from environment variables, `run` leaves no file behind.
 
+## check
+
+```sh
+vaultkeep check
+vaultkeep check --breaches
+vaultkeep check --only weak,reused --json
+```
+
+Finds what [Password Check](README.md#check-your-passwords) in the app finds, by the same rules. Each finding is one line, with its group, the title, the username and the reason set apart by tabs:
+
+| Group | Found |
+|---|---|
+| `breached` | The password is in a known data breach. Only with `--breaches` |
+| `reused` | Logins with the same password. They have the same number: `reused 1`, `reused 2` |
+| `weak` | The password is common, like the username or the name of the site, or too easy to guess |
+| `websites` | The address is saved with `http`, so the connection is not protected |
+| `codes` | The site takes one-time codes, and the login has none |
+
+It never prints a password or how long one is. How many logins were checked is on standard error.
+
+It exits with 0 if nothing was found and with 17 if something was, so a script can act on it. Any other code means that the check did not take place.
+
+| Option | |
+|---|---|
+| `--only <groups>` | Only these groups, with commas between them. The exit code is for them alone |
+| `--breaches` | Also look for passwords in data breaches. This needs the Internet: for each different password, `api.pwnedpasswords.com` gets the first 5 of the 40 characters of its SHA-1 hash, never a password. If one question fails, the command exits with 1 and prints no findings |
+| `--json` | Print JSON |
+
+Logins for which you chose I Have It Elsewhere in the app are not in `codes`. With `--vault` they are, because that choice is not in the file.
+
 ## add
 
 ```sh
@@ -328,11 +359,11 @@ vaultkeep list --vault ~/Library/Application\ Support/VaultKeep/vault.vaultkeep
 printf '%s\n' "$MASTER_PASSWORD" | vaultkeep get "Example" --field username --vault backup.vaultkeep --password-stdin
 ```
 
-`list`, `get`, `totp` and `run` take `--vault <file>`. The master password is asked for on the terminal, or read from standard input with `--password-stdin`. It is never taken from an argument or the environment, and never sent to the app. The file and its folder are not changed. The file can be the vault, a backup or an encrypted copy saved with File, Save an Encrypted Copy. Use this over SSH, or to read a backup when the app cannot open the vault. Backups are in `~/Library/Application Support/VaultKeep/Backups` (a signed build keeps them in `~/Library/Group Containers/<team identifier>.dev.vaultkeep/Vault/Backups`).
+`list`, `get`, `totp`, `run`, `inject` and `check` take `--vault <file>`. The master password is asked for on the terminal, or read from standard input with `--password-stdin`. It is never taken from an argument or the environment, and never sent to the app. The file and its folder are not changed. The file can be the vault, a backup or an encrypted copy saved with File, Save an Encrypted Copy. Use this over SSH, or to read a backup when the app cannot open the vault. Backups are in `~/Library/Application Support/VaultKeep/Backups` (a signed build keeps them in `~/Library/Group Containers/<team identifier>.dev.vaultkeep/Vault/Backups`).
 
 ## JSON
 
-`status`, `list`, `get` and `totp` take `--json`. Since 0.1, keys may be added but are not renamed or removed.
+`status`, `list`, `get`, `totp` and `check` take `--json`. Since 0.1, keys may be added but are not renamed or removed.
 
 | Command | Keys |
 |---|---|
@@ -340,6 +371,7 @@ printf '%s\n' "$MASTER_PASSWORD" | vaultkeep get "Example" --field username --va
 | `list` | `logins`, `notes` and `cards`: arrays of `id`, `kind`, `archived` (true or false), `title`, `username`, `urls`, `tags`. A card whose number is known also has `last-digits` |
 | `get` | `id`, `kind`, `archived`, `title`, `username`, `urls`, `tags`, `notes`, `custom` (array of `name`, `secret`, `value`), `hidden` (names of what was left out). A card also has `holder` and `expiry`. With `--reveal`, a login also has `password`, `totp-secret`, `totp`, and a card `number`, `code`, `pin` |
 | `totp` | `id`, `code`, `remaining` (seconds) |
+| `check` | `checked` (how many logins have a password), `breached` (`login`, `times`), `reused` (arrays of logins), `weak` (`login`, `reason`: `common-password`, `own-name` or `simple`), `websites` (`login`, `address`), `codes` (`login`, `site`). A login has the keys it has in `list`. A group that was not looked for is left out |
 
 Secret values are left out unless you use `--reveal`. A secret custom field that has a value then has no `value` key, and a secure note has no `notes` key. With `--reveal`, `password`, `totp-secret` and `totp` are always there, and are empty strings if the login has none. The keys of a card are too.
 
@@ -377,6 +409,7 @@ If no login fits, the vault is locked or you refuse, git asks you as usual. Git 
 | 14 | The name matches more than one item or field |
 | 15 | The login already exists |
 | 16 | Wrong master password, or a damaged or unsupported file (`--vault`) |
+| 17 | `check` found something |
 | 126, 127 | The command of `run` could not be started, or was not found. Any other code after the command has started is its own |
 | 64 | Wrong usage, including a one-time-code secret that cannot be used as input, a login left without title, username and password, or too many websites, items or custom fields to show |
 

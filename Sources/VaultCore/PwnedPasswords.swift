@@ -5,27 +5,27 @@ import Foundation
 /// Asks the range service of Have I Been Pwned how often passwords were seen in breaches. It gets the first 5
 /// characters of a password's SHA-1 and answers with the rest of every hash it has under them, so what it learns of a
 /// password fits very many others too. One of these is for one check.
-final class PwnedPasswords: Sendable {
+public final class PwnedPasswords: Sendable {
     /// Why there is no answer. Says nothing about what was asked.
-    enum Failure: Error {
+    public enum Failure: Error {
         case offline, unreachable, tooManyRequests, serverProblem
         /// Not what the service is known to send, a redirect for one. Nothing of it is used.
         case unexpectedAnswer
     }
 
     /// Passwords to ask about in one request, as UTF-8, by the part of their hash that is not sent.
-    struct Question: Sendable {
+    public struct Question: Sendable {
         let prefix: String
-        fileprivate(set) var passwords: [String: Data]
+        public fileprivate(set) var passwords: [String: Data]
     }
 
-    static let maxAnswerSize = 1 << 20
+    public static let maxAnswerSize = 1 << 20
     private static let address = URL(string: "https://api.pwnedpasswords.com/range/")!
 
     private let session: URLSession
 
     /// `configure` has the last word about the connection, so that a test can cut it off from the network.
-    init(configure: (URLSessionConfiguration) -> Void) {
+    public init(configure: (URLSessionConfiguration) -> Void) {
         let configuration = URLSessionConfiguration.withoutTraces()
         configuration.httpAdditionalHeaders?["Add-Padding"] = "true"
         // Without a byte, and for the whole answer.
@@ -36,10 +36,10 @@ final class PwnedPasswords: Sendable {
     }
 
     /// Ends what is running and lets go of the connection. Call it once the check is over.
-    func close() { session.invalidateAndCancel() }
+    public func close() { session.invalidateAndCancel() }
 
     /// One question for each different prefix. In a cancelled task not all of them.
-    static func questions(for passwords: [Data]) -> [Question] {
+    public static func questions(for passwords: [Data]) -> [Question] {
         var questions: [String: Question] = [:]
         for password in passwords {
             if Task.isCancelled { break }
@@ -51,10 +51,36 @@ final class PwnedPasswords: Sendable {
     }
 
     /// How often each password of the question was seen; 0 for never.
-    func counts(for question: Question) async throws(Failure) -> [Data: Int] {
+    public func counts(for question: Question) async throws(Failure) -> [Data: Int] {
         let answer = try await answer(for: question.prefix)
         guard let found = Self.parse(answer, lookingFor: question.passwords) else { throw .unexpectedAnswer }
         return found
+    }
+
+    /// How often each of `passwords` was seen, and zero for those that were not. All or none.
+    public static func counts(for passwords: [Data], requestsAtOnce: Int = 4,
+                              configure: (URLSessionConfiguration) -> Void = { _ in }) async throws(Failure) -> [Data: Int] {
+        let service = PwnedPasswords(configure: configure)
+        defer { service.close() }
+        var questions = questions(for: passwords)[...], counts: [Data: Int] = [:], failure: Failure?
+        await withTaskGroup(of: Result<[Data: Int], Failure>.self) { group in
+            func askNext() {
+                guard failure == nil, let question = questions.popFirst() else { return }
+                group.addTask {
+                    do throws(Failure) { return .success(try await service.counts(for: question)) } catch { return .failure(error) }
+                }
+            }
+            for _ in 0..<requestsAtOnce { askNext() }
+            while let result = await group.next() {
+                switch result {
+                case .success(let found): counts.merge(found) { first, _ in first }
+                case .failure(let error): failure = failure ?? error
+                }
+                askNext()
+            }
+        }
+        if let failure { throw failure }
+        return counts
     }
 
     private func answer(for prefix: String) async throws(Failure) -> Data {
@@ -107,5 +133,21 @@ final class PwnedPasswords: Sendable {
 private final class RefusedRedirects: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest) async -> URLRequest? { nil }
+}
+
+extension URLSessionConfiguration {
+    /// Keeps nothing and tells as little as it can of the person.
+    public static func withoutTraces() -> URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieAcceptPolicy = .never
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.urlCredentialStorage = nil
+        // Without the last one the system adds the user's languages.
+        configuration.httpAdditionalHeaders = ["User-Agent": "VaultKeep", "Accept-Language": "en"]
+        return configuration
+    }
 }
 #endif

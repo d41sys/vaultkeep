@@ -60,20 +60,4 @@ private final class SameAddressRedirects: NSObject, URLSessionTaskDelegate {
         return request
     }
 }
-
-extension URLSessionConfiguration {
-    /// Keeps nothing and tells as little as it can of the person.
-    static func withoutTraces() -> URLSessionConfiguration {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.httpCookieStorage = nil
-        configuration.httpShouldSetCookies = false
-        configuration.httpCookieAcceptPolicy = .never
-        configuration.urlCache = nil
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.urlCredentialStorage = nil
-        // Without the last one the system adds the user's languages.
-        configuration.httpAdditionalHeaders = ["User-Agent": "VaultKeep", "Accept-Language": "en"]
-        return configuration
-    }
-}
 #endif

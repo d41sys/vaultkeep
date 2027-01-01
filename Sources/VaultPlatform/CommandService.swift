@@ -39,6 +39,11 @@ public struct ApprovalRequest: Equatable, Sendable {
         return action
     }
 
+    static func checking(breaches: Bool) -> String {
+        "List logins with a weak or repeated password or an unprotected website"
+            + (breaches ? ", and ask haveibeenpwned.com about your passwords" : "")
+    }
+
     static func showing(_ name: LoginName, reveal: Bool) -> String {
         let secrets = switch name.kind ?? .login {
         case .login: "its password and other secrets"
@@ -275,6 +280,8 @@ public final class CommandService {
     @ObservationIgnored private let now: @MainActor () -> ContinuousClock.Instant
     /// Returns once the time has come, or when its task is cancelled.
     @ObservationIgnored private let sleep: @MainActor (ContinuousClock.Instant) async -> Void
+    @ObservationIgnored private let codesElsewhere: @MainActor () -> Set<UUID>
+    @ObservationIgnored private let configure: @Sendable (URLSessionConfiguration) -> Void
     @ObservationIgnored private var prompt: Prompt?
     /// Counts `endAllGrants()`, so that a request can tell that one happened while it waited.
     @ObservationIgnored private var endings = 0
@@ -291,12 +298,16 @@ public final class CommandService {
                 now: @escaping @MainActor () -> ContinuousClock.Instant = { .now },
                 sleep: @escaping @MainActor (ContinuousClock.Instant) async -> Void = {
                     try? await Task.sleep(until: $0, clock: .continuous)
-                }) {
+                },
+                codesElsewhere: @escaping @MainActor () -> Set<UUID> = { [] },
+                configure: @escaping @Sendable (URLSessionConfiguration) -> Void = { _ in }) {
         self.session = session
         self.identify = identify
         self.approve = approve
         self.now = now
         self.sleep = sleep
+        self.codesElsewhere = codesElsewhere
+        self.configure = configure
         session.onLock { [weak self] in self?.endAllGrants() }
     }
 
@@ -538,6 +549,9 @@ public final class CommandService {
                 return try edit(name, changes)
             case .move(let names, let place):
                 return try await move(names, to: place, from: peer)
+            case .check(let breaches):
+                try await authorize(ApprovalRequest.checking(breaches: breaches), from: peer)
+                return try await check(breaches: breaches)
             }
         } catch let error as CommandError {
             return .failed(error)
@@ -631,6 +645,15 @@ public final class CommandService {
             try save()
             return .moved(ids.map { MovedItem(id: $0, changed: changed.contains($0)) })
         }
+    }
+
+    private func check(breaches: Bool) async throws(CommandError) -> CommandResponse {
+        guard let vault = session.vault else { throw .vaultLocked }
+        guard breaches else { return .checked(CheckReport(vault.credentials, codesElsewhere: codesElsewhere())) }
+        let counts = try await CheckReport.breaches(of: vault.credentials, configure: configure)
+        // It may have been locked meanwhile, or a password changed, which then has no answer.
+        guard let vault = session.vault else { throw .vaultLocked }
+        return .checked(CheckReport(vault.credentials, counts: counts, codesElsewhere: codesElsewhere()))
     }
 
     private enum Found {

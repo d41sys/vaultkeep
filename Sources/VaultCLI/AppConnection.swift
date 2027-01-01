@@ -114,6 +114,9 @@ enum AppConnection {
         case .tooManyFields:
             fail("The names of the custom fields are too many or too long to show when VaultKeep asks for approval. "
                  + "Nothing was changed. Change fewer at a time.", code: 64)
+        case .breachesUnknown(let isOffline):
+            fail(isOffline ? "This Mac is not connected to the Internet, which --breaches needs. Without it the rest works."
+                     : "haveibeenpwned.com did not answer as expected. Try again later, or leave out --breaches.", code: 1)
         case .emptyLogin:
             fail("The login would have no title, username or password. Nothing was changed.", code: 64)
         case .unusableTOTP:

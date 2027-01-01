@@ -3,14 +3,6 @@ import SwiftUI
 import VaultCore
 import VaultPlatform
 
-extension UserDefaults {
-    /// Logins that Password Check does not list for two-factor sign-in: the user keeps their codes elsewhere.
-    var codesElsewhere: Set<UUID> {
-        get { Set((stringArray(forKey: "VaultKeepCodesElsewhere") ?? []).compactMap(UUID.init)) }
-        set { set(newValue.map(\.uuidString).sorted(), forKey: "VaultKeepCodesElsewhere") }
-    }
-}
-
 /// The logins whose password is exposed, reused or weak, whose website is saved with http, or whose site takes one-time
 /// codes that are not used, and the check for exposed passwords, which only starts here.
 struct PasswordCheckView: View {

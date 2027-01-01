@@ -399,7 +399,7 @@ extension UnlockedVault {
             return .eachValue(found)
         case .totp(let name):
             return .code(try credentials.login(name).currentCode())
-        case .status, .lock, .copy, .add, .edit, .move:
+        case .status, .lock, .copy, .add, .edit, .move, .check:
             throw .badRequest
         }
     }

@@ -25,6 +25,12 @@ struct SourceOptions: ParsableArguments {
 /// that looking cannot make anything worse. The app replaces its file in one step, so a read never sees half a save.
 enum DirectMode {
     static func answer(_ request: CommandRequest, from file: URL, passwordStdin: Bool) throws -> CommandResponse {
+        try read(file, passwordStdin: passwordStdin) { vault throws(CommandError) in try vault.answer(request) }
+    }
+
+    /// What `body` makes of the vault in `file`. The vault and its key are gone when this returns.
+    static func read<Answer>(_ file: URL, passwordStdin: Bool,
+                             _ body: (UnlockedVault) throws(CommandError) -> Answer) throws -> Answer {
         let data: Data
         do {
             data = try Data(contentsOf: file)
@@ -32,9 +38,8 @@ enum DirectMode {
             throw AppConnection.fail("The file cannot be read: \(error.localizedDescription)", code: 1)
         }
         let password = try SecretInput.read("Master password: ", fromStandardInput: passwordStdin)
-        // The vault and its key are gone when this returns, before anything is printed.
         do {
-            return try UnlockedVault.open(data, password: password).answer(request)
+            return try body(try UnlockedVault.open(data, password: password))
         } catch let error as CommandError {
             throw AppConnection.fail(error)
         } catch VaultError.wrongPasswordOrCorrupted {

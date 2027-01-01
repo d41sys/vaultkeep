@@ -6,7 +6,8 @@ public enum CommandProtocol {
     public static let name = "vaultkeep-cli"
     /// 2 added secure notes, cards and the archive. An app that knows only 1 would leave out what it was asked to filter
     /// by, and answer with other logins than were meant. 3 added new secure notes and cards: an app that knows only 2
-    /// would save them as logins. It also added archiving, deleting and custom fields.
+    /// would save them as logins. It also added archiving, deleting, custom fields and the
+    /// password check.
     public static let version = 3
     /// The tool's socket, next to the browser's.
     public static let socketFileName = "cli.sock"
@@ -59,6 +60,8 @@ public enum CommandRequest: Codable, Equatable, Sendable {
     case edit(LoginName, LoginChanges)
     /// Each of these items, all or none. See `UnlockedVault.item(_:toMoveTo:)`.
     case move([LoginName], to: ItemPlace)
+    /// What Password Check finds. With `breaches` the app asks the service that knows breached passwords.
+    case check(breaches: Bool)
 }
 
 /// Where a command can put an item.
@@ -100,6 +103,7 @@ public enum CommandResponse: Codable, Equatable, Sendable {
     case saved(UUID, changed: Bool)
     /// Each item once, in the order they were named, and on disk.
     case moved([MovedItem])
+    case checked(CheckReport)
     /// Not the answer: the app is asking the user, and the answer follows.
     case waitingForApproval
     case failed(CommandError)
@@ -210,6 +214,8 @@ public enum CommandError: Error, Codable, Equatable, Sendable {
     case tooManyItems
     /// Nor all the custom fields.
     case tooManyFields
+    /// The service that knows breached passwords gave no answer that can be used.
+    case breachesUnknown(isOffline: Bool)
     /// The change would leave no title, username or password.
     case emptyLogin
 }

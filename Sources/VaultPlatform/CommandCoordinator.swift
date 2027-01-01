@@ -45,7 +45,8 @@ public final class CommandCoordinator {
                 now: @escaping @MainActor () -> ContinuousClock.Instant = { .now },
                 sleep: @escaping @MainActor (ContinuousClock.Instant) async -> Void = {
                     try? await Task.sleep(until: $0, clock: .continuous)
-                }) {
+                },
+                configure: @escaping @Sendable (URLSessionConfiguration) -> Void = { _ in }) {
         self.socketPath = socketPath
         self.defaults = defaults
         self.authentication = authentication
@@ -59,7 +60,8 @@ public final class CommandCoordinator {
                 }
                 return ask(request, answer)
             },
-            now: now, sleep: sleep)
+            now: now, sleep: sleep, codesElsewhere: { defaults.codesElsewhere },
+            configure: configure)
     }
 
     /// Listens if access is on. Call again to retry after `serverError`.

@@ -73,7 +73,7 @@ A card belongs to no site, so nothing in the vault says which page may have it. 
 Three things can make VaultKeep use the network, and none starts by itself:
 
 - **Device sync,** once you turn it on, and joining a vault from another device. Both are experimental. They need the same version of VaultKeep on both devices. If the versions do not fit together, nothing is exchanged, and the device that shows the pairing code says so.
-- **Password Check,** when you press its button to look for exposed passwords. Opening the page sends nothing, and there is no check on a timer or at unlock.
+- **Password Check,** when you press its button to look for exposed passwords, or run `vaultkeep check --breaches`. Opening the page sends nothing, and there is no check on a timer or at unlock.
 - **Change Password on Website,** when you choose it for a login.
 
 Password Check asks the Pwned Passwords service of Have I Been Pwned, at `https://api.pwnedpasswords.com/range/`. For each different password it sends the first 5 of the 40 characters of its SHA-1 hash. The service answers with every hash it knows that begins that way, and VaultKeep compares them on your Mac. It sends no password, no whole hash, and no title, username or website.
