@@ -13,9 +13,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}-${{ github.ref_type }}
-  # Only a newer commit of the same pull request shares a group with a run that is still going.
-  cancel-in-progress: true
+  # A newer commit of a pull request or of main replaces the run that is still going. A tag's run makes the release, so
+  # nothing stops it.
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
   swift-tests:
