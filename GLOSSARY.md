@@ -85,7 +85,7 @@ _Avoid_: Bad, insecure, old
 ### Access from other programs
 
 **Browser Client**:
-One browser session whose extension the user approved. It can only ask for **Logins** saved for the site it is on, and ask the user to attach that site to a Login of their choice.
+One browser session whose extension the user approved. It can only ask for **Logins** saved for the site it is on, ask the user to attach that site to a Login of their choice, and, on an `https` page, see the title and last four digits of every **Card** in use and ask the user to fill one in.
 _Avoid_: Extension key, association
 
 **Terminal Session**:

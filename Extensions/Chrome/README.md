@@ -92,6 +92,8 @@ extension ID shown in `chrome://extensions` (`chrome-extension://jnpmkdcgfenmdid
 
 ## What it does
 
+- Shows a VaultKeep button in the fields of a payment form on an `https` page. Choose a card, and the app asks whether
+  the page may have it. The list on the page holds titles and last four digits only.
 - Shows a VaultKeep button in login, sign-up and one-time-code fields. Choose a login to fill it, pick
   **Generate strong password** on a sign-up or change-password form, or fill a one-time code. A generated password
   is stored in your vault before it is filled, and listed in the app under **Generated Passwords**. It follows the

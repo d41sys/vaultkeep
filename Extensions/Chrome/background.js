@@ -124,6 +124,13 @@ function frameURL(sender) {
   return url;
 }
 
+/** `frameURL` for a card, which only goes to a page nobody on the way can read or change. */
+function cardURL(sender) {
+  const url = frameURL(sender);
+  if (new URL(url).protocol !== 'https:') throw new VaultKeepError('unsupported-page');
+  return url;
+}
+
 async function tabURL(tabId) {
   const tab = await chrome.tabs.get(tabId);
   if (!tab.url || !isWebURL(tab.url)) throw new VaultKeepError('unsupported-page');
@@ -237,7 +244,7 @@ async function fillTab(tabId, id) {
   } catch {
     // Page loaded before the extension was installed or reloaded: inject and retry once.
     await chrome.scripting.executeScript({
-      target: { tabId, frameIds: [0] }, files: ['lib/forms.js', 'lib/ui-guard.js', 'lib/save-offer.js', 'content.js'],
+      target: { tabId, frameIds: [0] }, files: ['lib/forms.js', 'lib/cards.js', 'lib/ui-guard.js', 'lib/save-offer.js', 'content.js'],
     });
     response = await chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
   }
@@ -322,6 +329,13 @@ const handlers = {
     const l = await login(frameURL(sender), m.id);
     return { username: l.username, password: l.password };
   },
+  // What tells the cards apart. The app never sends a number for this.
+  'list-cards': async (_m, sender) => ({
+    cards: (await call('get-cards', { url: cardURL(sender) })).cards
+      .map(({ id, title, lastDigits }) => ({ id, title, lastDigits })),
+  }),
+  // The app asks its user each time, also about the security code.
+  'fill-card': (m, sender) => call('fill-card', { id: m.id, url: cardURL(sender), asksForCode: m.asksForCode === true }),
   'totp': async (m, sender) => call('get-totp', { id: m.id, url: frameURL(sender) }),
   'save': (m, sender) => {
     const url = frameURL(sender);

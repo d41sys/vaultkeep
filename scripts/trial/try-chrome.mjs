@@ -22,6 +22,8 @@ const mail = { url: 'https://mail.northwind.example', title: 'Northwind Mail', u
 const shop = { url: 'https://shop.example', title: 'shop.example', username: 'linh', password: crypto.randomUUID() };
 const club = { url: 'https://club.example', title: 'club.example', username: 'linh@example.com' };
 
+const card = { title: 'Everyday Card', number: '5555555555554444', holder: 'MAI TRAN', code: '123' };
+
 let app;
 let chrome;
 let site;
@@ -227,6 +229,64 @@ async function steps() {
     const filled = await until(() => page.value('code'), 'nothing was filled');
     // The code may have changed in between.
     if (filled !== before) expect(filled, currentCode(), 'the filled code');
+  });
+
+  await step('A card is filled once the app has asked, without its security code', async () => {
+    await visit(`${shop.url}/pay`);
+    expect(await page.openMenu('number'), [`${card.title}•••• 4444`], 'the cards offered');
+    await page.pick(card.title);
+    await app.find(`Fill “${card.title}”?`);
+    await app.find(shop.url);
+    await look('card');
+    expect(await page.value('number'), '', 'the number before the answer');
+    await app.click('Fill card');
+    await promptCloses();
+    await until(() => page.value('number'), 'nothing was filled');
+    expect([await page.value('number'), await page.value('holder'), await page.value('expiry'), await page.value('cvc')],
+      [card.number, card.holder, '08/29', ''], 'the filled fields');
+    await submit('Pay', { holder: card.holder, number: card.number, expiry: '08/29', cvc: '' });
+    await noPrompt();
+  });
+
+  await step('Lists of months and years are filled, and the security code if its box is ticked', async () => {
+    await visit(`${shop.url}/pay-lists`);
+    await page.openMenu('number');
+    await page.pick(card.title);
+    await app.click('Also fill the security code', { role: 'AXCheckBox' });
+    await look('card-code');
+    await app.click('Fill card');
+    await promptCloses();
+    await until(() => page.value('cvc'), 'nothing was filled');
+    expect([await page.value('number'), await page.value('month'), await page.value('year'), await page.value('cvc')],
+      [card.number, '08', '2029', card.code], 'the filled fields');
+    // The security code is a password field here, and no password to save.
+    await submit('Pay', { number: card.number, month: '08', year: '2029', cvc: card.code });
+    await noPrompt();
+  });
+
+  await step('"Not now" fills no card, and a page that clicks by itself gets no question', async () => {
+    await visit(`${shop.url}/pay`);
+    await page.openMenu('number');
+    await page.pick(card.title);
+    await app.click('Not now');
+    await promptCloses();
+    await pause(0.5);
+    expect(await page.value('number'), '', 'the number');
+    await page.openMenu('holder');
+    await page.eval(`for (const type of ['mousedown', 'mouseup', 'click']) {
+      document.querySelector('vaultkeep-ui').dispatchEvent(new MouseEvent(type, { bubbles: true, composed: true }));
+    }`);
+    await noPrompt();
+  });
+
+  await step('No card is offered on http', async () => {
+    await visit(`${shop.url.replace('https', 'http')}/pay`);
+    let offered = true;
+    await page.openMenu('number').catch((error) => {
+      if (!error.message.includes('no VaultKeep button')) throw error;
+      offered = false;
+    });
+    expect(offered, false, 'whether the field has a VaultKeep button');
   });
 
   await step('A new login is offered to the app, saved, and filled the next time', async () => {

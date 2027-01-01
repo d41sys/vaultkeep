@@ -41,6 +41,8 @@ function fakeApp() {
     }
     if (request.action === 'save-login') answer = await app.save(payload);
     if (request.action === 'add-site') answer = await app.addSite(payload);
+    if (request.action === 'get-cards') answer = { cards: app.cards };
+    if (request.action === 'fill-card') answer = app.card(payload);
     if (answer.error) return answer;
     const result = JSON.stringify(answer);
     const k = await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -766,4 +768,32 @@ test('a signature the app does not accept ends the connection', async () => {
   app.respond = async () => ({ error: 'bad-mac' });
   assert.deepEqual(await send({ type: 'status' }), { ok: false, error: 'bad-mac' });
   assert.equal(chrome.storage.session.data.associated, false);
+});
+
+test('a card goes only to an https page of the tab\'s own site, and its number is never in the list', async () => {
+  const app = fakeApp();
+  app.cards = [{ id: 'c1', title: 'Everyday Card', lastDigits: '4444', number: '5555555555554444' }];
+  app.card = ({ id }) => ({ card: id === 'c1' ? { number: '5555555555554444' } : undefined });
+  const chrome = browser(app);
+  const send = await startWorker(chrome);
+  await connect(chrome);
+  const page = (url, top = url) => ({ id: 'ext', tab: { id: 1, url: top }, frameId: top === url ? 0 : 3, url });
+
+  const shop = page('https://shop.example/pay');
+  assert.deepEqual(await send({ type: 'list-cards' }, shop),
+    { ok: true, result: { cards: [{ id: 'c1', title: 'Everyday Card', lastDigits: '4444' }] } });
+  // A page cannot say that it is another.
+  assert.deepEqual(await send({ type: 'fill-card', id: 'c1', url: 'https://bank.example', asksForCode: 'yes' }, shop),
+    { ok: true, result: { card: { number: '5555555555554444' } } });
+  assert.deepEqual(app.payloads.at(-1), { id: 'c1', url: 'https://shop.example/pay', asksForCode: false });
+
+  const before = app.seen.length;
+  for (const type of ['list-cards', 'fill-card']) {
+    assert.deepEqual(await send({ type, id: 'c1' }, page('http://shop.example/pay')), { ok: false, error: 'unsupported-page' });
+    assert.deepEqual(await send({ type, id: 'c1' }, page('https://ads.example/pay', 'https://shop.example/')),
+      { ok: false, error: 'cross-origin-frame' });
+    // Nor does the popup, which shows no page a card could go to.
+    assert.equal(chrome.listener({ type, id: 'c1' }, { id: 'ext' }, () => {}), false);
+  }
+  assert.equal(app.seen.length, before);
 });
