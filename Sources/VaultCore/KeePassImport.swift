@@ -7,6 +7,8 @@ extension LoginImport {
     /// The lines of all notes. The comparison with the vault looks each up.
     static let maxKeePassNoteLines = 2_000_000
 
+    /// An entry that VaultKeep wrote gets back its kind, and its place in the archive unless it was moved since.
+    ///
     /// Every value of an entry goes into its login or is listed. Left without a word are only: icons, colors, what
     /// plugins keep for themselves, and what an earlier version of an entry had besides its password.
     init(keePass contents: KeePassContents, _ cancellation: CancellationFlag) throws {
@@ -32,7 +34,9 @@ extension LoginImport {
                 items.append(ImportItem(title: entry.current["Title"], trashed: true))
                 continue
             }
-            let item = try Self.item(entry, at: index, tags: groups.given[entry.group], references, cancellation)
+            let isPutAway = !entry.current.mark.isEmpty && groups.paths[entry.group] == KeePassExport.archive
+            var item = try Self.item(entry, at: index, tags: isPutAway ? [] : groups.given[entry.group], references, cancellation)
+            item.archived = isPutAway
             // A website of several lines is as many.
             let websites = item.urls.reduce(0) { $0 + 1 + breaks(in: $1) }
             guard websites <= KeePassXML.maxWebsites else { throw KeePassFileError.tooManyParts }
@@ -76,6 +80,14 @@ extension LoginImport {
             }
         }
         item.fields = KeePassCode.fields(from: others)
+        let mark = current.mark.split(separator: " ")
+        item.favorite = mark.contains { $0 == KeePassExport.favoriteMark }
+        if let kind = mark.first.flatMap({ ItemKind(rawValue: String($0)) }) {
+            item.type = ImportItem.tag(of: kind)
+            for field in KeePassExport.cardFields where kind == .card {
+                if let index = item.fields.firstIndex(where: { $0.title == field.title }) { item.fields[index].id = field.id }
+            }
+        }
         if current.expires {
             if let expiry = current.expiry.flatMap({ KeePassXML.text(of: $0, separator: " ") }) {
                 item.fields.append(.init(title: "Expires", value: "\(expiry) UTC"))

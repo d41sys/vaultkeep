@@ -71,7 +71,7 @@ public final class AppModel {
     /// The one-time-code set-up link the user clicked.
     public let codeLinks: CodeLinkRequests
     let loginImport: LoginImporter
-    let csvExport: CSVExporter
+    let itemExport: ItemExporter
     let copySaver: EncryptedCopySaver
     /// What the menu bar asked of the main window.
     let windowRequests: MainWindowRequests
@@ -149,8 +149,11 @@ public final class AppModel {
         browser = BrowserCoordinator(session: session, keychainAccessGroup: configuration.keychainAccessGroup,
                                      onChange: { [weak sync] in sync?.vaultDidChange() })
         loginImport = LoginImporter(session: session)
-        csvExport = CSVExporter(session: session) {
-            await chooseFileToSave(named: "VaultKeep Export.csv", of: .commaSeparatedText)
+        itemExport = ItemExporter(session: session) { format in
+            switch format {
+            case .csv: await chooseFileToSave(named: "VaultKeep Export.csv", of: .commaSeparatedText)
+            case .keePass: await chooseFileToSave(named: "VaultKeep Export.kdbx", of: UTType(filenameExtension: "kdbx") ?? .data)
+            }
         }
         copySaver = EncryptedCopySaver(session: session) {
             await chooseFileToSave(named: "VaultKeep Copy.vaultkeep",
@@ -212,7 +215,7 @@ public final class AppModel {
 
     public func requestImport() { windowRequests.make(.importFile) }
 
-    public func requestExport() { windowRequests.make(.exportFile) }
+    public func requestExport(_ format: ItemExporter.Format) { windowRequests.make(.exportFile(format)) }
 
     /// Ignored while the vault is locked.
     public func requestEncryptedCopy() { windowRequests.make(.saveCopy) }

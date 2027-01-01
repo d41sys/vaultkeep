@@ -79,7 +79,7 @@ await trial.run(async () => {
 
   await step('An export that is not confirmed writes nothing', async () => {
     await app.picks(files);
-    await app.menu('Export…');
+    await app.menu('Export as CSV…');
     await app.find('Export as CSV');
     await look('export');
     await app.asked();
@@ -95,7 +95,7 @@ await trial.run(async () => {
 
   await step('An export holds the logins', async () => {
     await app.picks(files);
-    await app.menu('Export…');
+    await app.menu('Export as CSV…');
     await app.click('Export…');
     await app.find('Export Finished');
     await look('export-saved');
@@ -107,6 +107,30 @@ await trial.run(async () => {
     await app.click('Done');
     // A menu command is ignored while a sheet is open.
     await gone('Export Finished');
+  });
+
+  await step('A KeePass file opens with the password it was given', async () => {
+    await app.picks(files);
+    await app.menu('Export to KeePass…');
+    await app.find('Export to KeePass');
+    // The first field has the keyboard.
+    await app.type('for-the-file\tfor-the-file');
+    await look('export-keepass');
+    await app.click('Export…');
+    await app.find('Export Finished');
+    await look('export-keepass-saved');
+    await app.click('Done');
+    await gone('Export Finished');
+    const [name] = readdirSync(files).filter((file) => file.endsWith('.kdbx'));
+    await app.picks(`${files}/${name}`);
+    await app.menu('Import…');
+    await app.find('Enter the file’s password');
+    await app.type('for-the-file\r');
+    // Everything in it is in the vault already.
+    await app.find('Already saved, skipped');
+    await look('export-keepass-read');
+    await app.click('Cancel');
+    await gone('Already saved, skipped');
   });
 
   await step('An image of a QR code is pasted into a new login', async () => {

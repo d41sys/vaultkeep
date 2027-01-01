@@ -87,7 +87,7 @@ Priority: **P0** first release · **P1** next · **P2** later · **Skip** does n
 | Bitwarden `.json` import, with secure notes, cards, identities and folders | all | P0 |
 | Encrypted copy of the vault, and starting a new Mac from it | KeePassXC, Strongbox | P0 |
 | KeePass `.kdbx` import: KDBX 3.1, 4.0 and 4.1 with a password, a key file or both | all | P0 |
-| KDBX export | all | P1 |
+| KDBX 4 export, encrypted with a password of its own | all | P1 |
 | Mac relays to NAS / SFTP / encrypted iCloud backup | Strongbox | P2 |
 | Optional CloudKit sync | Strongbox Sync, Secrets | P2 |
 

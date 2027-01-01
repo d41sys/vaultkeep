@@ -12,7 +12,7 @@ VaultKeep 0.2 is a preview. It has not had an independent security audit. Read [
 | Chrome extension, loaded unpacked, Chrome 127 or later | Supported. Other Chromium browsers are not tested |
 | Secure notes, cards, an archive and Recently Deleted | Supported. See [What you can save](#what-you-can-save) |
 | CSV, 1Password (`.1pux`, `.1pif`), Bitwarden (`.json`) and KeePass (`.kdbx`) import in the Mac app | Supported. See [Import your logins](#import-your-logins) |
-| CSV export in the Mac app | Supported. See [Export your logins](#export-your-logins) |
+| CSV and KeePass (`.kdbx`) export in the Mac app | Supported. See [Export your logins](#export-your-logins) |
 | Encrypted copy, and starting from it on a new Mac | Supported. See [Move to a new Mac](#move-to-a-new-mac) |
 | Password Check: exposed, reused and weak passwords, in the Mac app | Supported. See [Check your passwords](#check-your-passwords) |
 | `vaultkeep` command line tool | Supported. See [CLI.md](CLI.md) |
@@ -124,7 +124,7 @@ VaultKeep imports the `.1pux` file of 1Password 8, the `.1pif` file of 1Password
 | 1Password 8, `.1pux` ([how to export](https://support.1password.com/export/)) | Read as [1Password describes it](https://support.1password.com/1pux-format/). Not yet confirmed with a real export |
 | 1Password 7, `.1pif` file or folder | 1Password does not describe it; read as open-source converters show it. Not yet confirmed with a real export |
 | Bitwarden, `.json` ([how to export](https://bitwarden.com/help/export-your-data/)) | Read as [Bitwarden describes it](https://bitwarden.com/help/condition-bitwarden-import/). Not yet confirmed with a real export |
-| KeePass, KeePassXC and other KeePass apps, `.kdbx` | Versions 3.1, 4.0 and 4.1. Tested with files saved by KeePassXC 2.8, not with other apps |
+| KeePass, KeePassXC and other KeePass apps, `.kdbx` | Versions 3.1, 4.0 and 4.1. Tested with files saved by KeePassXC 2.8, not with other apps. A file that VaultKeep exported gives back every item as it was |
 | VaultKeep ([Export your logins](#export-your-logins)) | Recognised. Every field is read back, with secure notes, cards and what is in the archive |
 | Chrome ([how to export](https://support.google.com/chrome/answer/95606)) | Recognised. Confirmed with an export from Chrome 159 on a Mac |
 | Any other CSV file | You say what each column holds |
@@ -190,9 +190,32 @@ A password that is in none of the lists can still be known to someone. The check
 
 ## Export your logins
 
-Unlock VaultKeep and choose File, Export. After you confirm with Touch ID or your Mac password, VaultKeep saves all logins, secure notes and cards, those in the archive too, as a CSV file that only your user account can read. On a disk without file permissions, such as one formatted as FAT or exFAT, others can read it too.
+Unlock VaultKeep and choose File, then one of two formats. Both hold all logins, secure notes and cards, those in the archive too. You confirm each export with Touch ID or your Mac password.
 
-The file is plain text: anyone who can open it can read every password, secure note and card number. Delete it after you have used it, and do not open it in a spreadsheet, which can change values or run them as formulas. Password history, the list of generated passwords and what is in Recently Deleted are not in it.
+| | Export to KeePass (`.kdbx`) | Export as CSV |
+|---|---|---|
+| Encrypted | Yes, with a password you choose for the file | No |
+| Old passwords | Yes | No |
+| Opens in | KeePassXC and other KeePass apps | Other password managers and any text editor |
+
+Neither has what is in Recently Deleted or the list of generated passwords.
+
+### To KeePass
+
+VaultKeep asks twice for the password of the file, which is not your master password unless you choose the same. Without it nobody can open the file, and VaultKeep does not keep it. The file is KDBX 4, encrypted with ChaCha20, and its key is made with Argon2id.
+
+- One-time codes work in KeePassXC. Old passwords are in the history of an entry.
+- A secure note becomes an entry with only notes, and a card one with fields such as Card Number. What is in the archive goes into a group named Archive.
+- Only VaultKeep knows a favorite again; KeePass apps do not show it.
+- KeePass apps end a tag at a comma or semicolon, so these become spaces in a tag. Two custom fields of one name get a number, as an entry can have only one of each.
+
+VaultKeep opens each file once after writing it, and says so if it could not import it.
+
+### As CSV
+
+VaultKeep saves a file that only your user account can read. On a disk without file permissions, such as one formatted as FAT or exFAT, others can read it too.
+
+The file is plain text: anyone who can open it can read every password, secure note and card number. Delete it after you have used it, and do not open it in a spreadsheet, which can change values or run them as formulas.
 
 The first six columns have the names Apple Passwords uses. Columns for the kind of item, the archive and the values of a card come last, and only if the file has any: a file of logins in use is the same as from version 0.1, which cannot read one with these columns. VaultKeep can import the whole file again, unless it is over 20 MB or 20,000 items or a value holds a NUL character. It still saves such a file, and says that it cannot import it.
 

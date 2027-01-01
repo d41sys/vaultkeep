@@ -31,6 +31,8 @@ struct KeePassContents {
         var expiry: Double?
         var expires = false
         var hasPasskey = false, hasAutoType = false
+        /// What VaultKeep says of an entry that it wrote. Empty for all others.
+        var mark = ""
 
         /// The value of a field every entry has, like "Title".
         subscript(key: String) -> String { standard[key]?.value ?? "" }
@@ -83,7 +85,7 @@ final class KeePassXML: NSObject, XMLParserDelegate {
     static let maxFields = 1_000_000
 
     private enum Place {
-        case file, meta, root, group, entry, history, times, string, binary, autoType
+        case file, meta, root, group, entry, history, times, string, binary, autoType, customData, customItem
         /// An element that holds only text, which is used.
         case text
         case other
@@ -231,11 +233,13 @@ final class KeePassXML: NSObject, XMLParserDelegate {
         case (.entry, "String"): .string
         case (.entry, "Binary"): .binary
         case (.entry, "AutoType"): .autoType
+        case (.entry, "CustomData"): .customData
+        case (.customData, "Item"): .customItem
         case (.meta, "HeaderHash"), (.meta, "RecycleBinUUID"), (.meta, "RecycleBinEnabled"), (.meta, "DatabaseDescription"),
              (.group, "UUID"), (.group, "Name"), (.group, "Notes"), (.group, "Tags"),
              (.entry, "UUID"), (.entry, "Tags"), (.entry, "OverrideURL"),
              (.times, "LastModificationTime"), (.times, "ExpiryTime"), (.times, "Expires"),
-             (.string, "Key"), (.string, "Value"), (.binary, "Key"), (.autoType, "DefaultSequence"): .text
+             (.string, "Key"), (.string, "Value"), (.customItem, "Key"), (.customItem, "Value"), (.binary, "Key"), (.autoType, "DefaultSequence"): .text
         default: .other
         }
         switch place {
@@ -252,7 +256,7 @@ final class KeePassXML: NSObject, XMLParserDelegate {
             entryBytes = 0
             guard contents.entries.count < LoginImport.rowLimit else { return stop(parser, KeePassFileError.tooManyEntries) }
             entry = groups.last.map { .init(group: $0) }
-        case .string: field = .init()
+        case .string, .customItem: field = .init()
         case .other where places.last?.place == .autoType && name == "Association": change { $0.hasAutoType = true }
         default: break
         }
@@ -302,6 +306,7 @@ final class KeePassXML: NSObject, XMLParserDelegate {
                 contents.entries.append(entry)
                 self.entry = nil
             }
+        case .customItem where field.key == KeePassExport.markKey: change { $0.mark = field.value }
         case .string:
             if earlier == nil { fieldCount += 1 }
             guard fieldCount <= Self.maxFields else { return stop(parser, KeePassFileError.tooManyParts) }
@@ -381,8 +386,8 @@ final class KeePassXML: NSObject, XMLParserDelegate {
             change { $0.modified = time }
         case (.times, "ExpiryTime"): change { $0.expiry = Self.seconds(text) }
         case (.times, "Expires"): change { $0.expires = text.lowercased() == "true" }
-        case (.string, "Key"): field.key = text
-        case (.string, "Value"):
+        case (.string, "Key"), (.customItem, "Key"): field.key = text
+        case (.string, "Value"), (.customItem, "Value"):
             field.value = text
             field.isProtected = isProtected
         case (.binary, "Key") where earlier == nil:
@@ -417,6 +422,11 @@ final class KeePassXML: NSObject, XMLParserDelegate {
         // A time with a zone.
         guard let seconds = (try? Date(text, strategy: .iso8601))?.timeIntervalSince1970, years.contains(seconds) else { return nil }
         return seconds
+    }
+
+    /// The time as version 4 writes it, which `seconds` reads.
+    static func time(_ seconds: Double) -> String {
+        withUnsafeBytes(of: UInt64(max(0, seconds.rounded(.down) + 62_135_596_800)).littleEndian) { Data($0) }.base64EncodedString()
     }
 
     /// The date and time in UTC, like "2027-09-30 10:30:00". Nil if the system cannot say it.

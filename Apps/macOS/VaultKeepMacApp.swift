@@ -55,8 +55,11 @@ struct VaultKeepMacApp: App {
                 Button("Import…") {
                     model.requestImport()
                 }
-                Button("Export…") {
-                    model.requestExport()
+                Button("Export as CSV…") {
+                    model.requestExport(.csv)
+                }
+                Button("Export to KeePass…") {
+                    model.requestExport(.keePass)
                 }
                 Button("Save an Encrypted Copy…") {
                     model.requestEncryptedCopy()

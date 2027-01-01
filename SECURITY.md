@@ -29,7 +29,11 @@ If someone may have seen a password, change it at the website. Deleting the logi
 
 ### Exported files
 
-A CSV export is not encrypted. It holds every password, one-time-code secret, secure note, card number, security code, PIN and custom field, of items in the archive too. It does not hold what is in Recently Deleted, old passwords or generated passwords. An encrypted copy is the whole vault, with Recently Deleted, and as safe as your master password.
+A CSV export is not encrypted. It holds every password, one-time-code secret, secure note, card number, security code, PIN and custom field, of items in the archive too. It does not hold what is in Recently Deleted, old passwords or generated passwords.
+
+A KeePass export is encrypted with the password you give it, which VaultKeep does not keep, and is only as safe as that password. It holds the same as a CSV export and the old passwords. Its key is made with Argon2id (64 MB of memory, 10 passes) and a new random salt for each file. Anyone with the file can see that it is a KeePass file and how large it is, nothing else. It does not follow a later change of an item or of your master password.
+
+An encrypted copy is the whole vault, with Recently Deleted, and as safe as your master password.
 
 ## What VaultKeep does not protect against
 

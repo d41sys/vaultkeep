@@ -97,7 +97,7 @@ struct MainView: View {
                 LoginImportView(importer: model.loginImport, session: model.session)
             }
             .sheet(isPresented: isExporting, onDismiss: focusSearch) {
-                CSVExportView(exporter: model.csvExport)
+                ExportView(exporter: model.itemExport)
                     .privacyCover()
             }
             .errorAlert($errorMessage)
@@ -124,8 +124,8 @@ struct MainView: View {
 
     private var isExporting: Binding<Bool> {
         Binding(get: {
-            if case .idle = model.csvExport.phase { false } else { true }
-        }, set: { if !$0 { model.csvExport.close() } })
+            if case .idle = model.itemExport.phase { false } else { true }
+        }, set: { if !$0 { model.itemExport.close() } })
     }
 
     /// The menu bar stays usable while a sheet is open: nothing chosen there may close it or take its place.
@@ -158,9 +158,9 @@ struct MainView: View {
         case .importFile:
             showsActions = false
             isPickingImport = true
-        case .exportFile:
+        case .exportFile(let format):
             showsActions = false
-            model.csvExport.start()
+            model.itemExport.start(format)
         case .saveCopy:
             showsActions = false
             // Where the bar says that it is saved.
@@ -415,7 +415,8 @@ struct MainView: View {
             }
             Divider()
             Button("Import…", systemImage: "square.and.arrow.down", action: model.requestImport)
-            Button("Export…", systemImage: "square.and.arrow.up", action: model.requestExport)
+            Button("Export as CSV…", systemImage: "square.and.arrow.up") { model.requestExport(.csv) }
+            Button("Export to KeePass…", systemImage: "square.and.arrow.up") { model.requestExport(.keePass) }
             Button("Save an Encrypted Copy…", systemImage: "lock.doc", action: model.requestEncryptedCopy)
             Button("Settings…", systemImage: "gearshape") { openSettings() }
             Button("Lock Vault", systemImage: "lock", action: model.lockVault)
