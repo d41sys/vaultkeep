@@ -253,8 +253,23 @@ public enum BrowserPayload {
         public var copy: Bool?
         /// Nil when the page states nothing.
         public var rules: PageRules?
-        public init(length: Int? = nil, url: String? = nil, copy: Bool? = nil, rules: PageRules? = nil) {
-            self.length = length; self.url = url; self.copy = copy; self.rules = rules
+        /// What the user set in the popup besides the length, if it is not the usual.
+        public var choices: Choices?
+        public init(length: Int? = nil, url: String? = nil, copy: Bool? = nil, rules: PageRules? = nil,
+                    choices: Choices? = nil) {
+            self.length = length; self.url = url; self.copy = copy; self.rules = rules; self.choices = choices
+        }
+
+        /// The rules of a site win over these.
+        public struct Choices: Codable, Equatable, Sendable {
+            public var symbols: Bool?
+            /// False leaves out characters that are easy to misread.
+            public var lookAlikes: Bool?
+            /// So many words instead of characters, clamped to `BrowserService.passwordWordsRange`.
+            public var words: Int?
+            public init(symbols: Bool? = nil, lookAlikes: Bool? = nil, words: Int? = nil) {
+                self.symbols = symbols; self.lookAlikes = lookAlikes; self.words = words
+            }
         }
     }
 
@@ -353,6 +368,9 @@ public enum BrowserResult {
         public var length: Int?
         /// Nil for a request without rules. An app that does not read rules never sends it.
         public var rulesIgnored: Bool?
+        /// False when the rules of the site overruled one of the choices. Nil for a request without choices. An app that
+        /// does not read choices never sends it.
+        public var choicesKept: Bool?
     }
 
     /// `show-prompt`.

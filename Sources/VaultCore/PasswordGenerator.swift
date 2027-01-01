@@ -26,6 +26,28 @@ public struct PasswordOptions: Equatable, Sendable {
         let required = classes.filter(\.0).map { excludeAmbiguous ? PasswordCharacters.unambiguous($0.1) : $0.1 }
         self.init(length: length, required: required)
     }
+
+    /// The same without symbols or without look-alikes. Rules come first: a set they require stays as it is where
+    /// nothing else of it would be left. `isKept` tells whether symbols are in or out as asked.
+    public func choosing(symbols: Bool, lookAlikes: Bool) -> (options: PasswordOptions, isKept: Bool) {
+        let special = Set(PasswordCharacters.special)
+        var result = self
+        if !symbols {
+            let without = { (set: [Character]) in set.filter { !special.contains($0) } }
+            let required = result.required.map { set in
+                let rest = without(set)
+                return rest.isEmpty ? set : rest
+            }
+            let allowed = without(result.allowed)
+            if !(required.isEmpty && allowed.isEmpty) { (result.required, result.allowed) = (required, allowed) }
+        }
+        if !lookAlikes {
+            result.required = result.required.map(PasswordCharacters.unambiguous)
+            result.allowed = PasswordCharacters.unambiguous(result.allowed)
+        }
+        let hasSymbols = (result.required.joined() + result.allowed).contains(where: special.contains)
+        return (result, hasSymbols == symbols)
+    }
 }
 
 public enum PasswordCharacters {

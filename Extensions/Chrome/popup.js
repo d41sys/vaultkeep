@@ -63,7 +63,8 @@ function toast(text) {
   $('message').hidden = true;
   $('toast').textContent = text;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { $('toast').textContent = ''; }, 2000);
+  // A sentence takes longer to read than a word or two.
+  toastTimer = setTimeout(() => { $('toast').textContent = ''; }, text.length > 40 ? 8000 : 2000);
 }
 
 /** Has the app copy one field; the popup never puts anything on the clipboard itself. */
@@ -293,15 +294,62 @@ $('never-off').addEventListener('click', async () => {
   }
 });
 
+/** The last change of a choice, which has to be stored before a password is made. */
+let changing = Promise.resolve();
+
+/** Why a new password is not what was asked for; the app gives a length only when the site's rules made it another. */
+function changedByRules({ length, choicesKept, outdated }) {
+  if (outdated) return 'Update VaultKeep on this Mac to choose more than the length.';
+  if (length < 8) return `This site allows only ${length} characters.`;
+  if (choicesKept === false) return `The rules of this site changed what you chose${length ? `: it has ${length} characters` : ''}.`;
+  return length ? `The rules of this site made it ${length} characters long.` : '';
+}
+
 $('generate').addEventListener('click', async () => {
   try {
-    const { length } = await ask({ type: 'generate', tabId, copy: true });
-    // Only the app's list of site rules goes below 8.
-    toast(length < 8 ? `New password copied. This site allows only ${length} characters.` : 'New password copied');
+    await changing;
+    const why = changedByRules(await ask({ type: 'generate', tabId, copy: true }));
+    toast(why ? `New password copied. ${why}` : 'New password copied');
   } catch (e) {
     say(e.message);
   }
 });
+
+function showChoices({ kind, length, symbols, lookAlikes, words }) {
+  $('kind-characters').checked = kind === 'characters';
+  $('kind-words').checked = kind === 'words';
+  $('characters').hidden = kind !== 'characters';
+  $('of-words').hidden = kind !== 'words';
+  $('length').value = length;
+  $('symbols').checked = symbols;
+  $('no-look-alikes').checked = !lookAlikes;
+  $('words').value = words;
+}
+
+$('choose').addEventListener('click', async () => {
+  const opens = $('choices').hidden;
+  try {
+    if (opens) showChoices(await ask({ type: 'password-choices' }));
+    $('choices').hidden = !opens;
+    $('choose').setAttribute('aria-expanded', String(opens));
+  } catch (e) {
+    say(e.message);
+  }
+});
+
+$('choices').addEventListener('change', () => {
+  const choices = {
+    kind: $('kind-words').checked ? 'words' : 'characters',
+    length: $('length').valueAsNumber,
+    symbols: $('symbols').checked,
+    lookAlikes: !$('no-look-alikes').checked,
+    words: $('words').valueAsNumber,
+  };
+  // Shown again as stored: a number out of range becomes the nearest one in it.
+  changing = ask({ type: 'password-choices', choices }).then(showChoices).catch((e) => say(e.message));
+});
+// Return in a number field would load the popup again.
+$('choices').addEventListener('submit', (e) => e.preventDefault());
 
 showUnsaved().catch((e) => say(e.message));
 load();

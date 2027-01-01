@@ -294,6 +294,20 @@ async function steps() {
     expect(await values(), ['', '', ''], 'the fields');
   });
 
+  await step('The popup generates what is chosen in it', async () => {
+    await visit(`${mail.url}/login`);
+    const popup = await chrome.popup();
+    await popup.eval('document.getElementById("choose").click()');
+    await until(() => popup.eval('!document.getElementById("choices").hidden'), 'the choices did not open');
+    await look('choices');
+    await popup.eval(`{ const words = document.getElementById("words"); words.value = 4; document.getElementById("kind-words").click(); }`);
+    await popup.clickButton('Generate password');
+    await popup.sees('New password copied');
+    await popup.close();
+    const password = await app.clipboard();
+    expect(password.replace('Yo-yo', 'Yoyo').split('-').length, 4, 'the words');
+  });
+
   await step('A one-time code is filled', async () => {
     await visit(`${mail.url}/code`);
     await page.openMenu('code');

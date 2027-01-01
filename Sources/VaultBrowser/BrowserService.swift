@@ -102,6 +102,7 @@ public final class BrowserService {
 
     public static let passwordLengthRange = 8...PasswordGenerator.maxLength
     public static let defaultPasswordLength = 20
+    public static let passwordWordsRange = 3...12
 
     private let provider: any BrowserVaultProvider
     private let approveAssociation: @MainActor (BrowserAssociationRequest) async -> Bool
@@ -269,12 +270,27 @@ public final class BrowserService {
         guard provider.vault != nil else { throw .locked }
         let length = min(max(p.length ?? Self.defaultPasswordLength, Self.passwordLengthRange.lowerBound),
                          Self.passwordLengthRange.upperBound)
-        let (options, ignored) = Self.passwordOptions(length: length, url: p.url, page: p.rules)
+        var (options, ignored) = Self.passwordOptions(length: length, url: p.url, page: p.rules)
+        var result = BrowserResult.GeneratedPassword(rulesIgnored: ignored)
         let password: String
-        do { password = try PasswordGenerator.password(options) } catch { throw .badRequest }
+        do {
+            if let words = p.choices?.words, p.rules == nil, p.url.flatMap({ PasswordRules.listed(for: $0) }) == nil {
+                let count = min(max(words, Self.passwordWordsRange.lowerBound), Self.passwordWordsRange.upperBound)
+                // As the app makes them unless told otherwise: many sites want a capital letter and a digit.
+                password = try PasswordGenerator.passphrase(.init(wordCount: count, capitalize: true, includeDigit: true))
+                result.choicesKept = true
+            } else {
+                if let choices = p.choices {
+                    let chosen = options.choosing(symbols: choices.symbols ?? true, lookAlikes: choices.lookAlikes ?? true)
+                    options = chosen.options
+                    result.choicesKept = chosen.isKept && choices.words == nil
+                }
+                password = try PasswordGenerator.password(options)
+                if options.length != length { result.length = options.length }
+            }
+        } catch { throw .badRequest }
         do { try provider.keepGeneratedPassword(password, site: site) } catch { throw .saveFailed }
-        var result = BrowserResult.GeneratedPassword(password: password, rulesIgnored: ignored)
-        if options.length != length { result.length = options.length }
+        result.password = password
         guard p.copy == true else { return result }
         guard provider.copy(password) else { throw .copyFailed }
         result.password = nil

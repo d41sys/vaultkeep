@@ -346,6 +346,29 @@ test('the popup copies through the app, for the address of its tab, and has it c
   assert.equal(app.payloads.at(-1).copy, true);
 });
 
+test('the popup\'s choices shape the passwords it asks for, and no others', async () => {
+  const app = fakeApp();
+  const chrome = browser(app);
+  chrome.tabs = { get: async () => ({ url: 'https://shop.example/' }) };
+  const send = await startWorker(chrome);
+  await connect(chrome);
+  const made = async () => { await send({ type: 'generate', tabId: 1, copy: true }); return app.payloads.at(-1); };
+  const url = 'https://shop.example/';
+
+  assert.deepEqual(await made(), { url, copy: true });
+  const { result } = await send({ type: 'password-choices', choices: { length: 3, symbols: false } });
+  assert.equal(result.length, 8);
+  assert.deepEqual((await send({ type: 'password-choices' })).result, result);
+  assert.deepEqual(await made(), { url, copy: true, length: 8, choices: { symbols: false, lookAlikes: true } });
+  await send({ type: 'password-choices', choices: { kind: 'words', words: 4 } });
+  assert.deepEqual(await made(), { url, copy: true, choices: { words: 4 } });
+
+  const page = { id: 'ext', tab: { id: 1, url }, frameId: 0, url };
+  await send({ type: 'generate' }, page);
+  assert.deepEqual(app.payloads.at(-1), { url });
+  assert.equal(chrome.listener({ type: 'password-choices', choices: { length: 8 } }, page, () => {}), false);
+});
+
 test('a page cannot make the app copy', async () => {
   const app = fakeApp();
   const chrome = browser(app);

@@ -109,6 +109,10 @@ extension ID shown in `chrome://extensions` (`chrome-extension://jnpmkdcgfenmdid
   characters, the usual kinds are used, or the page's if it names any, with the same limits as above. The menu says when
   one of these was ignored. **Generate password** in the toolbar popup follows the list too, but knows no form and no
   page's rules.
+- The arrow beside **Generate password** sets the length, whether there are symbols and look-alike characters, or a number
+  of words instead. The extension keeps these choices, never a password, and only the popup uses them. The listed rules
+  of a site win over them, and the popup says so when they changed the result. An app that is older than the extension
+  knows only the length; the popup then says to update it.
 - To stop a page from
   tricking you into clicking a hidden menu, the menu only accepts a mouse click made at least 0.3 s after it
   appeared, while the page has not covered, faded, clipped or moved it. If the page changes the menu, it closes
