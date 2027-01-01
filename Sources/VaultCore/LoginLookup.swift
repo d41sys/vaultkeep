@@ -3,7 +3,7 @@ import Foundation
 // How a command finds items and reads from them, the same whether the app answers or a file is read without it.
 
 /// A login, secure note or card as a command names it: its identifier or its full title, ignoring case. The others only
-/// narrow. Without a kind, a login goes before a secure note or card of the same title.
+/// narrow. Without a kind, a title is that of a login first; see `UnlockedVault.item`.
 public struct LoginName: Codable, Equatable, Sendable {
     public var login: String
     public var username: String?
@@ -75,20 +75,30 @@ extension [Credential] {
 }
 
 extension UnlockedVault {
-    /// The one item `name` means. Items in Recently Deleted have no name.
-    public func item(_ name: LoginName) throws(CommandError) -> Credential {
+    /// The one item `name` means. Items in Recently Deleted have no name. Without a kind, a login goes before a secure
+    /// note or card of the same title. Where one value is taken, `forValue`, such a title is refused even if there is no
+    /// login: a script whose login is gone must not go on with another secret.
+    public func item(_ name: LoginName, forValue: Bool = false) throws(CommandError) -> Credential {
         let found = items.filter { $0.archived.value == name.archived }
         if let kind = name.kind {
             do { return try found.filter { $0.kind == kind }.login(name) } catch {
                 throw error == .noSuchLogin && kind != .login ? .noSuchItem : error
             }
         }
+        // Of any kind: a login's title that reads like an identifier must not take its place.
+        if let id = UUID(uuidString: name.login), let item = found.first(where: { $0.id == id }) {
+            return try [item].login(name)
+        }
         do { return try found.filter { $0.kind == .login }.login(name) } catch {
             guard error == .noSuchLogin else { throw error }
         }
-        do { return try found.filter { $0.kind != .login }.login(name) } catch {
-            throw error == .noSuchLogin ? .noSuchItem : error
+        let other: Credential
+        do { other = try found.filter { $0.kind != .login }.login(name) } catch {
+            guard case .severalLogins = error, forValue else { throw error == .noSuchLogin ? .noSuchItem : error }
+            throw .needsKind
         }
+        guard !forValue else { throw .needsKind }
+        return other
     }
 }
 
@@ -271,7 +281,7 @@ extension UnlockedVault {
         case .get(let name, let reveal):
             return .login(try item(name).details(reveal: reveal))
         case .field(let name, let field):
-            return .values(try item(name).values(of: field))
+            return .values(try item(name, forValue: true).values(of: field))
         case .totp(let name):
             return .code(try credentials.login(name).currentCode())
         case .status, .lock, .copy, .add, .edit:

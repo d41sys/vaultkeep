@@ -132,9 +132,10 @@ private func object(_ result: CLIResult) throws -> [String: Any] {
                       ("Visa", "code", "032"), ("Visa", "pin", "0077"), ("Alarm", "notes", "note-secret\nsecond")])
     func oneFieldIsReadAndCopiedByItsName(item: String, field: String, value: String) async throws {
         let app = try await appWithItems()
+        let kind = item == "Visa" ? "card" : "note"
 
-        #expect(try await app.vaultkeep("get", item, "--field", field).text == value + "\n")
-        #expect(try await app.vaultkeep("copy", item, "--field", field).exitCode == 0)
+        #expect(try await app.vaultkeep("get", item, "--kind", kind, "--field", field).text == value + "\n")
+        #expect(try await app.vaultkeep("copy", item, "--kind", kind, "--field", field).exitCode == 0)
         #expect(app.pasteboard.string(forType: .string) == value)
     }
 
@@ -143,13 +144,13 @@ private func object(_ result: CLIResult) throws -> [String: Any] {
     func copyTakesWhatMattersMostInTheItem(item: String, field: String, value: String, kind: String) async throws {
         let app = try await appWithItems()
 
-        #expect(try await app.vaultkeep("copy", item).exitCode == 0)
+        #expect(try await app.vaultkeep("copy", item, "--kind", kind == "secure note" ? "note" : kind).exitCode == 0)
 
         #expect(app.pasteboard.string(forType: .string) == value)
         #expect(app.asked.last?.action == "Copy the \(field) of the \(kind) “\(item)” to the clipboard")
     }
 
-    @Test(arguments: [["get", "Visa", "--field", "password"], ["get", "Bank", "--field", "number"], ["totp", "Visa"],
+    @Test(arguments: [["get", "Visa", "--kind", "card", "--field", "password"], ["get", "Bank", "--field", "number"], ["totp", "Visa"],
                       ["edit", "Visa", "--new-username", "x"], ["get", "Bank", "--kind", "card"], ["get", "Old mail"],
                       ["get", "Visa", "--archived"]])
     func whatTheItemDoesNotHaveExitsWith13(arguments: [String]) async throws {
@@ -159,6 +160,30 @@ private func object(_ result: CLIResult) throws -> [String: Any] {
 
         #expect(result.exitCode == 13)
         #expect(result.text.isEmpty)
+    }
+
+    /// A script whose login is gone must not go on with the secret of something else.
+    @Test(arguments: [["copy", "Alarm"], ["copy", "visa"], ["copy", "Visa", "--field", "notes"], ["get", "Alarm", "--field", "notes"]])
+    func aValueOfAnotherKindIsTakenByItsTitleOnlyIfTheKindIsGiven(arguments: [String]) async throws {
+        let app = try await appWithItems()
+        let before = app.pasteboard.string(forType: .string)
+
+        let result = try await app.vaultkeep(arguments)
+
+        #expect(result.exitCode == 13 && result.text.isEmpty)
+        #expect(result.errorText.hasSuffix("No login matches, but a secure note or card does. Use --kind note or --kind card for it.\n"))
+        #expect(app.pasteboard.string(forType: .string) == before)
+    }
+
+    @Test func anIdentifierGoesBeforeALoginOfThatTitle() async throws {
+        let app = try await appWithItems()
+        let note = try id(of: "Alarm", in: app)
+        try app.session.add(CredentialDraft(title: note, password: "login-secret"))
+
+        #expect(try await app.vaultkeep("get", note, "--field", "notes").text == "note-secret\nsecond\n")
+        #expect(app.asked.last?.action == "Read the text of the secure note “Alarm”")
+        #expect(try await app.vaultkeep("copy", note).exitCode == 0)
+        #expect(app.pasteboard.string(forType: .string) == "note-secret\nsecond")
     }
 
     /// A script that asks for a login gets that login, whatever else has its title.
@@ -172,7 +197,7 @@ private func object(_ result: CLIResult) throws -> [String: Any] {
 
     @Test(arguments: [(["get", "Alarm", "--reveal"], "Show the secure note “Alarm”, with its text and other secrets"),
                       (["get", "bank", "--kind", "note", "--field", "notes"], "Read the text of the secure note “bank”"),
-                      (["get", "Visa", "--field", "code"], "Read the security code of the card “Visa”"),
+                      (["get", "Visa", "--kind", "card", "--field", "code"], "Read the security code of the card “Visa”"),
                       (["list", "--kind", "card"], "List your cards"), (["list", "--archived"], "List the items in your archive"),
                       (["list", "--url", "bank.example.com"], "List your logins for the website “bank.example.com”")])
     func thePromptSaysWhatIsRead(arguments: [String], action: String) async throws {
@@ -224,7 +249,7 @@ private func object(_ result: CLIResult) throws -> [String: Any] {
         let app = try await appWithItems()
         _ = try await app.vaultkeep("list")
         for command in [["list"], ["list", "--json"], ["list", "--archived"], ["list", "--kind", "card"], ["get", "Visa"],
-                        ["get", "Visa", "--reveal", "--json"], ["get", "Alarm", "--field", "notes"], ["get", "Bank"],
+                        ["get", "Visa", "--reveal", "--json"], ["get", "Alarm", "--kind", "note", "--field", "notes"], ["get", "Alarm", "--field", "notes"], ["get", "Bank"],
                         ["get", "Old note", "--archived", "--reveal"], ["get", "Gone note"]] {
             let asked = try await app.vaultkeep(command)
             let read = try await vaultkeep(command + ["--vault", app.vaultFile.path(percentEncoded: false), "--password-stdin"],

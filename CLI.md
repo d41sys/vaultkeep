@@ -33,7 +33,7 @@ The command and the app of version 0.1 do not work with those of 0.2: the comman
 
 `<login>` or `<item>` is the full title, ignoring case, or the identifier. Partial titles work only with `list`. If two logins share a title, add `--username <username>`, which ignores case and spaces around the name, or use the identifier. When more than one login matches, the command fails with code 14 and lists the matches, with identifiers, on standard error.
 
-With `get` and `copy`, a login goes before a secure note or card of the same title, so a script that reads a login keeps getting that login. Use `--kind note` or `--kind card` for the other one. Items in the archive are found only with `--archived`. `totp` and `edit` find only logins that are not in the archive.
+With `get` and `copy`, a login goes before a secure note or card of the same title, so a script that reads a login keeps getting that login. Use `--kind note` or `--kind card` for the other one. `copy` and `get --field` always need `--kind` to take a secure note or card by its title: if the login a script means is gone, they fail with code 13 and do not take another secret. An identifier needs no `--kind`. Items in the archive are found only with `--archived`. `totp` and `edit` find only logins that are not in the archive.
 
 ## Output
 
@@ -93,7 +93,7 @@ vaultkeep get "Example"
 vaultkeep get "Example" --reveal
 vaultkeep get "Example" --field username
 vaultkeep get "Example" --username ada@example.com --field password
-vaultkeep get "My card" --field number
+vaultkeep get "My card" --kind card --field number
 vaultkeep get "Wi-Fi" --kind note --field notes
 ```
 
@@ -123,6 +123,7 @@ Prints the code on standard output and the seconds it has left on standard error
 ```sh
 vaultkeep copy "Example"
 vaultkeep copy "Example" --field username
+vaultkeep copy "My card" --kind card
 ```
 
 The app copies the field. Without `--field` that is the password of a login, the number of a card or the text of a secure note. The value does not pass through the command. It is cleared like a value copied in the app. Options: `--username`, `--kind`, `--archived`, `--field`.

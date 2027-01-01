@@ -146,6 +146,8 @@ public enum CommandError: Error, Codable, Equatable, Sendable {
     case noSuchLogin
     /// Where secure notes and cards were looked through too.
     case noSuchItem
+    /// No login has this title, but a secure note or card does, and one value was asked for without a kind.
+    case needsKind
     case severalLogins([CommandLogin])
     /// The item has no such field, or nothing in it.
     case noValue

@@ -475,13 +475,13 @@ public final class CommandService {
                 try await authorize(ApprovalRequest.showing(titled(name), reveal: reveal), from: peer)
                 return try read(request)
             case .field(let name, let field):
-                try await authorize(ApprovalRequest.reading(field, of: titled(name)), from: peer)
+                try await authorize(ApprovalRequest.reading(field, of: titled(name, forValue: true)), from: peer)
                 return try read(request)
             case .totp(let name):
                 try await authorize(ApprovalRequest.reading(.totp, of: titled(name, onlyLogins: true)), from: peer)
                 return try read(request)
             case .copy(let name, let field):
-                try await authorize(ApprovalRequest.copying(field, of: titled(name)), from: peer)
+                try await authorize(ApprovalRequest.copying(field, of: titled(name, forValue: true)), from: peer)
                 return try copy(field, of: name)
             case .add(let changes, let allowDuplicate):
                 // Before the user is asked: it needs nothing from the vault.
@@ -501,14 +501,14 @@ public final class CommandService {
 
     /// `name` as the prompt shows it, with the kind of what it means: an identifier says nothing to the user, so the
     /// item's title and username stand for it.
-    private func titled(_ name: LoginName, onlyLogins: Bool = false) -> LoginName {
+    private func titled(_ name: LoginName, onlyLogins: Bool = false, forValue: Bool = false) -> LoginName {
         var shown = name
         if onlyLogins { shown.kind = .login }
         guard let vault = session.vault else { return shown }
         guard let id = UUID(uuidString: name.login), let item = vault[id], !onlyLogins || item.kind == .login,
               !item.title.value.isEmpty
         else {
-            shown.kind = (try? vault.item(shown))?.kind ?? shown.kind
+            shown.kind = (try? vault.item(shown, forValue: forValue))?.kind ?? shown.kind
             return shown
         }
         // With its username, which tells apart logins that share a title.
@@ -525,7 +525,7 @@ public final class CommandService {
     private func copy(_ field: LoginField?, of name: LoginName) throws(CommandError) -> CommandResponse {
         guard let vault = session.vault else { throw .vaultLocked }
         // A list is copied as `get --field` prints it, one value per line.
-        let item = try vault.item(name)
+        let item = try vault.item(name, forValue: true)
         let value = try item.values(of: field ?? .main(of: item.kind)).joined(separator: "\n")
         guard session.clipboard.copy(value) else { throw .copyFailed }
         return .copied

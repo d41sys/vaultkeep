@@ -19,7 +19,7 @@ struct LoginArguments: ParsableArguments {
 
 /// The arguments that name one item of any kind.
 struct ItemArguments: ParsableArguments {
-    @Argument(help: "The full title of the login, secure note or card, ignoring case, or its identifier. A login goes before the others.")
+    @Argument(help: "The full title of the login, secure note or card, ignoring case, or its identifier. A login goes before the others, and copy and --field take another kind by its title only with --kind.")
     var item: String
 
     @Option(help: "Only the login with this username.")

@@ -73,6 +73,7 @@ const everything = [
 ].join('');
 
 const noSuchItem = 'No item matches. Name one by its full title or its identifier.\n';
+const needsKind = 'No login matches, but a secure note or card does. Use --kind note or --kind card for it.\n';
 const done = (output = '', errors = '') => ({ output, errors, code: 0 });
 const fails = (exitCode, errors) => ({ output: '', errors, code: exitCode });
 
@@ -98,7 +99,8 @@ const reads = [
     + '"tags":[],"title":"Old Forum",'
     + '"urls":["http://forum.test"],"username":"mai"}\n')],
   ['get "Recovery Codes"', done('id: <id>\nkind: note\ntitle: Recovery Codes\ntags: work\nnotes: (hidden)\n')],
-  ['get "Recovery Codes" --field notes', done(`${noteText}\n`)],
+  ['get "Recovery Codes" --kind note --field notes', done(`${noteText}\n`)],
+  ['get "Recovery Codes" --field notes', fails(13, needsKind)],
   ['get "Everyday Card"', done('id: <id>\nkind: card\ntitle: Everyday Card\nholder: MAI TRAN\nnumber: (hidden)\nexpiry: 08/29\n'
     + 'code: (hidden)\npin: (hidden)\n')],
   ['get "Everyday Card" --reveal', done('id: <id>\nkind: card\ntitle: Everyday Card\nholder: MAI TRAN\nnumber: 5555 5555 5555 4444\n'
@@ -331,9 +333,10 @@ async function using() {
     expect(await app.clipboard(), `${invented(0)}-2`, 'the clipboard');
     await check(mine, 'vaultkeep copy "Harbor Code" --username maitran --field urls', copied);
     expect(await app.clipboard(), 'https://code.harbor.example\nhttps://harbor-code.test/login', 'the clipboard');
-    await check(mine, 'vaultkeep copy "Everyday Card"', copied);
+    await check(mine, 'vaultkeep copy "Everyday Card" --kind card', copied);
     expect(await app.clipboard(), '5555 5555 5555 4444', 'the number of the card');
-    await check(mine, 'vaultkeep copy "Recovery Codes"', copied);
+    await check(mine, 'vaultkeep copy "Recovery Codes"', fails(13, needsKind));
+    await check(mine, 'vaultkeep copy "Recovery Codes" --kind note', copied);
     expect(await app.clipboard(), noteText, 'the text of the secure note');
     await check(mine, 'vaultkeep copy "Closed Shop" --archived', copied);
     expect(await app.clipboard(), 'Made-up-closed', 'the password of the archived login');
