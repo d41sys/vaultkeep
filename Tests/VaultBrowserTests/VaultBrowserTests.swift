@@ -329,6 +329,25 @@ final class ConnectAttempt {
         #expect(h.provider.vault!.credentials.count == 1)
     }
 
+    /// The page was not offered it, so the user typed the password by hand.
+    @Test func savingALoginOfTheArchiveTakesItOut() async throws {
+        var archived = login("Mail", ["https://mail.com"], user: "alice", password: "same")
+        archived.archived = true
+        let h = try Harness([archived]) { req in
+            .update(req.duplicates[0].id, username: req.draft.username, password: req.draft.password)
+        }
+        let id = h.provider.vault!.items[0].id
+        #expect(h.provider.vault!.credentials.isEmpty)
+        let found = try await h.send(.getLogins, BrowserPayload.Logins(url: "https://mail.com"), as: BrowserResult.Logins.self)
+        #expect(found.logins.isEmpty)
+
+        let result = try await h.send(.saveLogin, BrowserPayload.SaveLogin(url: "https://mail.com", username: "alice", password: "same"),
+                                      as: BrowserResult.SaveLogin.self)
+
+        #expect(result == BrowserResult.SaveLogin(result: .updated, id: id))
+        #expect(h.provider.vault!.credentials.map(\.id) == [id])
+    }
+
     @Test func updateFromAnHTTPPageDoesNotAddAnHTTPAddressToAnHTTPSLogin() async throws {
         let h = try Harness([login("Mail", ["https://mail.com"], user: "alice", password: "old")]) { req in
             .update(req.duplicates[0].id, username: req.draft.username, password: req.draft.password)

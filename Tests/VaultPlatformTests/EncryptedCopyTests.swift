@@ -158,7 +158,7 @@ import Testing
         #expect(session.hasNoVault)
         #expect(!newMac.store.exists)
         #expect(session.openedFile?.summary == original.vault?.summary)
-        #expect(session.openedFile?.summary.loginCount == 1)
+        #expect(session.openedFile?.summary.itemCount == 1)
         try session.startFromOpenedFile()
 
         #expect(session.openedFile == nil)
@@ -192,12 +192,12 @@ import Testing
         _ = try await makeCopy()
         let good = try Data(contentsOf: copy)
         let session = newMac.session()
-        let newer = Data(#"{"format":2,"vaultID":"A"}"#.utf8)
+        let newer = Data(#"{"format":3,"vaultID":"A"}"#.utf8)
         let files: [(Data, String, VaultError)] = [
             (good, "wrong", .wrongPasswordOrCorrupted),
             (good.prefix(good.count / 2), TemporaryVaultFolder.password, .damaged),
             (try FileDamage.aChangedLogin.apply(to: good), TemporaryVaultFolder.password, .damaged),
-            (newer, TemporaryVaultFolder.password, .unsupportedFormat(2)),
+            (newer, TemporaryVaultFolder.password, .unsupportedFormat(3)),
         ]
 
         for (data, password, error) in files {

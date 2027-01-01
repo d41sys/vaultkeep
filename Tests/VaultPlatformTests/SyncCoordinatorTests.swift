@@ -329,6 +329,29 @@ private struct BreakingChannel: SyncChannel {
         #expect(sync.pairingStatus == .joining(inviterName: "Other Mac"))
     }
 
+    /// The old version can only say that it was refused, so this device has to say what to do. Its code stays valid.
+    @Test func anOlderVersionThatTriesTheCodeIsReported() async throws {
+        try folder.saveExampleVault()
+        let session = folder.session()
+        try await session.unlock(password: TemporaryVaultFolder.password)
+        let sync = coordinator(session)
+        sync.isEnabled = true
+        try sync.beginHosting()
+        guard case .hosting(let invite) = sync.pairingStatus else { Issue.record("no code"); return }
+        #expect(!sync.hasMetOtherVersion)
+
+        let old = network.connect(DeviceInfo(id: UUID(), name: "Old Mac"), for: .hostPairing)
+        let hello = #"{"version":1,"device":"\#(UUID().uuidString)","ephemeral":"\#(Data(count: 32).base64EncodedString())"}"#
+        try await old.send(Data(hello.utf8))
+        await settle { sync.hasMetOtherVersion }
+        #expect(sync.hasMetOtherVersion && sync.pairingStatus == .hosting(invite))
+
+        let peer = DeviceInfo(id: UUID(), name: "Other Mac")
+        _ = try await Pairing.join(invite, as: peer, currentVaultID: nil, over: network.connect(peer, for: .hostPairing))
+        await settle { sync.pairingStatus == .paired(deviceName: "Other Mac") }
+        #expect(sync.pairingStatus == .paired(deviceName: "Other Mac"))
+    }
+
     @Test func turningSyncOffAndOnDuringASyncLosesNothing() async throws {
         try folder.saveExampleVault()
         let session = folder.session()

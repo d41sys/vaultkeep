@@ -23,7 +23,7 @@ enum FileDamage: CaseIterable {
     }
 }
 
-private let newerFile = Data(#"{"format":2,"vaultID":"A"}"#.utf8)
+private let newerFile = Data(#"{"format":3,"vaultID":"A"}"#.utf8)
 
 extension VaultSession {
     var recovery: Recovery? {
@@ -151,14 +151,14 @@ extension TemporaryVaultFolder {
         let session = folder.session()
         #expect(session.isLocked)
 
-        await #expect(throws: VaultError.unsupportedFormat(2)) {
+        await #expect(throws: VaultError.unsupportedFormat(3)) {
             try await session.unlock(password: TemporaryVaultFolder.password)
         }
         #expect(session.isLocked)
         try await expectNoNewVault(session)
 
         try await session.openBackupToRecover(nil, password: TemporaryVaultFolder.password)
-        #expect(throws: VaultError.unsupportedFormat(2)) { try session.replaceVaultWithOpenedBackup() }
+        #expect(throws: VaultError.unsupportedFormat(3)) { try session.replaceVaultWithOpenedBackup() }
         #expect(try folder.store.load() == newerFile)
     }
 

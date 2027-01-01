@@ -112,7 +112,7 @@ import Testing
         await checker.lookInFolder()
         #expect(checker.folderCopies.map(BackupChecker.Source.folderCopy) == [sources[1]])
         await check(sources[1], with: checker)
-        #expect(try checker.outcome?.get().loginCount == 1)
+        #expect(try checker.outcome?.get().itemCount == 1)
     }
 
     @Test func aDamagedFileAndANewerFormatAreNotAWrongPassword() async throws {

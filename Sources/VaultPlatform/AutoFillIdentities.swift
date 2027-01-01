@@ -45,7 +45,7 @@ public enum AutoFillIdentities {
     public static func entries(for credentials: [Credential]) -> [Entry] {
         var result: [Entry] = []
         var seen = Set<Entry>()
-        for c in credentials where !c.deleted.value {
+        for c in credentials where c.isLoginInUse {
             let addresses = c.urls.value.compactMap { URLMatcher.site($0)?.origin }
             let rank = c.favorite.value ? 1 : 0
             let id = c.id.uuidString

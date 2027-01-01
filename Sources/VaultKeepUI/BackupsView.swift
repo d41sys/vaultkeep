@@ -176,7 +176,7 @@ private struct BackupContents {
     private(set) var stillInVault: Set<UUID> = []
 
     init(_ backup: UnlockedVault, comparedTo vault: UnlockedVault?) {
-        logins = backup.credentials
+        logins = backup.items
         compare(to: vault)
         logins = logins.filter { !stillInVault.contains($0.id) } + logins.filter { stillInVault.contains($0.id) }
     }
