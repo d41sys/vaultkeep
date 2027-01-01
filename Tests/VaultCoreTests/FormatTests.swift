@@ -239,6 +239,30 @@ private func makeVault() throws -> UnlockedVault { try .create(password: "pw", k
         #expect(a.merge(b.changes(since: 0)).isEmpty && b.merge(a.changes(since: 0)).isEmpty)
     }
 
+    /// B deletes what A has already removed for good. That is no wish to have it back.
+    @Test func deletingAfterwardsDoesNotBringBackWhatWasRemovedForGood() throws {
+        let (a, b, id) = try pair()
+        try a.delete(id)
+        try a.remove([id])
+        try edit(b, id) { $0.notes = "new" }
+        try b.delete(id)
+        sync(a, b)
+        #expect(a.recentlyDeleted.isEmpty && b.recentlyDeleted.isEmpty)
+        #expect(a.items.isEmpty && b.items.isEmpty)
+    }
+
+    /// Put back and deleted again on B, its 30 days start anew, whatever A still counts from.
+    @Test func anItemDeletedAnewKeepsItsNewTime() throws {
+        let (a, b, id) = try pair()
+        try a.delete(id)
+        sync(a, b)
+        try b.restore(id)
+        try b.delete(id)
+        #expect(a.removeExpired(at: later))
+        sync(a, b)
+        #expect(a.recentlyDeleted.map(\.password.value) == ["one"] && b.recentlyDeleted == a.recentlyDeleted)
+    }
+
     @Test func removingForGoodWinsOverWhatWasBeforeIt() throws {
         let (a, b, id) = try pair()
         try a.delete(id)

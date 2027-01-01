@@ -223,19 +223,21 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
          customFields.stamp, tags.stamp, favorite.stamp, archived.stamp] + (card?.stamps ?? [])
     }
 
-    /// Removed for good. Putting an item back counts more than a removal from before that.
-    var isRemoved: Bool { deleted.value && deleted.stamp >= trashed.stamp }
+    /// Removed for good, without values.
+    var isRemoved: Bool { deleted.value }
 
     /// Removed because its time in Recently Deleted was up, which `UnlockedVault.removeExpired` dates back to when it got
     /// there, and not because the user said so.
     private var isExpired: Bool { isRemoved && trashed.value && deleted.stamp == trashed.stamp }
 
-    /// Whether this record, which has its values, takes the place of `removed`, which lost them: it was put back later,
-    /// or it holds an edit from a device that had not heard of the deletion, which nobody decided to lose. What is
-    /// left of a removed record still has the stamps of the values it had.
+    /// Whether this record, which has its values, takes the place of `removed`, which lost them. What the user removed
+    /// for good comes back only if it was put back later. What was removed because its time was up also comes back if it
+    /// was deleted anew later, or if it holds an edit from a device that had not heard of the deletion: nobody decided to
+    /// lose that. What is left of a removed record still has the stamps of the values it had.
     private func outlives(_ removed: Credential) -> Bool {
-        trashed.stamp > removed.deleted.stamp
-            || removed.isExpired && zip(valueStamps, removed.valueStamps).contains { $0 > $1 }
+        let isLater = trashed.stamp > removed.deleted.stamp
+        guard removed.isExpired else { return isLater && !trashed.value }
+        return isLater || zip(valueStamps, removed.valueStamps).contains { $0 > $1 }
     }
 
     public var isInTrash: Bool { trashed.value && !isRemoved }
