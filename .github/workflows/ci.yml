@@ -135,6 +135,18 @@ jobs:
           cat > notes.md <<'EOF'
           **Preview, not notarized.** Apple has not checked this build. For Apple silicon Macs with macOS 15 or later.
 
+          **One fix since 0.2.0. Please update.** In three windows, a key could act on the login you chose first instead
+          of the one you chose last:
+          - Add this site to a login: ⌘↵ added the website to the first login. VaultKeep then offers that login there.
+          - Add a one-time code from a link: ⌘↵ gave the code to the first login.
+          - Password Check: ⌘E edited the first login, and ⌘O opened its website.
+
+          Clicking the buttons was right. Check the websites and one-time codes you added with ⌘↵, and the logins you edited
+          from Password Check with ⌘E. If VaultKeep asked to replace a one-time code and you agreed, the older code of the
+          login named in that question is gone: the question named the login that was changed, not the one you had chosen
+          last. Take the code from a backup made before that day, or set it up again on the website. Adding the code from
+          the link to the right login still has to be done.
+
           New since 0.1.0: secure notes and cards, an archive, Recently Deleted (30 days), Password Check for weak, reused
           and exposed passwords, 1Password and KeePass import, and VaultKeep is left out of screenshots and shared screens.
 
