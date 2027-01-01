@@ -43,6 +43,9 @@ enum VKLayout {
     static let recoveryListHeight: CGFloat = 180
     static let passwordSheetWidth: CGFloat = 460
     static let promptWidth: CGFloat = 460
+    /// The box of one character of a secret shown large.
+    static let largeCharacterWidth: CGFloat = 44
+    static let largeCharacterHeight: CGFloat = 60
     static let menuBarWidth: CGFloat = 372
     static let menuBarScrollHeight: CGFloat = 264
 

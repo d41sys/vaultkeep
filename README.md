@@ -75,7 +75,11 @@ Screenshots and shared screens leave VaultKeep out, so that a password is not sh
 
 Each can have custom fields, tags and a favorite mark.
 
+**Large letters.** To type a password on a TV or another computer, or to answer a bank that asks for "the 3rd and 7th character", click the button with the two letters beside it, or press Option-Command-L. Each character stands in a box with its number. Spaces and characters that cannot be seen are marked.
+
 **Several items at once.** In the Mac app, hold ⌘ and click items in the list, or hold ⇧ and click or press ↑ and ↓ for a range. ⌘A selects every item the list shows. You can then archive, delete, favorite or tag all of them in one step, and Undo takes that step back for all of them.
+
+**A username of its own.** Click Generate beside the username of a login to get random words with a number, your own address with a tag, such as `ada+k3v9xq@example.com`, or a new name at a domain of yours. No two websites then have the same one, and an unwanted mail shows which of them passed it on. A tag only works if your mail provider supports it. VaultKeep offers the address that most of your logins use.
 
 **Archive.** Put an item there that you no longer use but want to keep. It is not listed with the others, filled in or suggested, until you take it out again.
 

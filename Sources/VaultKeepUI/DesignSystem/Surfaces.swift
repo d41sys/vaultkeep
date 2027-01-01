@@ -82,3 +82,12 @@ enum VKTextColor {
         highContrastLight: (0.66, 0.05, 0.06, 1), highContrastDark: (1.00, 0.55, 0.52, 1)
     )
 }
+
+/// Characters of a secret that is shown large, beside letters in the color of text.
+enum VKCharacterColor {
+    static let digit: Color = .vkDynamic(
+        light: (0.00, 0.36, 0.80, 1), dark: (0.40, 0.70, 1.00, 1),
+        highContrastLight: (0.00, 0.26, 0.62, 1), highContrastDark: (0.58, 0.80, 1.00, 1)
+    )
+    static let sign = VKTextColor.warning
+}
