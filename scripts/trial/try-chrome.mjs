@@ -294,6 +294,31 @@ async function steps() {
     expect(await values(), ['', '', ''], 'the fields');
   });
 
+  await step('The popup generates what is chosen in it', async () => {
+    await visit(`${mail.url}/login`);
+    const popup = await chrome.popup();
+    await popup.eval('document.getElementById("choose").click()');
+    await until(() => popup.eval('!document.getElementById("choices").hidden'), 'the choices did not open');
+    await look('choices');
+    await popup.eval(`{ const words = document.getElementById("words"); words.value = 4; document.getElementById("kind-words").click(); }`);
+    await popup.clickButton('Generate password');
+    await popup.sees('New password copied');
+    await popup.close();
+    const password = await app.clipboard();
+    expect(password.replace('Yo-yo', 'Yoyo').split('-').length, 4, 'the words');
+  });
+
+  await step('A right click fills the clicked field on a page that keeps the click to itself', async () => {
+    await visit(`${mail.url}/odd`);
+    await page.rightClickField('a2');
+    await page.eval('for (const type of ["contextmenu", "pointerdown"]) document.addEventListener(type, (e) => e.stopImmediatePropagation(), true); '
+      + 'addEventListener("contextmenu", (e) => e.stopImmediatePropagation(), true)');
+    await page.rightClickField('a3');
+    await chooseInMenu('password');
+    await until(async () => await page.value('a2') || await page.value('a3'), 'nothing was filled');
+    expect([await page.value('a2'), await page.value('a3')], ['', mail.password], 'the fields');
+  });
+
   await step('A one-time code is filled', async () => {
     await visit(`${mail.url}/code`);
     await page.openMenu('code');
@@ -446,6 +471,28 @@ async function steps() {
     const made = await until(() => page.value('password'), 'nothing was filled');
     expect([made.length, /^[a-z0-9]+$/.test(made), /[a-z]/.test(made), /[0-9]/.test(made)], [12, true, true, true], 'the password');
     await look('limited');
+  });
+
+  await step('The popup warns of an address that only looks like a saved one, until it is trusted', async () => {
+    await visit('https://n0rthwind.example/login');
+    let popup = await chrome.popup();
+    await popup.sees('This is not northwind.example, where you have a login.');
+    await look('lookalike');
+    await popup.clickButton('Add this site to a login');
+    await app.find('Add this site to a login');
+    await until(async () => (await app.text()).includes('This is not northwind.example'), 'the app does not warn');
+    await look('lookalike-app');
+    await app.click('Cancel');
+    await promptCloses();
+    await popup.clickButton('This is a site I trust');
+    await popup.close();
+    popup = await chrome.popup();
+    await popup.sees('No saved logins for this site.');
+    await popup.sees('You trust https://n0rthwind.example, so its address is not compared with your saved sites.');
+    await look('lookalike-trusted');
+    await popup.clickButton('Warn again');
+    await popup.sees('This is not northwind.example, where you have a login.');
+    await popup.close();
   });
 
   await step('The popup adds the site to a login, which is filled there from then on', async () => {

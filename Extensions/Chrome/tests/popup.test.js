@@ -95,6 +95,21 @@ test('copying goes through the app, and the popup writes nothing to the clipboar
   await popup.click('generate');
   assert.equal(toast.textContent, 'New password copied. This site allows only 5 characters.');
   popup.sent.pop();
+  for (const [result, sentence] of [
+    [{ length: 10 }, 'The rules of this site made it 10 characters long.'],
+    [{ length: 10, choicesKept: false }, 'The rules of this site changed what you chose: it has 10 characters.'],
+    [{ choicesKept: false }, 'The rules of this site changed what you chose.'],
+    [{ outdated: true }, 'Update VaultKeep on this Mac to choose more than the length.'],
+  ]) {
+    replies.generate = { ok: true, result };
+    await popup.click('generate');
+    assert.equal(toast.textContent, `New password copied. ${sentence}`);
+    popup.sent.pop();
+  }
+  replies.generate = { ok: true, result: { choicesKept: true } };
+  await popup.click('generate');
+  assert.equal(toast.textContent, 'New password copied');
+  popup.sent.pop();
 
   // The app can no longer be reached: every button says so, and none claims a copy.
   replies['popup-copy'] = replies.generate = { ok: false, error: 'app-not-running' };

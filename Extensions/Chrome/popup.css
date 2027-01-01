@@ -1,5 +1,5 @@
-:root { color-scheme: light dark; --muted: #6e6e73; --accent: #2f6fed; --accent-hover: #245fd4; --ring: #2f6fed; --line: #d0d0d5; --fill: #0000000d; --hover: #0000001a; }
-@media (prefers-color-scheme: dark) { :root { --muted: #a1a1a6; --ring: #7aa5ff; --line: #3a3a3c; --fill: #ffffff14; --hover: #ffffff26; } }
+:root { color-scheme: light dark; --muted: #6e6e73; --accent: #2f6fed; --accent-hover: #245fd4; --ring: #2f6fed; --line: #d0d0d5; --fill: #0000000d; --hover: #0000001a; --chosen: #fff; --warning: #ff9f0a33; }
+@media (prefers-color-scheme: dark) { :root { --muted: #a1a1a6; --ring: #7aa5ff; --line: #3a3a3c; --fill: #ffffff14; --hover: #ffffff26; --chosen: #636366; --warning: #ff9f0a3d; } }
 [hidden] { display: none !important; }
 /* The gap between the parts is the gap to the edge, whichever of them are there. */
 body { display: flex; flex-direction: column; gap: 12px; width: 340px; margin: 0; padding: 12px; font: 13px -apple-system, system-ui, sans-serif; }
@@ -37,9 +37,12 @@ button.primary:focus-visible { outline-offset: 2px; }
 #menu button:active { transform: none; }
 #added { overflow-wrap: anywhere; }
 #added p { margin: 0; }
-#unsaved, #never, #added { background: var(--fill); border-radius: 8px; padding: 12px; }
-#never p { margin: 0; overflow-wrap: anywhere; }
-#never button { width: 100%; margin-top: 8px; }
+#unsaved, #never, #added, #trusted { background: var(--fill); border-radius: 8px; padding: 12px; }
+#never p, #trusted p { margin: 0; overflow-wrap: anywhere; }
+#never button, #lookalike button, #trusted button { width: 100%; margin-top: 8px; }
+#lookalike { background: var(--warning); border-radius: 8px; padding: 12px; overflow-wrap: anywhere; }
+#lookalike h2 { font-size: 13px; margin: 0 0 4px; }
+#lookalike p { margin: 0; }
 #unsaved h2 { font-size: 13px; margin: 0 0 8px; }
 #unsaved li { display: flex; align-items: center; gap: 8px; }
 #unsaved li > div { flex: 1; min-width: 0; }
@@ -49,7 +52,23 @@ button.primary:focus-visible { outline-offset: 2px; }
 #unsaved .reason { color: var(--muted); font-size: 12px; }
 /* A line: without it the button reads as one more of the last login. */
 footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
-#generate { flex: none; }
+#generator { display: flex; gap: 4px; flex: none; }
+#choose { display: grid; place-items: center; width: 24px; padding: 0; }
+#choose::before { content: ''; width: 5px; height: 5px; margin-top: -3px; border: solid; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+#choose[aria-expanded=true]::before { margin-top: 3px; transform: rotate(-135deg); }
+#choices { background: var(--fill); border-radius: 8px; padding: 12px; }
+/* Its corners follow those of the part that is chosen: 4 px and 2 px of room. */
+#kinds { display: grid; grid-template-columns: 1fr 1fr; padding: 2px; margin-bottom: 8px; border-radius: 6px; background: var(--fill); }
+#kinds label { padding: 3px 8px; border-radius: 4px; text-align: center; cursor: pointer; }
+#kinds label:hover { background: var(--fill); }
+#kinds label:has(:checked) { background: var(--chosen); box-shadow: 0 1px 2px #0003; }
+#kinds label:has(:focus-visible) { outline: 2px solid var(--ring); outline-offset: -2px; }
+#kinds input { position: absolute; opacity: 0; pointer-events: none; }
+#choices > div:not(#kinds) { display: grid; gap: 4px; }
+#choices > div:not(#kinds) label { display: flex; justify-content: space-between; align-items: center; min-height: 26px; }
+#choices [type=number] { width: 56px; box-sizing: border-box; padding: 4px 6px; border: 0; border-radius: 6px; background: var(--fill); color: inherit; font: inherit; text-align: right; }
+#choices [type=number]:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+#choices [type=checkbox] { margin: 0; accent-color: var(--accent); }
 #toast { color: var(--muted); }
 #shortcut { color: var(--muted); font-size: 12px; margin: 0; }
 body.connect { width: auto; padding: 20px; text-align: center; }
