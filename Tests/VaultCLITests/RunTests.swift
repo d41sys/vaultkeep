@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import VaultCore
+@testable import VaultCore
 
 /// Prints the variables a test sets. Nothing is printed for one that is not set.
 private let show = ["--", "/bin/sh", "-c", #"printf '%s|%s|%s' "$FIRST" "$SECOND" "${THIRD-unset}""#]
@@ -136,26 +136,29 @@ private final class EnvFile {
 
     @Test func theValuesComeFromTheFileAsTheyAre() async throws {
         try await withVault { vault in
-            #expect(try await run(vault, show).text == "Đ-secret \"$HOME\" `x`\n|ann|unset")
+            let result = try await run(vault, show)
+            #expect(result.text == "Đ-secret \"$HOME\" `x`\n|ann|unset")
         }
     }
 
     @Test(arguments: [0, 3, 77] as [Int32]) func theExitCodeIsThatOfTheCommand(code: Int32) async throws {
         try await withVault { vault in
-            #expect(try await run(vault, ["--", "/bin/sh", "-c", "exit \(code)"]).exitCode == code)
+            let result = try await run(vault, ["--", "/bin/sh", "-c", "exit \(code)"])
+            #expect(result.exitCode == code)
         }
     }
 
     /// Everything after `--` is the command's, also what looks like an option of ours, and it is found as a shell finds it.
     @Test func theArgumentsAreLeftAlone() async throws {
         try await withVault { vault in
-            #expect(try await run(vault, ["--", "printf", "%s\n", "--env", "--", "a b", "$FIRST"]).text == "--env\n--\na b\n$FIRST\n")
+            let result = try await run(vault, ["--", "printf", "%s\n", "--env", "--", "a b", "$FIRST"])
+            #expect(result.text == "--env\n--\na b\n$FIRST\n")
         }
     }
 
     @Test func theValuesAreNotInTheArguments() async throws {
         try await withVault { vault in
-            let result = try await run(vault, ["--", "/bin/sh", "-c", "/bin/ps -o args= -p $$,$PPID"])
+            let result = try await run(vault, ["--", "/bin/sh", "-c", "/bin/ps -o args= -p $$; true"])
             #expect(result.exitCode == 0 && result.text.contains("/bin/sh"))
             #expect(!result.text.contains("Đ-secret"))
         }

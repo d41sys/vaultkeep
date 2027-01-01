@@ -71,7 +71,7 @@ import Testing
         let source = try vault([CredentialDraft(title: "A", username: "a", password: "first")]), other = try vault()
         let id = source.items[0].id
         for password in ["second", "third", "first"] {
-            source.update(id, to: CredentialDraft(title: "A", username: "a", password: password))
+            try source.update(id, to: CredentialDraft(title: "A", username: "a", password: password))
         }
         let old = source.items[0].passwordHistory
         #expect(old.count > 1)

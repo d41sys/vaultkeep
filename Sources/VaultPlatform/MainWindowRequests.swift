@@ -1,7 +1,7 @@
 import Observation
 
 /// A menu command that the main window carries out.
-public enum MainWindowRequest: Sendable, CaseIterable {
+public enum MainWindowRequest: Equatable, Sendable {
     case newLogin, newNote, newCard, findItems, paste, importFile, exportFile(ItemExporter.Format), saveCopy
 }
 

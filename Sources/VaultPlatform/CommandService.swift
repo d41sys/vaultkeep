@@ -486,8 +486,8 @@ public final class CommandService {
                 try await authorize(ApprovalRequest.reading(field, of: titled(name, forValue: true)), from: peer)
                 return try read(request)
             case .values(let values):
-                let titled = values.map { NamedValue(titled($0.item, forValue: true), $0.field) }
-                try await authorize(ApprovalRequest.giving(titled), from: peer)
+                let named = values.map { NamedValue(titled($0.item, forValue: true), $0.field) }
+                try await authorize(ApprovalRequest.giving(named), from: peer)
                 return try read(request)
             case .totp(let name):
                 try await authorize(ApprovalRequest.reading(.totp, of: titled(name, onlyLogins: true)), from: peer)
