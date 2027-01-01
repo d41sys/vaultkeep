@@ -40,6 +40,8 @@ struct MainView: View {
     @State private var showsActions = false
     @State private var errorMessage: String?
     @State private var status = VKStatus()
+    /// Asks a website for its page to change the password.
+    @State private var passwordPageSearch: Task<Void, Never>?
     /// Here and not in the page, so that going back to the search does not lose what was pasted.
     @State private var pasteConversation = PasteConversation()
     @FocusState private var searchFocused: Bool
@@ -535,13 +537,15 @@ struct MainView: View {
             guard LargeSecret(mainOf: credential) != nil else { return nil }
             perform = { large = LargeSecret(mainOf: $0) }
         case .openWebsite:
-            func url(_ item: Credential) -> URL? { item.urls.value.lazy.compactMap(openableURL).first }
-            guard credential.kind == .login, url(credential) != nil else { return nil }
+            guard website(of: credential) != nil else { return nil }
             perform = {
-                guard let url = url($0) else { return }
+                guard let url = website(of: $0) else { return }
                 model.session.noteActivity()
                 openURL(url)
             }
+        case .changePassword:
+            guard website(of: credential) != nil, !credential.password.value.isEmpty else { return nil }
+            perform = { if let url = website(of: $0) { openPasswordPage(of: url) } }
         case .edit:
             perform = { editor = .edit($0) }
         case .toggleFavorite:
@@ -638,6 +642,23 @@ struct MainView: View {
             filter = filter.showing(credential)
         }
         choose(.login(id))
+    }
+
+    private func website(of item: Credential) -> URL? {
+        item.kind == .login ? item.urls.value.lazy.compactMap(openableURL).first : nil
+    }
+
+    /// Opens the page of `website` to change the password, or the website itself if it does not say where that is.
+    private func openPasswordPage(of website: URL) {
+        model.session.noteActivity()
+        passwordPageSearch?.cancel()
+        status.show("Asking the website…")
+        passwordPageSearch = Task {
+            let page = await ChangePasswordPage().address(for: website)
+            guard !Task.isCancelled, model.session.vault != nil else { return }
+            status.show(page == nil ? "Opened the website itself" : "Opened the password page")
+            openURL(page ?? website)
+        }
     }
 
     private func copy(_ value: String, _ name: String) {

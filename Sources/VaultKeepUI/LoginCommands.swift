@@ -4,7 +4,7 @@ import VaultCore
 
 /// What the menu bar, the action panel and the action bar can do with the item selected in the main window.
 enum LoginCommand: String, CaseIterable {
-    case copyMain, copyName, copyCode, copyExpiry, copyPIN, showLarge, openWebsite, edit, toggleFavorite, toggleArchive,
+    case copyMain, copyName, copyCode, copyExpiry, copyPIN, showLarge, openWebsite, changePassword, edit, toggleFavorite, toggleArchive,
          putBack, delete, showActions
 
     /// In the menu bar, where one title serves every kind of item.
@@ -17,6 +17,7 @@ enum LoginCommand: String, CaseIterable {
         case .copyPIN: "Copy PIN"
         case .showLarge: "Show Password or Number in Large Letters"
         case .openWebsite: "Open Website"
+        case .changePassword: "Change Password on Website"
         case .edit: "Edit Item…"
         case .toggleFavorite: "Add to or Remove from Favorites"
         case .toggleArchive: "Archive or Unarchive"
@@ -38,6 +39,7 @@ enum LoginCommand: String, CaseIterable {
         case (.copyCode, _): "Copy One-Time Code"
         case (.showLarge, .card): "Show Number in Large Letters"
         case (.showLarge, _): "Show Password in Large Letters"
+        case (.changePassword, _): "Change Password"
         case (.edit, let kind): "Edit \(kind.title)…"
         case (.toggleFavorite, _): item.favorite.value ? "Remove from Favorites" : "Add to Favorites"
         case (.toggleArchive, _): item.archived.value ? "Unarchive" : "Archive"
@@ -57,6 +59,7 @@ enum LoginCommand: String, CaseIterable {
         case .copyPIN: "circle.grid.3x3"
         case .showLarge: "textformat.size"
         case .openWebsite: "globe"
+        case .changePassword: "lock.rotation"
         case .edit: "pencil"
         case .toggleFavorite: "star"
         case .toggleArchive: "archivebox"
@@ -84,6 +87,7 @@ enum LoginCommand: String, CaseIterable {
         case .copyPIN: .init("p", modifiers: [.option, .command])
         case .showLarge: .init("l", modifiers: [.option, .command])
         case .openWebsite: .init("o", modifiers: .command)
+        case .changePassword: .init("o", modifiers: [.option, .command])
         case .edit: .init("e", modifiers: .command)
         case .toggleFavorite: .init("f", modifiers: [.shift, .command])
         case .toggleArchive: .init("a", modifiers: [.control, .command])
@@ -95,7 +99,7 @@ enum LoginCommand: String, CaseIterable {
     /// The group of the action panel it stands in.
     var group: Int {
         switch self {
-        case .copyMain, .copyName, .copyCode, .copyExpiry, .copyPIN, .showLarge, .openWebsite: 0
+        case .copyMain, .copyName, .copyCode, .copyExpiry, .copyPIN, .showLarge, .openWebsite, .changePassword: 0
         case .edit, .toggleFavorite, .toggleArchive: 1
         case .putBack, .delete, .showActions: 2
         }
@@ -109,7 +113,7 @@ enum LoginCommand: String, CaseIterable {
         case .copyCode: .code
         case .copyExpiry: .expiry
         case .copyPIN: .pin
-        case .showLarge, .openWebsite, .edit, .toggleFavorite, .toggleArchive, .putBack, .delete, .showActions: nil
+        case .showLarge, .openWebsite, .changePassword, .edit, .toggleFavorite, .toggleArchive, .putBack, .delete, .showActions: nil
         }
     }
 

@@ -172,7 +172,9 @@ Open Password Check from the search. It lists:
 - **Reused:** two or more logins have the same password.
 - **Weak:** the password is short or simple, or it is a common password, the username or the site's name with digits, symbols, capitals or swapped letters added. The strength meter uses the same rule.
 
-Weak and reused passwords are found on your Mac. Exposed ones are looked up only when you press the button. VaultKeep then sends the first 5 characters of each password's SHA-1 hash to `api.pwnedpasswords.com`, and compares the answers on your Mac. It does not send the password, or which login it is for. Besides this, only sync uses the network, and both are off until you start them. If a check stops early, VaultKeep says how many passwords were checked. The results are gone when VaultKeep locks or quits.
+Weak and reused passwords are found on your Mac. Exposed ones are looked up only when you press the button. VaultKeep then sends the first 5 characters of each password's SHA-1 hash to `api.pwnedpasswords.com`, and compares the answers on your Mac. It does not send the password, or which login it is for. Besides this, only sync and Change Password on Website use the network, and none of them starts by itself. If a check stops early, VaultKeep says how many passwords were checked. The results are gone when VaultKeep locks or quits.
+
+To change one, click the lock beside it, or choose Change Password on Website (Option-Command-O) for any login that has a website. VaultKeep asks the website where its page for that is and opens it in your browser. If the website does not say, the website itself opens. [SECURITY.md](SECURITY.md#the-network) says what the website learns from this.
 
 A password that is in none of the lists can still be known to someone. The check covers the current password of each login. It leaves out the archive, Recently Deleted, and old or generated passwords.
 

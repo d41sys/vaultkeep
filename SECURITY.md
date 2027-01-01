@@ -60,10 +60,11 @@ The extension asks only for logins saved for the site of the page, so a web page
 
 ## The network
 
-Two things can make VaultKeep use the network, and neither starts by itself:
+Three things can make VaultKeep use the network, and none starts by itself:
 
 - **Device sync,** once you turn it on, and joining a vault from another device. Both are experimental. They need the same version of VaultKeep on both devices. If the versions do not fit together, nothing is exchanged, and the device that shows the pairing code says so.
 - **Password Check,** when you press its button to look for exposed passwords. Opening the page sends nothing, and there is no check on a timer or at unlock.
+- **Change Password on Website,** when you choose it for a login.
 
 Password Check asks the Pwned Passwords service of Have I Been Pwned, at `https://api.pwnedpasswords.com/range/`. For each different password it sends the first 5 of the 40 characters of its SHA-1 hash. The service answers with every hash it knows that begins that way, and VaultKeep compares them on your Mac. It sends no password, no whole hash, and no title, username or website.
 
@@ -73,6 +74,8 @@ What others can learn from a check:
 - Someone watching your connection sees that you contact the service and roughly how many passwords you check. The connection is encrypted, and the answers are padded so that their size does not tell which one it is.
 
 VaultKeep keeps no cookies or cache for these requests and does not follow redirects. The results are kept in memory until the vault locks or VaultKeep quits, and are not written to disk or to a log.
+
+Change Password on Website asks the website of that login for two addresses: `/.well-known/change-password`, which [websites can offer for this](https://w3c.github.io/webappsec-change-password-url/), and one that cannot exist, to see whether its answers mean anything. It sends the name of the website, and nothing else of the saved address, no username and no cookies. The website sees your IP address and that VaultKeep asks. Only `https` is used, and a redirect is followed only between `example.com` and `www.example.com`. After at most 5 seconds your browser opens the page, or the saved website if none was found.
 
 ## The preview build
 

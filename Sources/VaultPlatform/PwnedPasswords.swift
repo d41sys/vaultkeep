@@ -26,15 +26,8 @@ final class PwnedPasswords: Sendable {
 
     /// `configure` has the last word about the connection, so that a test can cut it off from the network.
     init(configure: (URLSessionConfiguration) -> Void) {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.httpCookieStorage = nil
-        configuration.httpShouldSetCookies = false
-        configuration.httpCookieAcceptPolicy = .never
-        configuration.urlCache = nil
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.urlCredentialStorage = nil
-        // Without the last one the system adds the user's languages.
-        configuration.httpAdditionalHeaders = ["Add-Padding": "true", "User-Agent": "VaultKeep", "Accept-Language": "en"]
+        let configuration = URLSessionConfiguration.withoutTraces()
+        configuration.httpAdditionalHeaders?["Add-Padding"] = "true"
         // Without a byte, and for the whole answer.
         configuration.timeoutIntervalForRequest = 15
         configuration.timeoutIntervalForResource = 60

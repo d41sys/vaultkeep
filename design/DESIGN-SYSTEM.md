@@ -65,6 +65,7 @@ The Mac app follows a launcher: one window, one search field that keeps the keyb
 | `⌥⌘P` | Copy PIN (card) |
 | `⌥⌘L` | Show Password or Number in Large Letters |
 | `⌘O` | Open Website |
+| `⌥⌘O` | Change Password on Website |
 | `⌘E` | Edit Item |
 | `⇧⌘F` | Add to or Remove from Favorites |
 | `⌃⌘A` | Archive or Unarchive |

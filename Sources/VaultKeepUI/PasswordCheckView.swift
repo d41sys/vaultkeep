@@ -68,7 +68,7 @@ struct PasswordCheckView: View {
 
     private func barActions(_ login: Credential) -> [VKAction] {
         [VKAction(title: "Show Login", systemImage: "key", shortcut: .init(.return, modifiers: [])) { onShow(login.id) },
-         action(.edit, login), action(.openWebsite, login)].compactMap(\.self)
+         action(.edit, login), action(.changePassword, login)].compactMap(\.self)
     }
 }
 
@@ -136,7 +136,7 @@ private struct PasswordFindingsPage: View {
                         Divider()
                             .padding(VKSpace.inset)
                         VKSelectableRows(sections: sections, selection: selection, onSelect: onShow) { finding, _ in
-                            PasswordFindingRow(finding: finding, website: action(.openWebsite, finding.login),
+                            PasswordFindingRow(finding: finding, changePassword: action(.changePassword, finding.login),
                                                edit: action(.edit, finding.login))
                         } menu: { finding in
                             Button("Show Login", systemImage: "key") { onShow(finding) }
@@ -234,7 +234,7 @@ private struct PasswordCheckStatusView: View {
 
 private struct PasswordFindingRow: View {
     let finding: PasswordFinding
-    let website: VKAction?
+    let changePassword: VKAction?
     let edit: VKAction?
 
     var body: some View {
@@ -246,8 +246,8 @@ private struct PasswordFindingRow: View {
                     .foregroundStyle(.secondary)
                     .fixedSize()
                 HStack(spacing: 0) {
-                    if let website {
-                        button(website)
+                    if let changePassword {
+                        button(changePassword)
                     } else {
                         // So that the words before it end at one edge in all rows.
                         Color.clear.frame(width: VKLayout.iconButton, height: VKLayout.iconButton)
