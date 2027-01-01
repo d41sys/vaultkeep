@@ -17,7 +17,7 @@ extension VaultSession {
         init(date: Date, vault: UnlockedVault, store: VaultStore) {
             self.date = date
             self.vault = vault
-            logins = vault.credentials
+            logins = vault.items
             lookAtCurrentFile(in: store)
         }
 

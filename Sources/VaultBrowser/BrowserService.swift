@@ -304,7 +304,8 @@ public final class BrowserService {
         guard let vault = provider.vault else { throw .locked }
         let draft = CredentialDraft(title: site.host, urls: [origin], username: p.username, password: p.password)
         let duplicates = vault.duplicates(of: draft)
-        if let same = duplicates.first(where: { $0.password.value.hasSameBytes(as: p.password) }) {
+        // One in the archive is not offered on the page: saving it again takes it out.
+        if let same = duplicates.first(where: { $0.isLoginInUse && $0.password.value.hasSameBytes(as: p.password) }) {
             // An earlier save may have failed and left this login only in memory.
             if vault.hasUnsavedChanges {
                 do { try provider.vaultDidChange() } catch { throw .unsavedChanges }
@@ -335,6 +336,7 @@ public final class BrowserService {
             var updated = CredentialDraft(existing)
             updated.username = username
             updated.password = password
+            updated.archived = false
             updated.remember(origin)
             do { try vault.update(id, to: updated) } catch { throw .notFound }
             result = .init(result: .updated, id: id)
@@ -354,7 +356,7 @@ public final class BrowserService {
         // The user may have locked the vault while the window was up.
         guard let vault = provider.vault else { throw .locked }
         guard let id = chosen else { return .init(result: .declined, login: nil) }
-        guard let existing = vault[id] else { throw .notFound }
+        guard let existing = vault[id], existing.isLoginInUse else { throw .notFound }
         var updated = CredentialDraft(existing)
         // The window says why and does not offer it; the login may have changed under it.
         guard !updated.mustNotRemember(origin) else { return .init(result: .declined, login: nil) }
@@ -394,7 +396,7 @@ public final class BrowserService {
     private func fillable(_ id: UUID, on url: String) throws(BrowserErrorCode) -> Credential {
         guard Self.webOrigin(url) != nil else { throw .badRequest }
         guard let vault = provider.vault else { throw .locked }
-        guard let c = vault[id], c.fills(on: url) else { throw .notFound }
+        guard let c = vault[id], c.isLoginInUse, c.fills(on: url) else { throw .notFound }
         return c
     }
 

@@ -96,7 +96,7 @@ struct StartFromBackupView: View {
                 VKRowDivider()
                 VKMetadataRow(label: "Last change") { Text(summary.lastChange.backupTitle) }
                 VKRowDivider()
-                VKMetadataRow(label: "Logins") { Text(summary.loginCount.formatted()) }
+                VKMetadataRow(label: "Items") { Text(summary.itemCount.formatted()) }
             }
             .vkCard()
         }

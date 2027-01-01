@@ -221,7 +221,7 @@ private func appToCompareWith() async throws -> RunningApp {
                 records[0]["box"] = Data(repeating: 0, count: 64).base64EncodedString()
                 object["records"] = records
             }
-        case .newerFormat: data = try changing { $0["format"] = 2 }
+        case .newerFormat: data = try changing { $0["format"] = 3 }
         case .hugeKeyDerivation:
             data = Data(String(decoding: data, as: UTF8.self)
                 .replacingOccurrences(of: "\"memoryKiB\":8", with: "\"memoryKiB\":4000000000").utf8)

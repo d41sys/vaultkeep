@@ -396,10 +396,29 @@ public final class VaultSession {
         try? save()
     }
 
+    /// Moves an item to Recently Deleted.
     public func delete(_ id: UUID) throws {
         try unlockedVault().delete(id)
         noteActivity()
         try? save()
+    }
+
+    public func restore(_ id: UUID) throws {
+        try unlockedVault().restore(id)
+        noteActivity()
+        try? save()
+    }
+
+    /// Removes items in Recently Deleted for good.
+    public func remove(_ ids: [UUID]) throws {
+        try unlockedVault().remove(ids)
+        noteActivity()
+        try? save()
+    }
+
+    /// Lets go of what has been in Recently Deleted long enough. Not a change the user made, so it is no activity.
+    public func removeExpired(at now: Date = .now) {
+        if let vault, vault.removeExpired(at: now) { try? save() }
     }
 
     /// Self-learning AutoFill: remembers that the user picked `id` for `url`.

@@ -105,10 +105,21 @@ public final class AppModel {
     /// A failure to show at the root, for errors whose screen went away (e.g. vault created but biometrics failed).
     public var errorMessage: String?
 
-    /// Live credentials, sorted by title. Reading `revision` makes views re-render after vault changes.
+    /// The logins in use, sorted by title. Reading `revision` makes views re-render after vault changes.
     public var credentials: [Credential] {
         _ = session.revision
         return session.vault?.credentials ?? []
+    }
+
+    /// Everything outside Recently Deleted: also secure notes, cards and the archive.
+    public var items: [Credential] {
+        _ = session.revision
+        return session.vault?.items ?? []
+    }
+
+    public var recentlyDeleted: [Credential] {
+        _ = session.revision
+        return session.vault?.recentlyDeleted ?? []
     }
 
     public func credential(_ id: UUID) -> Credential? {
@@ -214,6 +225,7 @@ public final class AppModel {
             Task { @MainActor in
                 guard let self else { return }
                 let unlocked = self.session.vault != nil
+                if unlocked && !self.wasUnlocked { self.session.removeExpired() }
                 if self.session.revision != self.observedRevision || (unlocked && !self.wasUnlocked) {
                     self.sync.vaultDidChange()
                 }

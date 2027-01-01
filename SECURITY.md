@@ -12,7 +12,7 @@ The vault key is a random 256-bit key. It encrypts each login, and the list of g
 
 Someone who gets the file can try to guess your master password on their own computer, so choose a long one. Without the password, the file still shows:
 
-- how many logins it holds, counting deleted ones, and the approximate size of each;
+- how many items it holds, counting deleted ones, and the approximate size of each;
 - roughly how many generated passwords it keeps;
 - roughly when it last changed, and when the master password was last set;
 - random identifiers, change counters and the Argon2id settings.
