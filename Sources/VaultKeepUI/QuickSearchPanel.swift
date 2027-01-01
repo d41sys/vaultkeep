@@ -26,7 +26,12 @@ public final class QuickSearchPanel {
         self.defaults = defaults
         hotKey = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(HotKey.self, from: $0) }
         let registration = HotKeyRegistration { [weak self] in self?.pressCount += 1 }
-        self.register = register ?? { hotKey throws(HotKey.Problem) in try registration.register(hotKey) }
+        // Not with `??`: the compiler crashes on a typed error there.
+        if let register {
+            self.register = register
+        } else {
+            self.register = { hotKey throws(HotKey.Problem) in try registration.register(hotKey) }
+        }
         if hotKey != nil { resume() }
     }
 

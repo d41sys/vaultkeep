@@ -197,7 +197,8 @@ struct PasswordFinding: Identifiable {
 
     /// Those at the end of the row: a new password solves what nothing else does.
     func buttons(_ solutions: [VKAction], _ action: (LoginCommand, Credential) -> VKAction?) -> [VKAction] {
-        ((solutions.isEmpty ? [action(.changePassword, login)] : solutions) + [action(.edit, login)]).compactMap(\.self)
+        let first = solutions.isEmpty ? [action(.changePassword, login)].compactMap(\.self) : solutions
+        return first + [action(.edit, login)].compactMap(\.self)
     }
 
     /// Logins that share a password stand together, with a line before the next ones.
