@@ -56,6 +56,8 @@ VaultKeep asks you before a terminal session can use the vault, and you confirm 
 
 An approval covers **everything started in that terminal session**, including install scripts and other programs you run there, and lets them read logins, secure notes and cards, those in the archive too, and add and change logins. It ends after 10 minutes without use, after 12 hours, when the vault locks, when VaultKeep quits, when you turn access off or when you revoke it under Settings, Command Line.
 
+`vaultkeep run` gives the values you name to the command you name, as environment variables. That command, what it starts and any other program running as you can read them while it runs. They are not written to disk or put in an argument, and what the command prints is not filtered.
+
 Reading a file with `--vault` does not use the app or an approval. It needs the master password.
 
 ## Chrome

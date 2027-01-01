@@ -50,6 +50,14 @@ public enum LoginField: Codable, Equatable, Sendable {
         }
     }
 
+    /// Whether only a card has it.
+    public var isOfCard: Bool {
+        switch self {
+        case .holder, .number, .expiry, .code, .pin: true
+        default: false
+        }
+    }
+
     /// What `copy` takes of an item if no field is named.
     public static func main(of kind: ItemKind) -> LoginField {
         switch kind {
@@ -282,6 +290,16 @@ extension UnlockedVault {
             return .login(try item(name).details(reveal: reveal))
         case .field(let name, let field):
             return .values(try item(name, forValue: true).values(of: field))
+        case .values(let wanted):
+            var found: [String] = []
+            for (index, value) in wanted.enumerated() {
+                do {
+                    found.append(try item(value.item, forValue: true).values(of: value.field).joined(separator: "\n"))
+                } catch {
+                    return .valueFailed(index, error)
+                }
+            }
+            return .eachValue(found)
         case .totp(let name):
             return .code(try credentials.login(name).currentCode())
         case .status, .lock, .copy, .add, .edit:

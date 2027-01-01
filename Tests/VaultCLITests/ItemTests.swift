@@ -171,7 +171,7 @@ private func object(_ result: CLIResult) throws -> [String: Any] {
         let result = try await app.vaultkeep(arguments)
 
         #expect(result.exitCode == 13 && result.text.isEmpty)
-        #expect(result.errorText.hasSuffix("No login matches, but a secure note or card does. Use --kind note or --kind card for it.\n"))
+        #expect(result.errorText.hasSuffix("No login matches, but a secure note or card does. Name it by its identifier, or with --kind note or --kind card where the command takes that.\n"))
         #expect(app.pasteboard.string(forType: .string) == before)
     }
 

@@ -46,6 +46,8 @@ public enum CommandRequest: Codable, Equatable, Sendable {
     case list(query: String?, url: String?, kind: ItemKind? = nil, archived: Bool = false)
     case get(LoginName, reveal: Bool)
     case field(LoginName, LoginField)
+    /// One value of each, all or none.
+    case values([NamedValue])
     case totp(LoginName)
     /// The app puts the field on the clipboard and does not send it back. Without a field it is the one that matters most
     /// in an item of its kind.
@@ -63,6 +65,10 @@ public enum CommandResponse: Codable, Equatable, Sendable {
     case login(LoginDetails)
     /// The values of the field that was asked for.
     case values([String])
+    /// For each that was asked for, in the same order. A list has one value per line.
+    case eachValue([String])
+    /// The first of them that there is no value for, and why.
+    case valueFailed(Int, CommandError)
     case code(LoginCode)
     /// The value is on the clipboard.
     case copied
@@ -71,6 +77,17 @@ public enum CommandResponse: Codable, Equatable, Sendable {
     /// Not the answer: the app is asking the user, and the answer follows.
     case waitingForApproval
     case failed(CommandError)
+}
+
+/// A field of an item, as `run` asks for it.
+public struct NamedValue: Codable, Equatable, Sendable {
+    public var item: LoginName
+    public var field: LoginField
+
+    public init(_ item: LoginName, _ field: LoginField) {
+        self.item = item
+        self.field = field
+    }
 }
 
 /// An item as `list` shows it: nothing secret. Its keys are what `--json` prints.

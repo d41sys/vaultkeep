@@ -16,6 +16,7 @@ For VaultKeep 0.2 on macOS 15 or later. See the [README](README.md#command-line)
 | `get <item>` | Shows one login, secure note or card, or one field | yes | yes |
 | `totp <login>` | Prints the current one-time code | yes | yes |
 | `copy <item>` | Copies a field to the clipboard | yes | no |
+| `run -- <command>` | Starts a command with values from the vault as environment variables | yes | yes |
 | `add` | Saves a new login | yes | no |
 | `edit <login>` | Changes a login | yes | no |
 | `generate` | Prints a new password or passphrase | needs neither | needs neither |
@@ -32,6 +33,8 @@ The command and the app of version 0.1 do not work with those of 0.2: the comman
 ## Naming an item
 
 `<login>` or `<item>` is the full title, ignoring case, or the identifier. Partial titles work only with `list`. If two logins share a title, add `--username <username>`, which ignores case and spaces around the name, or use the identifier. When more than one login matches, the command fails with code 14 and lists the matches, with identifiers, on standard error.
+
+`run` takes secure notes only by their identifier, and a card by its title only for a field that just a card has.
 
 With `get` and `copy`, a login goes before a secure note or card of the same title, so a script that reads a login keeps getting that login. Use `--kind note` or `--kind card` for the other one. `copy` and `get --field` always need `--kind` to take a secure note or card by its title: if the login a script means is gone, they fail with code 13 and do not take another secret. An identifier needs no `--kind`. Items in the archive are found only with `--archived`. `totp` and `edit` find only logins that are not in the archive.
 
@@ -128,6 +131,33 @@ vaultkeep copy "My card" --kind card
 
 The app copies the field. Without `--field` that is the password of a login, the number of a card or the text of a secure note. The value does not pass through the command. It is cleared like a value copied in the app. Options: `--username`, `--kind`, `--archived`, `--field`.
 
+## run
+
+```sh
+vaultkeep run --env API_KEY="My API" -- ./deploy.sh
+vaultkeep run --env DB_USER:username="Database" --env DB_PASSWORD="Database" -- psql
+vaultkeep run --env-file deploy.env -- ./deploy.sh
+```
+
+Starts the command after `--` with values from the vault as environment variables, so that no password has to be in a file. `NAME=<item>` is the password of a login. `NAME:<field>=<item>` is another field, with the names that `get --field` takes, such as `username`, `totp` or `custom:<name>`. A field with several values has one per line.
+
+| Option | Meaning |
+|---|---|
+| `--env <NAME=item>` | Set this variable. Can be given more than once |
+| `--env-file <file>` | Set the variables the file names, one `NAME=<item>` on each line. Empty lines and lines that start with `#` are skipped. Quotes are not taken off |
+
+The file holds names of items and no secrets, so you can keep it with your project:
+
+```
+# deploy.env
+API_KEY=My API
+DB_USER:username=Database
+```
+
+All values are read before the command starts, and you approve them once. If one is missing, or a title fits more than one item, nothing is started and the exit code is the one `get` uses. Otherwise `vaultkeep` becomes the command: input, Ctrl-C and the exit code are those of the command. If it cannot be started, the code is 127 when it is not found and 126 for any other reason. With `--password-stdin` the command gets no input, because the password was read from there.
+
+**What this does not protect.** The values are never in an argument, and your shell does not get them. The command does, everything it starts does, and other programs that run as you can read them while it runs. `vaultkeep` does not hide a secret that the command prints.
+
 ## add
 
 ```sh
@@ -200,7 +230,7 @@ vaultkeep list --vault ~/Library/Application\ Support/VaultKeep/vault.vaultkeep
 printf '%s\n' "$MASTER_PASSWORD" | vaultkeep get "Example" --field username --vault backup.vaultkeep --password-stdin
 ```
 
-`list`, `get` and `totp` take `--vault <file>`. The master password is asked for on the terminal, or read from standard input with `--password-stdin`. It is never taken from an argument or the environment, and never sent to the app. The file and its folder are not changed. The file can be the vault, a backup or an encrypted copy saved with File, Save an Encrypted Copy. Use this over SSH, or to read a backup when the app cannot open the vault. Backups are in `~/Library/Application Support/VaultKeep/Backups` (a signed build keeps them in `~/Library/Group Containers/<team identifier>.dev.vaultkeep/Vault/Backups`).
+`list`, `get`, `totp` and `run` take `--vault <file>`. The master password is asked for on the terminal, or read from standard input with `--password-stdin`. It is never taken from an argument or the environment, and never sent to the app. The file and its folder are not changed. The file can be the vault, a backup or an encrypted copy saved with File, Save an Encrypted Copy. Use this over SSH, or to read a backup when the app cannot open the vault. Backups are in `~/Library/Application Support/VaultKeep/Backups` (a signed build keeps them in `~/Library/Group Containers/<team identifier>.dev.vaultkeep/Vault/Backups`).
 
 ## JSON
 
@@ -232,6 +262,7 @@ vaultkeep list --json | jq -r '.logins[].title'
 | 14 | The name matches more than one item or field |
 | 15 | The login already exists |
 | 16 | Wrong master password, or a damaged or unsupported file (`--vault`) |
+| 126, 127 | The command of `run` could not be started, or was not found. Any other code after the command has started is its own |
 | 64 | Wrong usage, including a one-time-code secret that cannot be used as input, a login left without title, username and password, or too many websites to show |
 
 If `add` or `edit` cannot save to disk, the change stays in the app and the command exits with 1. See the app.

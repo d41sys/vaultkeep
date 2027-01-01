@@ -14,7 +14,7 @@ public enum KeePassExport {
     /// The data of an entry that says what it was here; other programs keep it and do not show it.
     static let markKey = "VaultKeep", favoriteMark = "favorite"
     /// What the values of a card are called in the file, and how an import finds them again.
-    static let cardFields: [(title: String, id: String, path: KeyPath<CardDetails, String>, isSecret: Bool)] = [
+    static let cardFields: [(title: String, id: String, path: KeyPath<CardDetails, String> & Sendable, isSecret: Bool)] = [
         ("Name on Card", "cardholder", \.holder, false), ("Card Number", "ccnum", \.number, true),
         ("Expiry", "expiry", \.expiry, false), ("Security Code", "cvv", \.code, true), ("PIN", "pin", \.pin, true),
     ]

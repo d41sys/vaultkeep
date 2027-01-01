@@ -49,6 +49,14 @@ public struct ApprovalRequest: Equatable, Sendable {
         "Read the \(words(field, of: name.kind)) of \(naming(name))"
     }
 
+    /// Names all of them, or says how many it does not name.
+    static func giving(_ values: [NamedValue]) -> String {
+        let shown = values.prefix(5).map { "the \(words($0.field, of: $0.item.kind)) of \(naming($0.item))" }
+        let more = values.count - shown.count
+        return "Give a command " + (shown + (more > 0 ? ["\(more) more"] : []))
+            .formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))
+    }
+
     static func copying(_ field: LoginField?, of name: LoginName) -> String {
         "Copy the \(words(field ?? .main(of: name.kind ?? .login), of: name.kind)) of \(naming(name)) to the clipboard"
     }
@@ -476,6 +484,10 @@ public final class CommandService {
                 return try read(request)
             case .field(let name, let field):
                 try await authorize(ApprovalRequest.reading(field, of: titled(name, forValue: true)), from: peer)
+                return try read(request)
+            case .values(let values):
+                let titled = values.map { NamedValue(titled($0.item, forValue: true), $0.field) }
+                try await authorize(ApprovalRequest.giving(titled), from: peer)
                 return try read(request)
             case .totp(let name):
                 try await authorize(ApprovalRequest.reading(.totp, of: titled(name, onlyLogins: true)), from: peer)

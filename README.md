@@ -243,6 +243,7 @@ Then turn on Command-line access in VaultKeep, under Settings, Command Line. It 
 ```sh
 vaultkeep list
 vaultkeep copy "Example"
+vaultkeep run --env API_KEY="My API" -- ./deploy.sh
 ```
 
 [CLI.md](CLI.md) lists every command, how approvals work and how to set up shell completion.

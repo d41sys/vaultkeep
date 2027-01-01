@@ -87,7 +87,8 @@ enum AppConnection {
         case .noSuchItem:
             fail("No item matches. Name one by its full title or its identifier.", code: 13)
         case .needsKind:
-            fail("No login matches, but a secure note or card does. Use --kind note or --kind card for it.", code: 13)
+            fail("No login matches, but a secure note or card does. Name it by its identifier, or "
+                 + "with --kind note or --kind card where the command takes that.", code: 13)
         case .noValue:
             fail("There is no such field, or it is empty.", code: 13)
         case .copyFailed:

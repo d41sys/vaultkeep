@@ -122,7 +122,8 @@ Priority: **P0** first release · **P1** next · **P2** later · **Skip** does n
 | Apple Watch: TOTP and logins | Strongbox, Keeper, Secrets | P2 |
 | SSH agent with per-use approval and Git signing | Strongbox, KeePassXC, 1Password, Bitwarden | P2 |
 | CLI: read and copy logins, secure notes and cards; TOTP, generate, add and edit logins | KeePassXC, 1Password, Bitwarden | P0 |
-| CLI: run a command with secrets, templates, secret references | 1Password | P2 |
+| CLI: run a command with secrets from the vault as environment variables | 1Password | P2 |
+| CLI: templates, secret references in files, hiding secrets in output | 1Password | P2 |
 | Find plaintext `.env` files and SSH keys on disk | 1Password | P2 |
 | AI-agent sign-in without exposing secrets | 1Password, Bitwarden (alpha) | Skip for now |
 
