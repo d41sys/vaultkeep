@@ -247,7 +247,7 @@ private struct CodeTransferRow: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
-        .frame(width: VKLayout.codeTargetWidth)
+        .frame(width: VKLayout.codeTargetWidth, alignment: .trailing)
         .accessibilityLabel("Where the code of \(title) goes")
         .accessibilityValue(chosenLabel)
         .popover(isPresented: $searches, arrowEdge: .bottom) { search }

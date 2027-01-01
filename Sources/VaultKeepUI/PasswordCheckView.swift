@@ -394,7 +394,8 @@ struct SecureWebsitesView: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            // A list cuts a long footer off after one line.
+            Form {
                 Section {
                     ForEach(websites, id: \.self) { website in
                         LabeledContent {
@@ -412,6 +413,7 @@ struct SecureWebsitesView: View {
                         .vkFooter()
                 }
             }
+            .formStyle(.grouped)
             .navigationTitle("Use HTTPS")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
