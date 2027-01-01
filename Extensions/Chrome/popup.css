@@ -1,5 +1,5 @@
-:root { color-scheme: light dark; --muted: #6e6e73; --accent: #2f6fed; --accent-hover: #245fd4; --ring: #2f6fed; --line: #d0d0d5; --fill: #0000000d; --hover: #0000001a; --chosen: #fff; }
-@media (prefers-color-scheme: dark) { :root { --muted: #a1a1a6; --ring: #7aa5ff; --line: #3a3a3c; --fill: #ffffff14; --hover: #ffffff26; --chosen: #636366; } }
+:root { color-scheme: light dark; --muted: #6e6e73; --accent: #2f6fed; --accent-hover: #245fd4; --ring: #2f6fed; --line: #d0d0d5; --fill: #0000000d; --hover: #0000001a; --chosen: #fff; --warning: #ff9f0a33; }
+@media (prefers-color-scheme: dark) { :root { --muted: #a1a1a6; --ring: #7aa5ff; --line: #3a3a3c; --fill: #ffffff14; --hover: #ffffff26; --chosen: #636366; --warning: #ff9f0a3d; } }
 [hidden] { display: none !important; }
 /* The gap between the parts is the gap to the edge, whichever of them are there. */
 body { display: flex; flex-direction: column; gap: 12px; width: 340px; margin: 0; padding: 12px; font: 13px -apple-system, system-ui, sans-serif; }
@@ -39,7 +39,10 @@ button.primary:focus-visible { outline-offset: 2px; }
 #added p { margin: 0; }
 #unsaved, #never, #added { background: var(--fill); border-radius: 8px; padding: 12px; }
 #never p { margin: 0; overflow-wrap: anywhere; }
-#never button { width: 100%; margin-top: 8px; }
+#never button, #lookalike button { width: 100%; margin-top: 8px; }
+#lookalike { background: var(--warning); border-radius: 8px; padding: 12px; overflow-wrap: anywhere; }
+#lookalike h2 { font-size: 13px; margin: 0 0 4px; }
+#lookalike p { margin: 0; }
 #unsaved h2 { font-size: 13px; margin: 0 0 8px; }
 #unsaved li { display: flex; align-items: center; gap: 8px; }
 #unsaved li > div { flex: 1; min-width: 0; }

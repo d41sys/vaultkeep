@@ -39,6 +39,8 @@ async function openPopup(app) {
             app.answer = null;
             return ok(answer);
           }
+          case 'lookalike': return app.original ? ok({ original: app.original }) : { ok: false, error: 'bad-request' };
+          case 'trust-site': return ok(undefined);
           default: return { ok: false, error: 'internal-error' };
         }
       },
@@ -99,4 +101,20 @@ test('a signature the app does not accept offers to connect again', async () => 
   await click('add');
   assert.equal(elements.connect.hidden, false);
   assert.match(elements.message.textContent, /Connect it again/);
+});
+
+test('a site that only looks like a saved one is warned about, unless it has a login or is trusted', async () => {
+  const plain = await openPopup({ logins: [] });
+  assert.equal(plain.elements.lookalike.hidden, true);
+  assert.equal(plain.elements.message.hidden, true);
+  const own = await openPopup({ logins: [shop], original: 'paypal.com' });
+  assert.equal(own.elements.lookalike.hidden, true);
+  assert.equal(own.sent.some(({ type }) => type === 'lookalike'), false);
+
+  const { elements, sent, click } = await openPopup({ logins: [], original: 'paypal.com' });
+  assert.equal(elements.lookalike.hidden, false);
+  assert.equal(elements['lookalike-title'].textContent, 'This is not paypal.com, where you have a login.');
+  await click('trust');
+  assert.equal(elements.lookalike.hidden, true);
+  assert.deepEqual(sent.at(-1), { type: 'trust-site', tabId: 7 });
 });

@@ -27,6 +27,7 @@ public enum BrowserAction: String, Codable, Sendable, CaseIterable {
     case generatePassword = "generate-password"
     case copy
     case addSite = "add-site"
+    case checkSite = "check-site"
     case getCards = "get-cards"
     case fillCard = "fill-card"
     /// Brings the open window to the front, if there is one.
@@ -209,6 +210,12 @@ public enum BrowserPayload {
         public init(url: String) { self.url = url }
     }
 
+    /// `check-site`. Whether the site only looks like one a login is saved for.
+    public struct CheckSite: Codable, Equatable, Sendable {
+        public var url: String
+        public init(url: String) { self.url = url }
+    }
+
     /// `get-cards`. Full https URL of the frame with the payment form.
     public struct Cards: Codable, Equatable, Sendable {
         public var url: String
@@ -331,6 +338,11 @@ public enum BrowserResult {
         public var result: Outcome
         /// Nil when the user declined: the answer then says nothing about the vault.
         public var login: Summary?
+    }
+
+    public struct CheckSite: Codable, Equatable, Sendable {
+        /// The domain of the saved login, and nothing else of it. Nil if the site looks like none.
+        public var original: String?
     }
 
     /// `get-cards`: what tells the cards apart, and nothing a shop could charge.

@@ -4,8 +4,8 @@
 import {
   HOST_NAME, VaultKeepError, base64ToBytes, bytesToBase64, connectCode, randomToken, signRequest, verifyResponse,
 } from './lib/protocol.js';
-import { neverSave } from './lib/never-save.js';
 import { choicesRequest, storedChoices } from './lib/password-choices.js';
+import { siteList } from './lib/site-list.js';
 import { unsavedLogins } from './lib/unsaved-logins.js';
 
 // The HMAC key and the "connected" flag live in chrome.storage.session: held in memory, never written to disk,
@@ -151,7 +151,8 @@ const unsaved = unsavedLogins({
 });
 unsaved.resume();
 
-const never = neverSave(chrome.storage.local);
+const never = siteList(chrome.storage.local, 'neverSave');
+const trusted = siteList(chrome.storage.local, 'trustedSites');
 const choices = storedChoices(chrome.storage.local);
 
 /** Logins the app has not answered for yet, so that sending one again does not open or report a second prompt. */
@@ -356,6 +357,12 @@ const handlers = {
   // The app writes the clipboard, so the copy is cleared later and stays on this Mac.
   'popup-copy': async (m) => call('copy', { id: m.id, field: m.field, url: await tabURL(m.tabId) }),
   'popup-fill': (m) => (m.field ? fillField(m.tabId, m.field, m.id) : fillTab(m.tabId, m.id)),
+  // The saved site that this one only looks like, unless the user said that it is no imitation.
+  'lookalike': async (m) => {
+    const url = await tabURL(m.tabId);
+    return await trusted.has(url) ? {} : call('check-site', { url });
+  },
+  'trust-site': async (m) => trusted.add(await tabURL(m.tabId)),
   'add-site': async (m) => addSite(await tabURL(m.tabId)),
   'add-site-answer': async (m) => addSiteAnswer(await tabURL(m.tabId)),
   'unsaved-list': () => unsaved.list(),
@@ -418,7 +425,8 @@ const handlers = {
 };
 
 const popupOnly = new Set(['status', 'popup-list', 'popup-copy', 'popup-fill', 'unsaved-list', 'unsaved-dismiss',
-  'never-state', 'never-remove', 'add-site', 'add-site-answer', 'password-choices']);
+  'never-state', 'never-remove', 'add-site', 'add-site-answer', 'password-choices',
+  'lookalike', 'trust-site']);
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const handler = handlers[message?.type];

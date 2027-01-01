@@ -76,6 +76,8 @@ public enum BrowserSaveDecision: Equatable, Sendable {
 public struct BrowserAddSiteRequest: Equatable, Sendable {
     /// Origin of the page, which is what gets added.
     public var url: String
+    /// The saved domain that the page's only looks like.
+    public var original: String?
 }
 
 /// What the app shows before a page gets a card.
@@ -209,6 +211,9 @@ public final class BrowserService {
                                 nonce: request.nonce, key: key)
             case .addSite:
                 return .success(try await addSite(try decode(BrowserPayload.AddSite.self, request.payload), for: request.clientID),
+                                nonce: request.nonce, key: key)
+            case .checkSite:
+                return .success(try checkSite(try decode(BrowserPayload.CheckSite.self, request.payload)),
                                 nonce: request.nonce, key: key)
             case .getCards:
                 return .success(try cards(try decode(BrowserPayload.Cards.self, request.payload)), nonce: request.nonce, key: key)
@@ -383,13 +388,19 @@ public final class BrowserService {
         return result
     }
 
+    private func checkSite(_ p: BrowserPayload.CheckSite) throws(BrowserErrorCode) -> BrowserResult.CheckSite {
+        guard Self.webOrigin(p.url) != nil else { throw .badRequest }
+        guard let vault = provider.vault else { throw .locked }
+        return .init(original: vault.savedSite(lookingLike: p.url))
+    }
+
     private func addSite(_ p: BrowserPayload.AddSite, for clientID: String) async throws(BrowserErrorCode) -> BrowserResult.AddSite {
         guard let origin = Self.webOrigin(p.url), URLMatcher.site(origin) != nil else { throw .badRequest }
-        guard provider.vault != nil else { throw .locked }
+        let original = try checkSite(.init(url: origin)).original
         try requireNoPrompt()
         itemPromptPending = true
         defer { itemPromptPending = false }
-        let chosen = await chooseLogin(BrowserAddSiteRequest(url: origin))
+        let chosen = await chooseLogin(BrowserAddSiteRequest(url: origin, original: original))
         try requireClient(clientID)
         // The user may have locked the vault while the window was up.
         guard let vault = provider.vault else { throw .locked }

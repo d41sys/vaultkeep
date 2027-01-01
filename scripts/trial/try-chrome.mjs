@@ -473,6 +473,26 @@ async function steps() {
     await look('limited');
   });
 
+  await step('The popup warns of an address that only looks like a saved one, until it is trusted', async () => {
+    await visit('https://n0rthwind.example/login');
+    let popup = await chrome.popup();
+    await popup.sees('This is not northwind.example, where you have a login.');
+    await look('lookalike');
+    await popup.clickButton('Add this site to a login');
+    await app.find('Add this site to a login');
+    await until(async () => (await app.text()).includes('This is not northwind.example'), 'the app does not warn');
+    await look('lookalike-app');
+    await app.click('Cancel');
+    await promptCloses();
+    await popup.clickButton('This is a site I trust');
+    await popup.close();
+    popup = await chrome.popup();
+    await popup.sees('No saved logins for this site.');
+    await pause(1);
+    expect(/This is not/.test(await popup.eval('document.body.innerText')), false, 'the warning');
+    await popup.close();
+  });
+
   await step('The popup adds the site to a login, which is filled there from then on', async () => {
     const also = { ...club, url: 'https://also.example' };
     await visit(`${also.url}/login`);

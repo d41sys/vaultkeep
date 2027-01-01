@@ -214,7 +214,18 @@ async function list() {
   // Offered where there is nothing to fill; otherwise it is in the menu.
   $('add').hidden = logins.length > 0;
   $('more').hidden = !logins.length;
+  // Not waited for: the popup is there as fast as without this. An app from before it does not know the question.
+  $('lookalike').hidden = true;
+  if (!logins.length) warnOfLookalike().catch(() => {});
   return result;
+}
+
+/** Says why there is nothing to fill where the address only looks like that of a saved site. */
+async function warnOfLookalike() {
+  const { original } = await ask({ type: 'lookalike', tabId });
+  if (!original || logins.length) return;
+  $('lookalike-title').textContent = `This is not ${original}, where you have a login.`;
+  $('lookalike').hidden = false;
 }
 
 async function addSite() {
@@ -275,6 +286,15 @@ $('connect').addEventListener('click', async () => {
     window.close();
   } catch (e) {
     $('connect').disabled = false;
+    say(e.message);
+  }
+});
+
+$('trust').addEventListener('click', async () => {
+  try {
+    await ask({ type: 'trust-site', tabId });
+    $('lookalike').hidden = true;
+  } catch (e) {
     say(e.message);
   }
 });

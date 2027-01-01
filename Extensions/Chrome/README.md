@@ -120,6 +120,12 @@ extension ID shown in `chrome://extensions` (`chrome-extension://jnpmkdcgfenmdid
 - The toolbar popup lists the logins saved for the current site. You can search them by words of the title and username,
   with or without accents, copy the username, password or current one-time code, and fill the page. VaultKeep does the
   copying, so a copy is cleared and kept on this Mac like one made in the app; the popup never writes to the clipboard.
+- On a site without a login, the toolbar popup warns when the address only looks like one a login is saved for: a letter
+  changed, added, missing or swapped (`paypa1.com`), a letter of another script, or the saved name inside another one
+  (`paypal.com.login.example`, `paypal-login.example`). The app compares on this Mac and answers with the saved domain and
+  nothing else. **This is a site I trust** ends the warning in the popup for that scheme, host and port. Names under five
+  letters give one only for letters that look the same, and the same name with another ending, such as
+  `google.de`, gives no warning. No warning does not mean that a site is genuine.
 - **Add this site to a login**, a button in the popup on a site without a login and otherwise under its **⋯** button,
   adds the page's scheme, host and port to a login you choose in the app. The app gets only that address and answers with
   the chosen login's title and username, never its password. An `http` page is not added to a login with an `https`

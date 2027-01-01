@@ -369,6 +369,28 @@ test('the popup\'s choices shape the passwords it asks for, and no others', asyn
   assert.equal(chrome.listener({ type: 'password-choices', choices: { length: 8 } }, page, () => {}), false);
 });
 
+test('a site is checked against the saved ones until the user trusts it', async () => {
+  const app = fakeApp();
+  const chrome = browser(app);
+  let url = 'https://paypa1.example/login';
+  chrome.tabs = { get: async () => ({ url }) };
+  const send = await startWorker(chrome);
+  await connect(chrome);
+  await send({ type: 'lookalike', tabId: 1 });
+  assert.equal(app.seen.at(-1), 'check-site');
+  assert.deepEqual(app.payloads.at(-1), { url });
+  const asked = app.seen.length;
+  await send({ type: 'trust-site', tabId: 1 });
+  assert.deepEqual(await send({ type: 'lookalike', tabId: 1 }), { ok: true, result: {} });
+  assert.equal(app.seen.length, asked);
+  // That answer is for this address only.
+  url = 'https://paypa1.example:8443/login';
+  await send({ type: 'lookalike', tabId: 1 });
+  assert.equal(app.seen.length, asked + 1);
+  const page = { id: 'ext', tab: { id: 1, url }, frameId: 0, url };
+  for (const type of ['lookalike', 'trust-site']) assert.equal(chrome.listener({ type, tabId: 1 }, page, () => {}), false);
+});
+
 test('a page cannot make the app copy', async () => {
   const app = fakeApp();
   const chrome = browser(app);

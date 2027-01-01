@@ -30,6 +30,14 @@ struct AddSitePrompt: View {
                     .textSelection(.enabled)
             }
 
+            if let original = request.original {
+                Label("This is not \(original), where you have a login. Its address only looks like it. Add it only if you trust this site.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(VKTextColor.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             LoginSearchList(query: $query, selection: $selection,
                             sections: [VKRowSection(title: nil, items: results)], loginCount: logins.count,
                             onActivity: onActivity)
