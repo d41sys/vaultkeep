@@ -97,6 +97,7 @@ struct PasswordCheckView: View {
         }
         .sheet(item: $securing, onDismiss: { isFocused = true }) { websites in
             SecureWebsitesView(websites: websites.all) { secure(websites.all) }
+                .privacyCover()
         }
         .errorAlert($errorMessage)
         .onAppear {
