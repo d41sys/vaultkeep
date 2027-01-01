@@ -41,7 +41,7 @@ The Mac app follows a launcher: one window, one search field that keeps the keyb
    **Shared Edges:** What stands in a column shares one edge, whatever is beside it: the values of a page start at one, as do the headings of a form and the text of its rows, and the accounts of the main list end at one. In the menu bar they follow the title instead, so that the copy buttons of the row under the pointer do not move them. A line under a label starts where the label's words do, not under its symbol. Form headings are plain text, because symbols of different widths would move the words. A page scrolls in a `VKPageScroll`, so that a scroll bar cannot push it out of line with the header and the fields around it.
 5. **Concentric Corners:** Outer radius = inner radius + gap: 6 pt icons in 12 pt rows in an 18 pt panel, 10 pt fields in a 22 pt card. One primary button per screen, or per card where each card is its own decision.
 6. **Few Borders:** Separate with space, a quiet fill, or one line. Only a floating panel and a card of fields have an outline. The search field never gets a ring; other fields do while edited.
-7. **Hover & Selection:** One highlight slides to the row under the pointer. The selected row keeps only its text weight meanwhile, and gets the highlight back when the pointer leaves. Hover never moves the selection or lowers contrast.
+7. **Hover & Selection:** One highlight slides to the row under the pointer. The selected row keeps only its text weight meanwhile, and gets the highlight back when the pointer leaves. Rows selected together each keep a fill of their own under it, and those that touch share one shape. Hover never moves the selection or lowers contrast.
 8. **Motion:** Route every animation through `VKMotion`. Buttons that stand alone sink when pressed; rows, menus and disclosures do not. Never animate search filtering or initial layout.
 9. **Keyboard:** Everything works without the mouse. A screen that asks for one thing has the keyboard in that field as soon as it appears (`.focusedOnAppear`). Every action on an item has a shortcut, shown as key caps where the action is offered; tools open from the search with Return. A bare Return is never a menu bar shortcut, because it would swallow every Return typed in the window.
 10. **Menu Bar:** Every action on an item also lives in `.commands`. While an editor or the pairing sheet is open, nothing in the menu bar may close or replace it. The Item menu sends a `LoginCommand` to the main window and keeps the same commands for every item, under names that fit all kinds. The action bar, the action panel and the context menu name the command for the selected item: Copy Number, not Copy Password, on a card.
@@ -55,6 +55,9 @@ The Mac app follows a launcher: one window, one search field that keeps the keyb
 | Keys | Action |
 |---|---|
 | `↑` `↓` | Move through the list |
+| `⇧↑` `⇧↓`, `⇧` click | Select from there to here |
+| `⌘` click | Add an item to what is selected, or take it out |
+| `⌘A` | Select every item in the list; with text in the search, that text first |
 | `↵` | Copy Password, Number (card) or Text (secure note), or open the selected tool. In Recently Deleted: Put Back |
 | `⌘↵` | Copy Username, or Name on Card |
 | `⌥⌘C` | Copy One-Time Code, or Security Code (card) |
@@ -65,7 +68,7 @@ The Mac app follows a launcher: one window, one search field that keeps the keyb
 | `⇧⌘F` | Add to or Remove from Favorites |
 | `⌃⌘A` | Archive or Unarchive |
 | `⌃X` | Delete Item, or Delete Now in Recently Deleted |
-| `⌘Z` | Undo the delete or the change of the archive, while the status offers it |
+| `⌘Z` | Undo the delete, the change of the archive or a change to several items, while the status offers it |
 | `⇧⌘⌫` | Empty Recently Deleted, on its page |
 | `⌘K` | Show Actions |
 | `⌘N` | New Login |
@@ -77,4 +80,4 @@ The Mac app follows a launcher: one window, one search field that keeps the keyb
 | `⌘R` | In Password Check: look for exposed passwords |
 | `⌘.` | In Password Check: cancel the check |
 | `⌘,` | Settings |
-| `esc` | Clear the search, close the panel, or go back |
+| `esc` | Let go of several selected items, clear the search, close the panel, or go back |
