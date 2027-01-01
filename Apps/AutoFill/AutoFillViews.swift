@@ -245,7 +245,7 @@ struct CredentialPicker: View {
 
     private var include: (Credential) -> Bool {
         switch kind {
-        case .password: { _ in true }
+        case .password: { $0.signInProvider == nil }
         case .oneTimeCode: { TOTP($0.totpSecret.value) != nil }
         }
     }

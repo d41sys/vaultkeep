@@ -28,6 +28,8 @@ button:disabled { opacity: .45; cursor: default; }
 button.primary { background: var(--accent); color: #fff; width: 100%; padding: 7px; }
 button.primary:hover { background: var(--accent-hover); }
 button.primary:focus-visible { outline-offset: 2px; }
+/* As tall as the button above it. */
+#add-provider { padding: 7px; margin-top: -4px; }
 /* As far from the top as from the side: the header grows around it. */
 #more { width: 24px; height: 24px; padding: 0; flex: none; }
 /* Its corners follow those of what it holds: 6 px and 4 px of room. */

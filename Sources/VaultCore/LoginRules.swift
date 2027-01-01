@@ -370,6 +370,7 @@ extension Credential {
     /// digits of a card, whatever the case and accents. A blank query matches everything.
     public func matches(_ query: SearchQuery) -> Bool {
         var texts = [title.value, username.value] + urls.value + tags.value
+        if let signInProvider { texts.append(signInProvider) }
         if kind == .note { texts.append(notes.value) }
         if let card { texts += [card.holder.value, CardNumber(card.number.value).lastDigits] }
         return query.matches(texts)

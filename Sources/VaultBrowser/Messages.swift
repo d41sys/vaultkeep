@@ -27,6 +27,7 @@ public enum BrowserAction: String, Codable, Sendable, CaseIterable {
     case generatePassword = "generate-password"
     case copy
     case addSite = "add-site"
+    case addProvider = "add-provider"
     case checkSite = "check-site"
     case getCards = "get-cards"
     case fillCard = "fill-card"
@@ -211,6 +212,9 @@ public enum BrowserPayload {
         public init(url: String) { self.url = url }
     }
 
+    /// `add-provider`. URL of the page on which the user signs in with an account elsewhere. Answered like `add-site`.
+    public typealias AddProvider = AddSite
+
     /// `check-site`. Whether the site only looks like one a login is saved for.
     public struct CheckSite: Codable, Equatable, Sendable {
         public var url: String
@@ -315,6 +319,8 @@ public enum BrowserResult {
         public var username: String
         public var password: String
         public var hasTOTP: Bool
+        /// "Google", for a login that signs in with an account there and has no password.
+        public var provider: String?
     }
 
     public struct Logins: Codable, Equatable, Sendable {
@@ -342,6 +348,8 @@ public enum BrowserResult {
             public var title: String
             public var username: String
             public var hasTOTP: Bool
+            /// "Google", for a login that signs in with an account there and has no password.
+            public var provider: String?
         }
         public var result: Outcome
         /// Nil when the user declined: the answer then says nothing about the vault.

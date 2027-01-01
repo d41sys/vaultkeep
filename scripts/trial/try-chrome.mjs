@@ -515,6 +515,27 @@ async function steps() {
     await fillAndSubmit(also);
   });
 
+  await step('A site where one signs in with Google says so from then on, and nothing is filled there', async () => {
+    await visit('https://circle.example/login');
+    const popup = await chrome.popup();
+    await popup.clickButton('I sign in here with…');
+    await app.find('How do you sign in here?');
+    await look('provider');
+    await app.click('Google', { role: 'AXRadioButton' });
+    await app.click('Account', { role: 'AXTextField' });
+    await app.type('mai.tran@example.com');
+    await look('provider-chosen');
+    await app.click('Save');
+    await promptCloses();
+    await popup.sees('Saved. On this site VaultKeep now says: Sign in with Google (mai.tran@example.com).');
+    await look('provider-popup');
+    await popup.close();
+    expect(await page.openMenu('username'), ['circle.exampleSign in with Google (mai.tran@example.com)'], 'what the menu says');
+    await look('provider-menu');
+    await visit('https://another.example/login');
+    expect(await page.openMenu('username'), ['No saved logins for this site.'], 'the menu of another site');
+  });
+
   await step('Where Chrome itself asks for a password, the app is asked only once the popup turns that on', async () => {
     const start = async (url) => {
       await page?.close();

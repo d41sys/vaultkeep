@@ -267,7 +267,8 @@
         .title, .sub { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .title { font-weight: 600; }
         .sub { color: #6e6e73; font-size: 12px; }
-        .note { padding: 6px 8px; color: #6e6e73; }
+        .note, .reminder { padding: 6px 8px; }
+        .note { color: #6e6e73; }
         @media (prefers-color-scheme: dark) {
           .menu { background: #2c2c2e; color: #f5f5f7; border-color: #3a3a3c; }
           .item:hover, .item:focus { background: #3a3a5c; }
@@ -412,21 +413,29 @@
     place();
   }
 
+  function lines(title, subtitle) {
+    return [['title', title], ['sub', subtitle]].filter(([, text]) => text).map(([className, text]) => {
+      const line = document.createElement('span');
+      line.className = className;
+      line.textContent = text;
+      return line;
+    });
+  }
+
+  /** A login without a password: says how the user signs in here. The button for it is the page's. */
+  function reminder({ title, provider, username }) {
+    const li = document.createElement('li');
+    li.className = 'reminder';
+    li.append(...lines(title, `Sign in with ${provider}${username ? ` (${username})` : ''}`));
+    return li;
+  }
+
   function item(title, subtitle, onPick) {
     const li = document.createElement('li');
     const button = document.createElement('button');
     button.className = 'item';
     button.type = 'button';
-    const t = document.createElement('span');
-    t.className = 'title';
-    t.textContent = title;
-    button.append(t);
-    if (subtitle) {
-      const s = document.createElement('span');
-      s.className = 'sub';
-      s.textContent = subtitle;
-      button.append(s);
-    }
+    button.append(...lines(title, subtitle));
     button.addEventListener('click', (e) => {
       if (acceptClick(e, button, [ui.menu], menuShownAt)) onPick(() => stillVisible(button, [ui.menu]));
     });
@@ -493,7 +502,7 @@
       }
     } else {
       for (const login of list.result.logins) {
-        items.push(item(login.title, login.username, (visible) => fillFromVault(target.group, login.id, visible)));
+        items.push(login.provider ? reminder(login) : item(login.title, login.username, (visible) => fillFromVault(target.group, login.id, visible)));
       }
     }
     if (!items.length) {

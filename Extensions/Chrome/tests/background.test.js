@@ -40,7 +40,7 @@ function fakeApp() {
       answer = app.state === 'locked' ? { error: 'locked' } : { logins: await app.logins(payload.url) };
     }
     if (request.action === 'save-login') answer = await app.save(payload);
-    if (request.action === 'add-site') answer = await app.addSite(payload);
+    if (['add-site', 'add-provider'].includes(request.action)) answer = await app.addSite(payload);
     if (request.action === 'get-cards') answer = { cards: app.cards };
     if (request.action === 'fill-card') answer = app.card(payload);
     if (request.action === 'sign-in') answer = await app.signIn(payload);
@@ -1035,4 +1035,35 @@ test('closing a tab that waits for a login takes the question in the app back', 
   chrome.webRequest.onErrorOccurred.emit({ requestId: 'a' });
   assert.equal(chrome.runtime.native.disconnected, true);
   assert.deepEqual(await answer, {});
+});
+
+test('a login that signs in with an account elsewhere is listed, and never filled', async () => {
+  const app = fakeApp();
+  const url = 'https://club.example/login';
+  app.logins = async () => [{ id: 'g', title: 'Club', username: 'ada', password: '', hasTOTP: false, provider: 'Google' }];
+  app.addSite = async () => ({ result: 'added', login: { id: 'g', title: 'Club', username: 'ada', hasTOTP: false, provider: 'Google' } });
+  const chrome = browser(app);
+  const told = [];
+  chrome.tabs = {
+    get: async () => ({ id: 1, url, windowId: 2 }),
+    query: async () => [{ id: 1, url }],
+    sendMessage: async (_tab, message) => { told.push(message); return { ok: true }; },
+  };
+  const send = await startWorker(chrome);
+  await connect(chrome);
+  const page = { id: 'ext', tab: { id: 1, url }, frameId: 0, url };
+  const summary = { id: 'g', title: 'Club', username: 'ada', hasTOTP: false, provider: 'Google' };
+  assert.deepEqual(await send({ type: 'list' }, page), { ok: true, result: { logins: [summary] } });
+  assert.deepEqual(await send({ type: 'credentials', id: 'g' }, page), { ok: false, error: 'not-found' });
+  // The key and the menu open the popup, which says how to sign in.
+  await chrome.commands.onCommand.press('fill-login', { id: 1, url, windowId: 2 });
+  await chrome.contextMenus.onClicked.click({ menuItemId: 'password', frameId: 0, pageUrl: url }, { id: 1, url, windowId: 2 });
+  assert.equal(chrome.action.opened.length, 2);
+  assert.deepEqual(told, []);
+
+  await send({ type: 'add-provider', tabId: 1 });
+  assert.equal(app.seen.at(-1), 'add-provider');
+  assert.deepEqual(app.payloads.at(-1), { url: 'https://club.example' });
+  assert.deepEqual(await send({ type: 'add-site-answer', tabId: 1 }), { ok: true, result: { result: 'added', login: summary } });
+  assert.equal(chrome.listener({ type: 'add-provider', tabId: 1 }, page, () => {}), false);
 });

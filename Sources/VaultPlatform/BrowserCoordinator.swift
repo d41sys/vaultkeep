@@ -6,9 +6,9 @@ import Security
 import VaultBrowser
 import VaultCore
 
-/// Mac only: serves the Chrome extension through a `LocalSocketServer` and turns its association, save, add-site, card
-/// and sign-in requests into prompts the UI answers (`pendingAssociation`, `pendingSave`, `pendingAddSite`, `pendingCard`,
-/// `pendingSignIn`). Approved extension keys are kept in the Keychain.
+/// Mac only: serves the Chrome extension through a `LocalSocketServer` and turns its association, save, add-site,
+/// provider, card and sign-in requests into prompts the UI answers (`pendingAssociation`, `pendingSave`, `pendingAddSite`, `pendingCard`,
+/// `pendingProvider`, `pendingSignIn`). Approved extension keys are kept in the Keychain.
 @MainActor
 @Observable
 public final class BrowserCoordinator: BrowserVaultProvider {
@@ -38,6 +38,13 @@ public final class BrowserCoordinator: BrowserVaultProvider {
         fileprivate let reply: CheckedContinuation<UUID?, Never>
     }
 
+    public struct PendingProvider: Identifiable {
+        public let id = UUID()
+        /// Origin of the page.
+        public let url: String
+        fileprivate let reply: CheckedContinuation<BrowserProvider?, Never>
+    }
+
     public struct PendingCard: Identifiable {
         public let id = UUID()
         public let request: BrowserCardRequest
@@ -52,6 +59,7 @@ public final class BrowserCoordinator: BrowserVaultProvider {
 
     public private(set) var pendingAssociation: PendingAssociation?
     public private(set) var pendingAddSite: PendingAddSite?
+    public private(set) var pendingProvider: PendingProvider?
     public private(set) var pendingSave: PendingSave?
     public private(set) var pendingCard: PendingCard?
     public private(set) var pendingSignIn: PendingSignIn?
@@ -107,6 +115,11 @@ public final class BrowserCoordinator: BrowserVaultProvider {
                 self.session.noteActivity()
                 return await withCheckedContinuation { self.pendingCard = .init(request: request, reply: $0) }
             },
+            chooseProvider: { [weak self] url in
+                guard let self else { return nil }
+                self.session.noteActivity()
+                return await withCheckedContinuation { self.pendingProvider = .init(url: url, reply: $0) }
+            },
             chooseSignIn: { [weak self] request in await self?.ask(request) },
             showPrompt: { [weak self] in self?.askedAgainCount += 1 },
             clientsDidChange: { [weak self] clients in self?.persist(clients) })
@@ -114,6 +127,7 @@ public final class BrowserCoordinator: BrowserVaultProvider {
             guard let self else { return }
             // Their windows show what is in the vault.
             if let pending = pendingAddSite { answerAddSite(pending.id, login: nil) }
+            if let pending = pendingProvider { answerProvider(pending.id, nil) }
             if let pending = pendingCard { answerCard(pending.id, .decline) }
             if let pending = pendingSignIn { answerSignIn(pending.id, login: nil) }
             if let pending = pendingAssociation { finish(pending.id, approved: false) }
@@ -224,6 +238,13 @@ public final class BrowserCoordinator: BrowserVaultProvider {
         guard let pending = pendingAddSite, pending.id == id else { return }
         pendingAddSite = nil
         pending.reply.resume(returning: login)
+    }
+
+    /// With what the user signs in, or nil to save nothing. An answer to a window that has closed does nothing.
+    public func answerProvider(_ id: PendingProvider.ID, _ provider: BrowserProvider?) {
+        guard let pending = pendingProvider, pending.id == id else { return }
+        pendingProvider = nil
+        pending.reply.resume(returning: provider)
     }
 
     /// An answer to a window that has closed does nothing.

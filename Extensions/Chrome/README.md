@@ -131,6 +131,11 @@ extension ID shown in `chrome://extensions` (`chrome-extension://jnpmkdcgfenmdid
   adds the page's scheme, host and port to a login you choose in the app. The app gets only that address and answers with
   the chosen login's title and username, never its password. An `http` page is not added to a login with an `https`
   address. The popup closes when the app comes forward; open it again to see what happened.
+- **I sign in here with…**, below it on a site without a login, is for sites where you use your account at Google, Apple,
+  GitHub or another service. The app asks which service and, if you like, which account there, and saves a login without a
+  password, with a plain custom field **Signs in with**. From then on the popup and the button in the page's fields say
+  "Sign in with Google (ada@example.com)". VaultKeep presses nothing on the page and never fills such a login. Add the
+  field yourself to any login without a password for the same result; once the login has a password, it is filled as usual.
 - Command-Shift-L fills the page when exactly one login is saved for it and the page has a login form outside any frame.
   Otherwise, or when VaultKeep is locked or the browser is not connected, it opens the toolbar popup. The same site
   rules apply as for any fill, and only your key press starts it, not a page. You can change the key at

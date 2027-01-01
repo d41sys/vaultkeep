@@ -30,6 +30,7 @@ import Testing
                         tags: ["work, home", "🔑"], favorite: true),
         CredentialDraft(title: "Emoji 🔐 Tiếng Việt", password: "  "),
         CredentialDraft(title: "", username: "only a name"),
+        CredentialDraft(host: "club.example", origin: "https://club.example", signsInWith: "Google", account: "ada"),
         // The same twice: both are logins of the vault.
         CredentialDraft(title: "Twin", urls: ["https://twin.example"], username: "t", password: "p"),
         CredentialDraft(title: "Twin", urls: ["https://twin.example"], username: "t", password: "p"),

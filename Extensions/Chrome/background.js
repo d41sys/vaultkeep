@@ -192,15 +192,15 @@ function showPrompt() {
   call('show-prompt', {}).catch(() => {}); // The first request is the one that reports.
 }
 
-/** "Add this site to a login" requests the app has not answered yet, by site. */
+/** Requests to save the site of a page in the vault that the app has not answered yet, by site. */
 const adding = new Map();
 const addedKey = (site) => `added:${site}`;
 
 /**
- * Has the app ask which login gets the site of `url`. The app's window takes the focus, which closes the popup, so the
+ * Has the app ask which login gets the site of `url`, or with `action` "add-provider" how the user signs in there. The app's window takes the focus, which closes the popup, so the
  * answer is kept until the popup has shown it.
  */
-function addSite(url) {
+function addSite(url, action = 'add-site') {
   const site = new URL(url).origin;
   let answered = adding.get(site);
   if (answered) {
@@ -210,7 +210,7 @@ function addSite(url) {
       await chrome.storage.session.remove(addedKey(site));
       let answer;
       try {
-        answer = await call('add-site', { url: site });
+        answer = await call(action, { url: site });
       } catch (error) {
         answer = { result: error instanceof VaultKeepError ? error.code : 'internal-error' };
       }
@@ -234,11 +234,11 @@ async function addSiteAnswer(url) {
 }
 
 function summary(login) {
-  return { id: login.id, title: login.title, username: login.username, hasTOTP: login.hasTOTP };
+  return { id: login.id, title: login.title, username: login.username, hasTOTP: login.hasTOTP, provider: login.provider };
 }
 
 async function login(url, id) {
-  const found = (await logins(url)).find((l) => l.id === id);
+  const found = (await logins(url)).find((l) => l.id === id && !l.provider);
   if (!found) throw new VaultKeepError('not-found');
   return found;
 }
@@ -296,7 +296,7 @@ async function fillByShortcut(tab) {
   try {
     url = await tabURL(tab.id);
     const found = await logins(url);
-    if (found.length === 1) {
+    if (found.length === 1 && !found[0].provider) {
       // The answer is for the page the key was pressed on: a tab that has moved on, or gone behind, is left alone.
       if (await isInFront(tab, url)) await fillTab(tab.id, found[0].id);
       return;
@@ -333,9 +333,9 @@ async function fillByMenu(kind, { frameId, frameUrl, pageUrl }, tab) {
     const field = { frameId, url, kind };
     if (kind === 'new-password') return await fillField(tab.id, field);
     const found = await logins(url);
-    const fitting = kind === 'code' ? found.filter((l) => l.hasTOTP) : found;
+    const fitting = found.filter((l) => (kind === 'code' ? l.hasTOTP : !l.provider));
     if (fitting.length !== 1) {
-      await openPopup(tab, top, fitting.length ? { field } : { notice: found.length ? 'no-code' : undefined });
+      await openPopup(tab, top, fitting.length ? { field } : { notice: found.length && kind === 'code' ? 'no-code' : undefined });
     } else if (await isInFront(tab, top)) {
       await fillField(tab.id, field, fitting[0].id);
     }
@@ -411,6 +411,7 @@ const handlers = {
   },
   'trust-remove': (m) => trusted.remove(m.site),
   'add-site': async (m) => addSite(await tabURL(m.tabId)),
+  'add-provider': async (m) => addSite(await tabURL(m.tabId), 'add-provider'),
   'add-site-answer': async (m) => addSiteAnswer(await tabURL(m.tabId)),
   'unsaved-list': () => unsaved.list(),
   'unsaved-dismiss': (m) => unsaved.dismiss(m.id),
@@ -477,7 +478,7 @@ const handlers = {
 };
 
 const popupOnly = new Set(['status', 'popup-list', 'popup-copy', 'popup-fill', 'unsaved-list', 'unsaved-dismiss',
-  'never-state', 'never-remove', 'add-site', 'add-site-answer', 'password-choices', 'sign-in',
+  'never-state', 'never-remove', 'add-site', 'add-provider', 'add-site-answer', 'password-choices', 'sign-in',
   'lookalike', 'trust-site', 'trust-remove']);
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
