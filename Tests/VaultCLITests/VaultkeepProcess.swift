@@ -116,7 +116,7 @@ private final class Terminal: @unchecked Sendable {
 }
 
 private struct NoTerminal: Error {}
-private struct Crashed: Error { var signal: Int32 }
+struct Crashed: Error, Equatable { var signal: Int32 }
 private struct ExecutableNotBuilt: Error {}
 
 private final class InThisBundle {}

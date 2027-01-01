@@ -152,6 +152,7 @@ Starts the command after `--` with values from the vault as environment variable
 |---|---|
 | `--env <NAME=item>` | Set this variable. Can be given more than once |
 | `--env-file <file>` | Set the variables the file names, one `NAME=<item>` on each line. Empty lines and lines that start with `#` are skipped. Quotes are not taken off |
+| `--hide` | Show `<hidden by VaultKeep>` in place of these values in what the command prints |
 
 The file holds names of items and no secrets, so you can keep it with your project:
 
@@ -163,7 +164,14 @@ DB_USER:username=Database
 
 All values are read before the command starts, and you approve them once. If one is missing, or a title fits more than one item, nothing is started and the exit code is the one `get` uses. Otherwise `vaultkeep` becomes the command: input, Ctrl-C and the exit code are those of the command. If it cannot be started, the code is 127 when it is not found and 126 for any other reason. With `--password-stdin` the command gets no input, because the password was read from there.
 
-**What this does not protect.** The values are never in an argument, and your shell does not get them. The command does, everything it starts does, and other programs that run as you can read them while it runs. `vaultkeep` does not hide a secret that the command prints.
+**What this does not protect.** The values are never in an argument, and your shell does not get them. The command does, everything it starts does, and other programs that run as you can read them while it runs. Without `--hide`, a secret that the command prints is shown.
+
+**With `--hide`,** the output and the error output of the command go through `vaultkeep`, which looks for every value it gave, usernames too. This guards against a mistake, such as a debug line in a log, and not against a command that wants to show a secret:
+
+- A value in another form is not found, such as Base64, in capitals, or with other line breaks. Values under 4 characters are not looked for; `vaultkeep` names their variables on standard error.
+- The command does not see a terminal as its output. It may leave out colors, and some programs then print in larger pieces. For one that draws on the whole screen, do not use `--hide`.
+- Text at the very end of the output that could be the start of a value is shown with what follows it.
+- `vaultkeep` waits until everything that the command started has closed its output. Ctrl-C, other signals and the exit code pass through.
 
 ## inject
 

@@ -113,6 +113,44 @@ private final class EnvFile {
 
         #expect(result.exitCode == 13 && result.output.isEmpty)
     }
+
+    // MARK: --hide
+
+    private func hiding(_ script: String, in app: RunningApp) async throws -> CLIResult {
+        try await run(app, ["--hide", "--env", "FIRST=Bank", "--", "/bin/sh", "-c", script])
+    }
+
+    @Test func aPrintedSecretIsHiddenHoweverItIsCut() async throws {
+        let app = try await appWithSampleLogins()
+        let result = try await hiding("""
+            echo "a $FIRST b $FIRST$FIRST"; printf hunter2-; sleep 0.2; echo secret; echo "error $FIRST" >&2; printf hunter2-sec
+            """, in: app)
+        let note = "<hidden by VaultKeep>"
+        #expect(result.text == "a \(note) b \(note)\(note)\n\(note)\nhunter2-sec")
+        #expect(result.errorText == "error \(note)\n")
+        #expect(result.exitCode == 0)
+    }
+
+    @Test func theExitCodeIsThatOfTheCommand() async throws {
+        let app = try await appWithSampleLogins()
+        #expect(try await hiding("exit 3", in: app).exitCode == 3)
+        let missing = try await run(app, ["--hide", "--env", "FIRST=Bank", "--", "/nonexistent/command"])
+        #expect(missing.exitCode == 127 && missing.output.isEmpty)
+        await #expect(throws: Crashed(signal: SIGTERM)) { try await hiding("kill -TERM $$", in: app) }
+    }
+
+    @Test func aLotOfOutputArrivesWhole() async throws {
+        let app = try await appWithSampleLogins()
+        let result = try await hiding("head -c 3000000 /dev/zero; echo $FIRST", in: app)
+        #expect(result.output == Data(count: 3_000_000) + Data("<hidden by VaultKeep>\n".utf8))
+    }
+
+    @Test func aShortValueIsNamedAndNotHidden() async throws {
+        let app = try await appWithSampleLogins()
+        let result = try await run(app, ["--hide", "--env", "FIRST:username=Bank", "--env", "SECOND=Bank"] + show)
+        #expect(result.text == "ann|<hidden by VaultKeep>|unset")
+        #expect(result.errorText.contains("Not hidden, because shorter than 4 characters: FIRST"))
+    }
 }
 #endif
 
