@@ -354,7 +354,7 @@ struct MainView: View {
                           message: isVaultEmpty ? "Add your first login with ⌘N, or open this tool. \(tool.summary)"
                               : tool.summary, systemImage: tool.systemImage)
                 if isVaultEmpty {
-                    Button("Import a 1Password or CSV File…", action: model.requestImport)
+                    Button("Import a 1Password, KeePass or CSV File…", action: model.requestImport)
                         .buttonStyle(.vkSecondary)
                 }
             }
@@ -554,7 +554,7 @@ private struct ImportPicker: ViewModifier {
     func body(content: Content) -> some View {
         content
             .fileImporter(isPresented: $isPresented, allowedContentTypes: [.data, .directory], onCompletion: onPick)
-            .fileDialogMessage("Choose a 1Password .1pux file, a 1Password 7 .1pif file or folder, or a CSV file.")
+            .fileDialogMessage("Choose a 1Password .1pux file, a 1Password 7 .1pif file or folder, a KeePass .kdbx file, or a CSV file.")
     }
 }
 #endif

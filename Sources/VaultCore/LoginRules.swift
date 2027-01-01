@@ -162,9 +162,8 @@ extension CredentialDraft {
     /// Adds the field unless the login has it, also under a numbered name. If another field has its name, it gets a
     /// number, so that each can be asked for by name.
     public mutating func add(_ field: CustomField) {
-        guard !holds(field) else { return }
-        let names = Set(customFields.map(\.name))
-        customFields.append(field.numbered { names.contains($0) })
+        var index = FieldIndex(customFields)
+        if let new = index.insert(field) { customFields.append(new) }
     }
 
     /// Whether the login has this field, also under a numbered name. The value is compared by bytes.
@@ -173,18 +172,44 @@ extension CredentialDraft {
     }
 }
 
-extension CustomField {
-    /// Whether this is `field`, also under a numbered name.
-    func isSame(as field: CustomField) -> Bool {
-        value.hasSameBytes(as: field.value) && isSecret == field.isSecret && isNamed(field.name)
+/// The custom fields of a login that gets many more, one after the other: each would else look at all before it.
+struct FieldIndex {
+    private var names: Set<String>, byValue: [String: [CustomField]]
+    /// The number to try first for a name that is taken. Names are never given back, so all below it stay taken.
+    private var numbers: [String: Int] = [:]
+
+    init(_ fields: [CustomField]) {
+        names = Set(fields.map(\.name))
+        byValue = Dictionary(grouping: fields, by: \.value)
     }
 
-    /// This field, with a number if its name is taken.
-    func numbered(isTaken: (String) -> Bool) -> CustomField {
-        var new = self
-        var number = 2
-        while isTaken(new.name) { new.name = "\(name) \(number)"; number += 1 }
+    func hasName(_ name: String) -> Bool { names.contains(name) }
+
+    /// Whether `field` is there, also under a numbered name.
+    func holds(_ field: CustomField) -> Bool { byValue[field.value]?.contains { $0.isSame(as: field) } == true }
+
+    /// The field as the login gets it: with a number if its name is taken. Nil if the login has it.
+    mutating func insert(_ field: CustomField) -> CustomField? {
+        guard !holds(field) else { return nil }
+        var new = field
+        if names.contains(field.name) {
+            var number = numbers[field.name] ?? 2
+            repeat {
+                new.name = "\(field.name) \(number)"
+                number += 1
+            } while names.contains(new.name)
+            numbers[field.name] = number
+        }
+        names.insert(new.name)
+        byValue[new.value, default: []].append(new)
         return new
+    }
+}
+
+extension CustomField {
+    /// Whether this is `field`, also under a numbered name. The value comes last: it can be long.
+    func isSame(as field: CustomField) -> Bool {
+        isSecret == field.isSecret && isNamed(field.name) && value.hasSameBytes(as: field.value)
     }
 
     /// Whether this is named `base`, or `base` with a number, or with several: "PIN 2" becomes "PIN 2 2" where taken.
@@ -203,6 +228,16 @@ extension [String] {
         // Nearly always so, and then nothing is copied.
         if allSatisfy({ !$0.unicodeScalars.contains(where: isBreak) && !isBlank($0) }) { return self }
         return flatMap { $0.unicodeScalars.split(whereSeparator: isBreak).map { String($0) } }.filter { !isBlank($0) }
+    }
+
+    /// The `addresses` of a file that another program wrote. What is longer than any real one is apart, to be kept as
+    /// a field: each is taken apart many times while the file is compared with the vault.
+    var importedAddresses: (websites: [String], tooLong: [String]) {
+        let all = addresses
+        func isTooLong(_ address: String) -> Bool { address.utf8.count > 10_000 }
+        // Nearly always so.
+        guard all.contains(where: isTooLong) else { return (all, []) }
+        return (all.filter { !isTooLong($0) }, all.filter(isTooLong))
     }
 }
 
@@ -230,7 +265,35 @@ extension String {
 
     /// Whether these notes are `other`, or contain it as a paragraph of its own, as `applied(to:)` adds it.
     func holdsNotes(_ other: String) -> Bool {
-        other.isEmpty || self == other || "\n\n\(self)\n\n".contains("\n\n\(other)\n\n")
+        if other.isEmpty || self == other { return true }
+        // Two Unicode spellings of a letter are the same here, as they are to `==`.
+        func bytes(_ text: String) -> [UInt8] {
+            let isASCII = text.utf8.allSatisfy { $0 < 0x80 }
+            return Array("\n\n\(isASCII ? text : text.precomposedStringWithCanonicalMapping)\n\n".utf8)
+        }
+        return bytes(self).holds(bytes(other))
+    }
+}
+
+extension [UInt8] {
+    /// Whether `part` is in these bytes, each of which is looked at twice at most. `contains` of a string starts over at
+    /// every place: with two notes of one letter, 40 KB long, that takes half a minute.
+    func holds(_ part: [UInt8]) -> Bool {
+        guard !part.isEmpty, part.count <= count else { return part.isEmpty }
+        // How much of the start of `part` also ends at each of its places: where to go on after a difference.
+        var starts = [Int32](repeating: 0, count: part.count), length = 0
+        for index in part.indices.dropFirst() {
+            while length > 0, part[index] != part[length] { length = Int(starts[length - 1]) }
+            if part[index] == part[length] { length += 1 }
+            starts[index] = Int32(length)
+        }
+        length = 0
+        for byte in self {
+            while length > 0, byte != part[length] { length = Int(starts[length - 1]) }
+            if byte == part[length] { length += 1 }
+            if length == part.count { return true }
+        }
+        return false
     }
 }
 

@@ -3,12 +3,14 @@ import SwiftUI
 import VaultCore
 import VaultPlatform
 
-/// The sheet of one import: for a CSV file of no known source the columns to assign, then the preview, then the report
-/// with the offer to delete the file. Preview and report show titles, usernames and websites of the file, and never
-/// another value.
+/// The sheet of one import: for a CSV file of no known source the columns to assign, for a KeePass file the password it
+/// needs, then the preview, then the report with the offer to delete the file. Preview and report show titles,
+/// usernames and websites of the file, and never another value.
 struct LoginImportView: View {
     let importer: LoginImporter
     let session: VaultSession
+    /// Of a KeePass file, and only until it is open.
+    @State private var password = ""
 
     var body: some View {
         NavigationStack {
@@ -21,6 +23,22 @@ struct LoginImportView: View {
         .task(id: session.revision) { await importer.compare() }
         .onChange(of: importer.choices) { session.noteActivity() }
         .onChange(of: importer.assignment) { session.noteActivity() }
+        .onChange(of: password) { session.noteActivity() }
+        .onChange(of: isLocked) { if !isLocked { password = "" } }
+    }
+
+    private var isLocked: Bool {
+        if case .locked = importer.phase { true } else { false }
+    }
+
+    private var canOpen: Bool {
+        if case .locked(isOpening: false) = importer.phase { true } else { false }
+    }
+
+    private func openKeePass() {
+        guard canOpen else { return }
+        session.noteActivity()
+        Task { await importer.unlock(password: password) }
     }
 
     /// What became of the last try to import, for VoiceOver.
@@ -34,6 +52,7 @@ struct LoginImportView: View {
         switch importer.phase {
         case .idle, .reading: "Import"
         case .refused: "Cannot Import This File"
+        case .locked: "Import from KeePass"
         case .assigning: "Assign Columns"
         case .preview(let preview): "Import from \(preview.sourceName ?? importer.fileName)"
         case .imported: "Import Finished"
@@ -53,6 +72,19 @@ struct LoginImportView: View {
             VKMessage(title: importer.fileName, message: reason, systemImage: "doc.badge.ellipsis")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .onAppear { announce("\(title). \(reason)") }
+        case .locked(let isOpening):
+            KeePassPasswordStep(
+                fileName: importer.fileName, keyFileName: importer.keyFileName,
+                errorMessage: importer.unlockError.map(ErrorText.message(for:)), isOpening: isOpening,
+                password: $password, onOpen: openKeePass,
+                onKeyFile: { picked in
+                    session.noteActivity()
+                    switch picked {
+                    case .success(let url): Task { await importer.chooseKeyFile(url) }
+                    case .failure(let error): importer.keyFileFailed(error)
+                    }
+                },
+                onRemoveKeyFile: importer.removeKeyFile)
         case .assigning(let table):
             if table.asksAboutFirstRow(importer.assignment) {
                 FirstRowQuestion(table: table) { isNames in
@@ -64,7 +96,7 @@ struct LoginImportView: View {
                                                       set: { importer.assignment = $0 }))
             }
         case .preview(let preview):
-            ImportPreviewList(preview: preview, saveError: importer.saveError.map(ErrorText.message(for:)),
+            ImportPreviewList(preview: preview, omitted: importer.notImported, saveError: importer.saveError.map(ErrorText.message(for:)),
                               vaultChanged: importer.vaultChanged,
                               choices: Binding(get: { importer.choices }, set: { importer.choices = $0 }))
                 .disabled(importer.isSaving)
@@ -77,6 +109,14 @@ struct LoginImportView: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         switch importer.phase {
+        case .locked(let isOpening):
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel", role: .cancel) { importer.close() }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(isOpening ? "Opening…" : "Open", action: openKeePass)
+                    .disabled(!canOpen)
+            }
         case .assigning(let table):
             ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel", role: .cancel) { importer.close() }
@@ -126,6 +166,8 @@ struct LoginImportView: View {
 /// What an import would do, apart from the model, so that it only shows what it is given.
 struct ImportPreviewList: View {
     let preview: ImportPreview
+    /// What the vault does not get with `choices`.
+    let omitted: [Omission]
     let saveError: String?
     var vaultChanged = false
     @Binding var choices: [Int: ConflictChoice]
@@ -134,7 +176,6 @@ struct ImportPreviewList: View {
     static func failedText(_ error: String) -> String { "Nothing was imported. \(error)" }
 
     var body: some View {
-        let omitted = preview.notImported(choices: choices)
         // A list, not a form: it makes only the rows on screen, and there can be thousands of conflicts.
         List {
             if vaultChanged {
@@ -160,7 +201,7 @@ struct ImportPreviewList: View {
                 LabeledContent("In conflict", value: preview.conflicts.count, format: .number)
                 LabeledContent("Not readable", value: preview.unreadable.count, format: .number)
                 if preview.trashed > 0 {
-                    LabeledContent("In the trash, left out", value: preview.trashed, format: .number)
+                    LabeledContent("In the \(preview.itemSource.trashName), left out", value: preview.trashed, format: .number)
                 }
                 if preview.attachedFiles > 0 {
                     LabeledContent("Attached files, not imported", value: preview.attachedFiles, format: .number)
@@ -189,11 +230,12 @@ struct ImportPreviewList: View {
             if !omitted.isEmpty {
                 Section("Not imported") {
                     if preview.attachedFiles > 0 {
-                        explanation("Save the attached files from 1Password before you leave it."
+                        explanation("Save the attached files from \(preview.sourceName ?? "the other app") before you leave it."
                             + (preview.attachments.isEmpty ? "" : " Each item keeps the names of its files."))
                     }
+                    PasskeyRow(omitted: omitted)
                     OmissionRows(omitted: omitted, names: preview.names, usernames: preview.usernames,
-                                 alike: preview.alikeItems)
+                                 alike: preview.alikeItems, source: preview.itemSource)
                 }
             }
         }
@@ -331,6 +373,24 @@ private struct PasskeyNotice: View {
     }
 }
 
+private extension ItemSource? {
+    /// What the program calls the place for what was deleted.
+    var trashName: String { self == .keePass ? "Recycle Bin" : "trash" }
+}
+
+/// Said above the passkeys of a list: what to do about them.
+private struct PasskeyRow: View {
+    let omitted: [Omission]
+
+    var body: some View {
+        // They come first.
+        if omitted.first?.what == .passkey {
+            ImportNotice(text: "VaultKeep does not import passkeys. On each site where you use one, create a new passkey elsewhere or set a password before you leave KeePass.",
+                         systemImage: "person.badge.key", color: .orange)
+        }
+    }
+}
+
 /// Said before an import from 1Password 7.
 private struct OnePifNotice: View {
     let picked: OnePifPick
@@ -369,7 +429,7 @@ struct ImportReportForm: View {
                     LabeledContent("Not readable", value: report.unreadable.count, format: .number)
                 }
                 if report.trashed > 0 {
-                    LabeledContent("In the trash, left out", value: report.trashed, format: .number)
+                    LabeledContent("In the \(report.itemSource.trashName), left out", value: report.trashed, format: .number)
                 }
                 if report.attachments > 0 {
                     LabeledContent("Attached files, not imported", value: report.attachments, format: .number)
@@ -377,7 +437,13 @@ struct ImportReportForm: View {
             }
             Section {
                 Group {
-                    file
+                    if report.itemSource == .keePass {
+                        Label("“\(fileName)” was not changed. It still holds these items, encrypted as before.",
+                              systemImage: "lock.doc")
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        file
+                    }
                     if canStillDelete, !report.notImported.isEmpty {
                         Label("Not everything in the file is in your vault: see the list below. Delete the file only once you no longer need what is in it.",
                               systemImage: "exclamationmark.triangle.fill")
@@ -390,8 +456,9 @@ struct ImportReportForm: View {
             }
             if !report.notImported.isEmpty {
                 Section("Not in your vault") {
+                    PasskeyRow(omitted: report.notImported)
                     OmissionRows(omitted: report.notImported, names: report.names, usernames: report.usernames,
-                                 alike: report.alikeItems)
+                                 alike: report.alikeItems, source: report.itemSource)
                 }
             }
         }
@@ -399,7 +466,8 @@ struct ImportReportForm: View {
     }
 
     private var canStillDelete: Bool {
-        switch fileState {
+        if report.itemSource == .keePass { return false }
+        return switch fileState {
         case .kept, .deleting, .notDeleted: true
         case .deleted, .gone, .changed: false
         }
@@ -470,6 +538,7 @@ private struct OmissionRows: View {
     let usernames: [Int: String]
     /// Items of the file that would read the same are told apart by their numbers, also if only one is left out.
     let alike: Set<Int>
+    let source: ItemSource?
 
     var body: some View {
         // Not the indices as they are: a list takes rows with equal ids for one, and the matches have numbers as theirs.
@@ -489,7 +558,7 @@ private struct OmissionRows: View {
         } else if case .outsideItems(let place, _) = omission.what {
             item = place
         } else if case .folder(let name, _) = omission.what {
-            item = name.isEmpty ? "A folder" : "Folder “\(name)”"
+            item = name.isEmpty ? "A folder" : "\(source == .keePass ? "Group" : "Folder") “\(name)”"
         } else if case .besideData = omission.what {
             item = "The .1pif folder"
         } else if case .attachment = omission.what, omission.number == nil {
@@ -522,13 +591,19 @@ private struct OmissionRows: View {
         case .wrongKind: "Is of a kind VaultKeep does not know, or has card values and is not a card"
         case .empty: "Has nothing to import"
         case .attachment(let file): "Attached file \(file)"
+        case .passkey: "Has a passkey, which is not imported"
+        case .oldReference: "An old password refers to another entry, so it is not kept"
+        case .reference(let field): "“\(field)” refers to another entry. VaultKeep keeps the reference as text, not what it stands for"
+        case .repeated(let field): "“\(field)” is in the entry more than once. VaultKeep imports only the last"
+        case .expiry: "Its expiry date cannot be read, so it is not imported"
+        case .setting(let name): "\(name) settings are not imported"
         case .unknown(let key): "Holds “\(key)”, which VaultKeep does not know"
         case .outsideItems(_, let key?): "Holds “\(key)”, which VaultKeep does not know"
-        case .outsideItems(_, nil): "Its description is not imported"
-        case .folder(_, trashed: false): "Has no items, so its name is not imported"
-        case .folder(_, trashed: true): "In the trash"
+        case .outsideItems(_, nil): source == .keePass ? "Its notes or description are not imported" : "Its description is not imported"
+        case .folder(_, trashed: false): "Has no \(source == .keePass ? "entries" : "items"), so its name is not imported"
+        case .folder(_, trashed: true): "In the \(source.trashName)"
         case .besideData(let name): "Holds “\(name)”, which is not imported"
-        case .trashed: "In the trash"
+        case .trashed: "In the \(source.trashName)"
         case .column: "Left out, not imported"
         }
     }

@@ -161,9 +161,10 @@ jobs:
           documents (the app names each one; for 1Password 7 only if you pick the folder), the labels of websites, the descriptions of vaults, details of the
           1Password account and items in the trash.
 
-          KeePass import reads `.kdbx` files of versions 3.1, 4.0 and 4.1. It is tested with files saved by KeePassXC 2.8,
-          not with other apps. Not imported: passkeys, attached files and the Recycle Bin. Files that need a security key
-          or use Twofish cannot be opened.
+          KeePass import reads `.kdbx` files of version 3.1, 4.0 and 4.1 with their password, their key file or both. It is
+          tested with files saved by KeePassXC 2.8. Usernames, passwords, websites, notes, one-time codes, custom fields,
+          tags and old passwords arrive, and groups become tags. Not imported: passkeys, attached files and the Recycle
+          Bin. Files that need a YubiKey, files encrypted with Twofish and `.kdb` files cannot be opened.
 
           Password Check uses the network only when you press its button. It asks Have I Been Pwned, and sends the first 5
           characters of each password's SHA-1 hash, never the password.

@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 @testable import VaultCore
-import VaultPlatform
+@testable import VaultPlatform
 
 /// The files are written by hand with made-up data. One test at a time: several let a save wait, each on one of the
 /// few threads Swift runs tasks on, and together they could take them all.
@@ -114,12 +114,50 @@ import VaultPlatform
         deinit { close(descriptor) }
     }
 
-    /// Starts the import and returns once it is saving, which it goes on doing while `lock` is held.
+    /// Starts the import and returns once its batch is made, which is not saved while `lock` is held.
     private func startImporting(_ importer: LoginImporter) async throws -> Task<Void, Never> {
         let importing = Task { await importer.importLogins() }
-        for _ in 0..<2000 where !importer.isSaving { try await Task.sleep(for: .milliseconds(5)) }
-        try #require(importer.isSaving)
+        func isMade() -> Bool { importer.isSaving && importer.work?.isFinished == true }
+        for _ in 0..<2000 where !isMade() { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(isMade())
         return importing
+    }
+
+    /// Holds the comparison at its first check until it is cancelled, or for so long that the test fails.
+    private final class HoldingFlag: CancellationFlag, @unchecked Sendable {
+        private let lock = NSLock()
+        private var isHolding = false
+        var hasStarted: Bool { lock.withLock { isHolding } }
+
+        override func check() throws {
+            lock.withLock { isHolding = true }
+            let end = Date(timeIntervalSinceNow: 45)
+            while !isCancelled, Date() < end { Thread.sleep(forTimeInterval: 0.005) }
+            try super.check()
+        }
+    }
+
+    /// Until the batch is made, a lock or a close ends the import like a preview that is still being made.
+    @Test(arguments: [true, false]) func aLockAndCloseEndTheComparisonBeforeTheSave(byLock: Bool) async throws {
+        let session = try await unlocked()
+        let importer = LoginImporter(session: session)
+        await importer.open(try file())
+        let flag = HoldingFlag()
+        importer.importFlag = { flag }
+        let importing = Task { await importer.importLogins() }
+        for _ in 0..<6000 where !flag.hasStarted { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(flag.hasStarted && importer.isSaving)
+
+        if byLock { session.lock() } else { importer.close() }
+        #expect(flag.isCancelled && !flag.isFinished)
+        await importing.value
+
+        guard case .idle = importer.phase else { return #expect(Bool(false), "the import is not closed") }
+        #expect(!importer.isSaving && importer.saveError == nil && !flag.isFinished)
+        #expect(try titlesOnDisk() == ["Example"])
+        #expect(try folder.store.backups().isEmpty)
+        // The user had asked for the import, and after a lock only the lasting notice says that it was not done.
+        #expect((session.lostChanges != nil) == byLock)
     }
 
     /// The user asked for the import. It is finished, whole, and the session stays locked.

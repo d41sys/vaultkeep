@@ -366,7 +366,7 @@ private struct Example: CustomStringConvertible {
 
     static func contents(of file: [Entry], isOwnFile: Bool) -> LoginImport {
         let items = file.map { entry in
-            var item = OnePasswordItem()
+            var item = ImportItem()
             (item.title, item.username, item.password, item.notes) = (entry.title, entry.username, entry.password, entry.notes)
             (item.urls, item.tags, item.favorite) = (entry.urls, entry.tags, entry.favorite)
             item.fields = entry.customFields.map { .init(title: $0.name, value: $0.value, isSecret: true) }

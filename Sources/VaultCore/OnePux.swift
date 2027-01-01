@@ -49,25 +49,25 @@ extension LoginImport {
 private struct OnePux {
     private typealias Object = [String: Any]
 
-    private var item = OnePasswordItem()
+    private var item = ImportItem()
     /// The names of the item's documents, which the file can give in two places.
     private var documents: Set<String> = []
 
     static func items(in data: Data) throws(OnePasswordFileError)
-        -> (items: [OnePasswordItem?], outside: [Omission]) {
+        -> (items: [ImportItem?], outside: [Omission]) {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? Object,
               let accounts = root["accounts"] as? [Any]
         else { throw .damagedData }
         var vaults: [(name: String, items: [Any])] = [], count = 0, number = 0
         var outside: [Omission] = []
         func note(_ place: String, _ object: Object, known: Set<String>) {
-            outside += OnePasswordItem.unknownKeys(of: object, known: known).map { .init(nil, .outsideItems(place, key: $0)) }
+            outside += ImportItem.unknownKeys(of: object, known: known).map { .init(nil, .outsideItems(place, key: $0)) }
         }
         /// The attributes of an account or a vault, if they are as described.
         func attributes(_ owner: Object, _ place: String, known: Set<String>) -> Object {
             guard let value = owner["attrs"] else { return [:] }
             guard let attributes = value as? Object else {
-                if !OnePasswordItem.isEmpty(value) { outside.append(.init(nil, .outsideItems(place, key: "attrs"))) }
+                if !ImportItem.isEmpty(value) { outside.append(.init(nil, .outsideItems(place, key: "attrs"))) }
                 return [:]
             }
             note(place, attributes, known: known)
@@ -87,7 +87,7 @@ private struct OnePux {
                 let place = name.isEmpty ? "Vault \(number)" : "Vault “\(name)”"
                 note(place, vault, known: ["attrs", "items"])
                 let attributes = attributes(vault, place, known: vaultAttributes)
-                if let description = attributes["desc"], !OnePasswordItem.isEmpty(description) {
+                if let description = attributes["desc"], !ImportItem.isEmpty(description) {
                     outside.append(.init(nil, .outsideItems(place, key: nil)))
                 }
                 vaults.append((name, items))
@@ -109,14 +109,14 @@ private struct OnePux {
     private static let accountAttributes: Set = ["accountName", "name", "avatar", "email", "uuid", "domain"]
     private static let vaultAttributes: Set = ["uuid", "desc", "avatar", "name", "type"]
 
-    private static func item(_ raw: Any) -> OnePasswordItem? {
+    private static func item(_ raw: Any) -> ImportItem? {
         guard var object = raw as? Object else { return nil }
         var beside: Any?
         if let wrapped = object["item"] as? Object { (beside, object) = (object["file"], wrapped) }
         // A file that stands by itself among the items.
         if object["overview"] == nil, object["details"] == nil, let file = object["file"] as? Object,
            let name = attachmentName(file) {
-            return OnePasswordItem(type: "document", title: name, attachments: [name])
+            return ImportItem(type: "document", title: name, attachments: [name])
         }
         guard object["overview"] != nil || object["details"] != nil else { return nil }
         var reader = OnePux()
@@ -140,11 +140,11 @@ private struct OnePux {
         item.noteUnknown(in: overview, known: Self.overviewKeys)
 
         item.urls = [item.text(overview["url"], "Website")]
-        for entry in OnePasswordItem.list(overview["urls"]) {
+        for entry in ImportItem.list(overview["urls"]) {
             if let url = (entry as? Object)?["url"] as? String { item.urls.append(url) } else { item.keep("Website", entry) }
         }
         item.urls.removeAll(where: \.isEmpty)
-        for tag in OnePasswordItem.list(overview["tags"]) {
+        for tag in ImportItem.list(overview["tags"]) {
             if let tag = tag as? String { item.tags.append(tag) } else { item.keep("Tag", tag) }
         }
 
@@ -169,7 +169,7 @@ private struct OnePux {
         if documents.insert(name).inserted { item.attachments.append(name) }
     }
 
-    private static func sectionField(_ item: inout OnePasswordItem, _ raw: Any, in section: String) {
+    private static func sectionField(_ item: inout ImportItem, _ raw: Any, in section: String) {
         guard let field = raw as? Object else {
             item.keep("Field", raw, in: section)
             return
