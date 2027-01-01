@@ -128,12 +128,13 @@ func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations: 1, para
         #expect(aFirst[id]!.passwordHistory.map(\.password) == ["from-a", "one"])
     }
 
-    @Test func deletionPropagatesAndWipesConcurrentEdits() throws {
+    @Test func removalForGoodPropagatesAndWipesConcurrentEdits() throws {
         let (a, b, id) = try pair()
         try edit(b, id) { $0.password = "edited-while-deleted" }
         try a.delete(id)
+        a.remove([id])
         sync(a, b)
-        #expect(b[id] == nil && b.credentials.isEmpty)
+        #expect(b[id] == nil && b.credentials.isEmpty && b.recentlyDeleted.isEmpty)
         let tombstones = a.changes(since: 0) + b.changes(since: 0)
         #expect(tombstones.allSatisfy { $0.password.value.isEmpty && $0.passwordHistory.isEmpty },
                 "tombstone must not keep any secret")
@@ -654,7 +655,7 @@ func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations: 1, para
 }
 
 @Suite struct VaultSummaryTests {
-    @Test func theSummaryCountsTheLoginsThereAreAndDatesTheLastChange() throws {
+    @Test func theSummaryCountsTheItemsThereAreAndDatesTheLastChange() throws {
         let kdf = KDFParams(memoryKiB: 8, iterations: 1, parallelism: 1, salt: Data(repeating: 1, count: 16))
         let vault = try UnlockedVault.create(password: "correct horse", kdf: kdf)
         let kept = vault.add(CredentialDraft(title: "Kept"))
@@ -663,8 +664,8 @@ func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations: 1, para
 
         let summary = try UnlockedVault.open(vault.serialized(), password: "correct horse").summary
 
-        // A deletion is a change, and what is deleted is no login.
-        #expect(summary.loginCount == 1)
+        // A deletion is a change, and what is in Recently Deleted does not count.
+        #expect(summary.itemCount == 1)
         #expect(summary.lastChange > kept.lastModified.date || summary.lastChange == kept.lastModified.date)
         #expect(summary.lastChange == vault.changes(since: 0).map(\.lastModified).max()?.date)
     }

@@ -175,7 +175,7 @@ import VaultPlatform
         let (session, backup) = try await sessionWithAnOldBackup()
         let newer = folder.store.backupsURL.appending(path: "vault-20000101T000000.000Z.vaultkeep")
         try String(decoding: Data(contentsOf: backup.url), as: UTF8.self)
-            .replacing("\"format\":1", with: "\"format\":2")
+            .replacing("\"format\":2", with: "\"format\":3")
             .write(to: newer, atomically: true, encoding: .utf8)
 
         try await session.deleteOldBackups(password: Self.new)

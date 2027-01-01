@@ -40,7 +40,7 @@ private func titles(_ data: Data) throws -> [String] {
 }
 
 /// The file a later version of VaultKeep might write: it says so, whatever else it holds.
-private let newerFile = Data(#"{"format":2,"whatever":true}"#.utf8)
+private let newerFile = Data(#"{"format":3,"whatever":true}"#.utf8)
 
 @Suite struct DamageTests {
     @Test(arguments: Damage.allCases) func aDamagedFileIsNotTakenForAWrongPassword(_ damage: Damage) throws {
@@ -69,7 +69,7 @@ private let newerFile = Data(#"{"format":2,"whatever":true}"#.utf8)
     }
 
     @Test func aNewerFormatIsToldApartFromDamage() throws {
-        #expect(throws: VaultError.unsupportedFormat(2)) { try UnlockedVault.open(newerFile, password: password) }
+        #expect(throws: VaultError.unsupportedFormat(3)) { try UnlockedVault.open(newerFile, password: password) }
     }
 }
 
@@ -209,9 +209,9 @@ class TemporaryStoreTests {
         let vault = try savedVault()
         try newerFile.write(to: store.vaultURL)
 
-        #expect(throws: VaultError.unsupportedFormat(2)) { try store.save(vault) }
-        #expect(throws: VaultError.unsupportedFormat(2)) { try store.makeBackup(of: vault) }
-        #expect(throws: VaultError.unsupportedFormat(2)) { try store.replaceVault(with: vault) }
+        #expect(throws: VaultError.unsupportedFormat(3)) { try store.save(vault) }
+        #expect(throws: VaultError.unsupportedFormat(3)) { try store.makeBackup(of: vault) }
+        #expect(throws: VaultError.unsupportedFormat(3)) { try store.replaceVault(with: vault) }
 
         #expect(try store.load() == newerFile)
         #expect(try kept() == [])
