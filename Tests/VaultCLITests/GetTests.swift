@@ -206,7 +206,9 @@ func currentCodes() throws -> [String] {
 
         #expect(result.exitCode == 0)
         let json = try object(result)
-        #expect(json.keys.sorted() == ["custom", "hidden", "id", "notes", "tags", "title", "urls", "username"])
+        #expect(json.keys.sorted() == ["archived", "custom", "hidden", "id", "kind", "notes", "tags", "title", "urls",
+                                       "username"])
+        #expect(json["kind"] as? String == "login" && json["archived"] as? Bool == false)
         #expect(json["id"] as? String == (try id(of: "Bank", in: app)))
         #expect(json["notes"] as? String == "first line\nsecond")
         #expect(json["urls"] as? [String] == ["https://bank.example.com", "https://old.bank.test"])
@@ -225,7 +227,7 @@ func currentCodes() throws -> [String] {
         let before = try currentCodes()
         let json = try object(try await app.vaultkeep("get", "Bank", "--json", "--reveal"))
 
-        #expect(json.keys.sorted() == ["custom", "hidden", "id", "notes", "password", "tags", "title", "totp",
+        #expect(json.keys.sorted() == ["archived", "custom", "hidden", "id", "kind", "notes", "password", "tags", "title", "totp",
                                        "totp-secret", "urls", "username"])
         #expect(json["password"] as? String == "hunter2-secret")
         #expect(json["totp-secret"] as? String == "JBSWY3DPEHPK3PXP")

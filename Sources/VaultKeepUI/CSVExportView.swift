@@ -66,9 +66,9 @@ struct CSVExportForm: View {
     private static func reason(_ refusal: ImportError) -> String {
         switch refusal {
         case .tooLarge: "is larger than \(LoginImport.byteLimit / 1_048_576) MB"
-        case .tooManyRows: "has more than \(LoginImport.rowLimit.formatted()) logins"
+        case .tooManyRows: "has more than \(LoginImport.rowLimit.formatted()) items"
         case .notText: "has a value with a NUL character, which is not text"
-        case .noLogins: "has no logins"
+        case .noLogins: "has no items"
         case .badQuotes, .empty, .unknownColumns, .noHeader: "cannot be read back"
         }
     }
@@ -78,9 +78,9 @@ struct CSVExportForm: View {
             switch phase {
             case .idle, .warning, .exporting:
                 Section {
-                    line("The file is plain text. Anyone who can open it can read every password.",
+                    line("The file is plain text. Anyone who can open it can read every password, secure note and card number.",
                          systemImage: "exclamationmark.triangle.fill", tint: .orange)
-                    line("Password history and the list of generated passwords are not in it.",
+                    line("Password history, the list of generated passwords and what is in Recently Deleted are not in it.",
                          systemImage: "clock.arrow.circlepath")
                     line("Do not open it in a spreadsheet, which can change values or run them as formulas.",
                          systemImage: "tablecells")

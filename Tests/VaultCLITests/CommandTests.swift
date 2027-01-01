@@ -112,23 +112,24 @@ import VaultCore
         #expect(app.session.vault == nil)
     }
 
-    @Test @MainActor func theAppRefusesAnotherProtocolVersion() async throws {
+    /// 1 is that of the command of version 0.1, which would take secure notes for logins.
+    @Test(arguments: [1, 3]) @MainActor func theAppRefusesAnotherProtocolVersion(version: Int) async throws {
         let app = try RunningApp()
         app.turnOnAccess()
         try await app.createVault()
         let client = LocalSocketClient(path: app.socket, maxMessageLength: CommandProtocol.maxMessageLength)
-        let newer = Data("{\"name\":\"vaultkeep-cli\",\"version\":2}\n{\"lock\":{}}".utf8)
+        let other = Data("{\"name\":\"vaultkeep-cli\",\"version\":\(version)}\n{\"lock\":{}}".utf8)
 
-        let reply = try await blocking { try client.exchange(newer) }
+        let reply = try await blocking { try client.exchange(other) }
 
         #expect(try CommandProtocol.decode(CommandResponse.self, from: reply) == .failed(.unsupportedVersion))
         #expect(app.session.vault != nil)
     }
 
-    @Test @MainActor func anAnswerInAnotherProtocolVersionAsksToUpdateVaultKeep() async throws {
+    @Test(arguments: [1, 3]) @MainActor func anAnswerInAnotherProtocolVersionAsksToUpdateVaultKeep(version: Int) async throws {
         let app = try RunningApp()
         let other = LocalSocketServer(path: app.socket, maxMessageLength: 1024, tooLargeReply: Data()) { _, _ in
-            Data("{\"name\":\"vaultkeep-cli\",\"version\":2}\n{\"something\":\"new\"}".utf8)
+            Data("{\"name\":\"vaultkeep-cli\",\"version\":\(version)}\n{\"something\":\"new\"}".utf8)
         }
         try other.start()
         defer { other.stop() }
@@ -142,7 +143,7 @@ import VaultCore
     @Test @MainActor func anAnswerThatCannotBeReadIsNotBlamedOnTheRequest() async throws {
         let app = try RunningApp()
         let other = LocalSocketServer(path: app.socket, maxMessageLength: 1024, tooLargeReply: Data()) { _, _ in
-            Data("{\"name\":\"vaultkeep-cli\",\"version\":1}\n{\"something\":{}}".utf8)
+            Data("{\"name\":\"vaultkeep-cli\",\"version\":\(CommandProtocol.version)}\n{\"something\":{}}".utf8)
         }
         try other.start()
         defer { other.stop() }

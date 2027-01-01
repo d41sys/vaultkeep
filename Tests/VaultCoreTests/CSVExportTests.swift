@@ -14,10 +14,10 @@ import Testing
     }
 
     private func preview(_ data: Data, _ vault: UnlockedVault) throws -> ImportPreview {
-        try LoginImport(data).preview(against: vault.credentials)
+        try LoginImport(data).preview(against: vault.items)
     }
 
-    private func drafts(_ vault: UnlockedVault) -> [CredentialDraft] { vault.credentials.map(CredentialDraft.init) }
+    private func drafts(_ vault: UnlockedVault) -> [CredentialDraft] { vault.items.map(CredentialDraft.init) }
 
     /// Every field, and values a careless reader or writer changes.
     private static let odd: [CredentialDraft] = [
@@ -47,7 +47,7 @@ import Testing
         let source = try vault(Self.odd)
         let empty = try vault()
 
-        let preview = try preview(CSVExport.data(source.credentials), empty)
+        let preview = try preview(CSVExport.data(source.items), empty)
         #expect(preview.sourceName == "VaultKeep")
         #expect(preview.conflicts.isEmpty && preview.alreadySaved.isEmpty)
         #expect(preview.unreadable.isEmpty && preview.unusableCodes.isEmpty)
@@ -55,6 +55,54 @@ import Testing
 
         #expect(drafts(empty) == drafts(source))
         for (mine, theirs) in zip(drafts(empty), drafts(source)) { #expect(!mine.differs(from: theirs)) }
+    }
+
+    private static let items: [CredentialDraft] = [
+        CredentialDraft(title: "Nhà \"cũ\", 12", notes: "Khoá cửa:\r\n\"số 9\", tầng 2\n\n=1+1\n", customFields: [.init(name: "Mã", value: "7,\"8\"", isSecret: true)],
+                        tags: ["gia đình"], favorite: true, kind: .note),
+        CredentialDraft(title: "Nhà \"cũ\", 12", notes: "another of that name", kind: .note, archived: true),
+        CredentialDraft(title: "Thẻ", notes: "xanh\nđỏ", customFields: [.init(name: "Limit", value: "100", isSecret: false)], kind: .card,
+                        card: CardDetails(holder: "NGUYỄN \"A\", B", number: "4111 1111 1111 1111", expiry: "08/27", code: "032", pin: "0077")),
+        CredentialDraft(title: "Empty card", kind: .card),
+        CredentialDraft(title: "Old", urls: ["https://old.example"], username: "ann", password: "p", archived: true),
+    ]
+
+    @Test func everyKindAndTheArchiveComeBackAsTheyWere() throws {
+        let source = try vault(Self.odd + Self.items), other = try vault()
+        let data = try CSVExport.data(source.items)
+
+        let preview = try preview(data, other)
+        #expect(preview.conflicts.isEmpty && preview.alreadySaved.isEmpty && preview.unreadable.isEmpty)
+        other.apply(preview.batch(choices: [:]))
+
+        #expect(drafts(other).count == Self.odd.count + Self.items.count)
+        for draft in drafts(source) { #expect(drafts(other).contains { !$0.differs(from: draft) }, "\(draft)") }
+        #expect(try self.preview(data, source).alreadySaved.count == Self.odd.count + Self.items.count)
+        #expect(try CSVExport.data(other.items).count == data.count)
+    }
+
+    /// Without one, the file is what version 0.1 writes and reads.
+    @Test func onlyColumnsWithSomethingInThemAreAdded() throws {
+        func header(_ drafts: [CredentialDraft]) throws -> String {
+            let text = String(decoding: try CSVExport.data(vault(drafts).items), as: UTF8.self)
+            return String(text.prefix(while: { !$0.isNewline }))
+        }
+        let old = String(Self.header.dropLast())
+        #expect(try header([CredentialDraft(title: "A", password: "p")]) == old)
+        #expect(try header([CredentialDraft(title: "A", password: "p", archived: true)]) == old + ",Archived")
+        #expect(try header([CredentialDraft(title: "N", notes: "n", kind: .note)]) == old + ",Kind")
+        #expect(try header([CredentialDraft(title: "C", kind: .card, card: CardDetails(number: "4111", pin: "1"))])
+            == old + ",Kind,Card Number,PIN")
+    }
+
+    @Test func aKindThatIsNotKnownIsListedAndNotGuessed() throws {
+        let header = String(Self.header.dropLast()) + ",Kind\r\n"
+
+        let preview = try preview(Data((header + "A,,a,p,,,,,,,passport\r\nB,,b,p,,,,,,,login\r\n").utf8), vault())
+
+        #expect(preview.unreadable == [2])
+        #expect(preview.notImported(choices: [:]) == [.init(2, .wrongKind)])
+        #expect(preview.added.map(\.draft.title) == ["B"])
     }
 
     @Test func intoItsOwnVaultTheFileAddsNothing() throws {
@@ -119,7 +167,7 @@ import Testing
         let vault = try vault([CredentialDraft(title: "A", urls: ["https://a.example"], username: "a", password: "old")])
         let table = try CSVTable(Data("title,url,username,password\nA,\"https://a.example\r\nhttps://b.example\n\",a,new\n".utf8))
         let assignment = ColumnAssignment(uses: [.field(.title), .field(.url), .field(.username), .field(.password)])
-        vault.apply(try LoginImport(table, assignment: assignment).preview(against: vault.credentials)
+        vault.apply(try LoginImport(table, assignment: assignment).preview(against: vault.items)
             .batch(choices: [2: .update]))
         #expect(vault.credentials.map(\.urls.value) == [["https://a.example", "https://b.example"]])
 

@@ -79,8 +79,8 @@ public enum ColumnUse: Hashable, Sendable {
         switch self {
         case .field(.title), .field(.url), .field(.username): .shown
         case .secretField, .leftOut, .field(.notes), .field(.customFields), .field(.tags), .field(.favorite),
-             .field(.otherURLs): .onRequest
-        case .field(.password), .field(.totp): .hidden
+             .field(.otherURLs), .field(.kind), .field(.archived), .field(.cardHolder), .field(.cardExpiry): .onRequest
+        case .field(.password), .field(.totp), .field(.cardNumber), .field(.cardCode), .field(.cardPIN): .hidden
         }
     }
 }

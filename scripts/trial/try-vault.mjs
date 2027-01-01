@@ -9,6 +9,8 @@ import { App } from './app.mjs';
 import { Trial, expect, invented, pause } from './trial.mjs';
 import { until } from './until.mjs';
 
+// More rows would push the last login out of the window, where nothing can find it.
+process.env.LOGINS_ONLY = '1';
 const trial = new Trial('vault', ['files']);
 const { directory } = trial;
 const step = (name, run) => trial.step(name, run);

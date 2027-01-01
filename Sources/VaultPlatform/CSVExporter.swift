@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import VaultCore
 
-/// One export of the logins to a CSV file: the warning, the system's confirmation, the choice of a place, the file.
+/// One export of all items but those in Recently Deleted to a CSV file: the warning, the system's confirmation, the choice of a place, the file.
 /// A lock ends it, and nothing is written.
 @MainActor
 @Observable
@@ -58,7 +58,7 @@ public final class CSVExporter {
 
     /// The task is cancelled once the export is closed, also by a lock: nothing may happen after that.
     private func run() async {
-        let confirmed = await authentication.confirm("export all your passwords to a plain-text file")
+        let confirmed = await authentication.confirm("export all your passwords, secure notes and cards to a plain-text file")
         guard !Task.isCancelled else { return }
         guard confirmed else {
             phase = .warning
@@ -73,7 +73,7 @@ public final class CSVExporter {
         }
         session.noteActivity()
         do {
-            let (data, refusal) = try await Self.file(of: vault.credentials)
+            let (data, refusal) = try await Self.file(of: vault.items)
             guard !Task.isCancelled else { return }
             // On the main actor, so a slow disk pauses the window: off it, quitting could leave the passwords behind.
             try UserFile.write(data, to: url)
@@ -84,8 +84,8 @@ public final class CSVExporter {
     }
 
     /// The file, and why VaultKeep could not import it, found by reading it: the user may rely on getting it back.
-    private nonisolated static func file(of logins: [Credential]) async throws -> (Data, ImportError?) {
-        let data = try CSVExport.data(logins)
+    private nonisolated static func file(of items: [Credential]) async throws -> (Data, ImportError?) {
+        let data = try CSVExport.data(items)
         do {
             _ = try LoginImport(data)
             return (data, nil)
