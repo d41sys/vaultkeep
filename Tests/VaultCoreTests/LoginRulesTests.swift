@@ -4,6 +4,18 @@ import Testing
 
 /// Labels are never searched for inside a web address (S9).
 @Suite struct PastedAddressTests {
+    /// A server can have another page at each.
+    @Test func twoSpellingsOfAnAddressAreBothPasted() throws {
+        let composed = "https://a.example/caf\u{E9}", combined = "https://a.example/cafe\u{301}"
+        let draft = try #require(PasteParser.parse("\(composed)\n\(combined)\n\(composed)\nuser: bob\npassword: pw").first)
+        #expect(draft.urls.hasSameBytes(as: [composed, combined]))
+
+        let vault = try UnlockedVault.create(password: "pw", kdf: KDFParams(memoryKiB: 8, iterations: 1, parallelism: 1,
+                                                                            salt: Data(repeating: 1, count: 16)))
+        let saved = vault.add(CredentialDraft(title: "Cafe", urls: [composed], username: "bob", password: "pw"))
+        #expect(draft.applied(to: saved).urls.hasSameBytes(as: [composed, combined]))
+    }
+
     @Test(arguments: [
         "https://shop.example/login?id=42", "http://10.0.0.5:8443/ui?user=x&pass=y", "HTTPS://a.com/#id=1&email=me@x.com",
         "https://a.com/;user=1", "shop.example/login?id=42", "www.shop.example/login?id=42", "192.168.1.1/login?id=42",

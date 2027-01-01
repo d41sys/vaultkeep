@@ -161,14 +161,14 @@ private enum OnePif {
         item.urls.removeAll(where: \.isEmpty)
         // The address the web form was sent to: the only one there is, or one more thing to keep.
         if let action = contents["htmlAction"], !ImportItem.isEmpty(action) {
-            if item.urls.isEmpty, let url = action as? String {
-                item.urls = [url]
-            } else if !item.urls.contains(where: { $0 == action as? String }) {
-                if let url = action as? String {
+            if let url = action as? String {
+                if item.urls.isEmpty {
+                    item.urls = [url]
+                } else if !item.urls.contains(where: { $0.hasSameBytes(as: url) }) {
                     item.add("Form address", url, secret: false)
-                } else {
-                    item.keep("Form address", action)
                 }
+            } else {
+                item.keep("Form address", action)
             }
         }
         for field in ImportItem.list(contents["fields"]) {

@@ -65,8 +65,8 @@ extension CredentialDraft {
         if !username.isEmpty { d.username = username }
         if !password.isEmpty { d.password = password }
         if d.totpSecret.isEmpty { d.totpSecret = totpSecret }
-        let saved = Set(d.urls.addresses)
-        d.urls += urls.filter { !saved.contains($0) }
+        let saved = Set(d.urls.addresses.map(ExactText.init))
+        d.urls += urls.filter { !saved.contains(ExactText($0)) }
         d.tags += tags.filter { !d.tags.contains($0) }
         if favorite { d.favorite = true }
         for field in customFields { d.add(field) }
@@ -153,10 +153,11 @@ extension CredentialDraft {
         customFields.filter { $0.isSecret && $0.isNamed(Self.setAsideName) }.map(\.value)
     }
 
-    /// Whether this draft holds anything else than `other`. Unlike `!=` it sees a username or password in another
-    /// Unicode spelling.
+    /// Whether this draft holds anything else than `other`. Unlike `!=` it sees a username, password or website in
+    /// another Unicode spelling.
     public func differs(from other: CredentialDraft) -> Bool {
         self != other || !username.hasSameBytes(as: other.username) || !password.hasSameBytes(as: other.password)
+            || !urls.hasSameBytes(as: other.urls)
     }
 
     /// Adds the field unless the login has it, also under a numbered name. If another field has its name, it gets a
@@ -219,7 +220,30 @@ extension CustomField {
     }
 }
 
+/// A text that only the same bytes are equal to, for sets. Swift takes two Unicode spellings of an accented letter for
+/// the same, and a server can have another page at each.
+struct ExactText: Hashable {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    static func == (a: Self, b: Self) -> Bool { a.text.hasSameBytes(as: b.text) }
+
+    func hash(into hasher: inout Hasher) {
+        var text = text
+        text.withUTF8 { hasher.combine(bytes: UnsafeRawBufferPointer($0)) }
+    }
+}
+
 extension [String] {
+    /// Whether both are the same texts in the same order, byte for byte.
+    public func hasSameBytes(as other: [String]) -> Bool { elementsEqual(other) { $0.hasSameBytes(as: $1) } }
+
+    /// Adds an address unless it is there, byte for byte.
+    mutating func add(address: String) {
+        if !contains(where: { $0.hasSameBytes(as: address) }) { append(address) }
+    }
+
     /// The addresses these website values hold: one per line, none blank. An earlier import could save a cell of
     /// several lines as one value. Everything that compares or writes websites of an import or export asks here.
     var addresses: [String] {
@@ -255,7 +279,7 @@ extension String {
     var lines: [String] { unicodeScalars.split(separator: "\n").map { String($0) } }
 
     /// Whether both are the same bytes. `==` also takes two Unicode spellings of a text for the same, but a website
-    /// gets the bytes of a username or password.
+    /// gets the bytes of a username, password or address.
     public func hasSameBytes(as other: String) -> Bool { utf8.elementsEqual(other.utf8) }
 
     /// Whether both one-time-code secrets give the same codes. The same secret can be written in several ways.

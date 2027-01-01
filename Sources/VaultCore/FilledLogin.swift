@@ -11,7 +11,7 @@ struct FilledLogin {
     private(set) var hasMadeUpTitle = false
 
     // Kept from row to row: thousands can go into one login, and each would look at all that the others brought.
-    private var urls: Set<String>, tags: Set<String>
+    private var urls: Set<ExactText>, tags: Set<String>
     private var fields: FieldIndex
     /// Made when first asked for: few logins are.
     private var sites: Sites?
@@ -28,7 +28,7 @@ struct FilledLogin {
 
     init(_ draft: CredentialDraft, history: [PasswordHistoryEntry]) {
         self.draft = draft
-        urls = Set(draft.urls.addresses)
+        urls = Set(draft.urls.addresses.map(ExactText.init))
         tags = Set(draft.tags)
         fields = FieldIndex(draft.customFields)
         self.history = history
@@ -38,15 +38,15 @@ struct FilledLogin {
     /// Another title alone does not count, unless the title is what tells such a row apart: `titleCounts`, or
     /// `isKnownByTitle`.
     func lacks(_ row: CredentialDraft, titleCounts: Bool = false) -> [ImportField] {
-        missing(row, titleCounts: titleCounts, isURLHeld: urls.contains, areFieldsHeld: { $0.allSatisfy(holds) })
+        missing(row, titleCounts: titleCounts, isURLHeld: holds(address:), areFieldsHeld: { $0.allSatisfy(holds) })
     }
 
     /// Whether this login has all of `row` but for what it refuses: http addresses, and what is over a limit.
     mutating func lacksOnlyRefused(of row: ImportPreview.Addition) -> Bool {
         let new = row.compared
         var refused: Set<String> = []
-        for url in new.urls where !urls.contains(url) && bars(url) { refused.insert(url) }
-        return missing(new, titleCounts: false, isURLHeld: { urls.contains($0) || refused.contains($0) },
+        for url in new.urls where !holds(address: url) && bars(url) { refused.insert(url) }
+        return missing(new, titleCounts: false, isURLHeld: { holds(address: $0) || refused.contains($0) },
                        areFieldsHeld: { draft.customFields.count >= LoginImport.fieldLimit || $0.allSatisfy(holds) }).isEmpty
             && (history.count >= Credential.historyLimit || holds(row.history))
     }
@@ -74,7 +74,9 @@ struct FilledLogin {
         return list
     }
 
-    func hasAny(of urls: [String]) -> Bool { urls.contains(where: self.urls.contains) }
+    func hasAny(of urls: [String]) -> Bool { urls.contains(where: holds(address:)) }
+
+    private func holds(address: String) -> Bool { urls.contains(ExactText(address)) }
 
     /// Whether these passwords are the login's: its own or one of its history.
     func holds(_ old: [PasswordHistoryEntry]) -> Bool { old.allSatisfy(holds) }
@@ -140,8 +142,8 @@ struct FilledLogin {
         }
         // All of a row's addresses are looked at as one: its https one does not bar its http one.
         var urlsToAdd: [String] = []
-        for url in new.urls where !urls.contains(url) && !bars(url) { urlsToAdd.append(url) }
-        for url in urlsToAdd where urls.insert(url).inserted {
+        for url in new.urls where !holds(address: url) && !bars(url) { urlsToAdd.append(url) }
+        for url in urlsToAdd where urls.insert(ExactText(url)).inserted {
             draft.urls.append(url)
             sites?.insert(url)
         }
@@ -169,7 +171,7 @@ struct FilledLogin {
 
     /// What this login does not have of `row`, which it took, but for the title.
     func leftOut(of row: ImportPreview.Addition) -> [Omission.What] {
-        var list = row.draft.urls.filter { !urls.contains($0) }.map { Omission.What.address($0) }
+        var list = row.draft.urls.filter { !holds(address: $0) }.map { Omission.What.address($0) }
         let old = row.history.count { !holds($0) }
         if old > 0 { list.append(.oldPasswords(old)) }
         var fields = row.draft.customFields.count { !holds($0) }
@@ -204,7 +206,7 @@ struct FilledLogin {
         guard let site = URLMatcher.site(url), !site.isSecure else { return false }
         if sites == nil {
             sites = Sites()
-            for url in urls { sites?.insert(url) }
+            for url in urls { sites?.insert(url.text) }
         }
         return sites?.bars(site) == true
     }

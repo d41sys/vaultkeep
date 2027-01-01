@@ -297,6 +297,14 @@ import Testing
             + #"{"designation":"password","name":"p","value":"\#(one)"}]"#))
         #expect(site.password.value.hasSameBytes(as: one))
         #expect(site.customFields.value.map { Array($0.value.utf8) } == [Array(two.utf8)])
+
+        let (first, second) = ("https://a.example/caf\(one)", "https://a.example/caf\(two)")
+        let both = item(top: #""location":"\#(first)""#, secure: bob + #","URLs":[{"url":"\#(first)"},{"url":"\#(second)"}]"#)
+        #expect(try login(both).urls.value.hasSameBytes(as: [first, second]))
+        let form = try login(item(top: #""location":"\#(first)""#, secure: bob + #","htmlAction":"\#(second)""#))
+        #expect(form.urls.value.hasSameBytes(as: [first]))
+        #expect(form.customFields.value.map(\.name) == ["Form address"])
+        #expect(form.customFields.value.first?.value.hasSameBytes(as: second) == true)
     }
 
     @Test func anUnknownKeyIsListedOncePerItem() throws {

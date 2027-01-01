@@ -129,7 +129,7 @@ public enum PasteParser {
                 case .password: if d.password.isEmpty { d.password = value }
                 case .url:
                     let url = normalizedURL(value) ?? value
-                    if !d.urls.contains(url) { d.urls.append(url) }
+                    d.urls.add(address: url)
                 case .title: if d.title.isEmpty { d.title = value }
                 case .totp:
                     addSecret(value.replacingOccurrences(of: " ", with: ""), to: &d)
@@ -141,7 +141,7 @@ public enum PasteParser {
             // A bare domain ("site.com") is only a URL when the block has none yet: later bare-domain lines are
             // more likely passwords such as "hunter2.io". Lines with a scheme or "www." are always URLs.
             if let url = normalizedURL(line), d.urls.isEmpty || hasURLPrefix(line) {
-                if !d.urls.contains(url) { d.urls.append(url) }
+                d.urls.add(address: url)
                 continue
             }
             if d.username.isEmpty, d.password.isEmpty, let (u, p) = combo(line) {
@@ -171,7 +171,7 @@ public enum PasteParser {
            let (name, url) = siteHeading(first), d.title.isEmpty || d.title.lowercased() == name.lowercased() {
             free.removeFirst()
             d.title = name
-            if !d.urls.contains(url) { d.urls.append(url) }
+            d.urls.add(address: url)
         }
         if d.title.isEmpty, let first = free.first, first.count <= 40 { d.title = free.removeFirst() }
         d.notes = free.joined(separator: "\n")
@@ -184,7 +184,7 @@ public enum PasteParser {
     private static func mergeAll(_ drafts: [CredentialDraft]) -> CredentialDraft {
         drafts.dropFirst().reduce(drafts[0]) { a, b in
             var m = a
-            m.urls += b.urls.filter { !m.urls.contains($0) }
+            for url in b.urls { m.urls.add(address: url) }
             if m.title.isEmpty { m.title = b.title }
             if m.username.isEmpty { m.username = b.username }
             if m.password.isEmpty { m.password = b.password }
