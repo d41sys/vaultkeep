@@ -107,6 +107,8 @@ public final class LoginImporter {
     @ObservationIgnored private(set) var work: CancellationFlag?
     /// Makes the flag of an import. Tests put one here that holds the comparison.
     @ObservationIgnored var importFlag: () -> CancellationFlag = { CancellationFlag() }
+    /// Runs off the main actor before the file is read to be deleted. Tests hold the deletion here.
+    @ObservationIgnored var beforeDeletion: @Sendable () -> Void = {}
     /// Counts the lists of `notImported`, so that only the newest is shown.
     @ObservationIgnored private var listing = 0
     /// The `session.revision` the preview was made from.
@@ -377,12 +379,14 @@ public final class LoginImporter {
         if case .deleting = fileState { return }
         fileState = .deleting
         let generation = generation
-        let state = await Self.delete(file, in: picked, holding: digest)
+        let state = await Self.delete(file, in: picked, holding: digest, after: beforeDeletion)
         if generation == self.generation { fileState = state }
     }
 
     /// Off the main actor: the file is read whole, and can be gigabytes.
-    private nonisolated static func delete(_ file: URL, in picked: URL, holding digest: Data?) async -> FileState {
+    private nonisolated static func delete(_ file: URL, in picked: URL, holding digest: Data?,
+                                                 after wait: @Sendable () -> Void) async -> FileState {
+        wait()
         let scoped = picked.startAccessingSecurityScopedResource()
         defer { if scoped { picked.stopAccessingSecurityScopedResource() } }
         do {

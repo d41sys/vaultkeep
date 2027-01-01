@@ -82,7 +82,7 @@ Priority: **P0** first release · **P1** next · **P2** later · **Skip** does n
 | ★ Multipeer Connectivity sync (Bluetooth + peer-to-peer Wi-Fi), QR pairing, per-field merge | Strongbox/Enpass do LAN-only Wi-Fi sync | P0 |
 | Credential Exchange import (`ASCredentialImportManager`, iOS/macOS 26) | Apple, Bitwarden, Dashlane | P0 |
 | Credential Exchange export | Apple, Bitwarden, Dashlane | P1 |
-| CSV, 1Password `.1pux` and `.1pif`, and KeePass `.kdbx` import, with secure notes, cards and the archive | all | P0 |
+| CSV and 1Password `.1pux` and `.1pif` import, with secure notes, cards and the archive | all | P0 |
 | Encrypted copy of the vault, and starting a new Mac from it | KeePassXC, Strongbox | P0 |
 | KeePass `.kdbx` import: KDBX 3.1, 4.0 and 4.1 with a password, a key file or both | all | P0 |
 | KDBX export | all | P1 |
