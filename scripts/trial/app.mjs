@@ -143,8 +143,18 @@ export class App {
 
   async dark(on) { await this.#ask('dark', on); }
 
-  /** How much a screenshot differs from the front window in its place, from 0 (it shows it) to 1; -1 if none can be taken. */
-  async missingFromScreenshot() { return this.#ask('missingFromScreenshot'); }
+  /** Lets the app keep its windows out of pictures, or not, as from the start. */
+  async letHide(may) { await this.#ask('letHide', may); }
+
+  /** Remembers what the front window looks like, to look for it in a screenshot. */
+  async rememberWindow() { if (!await this.#ask('rememberWindow')) throw new Error('no picture of the window'); }
+
+  /** How much the picture of the screen at `path` differs from that, in the place of the window: 0 if it shows it, up to 1. */
+  async missingFromScreenshot(path) {
+    const difference = await this.#ask('missingFromScreenshot', path);
+    if (difference === null) throw new Error('no picture of the screen');
+    return difference;
+  }
 
   async pictures(path) { return this.#ask('pictures', path); }
 

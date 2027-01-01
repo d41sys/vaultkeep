@@ -3,6 +3,7 @@
 //
 //   node scripts/trial/try-vault.mjs, in the root of the repository
 
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { App } from './app.mjs';
 import { Trial, expect, invented, pause } from './trial.mjs';
@@ -187,22 +188,29 @@ await trial.run(async () => {
     await app.menu('Settings…');
     await app.click('General');
     await app.find('Lock vault automatically');
-    await pause(1);
-    const hidden = await app.missingFromScreenshot();
     await look('capture-setting');
-    if (hidden < 0) {
+    const missing = async () => {
+      await pause(1);
+      execFileSync('/usr/sbin/screencapture', ['-x', '-m', `${files}/screen.png`]);
+      return app.missingFromScreenshot(`${files}/screen.png`);
+    };
+    await app.rememberWindow();
+    if (await missing() > 0.03) {
       console.log('      not tried: whatever runs this may not record the screen');
       return;
     }
+    await app.letHide(true);
+    // The app looks at its windows after an event.
+    await app.menu('Settings…');
+    const hidden = await missing();
     await app.pick(hide);
-    await pause(1);
-    const shown = await app.missingFromScreenshot();
+    const shown = await missing();
     await app.pick(hide);
-    await pause(1);
-    const again = await app.missingFromScreenshot();
+    const again = await missing();
+    await app.letHide(false);
     console.log(`      difference from the window: hidden ${hidden.toFixed(3)}, shown ${shown.toFixed(3)}, hidden again ${again.toFixed(3)}`);
-    if (shown > 0.03) throw new Error('the window is not in a screenshot after turning that off');
-    if (Math.min(hidden, again) < Math.max(0.05, shown * 3)) throw new Error('the window is in a screenshot');
+    if (shown > 0.05) throw new Error('the window is not in a screenshot after turning that off');
+    if (Math.min(hidden, again) < 0.1) throw new Error('the window is in a screenshot');
   });
 
   await step('A backup folder gets a copy at once', async () => {

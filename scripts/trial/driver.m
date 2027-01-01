@@ -3,10 +3,11 @@
 // loaded into the trial app itself, with DYLD_INSERT_LIBRARIES. A release build is signed in a way that refuses it, and
 // nothing here is part of the app.
 //
-// Three things are not the real ones while it is loaded:
+// These are not the real ones while it is loaded:
 //   - the clipboard, so that the user's own keeps what is on it;
 //   - the panels to open and save files, which belong to another program: the script says what is chosen in them;
-//   - the system's "Touch ID or password" dialog, which nobody could answer: the script says what it answers.
+//   - the system's "Touch ID or password" dialog, which nobody could answer: the script says what it answers;
+//   - what keeps the windows out of pictures, until the script lets it work.
 // The script can also have the app stay behind the others when it asks to come forward, as macOS may decide.
 //
 // Commands come on file descriptor 3, a line of JSON each, and are answered there. The app ends with the script.
@@ -133,20 +134,11 @@ static BOOL choose(NSMenu *menu, NSString *title) {
     return NO;
 }
 
-/// A picture of a window of the app. macOS allows an app that much without a permission. The app may keep the window out
-/// of pictures: it sets that again by itself.
+/// A picture of a window of the app. macOS allows an app that much without a permission.
 static CGImageRef takePicture(NSWindow *window) {
     CGImageRef (*capture)(CGRect, uint32_t, uint32_t, uint32_t) = dlsym(RTLD_DEFAULT, "CGWindowListCreateImage");
-    if (!capture) return NULL;
-    NSWindowSharingType type = window.sharingType;
-    if (type == NSWindowSharingNone) {
-        window.sharingType = NSWindowSharingReadOnly;
-        usleep(100000);
-    }
-    CGImageRef image = capture(CGRectNull, kCGWindowListOptionIncludingWindow, (uint32_t)window.windowNumber,
-                               kCGWindowImageBoundsIgnoreFraming);
-    window.sharingType = type;
-    return image;
+    return capture ? capture(CGRectNull, kCGWindowListOptionIncludingWindow, (uint32_t)window.windowNumber,
+                             kCGWindowImageBoundsIgnoreFraming) : NULL;
 }
 
 /// `image`, or the part of it in `part`, as 24 by 24 gray dots.
@@ -160,36 +152,48 @@ static NSData *dots(CGImageRef image, CGRect part) {
     return data;
 }
 
-/// How far a screenshot is from the front window where that window is: 0 if it shows the window, up to 1. Nil without the
-/// permission to take one.
-static NSNumber *missingFromScreenshot(void) {
-    if (!CGPreflightScreenCaptureAccess()) return nil;
-    NSWindow *window;
-    for (NSWindow *one in NSApp.orderedWindows) if (one.isVisible && one.frame.size.height > 60) { window = one; break; }
-    CGImageRef own = window ? takePicture(window) : NULL;
-    if (!own) return nil;
-    usleep(300000);
-    NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
-    NSTask *task = [NSTask new];
-    task.executableURL = [NSURL fileURLWithPath:@"/usr/sbin/screencapture"];
-    task.arguments = @[@"-x", @"-m", @"-t", @"png", path];
-    [task launchAndReturnError:nil];
-    [task waitUntilExit];
+static NSData *shownBefore;
+
+/// Remembers what the front window looks like, for `missingFromScreenshot`.
+static BOOL rememberWindow(void) {
+    for (NSWindow *window in NSApp.orderedWindows) {
+        if (!window.isVisible || window.frame.size.height <= 60) continue;
+        CGImageRef image = takePicture(window);
+        shownBefore = image ? dots(image, CGRectMake(0, 0, CGImageGetWidth(image), CGImageGetHeight(image))) : nil;
+        CGImageRelease(image);
+        return shownBefore != nil;
+    }
+    return NO;
+}
+
+/// How far the picture of the main screen at `path` is from the remembered window in the place of the front window: 0 if
+/// it shows it, up to 1.
+static NSNumber *missingFromScreenshot(NSString *path) {
     NSData *file = [NSData dataWithContentsOfFile:path];
     CGImageRef screen = file ? [[NSBitmapImageRep alloc] initWithData:file].CGImage : NULL;
-    [NSFileManager.defaultManager removeItemAtPath:path error:nil];
-    if (!screen) { CGImageRelease(own); return nil; }
-    NSRect all = NSScreen.screens.firstObject.frame, frame = window.frame;
+    NSWindow *front;
+    for (NSWindow *window in NSApp.orderedWindows)
+        if (window.isVisible && window.frame.size.height > 60) { front = window; break; }
+    if (!screen || !front || !shownBefore) return nil;
+    NSRect all = NSScreen.screens.firstObject.frame, frame = front.frame;
     CGFloat scale = CGImageGetWidth(screen) / all.size.width;
-    CGRect place = CGRectMake(frame.origin.x * scale, (NSMaxY(all) - NSMaxY(frame)) * scale,
-                              frame.size.width * scale, frame.size.height * scale);
-    const uint8_t *a = dots(own, CGRectMake(0, 0, CGImageGetWidth(own), CGImageGetHeight(own))).bytes;
-    const uint8_t *b = dots(screen, place).bytes;
+    NSData *now = dots(screen, CGRectMake(frame.origin.x * scale, (NSMaxY(all) - NSMaxY(frame)) * scale,
+                                          frame.size.width * scale, frame.size.height * scale));
+    const uint8_t *a = shownBefore.bytes, *b = now.bytes;
     double sum = 0;
     // Not the edge, where the window has round corners.
     for (int y = 2; y < 22; y++) for (int x = 2; x < 22; x++) sum += abs(a[y * 24 + x] - b[y * 24 + x]) / 255.0;
-    CGImageRelease(own);
     return @(sum / 400);
+}
+
+/// Whether the app may keep its windows out of pictures. Not from the start: this could not take any then.
+static BOOL mayHide;
+static void (*setSharing)(id, SEL, NSWindowSharingType);
+
+static void letHide(BOOL may) {
+    mayHide = may;
+    // The app sets its own again after the next event.
+    for (NSWindow *window in NSApp.windows) setSharing(window, @selector(setSharingType:), NSWindowSharingReadOnly);
 }
 
 /// Pictures of the app's own windows, front to back.
@@ -272,7 +276,9 @@ static id perform(NSString *command, id argument) {
         return @YES;
     }
     if ([command isEqual:@"pictures"]) return pictures(argument);
-    if ([command isEqual:@"missingFromScreenshot"]) return missingFromScreenshot() ?: @(-1);
+    if ([command isEqual:@"rememberWindow"]) return @(rememberWindow());
+    if ([command isEqual:@"missingFromScreenshot"]) return missingFromScreenshot(argument);
+    if ([command isEqual:@"letHide"]) { letHide([argument boolValue]); return @YES; }
     return nil;
 }
 
@@ -337,6 +343,10 @@ __attribute__((constructor)) static void start(void) {
     }
     void (*activate)(id, SEL) = (void (*)(id, SEL))[NSApplication instanceMethodForSelector:@selector(activate)];
     replace(NSApplication.class, @selector(activate), NO, ^(id self) { if (comesForward) activate(self, @selector(activate)); });
+    setSharing = (void (*)(id, SEL, NSWindowSharingType))[NSWindow instanceMethodForSelector:@selector(setSharingType:)];
+    replace(NSWindow.class, @selector(setSharingType:), NO, ^(id self, NSWindowSharingType type) {
+        if (mayHide) setSharing(self, @selector(setSharingType:), type);
+    });
     [NSThread detachNewThreadWithBlock:^{ takeCommands(); }];
     answer(@{@"id": @0, @"result": @"loaded"});
 }
