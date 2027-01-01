@@ -56,29 +56,7 @@ struct MainView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        page
-            .ignoresSafeArea(.container, edges: .top)
-            .navigationTitle(tool?.title ?? filter.title)
-            .onChange(of: tool) { model.session.noteActivity() }
-            .onChange(of: selection) { model.session.noteActivity() }
-            .onChange(of: choice) { model.session.noteActivity() }
-            .onChange(of: search) { model.session.noteActivity() }
-            // Chosen here or in the View menu. The first row of the new list is selected by name: by date, a save from
-            // Chrome or a sync moves rows, and Return must not move with them.
-            .onChange(of: model.loginOrder) {
-                choose(sections.first?.items.first?.id)
-                // Its actions are those of the item that was selected before.
-                if showsActions { closeActions() }
-                model.session.noteActivity()
-            }
-            .onChange(of: showsActions) { model.session.noteActivity() }
-            .onChange(of: editor?.id) { model.session.noteActivity() }
-            .onChange(of: large?.id) { model.session.noteActivity() }
-            .onChange(of: wifi?.id) { model.session.noteActivity() }
-            // Here, not on the menu: sync can remove a tag while a tool is open. That is not the user's activity.
-            .onChange(of: tags) {
-                if case .tag(let tag) = filter, !tags.contains(tag) { filter = .all }
-            }
+        watchedPage
             .sheet(item: $editor, onDismiss: focusSearch) { target in
                 Group {
                     switch target {
@@ -122,6 +100,33 @@ struct MainView: View {
                     .privacyCover()
             }
             .errorAlert($errorMessage)
+    }
+
+    /// Apart from the sheets: the compiler gives up on both in one expression.
+    private var watchedPage: some View {
+        page
+            .ignoresSafeArea(.container, edges: .top)
+            .navigationTitle(tool?.title ?? filter.title)
+            .onChange(of: tool) { model.session.noteActivity() }
+            .onChange(of: selection) { model.session.noteActivity() }
+            .onChange(of: choice) { model.session.noteActivity() }
+            .onChange(of: search) { model.session.noteActivity() }
+            // Chosen here or in the View menu. The first row of the new list is selected by name: by date, a save from
+            // Chrome or a sync moves rows, and Return must not move with them.
+            .onChange(of: model.loginOrder) {
+                choose(sections.first?.items.first?.id)
+                // Its actions are those of the item that was selected before.
+                if showsActions { closeActions() }
+                model.session.noteActivity()
+            }
+            .onChange(of: showsActions) { model.session.noteActivity() }
+            .onChange(of: editor?.id) { model.session.noteActivity() }
+            .onChange(of: large?.id) { model.session.noteActivity() }
+            .onChange(of: wifi?.id) { model.session.noteActivity() }
+            // Here, not on the menu: sync can remove a tag while a tool is open. That is not the user's activity.
+            .onChange(of: tags) {
+                if case .tag(let tag) = filter, !tags.contains(tag) { filter = .all }
+            }
     }
 
     private func openImport(_ result: Result<URL, any Error>) {

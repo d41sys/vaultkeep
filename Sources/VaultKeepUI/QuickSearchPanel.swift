@@ -163,7 +163,9 @@ struct QuickSearchKeysSection: View {
         Section {
             LabeledContent {
                 HStack(spacing: VKSpace.xs) {
-                    Button(action: isRecording ? stop : record) {
+                    Button {
+                        if isRecording { stop() } else { record() }
+                    } label: {
                         if isRecording {
                             Text("Press the keys…")
                         } else if let hotKey = panel.hotKey {
@@ -172,14 +174,10 @@ struct QuickSearchKeysSection: View {
                             Text("Set Shortcut…")
                         }
                     }
-                    .accessibilityLabel(isRecording ? "Press the keys, or Escape to cancel"
-                                        : panel.hotKey.map { "Shortcut for quick search: \($0.spoken). Change" } ?? "Set the shortcut for quick search")
+                    .accessibilityLabel(spokenTitle)
                     .help(isRecording ? "Escape cancels" : "Choose the keys")
                     if panel.hotKey != nil, !isRecording {
-                        VKIconButton(title: "Remove the shortcut", systemImage: "xmark.circle.fill") {
-                            refusal = nil
-                            try? panel.choose(nil)
-                        }
+                        VKIconButton(title: "Remove the shortcut", systemImage: "xmark.circle.fill", action: remove)
                     }
                 }
             } label: {
@@ -195,6 +193,17 @@ struct QuickSearchKeysSection: View {
         }
         .onDisappear(perform: stop)
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in stop() }
+    }
+
+    private var spokenTitle: String {
+        if isRecording { return "Press the keys, or Escape to cancel" }
+        guard let hotKey = panel.hotKey else { return "Set the shortcut for quick search" }
+        return "Shortcut for quick search: \(hotKey.spoken). Change"
+    }
+
+    private func remove() {
+        refusal = nil
+        try? panel.choose(nil)
     }
 
     private func record() {

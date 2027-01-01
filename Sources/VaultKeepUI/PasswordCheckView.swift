@@ -143,24 +143,26 @@ struct PasswordCheckView: View {
     /// What solves the problem of a row, apart from the commands that every login has.
     private func solutions(_ finding: PasswordFinding) -> [VKAction] {
         let login = finding.login
-        let found: [VKAction?] = switch finding.problem {
-        case .exposed, .reused, .weak: []
-        case .insecure(let website): [VKAction(title: "Use HTTPS", systemImage: "lock") { secure([website]) }]
-        case .withoutCode(let site): [
-            site.instructions.map { page in
-                VKAction(title: "Open Instructions", systemImage: "questionmark.circle") {
+        switch finding.problem {
+        case .exposed, .reused, .weak:
+            return []
+        case .insecure(let website):
+            return [VKAction(title: "Use HTTPS", systemImage: "lock") { secure([website]) }]
+        case .withoutCode(let site):
+            var found: [VKAction] = []
+            if let page = site.instructions {
+                found.append(VKAction(title: "Open Instructions", systemImage: "questionmark.circle") {
                     model.session.noteActivity()
                     openURL(page)
-                }
-            },
-            VKAction(title: "I Have It Elsewhere", systemImage: "eye.slash") {
+                })
+            }
+            found.append(VKAction(title: "I Have It Elsewhere", systemImage: "eye.slash") {
                 let before = codesElsewhere
                 setCodesElsewhere(before.union([login.id]))
                 status.show("Hidden: \(login.title.value)") { setCodesElsewhere(before) }
-            },
-        ]
+            })
+            return found
         }
-        return found.compactMap(\.self)
     }
 }
 
