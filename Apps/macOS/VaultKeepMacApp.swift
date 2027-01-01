@@ -32,7 +32,6 @@ struct VaultKeepMacApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(MacWindowSize.initial)
-        .defaultLaunchBehavior(appDelegate.isOpenedAtLogin ? .suppressed : .automatic)
         .commands {
             // The app never looks for a new version itself: this only hands the page to the browser. Not "/latest",
             // which leaves out pre-releases.
@@ -175,12 +174,6 @@ struct VaultKeepMacApp: App {
 
 private final class AppDelegate: NSObject, NSApplicationDelegate {
     var model: AppModel?
-    /// Then only the menu bar icon appears.
-    private(set) var isOpenedAtLogin = false
-
-    func applicationWillFinishLaunching(_ notification: Notification) {
-        isOpenedAtLogin = LoginItem.isOpeningAtLogin
-    }
 
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls { model?.codeLinks.receive(url) }

@@ -1,13 +1,12 @@
 #if os(macOS)
 import AppKit
-import Carbon
 import Observation
 import ServiceManagement
 import SwiftUI
 import VaultBrowser
 
 /// Whether macOS opens the app at login. The system keeps this, and the user can change it in System Settings too, so it
-/// is asked each time and never stored.
+/// is asked each time and never stored. SwiftUI opens no window in an app that is started this way.
 @MainActor
 @Observable
 public final class LoginItem {
@@ -53,13 +52,6 @@ public final class LoginItem {
             // In the list now, and waiting for the user: the section says so.
             guard service.status() == .requiresApproval else { throw error }
         }
-    }
-
-    /// Whether the system is opening the app right now because the user logged in. Only true until the app has
-    /// finished launching.
-    public static var isOpeningAtLogin: Bool {
-        guard let event = NSAppleEventManager.shared().currentAppleEvent, event.eventID == AEEventID(kAEOpenApplication) else { return false }
-        return event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == OSType(keyAELaunchedAsLogInItem)
     }
 }
 
