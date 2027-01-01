@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import ScreenCaptureKit
+import VideoToolbox
 
 /// Takes one picture of a window the user picks in the system's own picker. The system hands over that window and
 /// nothing else, so the app never asks for the permission to record the screen.
@@ -52,17 +53,60 @@ extension WindowPicker: SCContentSharingPickerObserver {
 
     public nonisolated func contentSharingPicker(_ picker: SCContentSharingPicker,
                                                  didUpdateWith filter: SCContentFilter, for stream: SCStream?) {
+        WindowFrame { picture in
+            Task { @MainActor in self.finish(picture.map { .success($0) } ?? .failure(Failure.noPicture)) }
+        }.take(filter)
+    }
+}
+
+/// The first frame of a stream, which then ends. A single picture, `SCScreenshotManager`, would need the permission to
+/// record the screen even for a window the user picked; a stream of that window does not.
+private final class WindowFrame: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    /// Everything but `take` runs here.
+    private let queue = DispatchQueue(label: "WindowFrame")
+    private var stream: SCStream?
+    private var answer: ((CGImage?) -> Void)?
+
+    init(_ answer: @escaping @Sendable (CGImage?) -> Void) { self.answer = answer }
+
+    func take(_ filter: SCContentFilter) {
         let configuration = SCStreamConfiguration()
         let scale = CGFloat(filter.pointPixelScale)
         configuration.width = Int(filter.contentRect.width * scale)
         configuration.height = Int(filter.contentRect.height * scale)
+        configuration.pixelFormat = kCVPixelFormatType_32BGRA
         // It could cover the code.
         configuration.showsCursor = false
-        SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) { picture, _ in
-            Task { @MainActor in
-                self.finish(picture.map { .success($0) } ?? .failure(Failure.noPicture))
-            }
+        let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
+        self.stream = stream
+        do { try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue) } catch {
+            return queue.async { self.end(with: nil) }
         }
+        stream.startCapture { error in
+            guard error != nil else { return }
+            self.queue.async { self.end(with: nil) }
+        }
+        // A window that is not drawn, such as a minimized one, may never send a frame. This also keeps `self` until then.
+        queue.asyncAfter(deadline: .now() + 5) { self.end(with: nil) }
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard let pixels = buffer.imageBuffer else { return }
+        var picture: CGImage?
+        VTCreateCGImageFromCVPixelBuffer(pixels, options: nil, imageOut: &picture)
+        end(with: picture)
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: any Error) {
+        queue.async { self.end(with: nil) }
+    }
+
+    private func end(with picture: CGImage?) {
+        guard let answer else { return }
+        self.answer = nil
+        stream?.stopCapture { _ in }
+        stream = nil
+        answer(picture)
     }
 }
 #endif
