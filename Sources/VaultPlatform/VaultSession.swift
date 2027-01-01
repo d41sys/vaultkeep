@@ -438,7 +438,7 @@ public final class VaultSession {
         try? save()
     }
 
-    /// Saves many changes at once, for an import: a backup first, then one save, all off the main actor, so that the
+    /// Saves many changes at once: for an import a backup first, then one save, all off the main actor, so that the
     /// window stays responsive. Returns the logins that were added. Throws if it cannot be done, and then none of the
     /// changes are in the vault.
     ///
@@ -447,6 +447,7 @@ public final class VaultSession {
     /// not stop the save, and the session stays locked. If nothing is saved then, `lostChanges` says so.
     @discardableResult
     public func apply<Result: Sendable>(
+        backingUp: Bool = true,
         _ changes: @escaping @Sendable (UnlockedVault) throws -> (LoginBatch, Result)?
     ) async throws -> (result: Result, added: [Credential])? {
         let vault = try unlockedVault()
@@ -462,12 +463,12 @@ public final class VaultSession {
             if outcome == nil, self.vault !== vault { noteLostChanges(since: start) }
         }
         do {
-            outcome = try await Self.saveBatch(store: store, key: key, changes)
+            outcome = try await Self.saveBatch(store: store, key: key, backingUp: backingUp, changes)
         } catch let error where [.damaged, .wrongPasswordOrCorrupted].contains(error as? VaultError)
             || (error as? CocoaError)?.code == .fileReadNoSuchFile {
             // A damaged or missing file is written again from memory first.
             try ensureSaved()
-            outcome = try await Self.saveBatch(store: store, key: key, changes)
+            outcome = try await Self.saveBatch(store: store, key: key, backingUp: backingUp, changes)
         }
         guard let outcome else { return nil }
         if !outcome.saved.isEmpty {
@@ -504,6 +505,17 @@ public final class VaultSession {
         return Array(zip(done.result, done.added))
     }
 
+    /// Makes one change to several items in one save, or to none of them if that fails. Returns what changed, whose `undo`
+    /// takes it back. No backup of its own: every change can be taken back.
+    @discardableResult
+    public func make(_ edits: ItemEdits) async throws -> ItemEdits {
+        let done = try await apply(backingUp: false) { vault in
+            let effective = vault.effective(edits)
+            return (LoginBatch(edits: effective), effective)
+        }
+        return done?.result ?? ItemEdits(edits.change, of: [])
+    }
+
     private struct BatchOutcome<Result: Sendable>: Sendable {
         let result: Result
         let added: [Credential]
@@ -511,14 +523,15 @@ public final class VaultSession {
     }
 
     private nonisolated static func saveBatch<Result: Sendable>(
-        store: VaultStore, key: Data, _ changes: @Sendable (UnlockedVault) throws -> (LoginBatch, Result)?
+        store: VaultStore, key: Data, backingUp: Bool,
+        _ changes: @Sendable (UnlockedVault) throws -> (LoginBatch, Result)?
     ) async throws -> BatchOutcome<Result>? {
         let copy = try UnlockedVault.open(store.load(), vaultKey: key)
         guard let (batch, result) = try changes(copy) else { return nil }
-        guard !batch.added.isEmpty || !batch.updated.isEmpty else {
+        guard !batch.isEmpty else {
             return BatchOutcome(result: result, added: [], saved: [])
         }
-        try store.makeBackup(of: copy)
+        if backingUp { try store.makeBackup(of: copy) }
         let before = copy.sequence
         let added = copy.apply(batch)
         try store.save(copy)

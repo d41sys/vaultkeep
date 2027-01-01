@@ -28,7 +28,11 @@ struct MainView: View {
     @State private var tool: VaultTool?
     @State private var filter = VaultFilter.all
     @State private var search = ""
+    /// Change it with `choose`, unless `choice` stays.
     @State private var selection: VaultItem.ID?
+    @State private var choice = ItemChoice()
+    /// One change to several items at a time.
+    @State private var isChangingSeveral = false
     @State private var editor: EditorTarget?
     @State private var large: LargeSecret?
     @State private var isPairing = false
@@ -39,6 +43,7 @@ struct MainView: View {
     /// Here and not in the page, so that going back to the search does not lose what was pasted.
     @State private var pasteConversation = PasteConversation()
     @FocusState private var searchFocused: Bool
+    @FocusState private var isTagFocused: Bool
     @Environment(\.openURL) private var openURL
     @Environment(\.openSettings) private var openSettings
     @Environment(\.controlActiveState) private var controlActiveState
@@ -50,11 +55,12 @@ struct MainView: View {
             .navigationTitle(tool?.title ?? filter.title)
             .onChange(of: tool) { model.session.noteActivity() }
             .onChange(of: selection) { model.session.noteActivity() }
+            .onChange(of: choice) { model.session.noteActivity() }
             .onChange(of: search) { model.session.noteActivity() }
             // Chosen here or in the View menu. The first row of the new list is selected by name: by date, a save from
             // Chrome or a sync moves rows, and Return must not move with them.
             .onChange(of: model.loginOrder) {
-                selection = sections.first?.items.first?.id
+                choose(sections.first?.items.first?.id)
                 // Its actions are those of the item that was selected before.
                 if showsActions { closeActions() }
                 model.session.noteActivity()
@@ -193,24 +199,31 @@ struct MainView: View {
         let sections = sections
         let items = sections.flatMap(\.items)
         let current = current(in: items)
-        let actions = current.map(actions) ?? []
+        let chosen = chosen(in: items)
+        let actions = chosen.isEmpty ? current.map(actions) ?? [] : self.actions(for: chosen)
         // Where no section says it.
         let marksFavorites = filter != .favorites && (filter != .all || !query.isEmpty)
         return VStack(spacing: 0) {
-            searchHeader(items: items, current: current)
+            searchHeader(items: items, current: current, hasChoice: !chosen.isEmpty)
             Group {
                 if current != nil || !items.isEmpty {
                     HStack(spacing: 0) {
-                        VKSelectableList(rows: VKSelectableRows(sections: sections, selection: current?.id, onSelect: select,
-                                                                onOpen: { self.actions(for: $0).first?.perform() }) { item, _ in
+                        VKSelectableList(rows: VKSelectableRows(sections: sections, selection: current?.id,
+                                                                chosen: Set(chosen.map { .login($0.id) }), onSelect: select,
+                                                                onOpen: open) { item, _ in
                             VaultItemRow(item: item, marksFavorite: marksFavorites)
                         } menu: { item in
-                            VKActionMenuItems(actions: self.actions(for: item))
+                            VKActionMenuItems(actions: isChosen(item, in: chosen) ? actions : self.actions(for: item))
                         }, order: model.loginOrder)
                         .frame(width: VKLayout.listWidth)
                         Divider()
                         Group {
-                            if let current {
+                            if !chosen.isEmpty {
+                                ChosenItemsView(items: chosen, actions: actions.filter { $0.title != Self.tagsTitle },
+                                                isTagFocused: $isTagFocused, onActivity: model.session.noteActivity,
+                                                onAddTag: { addTag($0, to: chosen) },
+                                                onRemoveTag: { make(.removeTag($0), of: chosen) }, onLeave: focusSearch)
+                            } else if let current {
                                 detail(current, isVaultEmpty: model.items.isEmpty)
                             } else {
                                 VKMessage(title: "Nothing selected",
@@ -227,18 +240,25 @@ struct MainView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .vkBelowHeader()
-            VKActionBar(actions: barActions(actions), bindsShortcuts: false) {
+            VKActionBar(actions: barActions(actions, hasChoice: !chosen.isEmpty), bindsShortcuts: false) {
                 VKStatusSwitcher(status: status) { appMenu }
             }
         }
-        .overlay(alignment: .bottomTrailing) { actionPanel(title: current?.title ?? "", actions: actions) }
+        .overlay(alignment: .bottomTrailing) { actionPanel(title: chosen.isEmpty ? current?.title ?? "" : "\(chosen.count) items",
+                                                              actions: actions) }
+        .background { selectAllButton }
         .focusedOnAppear($searchFocused)
         // Sync can take away the item whose actions are open.
-        .onChange(of: current == nil) { if current == nil, showsActions { closeActions() } }
+        .onChange(of: current == nil && chosen.isEmpty) { if current == nil, chosen.isEmpty, showsActions { closeActions() } }
+        // Whatever hides an item, the filter or a change, also takes it out of the choice.
+        .onChange(of: items.map(\.id)) {
+            if let left = choice.keep(Self.logins(in: items)) { selection = .login(left) }
+        }
+        .onChange(of: chosen.count) { if !chosen.isEmpty { announce("\(chosen.count) items selected") } }
         .onChange(of: model.loginCommandRequest) { _, request in
             // Every window sees the request; it is meant for the one in front, and not while a sheet covers it.
             guard let request, controlActiveState == .key, !hasOpenSheet else { return }
-            run(request.command, on: current)
+            run(request.command, on: current, chosen: chosen)
         }
     }
 
@@ -246,12 +266,64 @@ struct MainView: View {
         VaultItem.current(selection, in: items, saved: model.credential)
     }
 
-    private func searchHeader(items: [VaultItem], current: VaultItem?) -> some View {
+    private static func logins(in items: [VaultItem]) -> [UUID] {
+        items.compactMap { if case .login(let credential) = $0 { credential.id } else { nil } }
+    }
+
+    /// The items selected together, in the order of the list. None while only one row is selected.
+    private func chosen(in items: [VaultItem]) -> [Credential] {
+        guard !choice.ids.isEmpty else { return [] }
+        let chosen = items.compactMap { item -> Credential? in
+            if case .login(let credential) = item, choice.ids.contains(credential.id) { credential } else { nil }
+        }
+        return chosen.count > 1 ? chosen : []
+    }
+
+    private func isChosen(_ item: VaultItem, in chosen: [Credential]) -> Bool {
+        if case .login(let credential) = item { chosen.contains { $0.id == credential.id } } else { false }
+    }
+
+    /// Selects one row, or none, and lets go of a choice of several.
+    private func choose(_ id: VaultItem.ID?) {
+        selection = id
+        choice = ItemChoice()
+    }
+
+    /// Takes the rows from where the choice began to `id` into it. Tools are never part of it.
+    private func extendChoice(to id: VaultItem.ID) {
+        let items = sections.flatMap(\.items)
+        guard case .login(let id) = id else { return }
+        choice.extend(to: id, selected: selectedLogin(in: items), in: Self.logins(in: items))
+        selection = .login(id)
+    }
+
+    private func selectedLogin(in items: [VaultItem]) -> UUID? {
+        guard case .login(let credential) = current(in: items), items.contains(where: { $0.id == .login(credential.id) })
+        else { return nil }
+        return credential.id
+    }
+
+    /// ⌘A, before the Edit menu's Select All. Text that is typed and not selected yet comes first, as in any field.
+    private var selectAllButton: some View {
+        Button("Select All Items") {
+            if let text = NSApp.keyWindow?.firstResponder as? NSTextView, !text.string.isEmpty,
+               showsActions || text.selectedRange().length < (text.string as NSString).length {
+                text.selectAll(nil)
+            } else if !showsActions {
+                choice = ItemChoice(Self.logins(in: sections.flatMap(\.items)))
+            }
+        }
+        .keyboardShortcut("a", modifiers: .command)
+        .opacity(0)
+        .accessibilityHidden(true)
+    }
+
+    private func searchHeader(items: [VaultItem], current: VaultItem?, hasChoice: Bool) -> some View {
         VKHeader {
             TextField("Search items and tools…", text: Binding(get: { search }, set: {
                 guard $0 != search else { return }
                 search = $0
-                selection = nil
+                choose(nil)
             }))
             .accessibilityLabel("Search items and tools")
             .textFieldStyle(.plain)
@@ -259,21 +331,30 @@ struct MainView: View {
             .focused($searchFocused)
             .onSubmit {
                 // Computed again: the field may keep this closure from before the selection moved.
-                if let current = self.current(in: self.sections.flatMap(\.items)) {
+                if !choice.ids.isEmpty {
+                    // No one thing to copy.
+                    NSSound.beep()
+                } else if let current = self.current(in: self.sections.flatMap(\.items)) {
                     self.actions(for: current).first?.perform()
                 }
             }
-            .vkMovesSelection(from: current?.id, in: items.map(\.id)) { selection = $0 }
+            .vkMovesSelection(from: current?.id, in: items.map(\.id), extend: extendChoice, select: choose)
             .onKeyPress(.escape) {
+                if hasChoice {
+                    choose(selection)
+                    return .handled
+                }
                 guard !search.isEmpty else { return .ignored }
                 search = ""
-                selection = nil
+                choose(nil)
                 return .handled
             }
             if !search.isEmpty {
-                VKIconButton(title: "Clear search", systemImage: "xmark.circle.fill", shortcut: .cancelAction) {
+                VKIconButton(title: "Clear search", systemImage: "xmark.circle.fill",
+                             // Esc lets go of several items first.
+                             shortcut: hasChoice ? nil : .cancelAction) {
                     search = ""
-                    selection = nil
+                    choose(nil)
                     focusSearch()
                 }
             }
@@ -288,6 +369,7 @@ struct MainView: View {
         let tags = tags
         let chosen = Binding(get: { filter }, set: {
             filter = $0
+            // Not `choose`: what the new list shows too stays chosen.
             selection = nil
             model.session.noteActivity()
         })
@@ -388,10 +470,12 @@ struct MainView: View {
 
     // MARK: Actions
 
-    private func barActions(_ actions: [VKAction]) -> [VKAction] {
+    /// The first action is what Return does, which for several items is nothing.
+    private func barActions(_ actions: [VKAction], hasChoice: Bool) -> [VKAction] {
         guard let primary = actions.first else { return [] }
-        return [primary, VKAction(title: "Actions", systemImage: "command",
-                                  shortcut: LoginCommand.showActions.shortcut, perform: toggleActions)]
+        let all = VKAction(title: "Actions", systemImage: "command", shortcut: LoginCommand.showActions.shortcut,
+                           perform: toggleActions)
+        return hasChoice ? [all] : [primary, all]
     }
 
     @ViewBuilder
@@ -478,9 +562,37 @@ struct MainView: View {
         }
     }
 
-    private func run(_ command: LoginCommand, on item: VaultItem?) {
-        if command == .showActions, item != nil {
+    private static let tagsTitle = "Add or Remove Tags…"
+
+    /// What can be done with several items at once.
+    private func actions(for chosen: [Credential]) -> [VKAction] {
+        let isFavorite = chosen.allSatisfy(\.favorite.value), isArchived = chosen.allSatisfy(\.archived.value)
+        return [
+            VKAction(title: isFavorite ? "Remove from Favorites" : "Add to Favorites",
+                     systemImage: isFavorite ? "star.slash" : "star", shortcut: LoginCommand.toggleFavorite.shortcut) {
+                make(.setFavorite(!isFavorite), of: chosen)
+            },
+            VKAction(title: isArchived ? "Unarchive" : "Archive",
+                     systemImage: isArchived ? "tray.and.arrow.up" : "archivebox",
+                     shortcut: LoginCommand.toggleArchive.shortcut) {
+                make(.setArchived(!isArchived), of: chosen)
+            },
+            VKAction(title: Self.tagsTitle, systemImage: "tag") { Task { isTagFocused = true } },
+            VKAction(title: "Delete", systemImage: "trash", shortcut: LoginCommand.delete.shortcut, group: 1,
+                     isDestructive: true) {
+                if !NSEvent.isHeldKey { make(.setDeleted(true), of: chosen) }
+            },
+        ]
+    }
+
+    private func run(_ command: LoginCommand, on item: VaultItem?, chosen: [Credential]) {
+        if command == .showActions, item != nil || !chosen.isEmpty {
             toggleActions()
+        } else if !chosen.isEmpty {
+            guard let action = actions(for: chosen).first(where: { $0.shortcut == command.shortcut && $0.shortcut != nil })
+            else { return NSSound.beep() }
+            if showsActions { closeActions() }
+            action.perform()
         } else if case .login(let credential) = item, let action = action(command, for: credential) {
             if showsActions { closeActions() }
             action.perform()
@@ -491,9 +603,21 @@ struct MainView: View {
 
     private func select(_ item: VaultItem) {
         model.session.noteActivity()
-        selection = item.id
+        let items = sections.flatMap(\.items), modifiers = NSEvent.modifierFlags
+        if case .login(let credential) = item, modifiers.contains(.shift) {
+            extendChoice(to: .login(credential.id))
+        } else if case .login(let credential) = item, modifiers.contains(.command) {
+            selection = .login(choice.toggle(credential.id, selected: selectedLogin(in: items)))
+        } else {
+            choose(item.id)
+        }
         focusSearch()
         if case .tool(let tool) = item { open(tool) }
+    }
+
+    /// A double click. Two quick clicks that choose several items are none.
+    private func open(_ item: VaultItem) {
+        if NSEvent.modifierFlags.isDisjoint(with: [.shift, .command]) { actions(for: item).first?.perform() }
     }
 
     private func open(_ tool: VaultTool) {
@@ -513,7 +637,7 @@ struct MainView: View {
             if !credential.matches(search) { search = "" }
             filter = filter.showing(credential)
         }
-        selection = .login(id)
+        choose(.login(id))
     }
 
     private func copy(_ value: String, _ name: String) {
@@ -526,7 +650,7 @@ struct MainView: View {
     }
 
     private func setFavorite(_ isFavorite: Bool, for id: UUID) {
-        selection = .login(id)
+        choose(.login(id))
         reportingErrors(to: $errorMessage) { try model.session.setFavorite(isFavorite, for: id) }
     }
 
@@ -537,9 +661,9 @@ struct MainView: View {
         reportingErrors(to: $errorMessage) {
             try change.make(in: model.session)
             if case .delete = change {
-                if isCurrent { selection = VaultItem.selection(afterRemoving: id, from: items) }
+                if isCurrent { choose(VaultItem.selection(afterRemoving: id, from: items)) }
             } else {
-                selection = id
+                choose(id)
             }
             status.show(change.message) { undo(change) }
         }
@@ -548,9 +672,47 @@ struct MainView: View {
     private func undo(_ change: ItemChange) {
         reportingErrors(to: $errorMessage) {
             try change.undo(in: model.session)
-            selection = .login(change.id)
+            choose(.login(change.id))
         }
         focusSearch()
+    }
+
+    private func addTag(_ typed: String, to chosen: [Credential]) {
+        let tag = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !tag.isEmpty { make(.addTag(tag), of: chosen) }
+    }
+
+    private func make(_ change: ItemEdits.Change, of chosen: [Credential]) {
+        let ids = chosen.map(\.id), list = Self.logins(in: sections.flatMap(\.items))
+        save(ItemEdits(change, of: ids)) { made in
+            if made.ids.isEmpty { status.show(made.message) } else { status.show(made.message) { undo(made) } }
+            // Not if the user has moved on meanwhile.
+            guard choice.ids == Set(ids) else { return }
+            let gone = Set(ids).subtracting(Self.logins(in: sections.flatMap(\.items)))
+            if !gone.isEmpty, let next = ItemChoice.neighbor(of: gone, in: list) { selection = .login(next) }
+        }
+    }
+
+    private func undo(_ made: ItemEdits) {
+        save(made.undo) { undone in
+            choice = ItemChoice(undone.ids)
+            if let first = undone.ids.first { selection = .login(first) }
+            focusSearch()
+        }
+    }
+
+    /// All of `edits` or, with an alert, none.
+    private func save(_ edits: ItemEdits, then: @escaping @MainActor (ItemEdits) -> Void) {
+        guard !isChangingSeveral else { return }
+        isChangingSeveral = true
+        Task {
+            defer { isChangingSeveral = false }
+            do {
+                then(try await model.session.make(edits))
+            } catch {
+                errorMessage = "Nothing was changed. \(ErrorText.message(for: error))"
+            }
+        }
     }
 }
 

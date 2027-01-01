@@ -36,19 +36,32 @@ struct LargeCharacter: Identifiable, Equatable {
     let kind: Kind
     /// `shown` stands for something that has no shape of its own.
     let isStandIn: Bool
+    /// The code of what sticks to the character and cannot be seen: who types only what is seen types another secret.
+    let hidden: String?
     var id: Int { position }
 
     init(_ character: Character, position: Int) {
         self.position = position
         let scalars = character.unicodeScalars
+        let attached = Self.isEmoji(character) ? [] : scalars.filter(Self.isInvisible)
         if let (shown, spoken) = Self.blanks[character] {
-            (self.shown, self.spoken, kind, isStandIn) = (shown, spoken, .sign, true)
-        } else if scalars.allSatisfy(Self.isInvisible) {
-            let code = scalars.map { "U+" + String(format: "%04X", $0.value) }.joined(separator: " ")
-            (shown, spoken, kind, isStandIn) = (code, Self.name(of: character) ?? code, .sign, true)
+            (self.shown, self.spoken, kind, isStandIn, hidden) = (shown, spoken, .sign, true, nil)
+        } else if attached.count == scalars.count, !attached.isEmpty {
+            let code = Self.code(attached)
+            (shown, spoken, kind, isStandIn, hidden) = (code, Self.name(of: character) ?? code, .sign, true, nil)
+        } else if !attached.isEmpty {
+            var visible = String.UnicodeScalarView()
+            visible.append(contentsOf: scalars.filter { !Self.isInvisible($0) })
+            let text = String(visible)
+            // Two signs that only the joiner made one.
+            let plain = text.count == 1 ? Self(Character(text), position: position) : nil
+            let names = attached.map { $0.properties.name?.lowercased() ?? Self.code([$0]) }
+            (shown, kind, isStandIn) = (plain?.shown ?? text, plain?.kind ?? .sign, plain?.isStandIn ?? false)
+            hidden = Self.code(attached)
+            spoken = "\(plain?.spoken ?? text), followed by \(names.joined(separator: ", "))"
         } else {
             shown = String(character)
-            isStandIn = false
+            (isStandIn, hidden) = (false, nil)
             if character.isWholeNumber {
                 (kind, spoken) = (.digit, shown)
             } else if character.isLetter {
@@ -75,6 +88,17 @@ struct LargeCharacter: Identifiable, Equatable {
         if let name = names[character] { return name }
         guard character.unicodeScalars.count == 1 else { return nil }
         return character.unicodeScalars.first?.properties.name?.lowercased()
+    }
+
+    private static func code(_ scalars: [Unicode.Scalar]) -> String {
+        scalars.map { "U+" + String(format: "%04X", $0.value) }.joined(separator: " ")
+    }
+
+    /// In an emoji the joiners and selectors show, as the picture they make.
+    private static func isEmoji(_ character: Character) -> Bool {
+        let scalars = character.unicodeScalars
+        return scalars.contains { $0.properties.isEmojiPresentation || $0 == "\u{20E3}" }
+            || (scalars.contains("\u{FE0F}") && scalars.contains { $0.properties.isEmoji && !$0.isASCII })
     }
 
     private static func isInvisible(_ scalar: Unicode.Scalar) -> Bool {
@@ -174,6 +198,13 @@ private struct LargeCharacterBox: View {
                 .foregroundStyle(character.isStandIn ? AnyShapeStyle(.secondary) : AnyShapeStyle(color))
                 .minimumScaleFactor(0.5)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if let hidden = character.hidden {
+                Text(hidden)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(VKTextColor.warning)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+            }
             Text("\(character.position)")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)

@@ -26,7 +26,8 @@ public struct PasswordChange: Sendable {
     let new: Versioned<PasswordWrappedKey>
 }
 
-/// Changes that are saved together or not at all: an import, or "Save all" on the paste screen.
+/// Changes that are saved together or not at all: an import, "Save all" on the paste screen, or one change to several
+/// items.
 public struct LoginBatch: Sendable {
     public struct New: Sendable {
         public var draft: CredentialDraft
@@ -43,8 +44,16 @@ public struct LoginBatch: Sendable {
 
     public var added: [New]
     public var updated: [Update] = []
+    public var edits: ItemEdits?
+
+    public var isEmpty: Bool { added.isEmpty && updated.isEmpty && edits?.ids.isEmpty != false }
 
     public init(added: [CredentialDraft] = []) { self.added = added.map { New(draft: $0) } }
+
+    public init(edits: ItemEdits) {
+        added = []
+        self.edits = edits
+    }
 }
 
 /// A login as `VaultStore` wrote it from a copy of the vault.
@@ -424,6 +433,9 @@ public final class UnlockedVault {
     /// One of `items`.
     public subscript(id: UUID) -> Credential? { records[id].flatMap { $0.isRemoved || $0.isInTrash ? nil : $0 } }
 
+    /// One of `recentlyDeleted`.
+    func deletedItem(_ id: UUID) -> Credential? { records[id].flatMap { $0.isInTrash ? $0 : nil } }
+
     @discardableResult
     public func add(_ draft: CredentialDraft) -> Credential {
         add(draft, stamp: clock.now())
@@ -519,6 +531,11 @@ public final class UnlockedVault {
                 if changed { store(login) }
             } else {
                 others.append(add(.init(draft: update.draft, oldPasswords: update.oldPasswords), stamp: stamp))
+            }
+        }
+        if let edits = batch.edits {
+            for id in edits.ids {
+                if let item = edited(id, by: edits, stamp: stamp) { store(item) }
             }
         }
         return batch.added.map { add($0, stamp: stamp) } + others

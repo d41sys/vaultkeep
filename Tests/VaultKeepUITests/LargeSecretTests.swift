@@ -39,6 +39,20 @@ import Testing
         #expect(characters("\u{A0}\u{200B}").map(\.spoken) == ["no-break space", "zero width space"])
     }
 
+    /// What is typed without the mark is another password.
+    @Test func whatSticksToACharacterAndCannotBeSeenIsNamed() {
+        let marks: [Unicode.Scalar] = ["\u{200C}", "\u{200D}", "\u{34F}", "\u{FE0F}"]
+        for mark in marks {
+            let shown = characters("a\(mark)b")
+            #expect(shown.map(\.shown) == ["a", "b"])
+            #expect(shown.map(\.hidden) == ["U+" + String(format: "%04X", mark.value), nil])
+        }
+        #expect(characters("K\u{200C}")[0].spoken == "capital k, followed by zero width non-joiner")
+        #expect(characters("©\u{200D}®").map(\.hidden) == ["U+200D"])
+        // An accent is seen, and so are the parts of an emoji.
+        #expect(characters("\u{65}\u{301}👨‍👩‍👧❤️1️⃣🇻🇳👍🏽").allSatisfy { $0.hidden == nil })
+    }
+
     @Test func theMainSecretOfAnItem() throws {
         func secret(_ draft: CredentialDraft) throws -> LargeSecret? {
             let vault = try UnlockedVault.create(

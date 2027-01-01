@@ -13,6 +13,8 @@ struct VKRowSection<Item: Identifiable> {
 struct VKSelectableRows<Item: Identifiable, Row: View, Menu: View>: View {
     let sections: [VKRowSection<Item>]
     let selection: Item.ID?
+    /// The rows selected together, or none while `selection` is the only one.
+    var chosen: Set<Item.ID> = []
     let onSelect: (Item) -> Void
     /// Runs on a double click.
     var onOpen: ((Item) -> Void)?
@@ -25,7 +27,7 @@ struct VKSelectableRows<Item: Identifiable, Row: View, Menu: View>: View {
     @State private var restingPointer: NSPoint?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var highlighted: Item.ID? { hovered ?? selection }
+    private var highlighted: Item.ID? { hovered ?? (chosen.isEmpty ? selection : nil) }
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
@@ -42,8 +44,9 @@ struct VKSelectableRows<Item: Identifiable, Row: View, Menu: View>: View {
                 } else if index > 0 {
                     Divider().padding(VKSpace.inset)
                 }
-                ForEach(section.items) { item in
+                ForEach(Array(section.items.enumerated()), id: \.element.id) { index, item in
                     button(item)
+                        .background { if chosen.contains(item.id) { chosenFill(at: index, in: section.items) } }
                 }
             }
         }
@@ -65,8 +68,17 @@ struct VKSelectableRows<Item: Identifiable, Row: View, Menu: View>: View {
         }
     }
 
+    /// Chosen rows that touch share one shape.
+    private func chosenFill(at index: Int, in items: [Item]) -> some View {
+        let top = index > 0 && chosen.contains(items[index - 1].id) ? 0 : VKRadius.md
+        let bottom = index + 1 < items.count && chosen.contains(items[index + 1].id) ? 0 : VKRadius.md
+        return UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom,
+                                      topTrailingRadius: top)
+            .fill(VKSurface.hover)
+    }
+
     private func button(_ item: Item) -> some View {
-        let isSelected = item.id == selection, isHighlighted = item.id == highlighted
+        let isSelected = chosen.isEmpty ? item.id == selection : chosen.contains(item.id), isHighlighted = item.id == highlighted
         return Button { onSelect(item) } label: {
             row(item, isHighlighted)
                 .fontWeight(isSelected ? .semibold : nil)
@@ -152,10 +164,12 @@ extension Array where Element: Hashable {
 }
 
 extension View {
-    /// Moves a selection with the arrow keys while a text field has the keyboard.
-    func vkMovesSelection<ID: Hashable>(from current: ID?, in ids: [ID], select: @escaping (ID) -> Void) -> some View {
+    /// Moves a selection with the arrow keys while a text field has the keyboard. With Shift they call `extend`.
+    func vkMovesSelection<ID: Hashable>(from current: ID?, in ids: [ID], extend: ((ID) -> Void)? = nil,
+                                        select: @escaping (ID) -> Void) -> some View {
         onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
-            guard press.modifiers.isDisjoint(with: [.command, .option, .control, .shift]) else { return .ignored }
+            guard press.modifiers.isDisjoint(with: [.command, .option, .control]) else { return .ignored }
+            guard let select = press.modifiers.contains(.shift) ? extend : select else { return .ignored }
             // From something that is not in the list, either arrow goes to its start.
             let index = current.flatMap(ids.firstIndex)
             let next = index.map { press.key == .downArrow ? $0 + 1 : $0 - 1 } ?? 0
