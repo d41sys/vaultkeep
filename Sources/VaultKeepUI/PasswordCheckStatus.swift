@@ -21,24 +21,35 @@ struct PasswordCheckStatus {
     let nothingFound: (title: String, message: String)?
 
     init(findings: PasswordCheck, progress: PasswordChecker.Progress?, problem: PasswordChecker.Problem?,
-         lastChecked: Date?, now: Date = .now) {
+         checkedAt: ClosedRange<Date>?, now: Date = .now) {
         let checked = findings.total - findings.unchecked
         let unchecked = findings.unchecked == 1 ? "1 password is not checked and may be exposed."
             : "\(findings.unchecked.formatted()) passwords are not checked and may be exposed."
         if let progress {
             kind = .checking
             title = "Checked \(progress.checked.formatted()) of \(Self.passwords(progress.total))"
-            message = "Exposed passwords are listed when the check is over."
+            message = findings.unchecked == 0 ? "Until the check is over, you see the results from before."
+                : "Exposed passwords are listed when the check is over."
             buttonTitle = nil
         } else if findings.unchecked == 0 {
-            kind = .done
-            title = "Checked \(Self.passwords(findings.total))"
             let result = switch findings.exposed.count {
             case 0: "None is in a breach that Have I Been Pwned knows."
             case 1: "1 login has an exposed password. Change it first."
             case let count: "\(count.formatted()) logins have an exposed password. Change these first."
             }
-            message = result + (lastChecked.map { " Last checked \(Self.time($0, now: now))." } ?? "")
+            let time = checkedAt.map {
+                let first = Self.time($0.lowerBound, now: now)
+                return $0.lowerBound == $0.upperBound ? " Last checked \(first)." : " The oldest result was found \(first)."
+            } ?? ""
+            if let problem {
+                kind = .incomplete
+                title = "The new check is not complete"
+                message = "\(problem.text) \(result)\(time)"
+            } else {
+                kind = .done
+                title = "Checked \(Self.passwords(findings.total))"
+                message = result + time
+            }
             buttonTitle = "Check Again"
         } else {
             buttonTitle = "Check \(Self.passwords(findings.unchecked, capitalized: true))"
@@ -59,7 +70,7 @@ struct PasswordCheckStatus {
         }
         nothingFound = if !findings.exposed.isEmpty || !findings.reused.isEmpty || !findings.weak.isEmpty {
             nil
-        } else if findings.unchecked == 0, progress == nil {
+        } else if findings.unchecked == 0 {
             ("No problems found", "No password is weak, reused or in a breach that Have I Been Pwned knows.")
         } else {
             ("No weak or reused passwords", "Whether any is exposed is not known until all are checked.")

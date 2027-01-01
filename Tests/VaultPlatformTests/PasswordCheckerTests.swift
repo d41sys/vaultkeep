@@ -32,8 +32,22 @@ private final class RangeStub: URLProtocol {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() { Self.state.withLock { $0.stopped += 1 } }
 
+    /// Leaves this stub as the only way out.
+    static func isolate(_ configuration: URLSessionConfiguration) {
+        configuration.protocolClasses = [RangeStub.self]
+        // Should the system ever pass the stub by, it finds a proxy that nobody runs.
+        configuration.connectionProxyDictionary = [
+            "HTTPEnable": 1, "HTTPProxy": "127.0.0.1", "HTTPPort": 9,
+            "HTTPSEnable": 1, "HTTPSProxy": "127.0.0.1", "HTTPSPort": 9,
+        ]
+        // They go on while the Mac sleeps, and then end a request before the stub has seen it.
+        configuration.timeoutIntervalForRequest = 86_400
+        configuration.timeoutIntervalForResource = 86_400
+    }
+
     override func startLoading() {
         let url = request.url!
+        if url.scheme != "https" || url.host() != "api.pwnedpasswords.com" { Issue.record("Asked \(url.host() ?? "nobody")") }
         let answer = Self.state.withLock { state in
             state.requests.append(request)
             return state.answer(url.lastPathComponent)
@@ -94,7 +108,7 @@ private final class RangeStub: URLProtocol {
         try folder.store.save(vault)
         let session = folder.session()
         try await session.unlock(password: TemporaryVaultFolder.password)
-        let checker = PasswordChecker(session: session, stub: RangeStub.self)
+        let checker = PasswordChecker(session: session, configure: RangeStub.isolate)
         checker.open()
         await checker.looking?.value
         return (session, checker)
@@ -140,7 +154,7 @@ private final class RangeStub: URLProtocol {
         #expect(exposed(checker) == ["Login 1": 17])
         #expect(checker.findings?.unchecked == 0)
         #expect(checker.problem == nil)
-        #expect(checker.lastChecked != nil)
+        #expect(checker.checkedAt != nil)
     }
 
     /// Two passwords whose hashes begin alike, found by trying numbers.
@@ -191,7 +205,7 @@ private final class RangeStub: URLProtocol {
         #expect(checker.problem == problem)
         #expect(checker.findings?.unchecked == 40)
         #expect(RangeStub.requests.count <= 4)
-        #expect(checker.lastChecked == nil)
+        #expect(checker.checkedAt == nil)
     }
 
     @Test(arguments: [(URLError.Code.notConnectedToInternet, PasswordChecker.Problem.offline),
@@ -248,9 +262,9 @@ private final class RangeStub: URLProtocol {
         session.lock()
         #expect(checker.progress == nil)
         #expect(checker.findings == nil)
-        #expect(checker.lastChecked == nil)
+        #expect(checker.checkedAt == nil)
         await running?.value
-        #expect(checker.progress == nil && checker.problem == nil && checker.lastChecked == nil)
+        #expect(checker.progress == nil && checker.problem == nil && checker.checkedAt == nil)
         await settle { RangeStub.state.withLock { $0.stopped } == 2 }
         #expect(RangeStub.state.withLock { $0.stopped } == 2)
 
@@ -318,11 +332,72 @@ private final class RangeStub: URLProtocol {
         #expect(exposed(checker) == ["Login 1": 9])
     }
 
+    @Test func checkingAgainKeepsAnAnswerUntilTheNextOneIsThere() async throws {
+        let (_, checker) = try await start(["alpha-1", "beta-2"])
+        answer { Self.lines($0, exposed: ["alpha-1": 5, "beta-2": 9]) }
+        await check(checker)
+        let first = try #require(checker.checkedAt)
+        #expect(first.lowerBound == first.upperBound)
+
+        let broken = String(Self.hash("alpha-1").prefix(5))
+        answer { $0 == broken ? .error(.notConnectedToInternet) : Self.lines($0) }
+        await check(checker)
+        #expect(checker.problem == .offline)
+        #expect(checker.findings?.unchecked == 0)
+        #expect(exposed(checker) == ["Login 0": 5])
+        // One result is as old as the first check.
+        #expect(checker.checkedAt?.lowerBound == first.lowerBound)
+        #expect(try #require(checker.checkedAt).upperBound > first.upperBound)
+    }
+
+    @Test(arguments: [false, true]) func anAnswerGoesWithTheLastLoginThatHasThePassword(isOpen: Bool) async throws {
+        let (session, checker) = try await start(["alpha-1", "beta-2"])
+        answer { Self.lines($0) }
+        await check(checker)
+        if !isOpen { checker.close() }
+        let login = try #require(session.vault?.credentials.first { $0.password.value == "alpha-1" })
+        try session.delete(login.id)
+        await checker.looking?.value
+        // With the password back, it is not known.
+        try session.add(CredentialDraft(title: "New", password: "alpha-1"))
+        checker.open()
+        await checker.looking?.value
+        #expect(checker.findings?.total == 2)
+        #expect(checker.findings?.unchecked == 1)
+    }
+
+    @Test func anOldFailureIsNotShownAgain() async throws {
+        let (session, checker) = try await start(["alpha-1"])
+        answer { _ in .error(.notConnectedToInternet) }
+        await check(checker)
+        #expect(checker.problem == .offline)
+        checker.close()
+        checker.open()
+        #expect(checker.problem == nil)
+
+        await check(checker)
+        #expect(checker.problem == .offline)
+        try session.add(CredentialDraft(title: "New", password: "beta-2"))
+        #expect(checker.problem == nil)
+    }
+
+    /// Without the stub there is no way out either. The name is one that no server can ever have.
+    @Test func aRequestThatPassesTheStubByGoesNowhere() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        RangeStub.isolate(configuration)
+        configuration.protocolClasses = []
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let error = await #expect(throws: (any Error).self) { try await session.data(from: URL(string: "https://vaultkeep.invalid/")!) }
+        // The proxy, and not the name, is what failed.
+        #expect((error as? NSError)?.code == Int(CFNetworkErrors.cfErrorHTTPSProxyConnectionFailure.rawValue))
+    }
+
     @Test func anEmptyVaultAsksNothing() async throws {
         let (_, checker) = try await start([])
         await check(checker)
         #expect(RangeStub.requests.isEmpty)
-        #expect(checker.progress == nil && checker.lastChecked == nil)
+        #expect(checker.progress == nil && checker.checkedAt == nil)
         #expect(checker.findings?.total == 0)
     }
 }

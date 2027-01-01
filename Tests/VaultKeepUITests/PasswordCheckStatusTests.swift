@@ -13,10 +13,11 @@ import Testing
     }
 
     private func status(_ passwords: [String], answers: [String: Int] = [:], progress: PasswordChecker.Progress? = nil,
-                        problem: PasswordChecker.Problem? = nil) -> PasswordCheckStatus {
+                        problem: PasswordChecker.Problem? = nil,
+                        checkedAt: ClosedRange<Date>? = nil) -> PasswordCheckStatus {
         let findings = PasswordCheck(passwords.map(login),
                                      answers: Dictionary(uniqueKeysWithValues: answers.map { (Data($0.utf8), $1) }))
-        return PasswordCheckStatus(findings: findings, progress: progress, problem: problem, lastChecked: .now)
+        return PasswordCheckStatus(findings: findings, progress: progress, problem: problem, checkedAt: checkedAt)
     }
 
     private let good = ["k7#Qv-9pLw2x", "n3w-R4ndom-value"]
@@ -25,7 +26,7 @@ import Testing
         #expect(status(good).nothingFound?.title == "No weak or reused passwords")
         #expect(status(good, answers: [good[0]: 0]).nothingFound?.title == "No weak or reused passwords")
         #expect(status(good, answers: [good[0]: 0], problem: .offline).nothingFound?.title == "No weak or reused passwords")
-        #expect(status(good, answers: [good[0]: 0, good[1]: 0], progress: .init(total: 2)).nothingFound?.title
+        #expect(status(good, answers: [good[0]: 0], progress: .init(total: 1)).nothingFound?.title
             == "No weak or reused passwords")
         #expect(status(good, answers: [good[0]: 0, good[1]: 0]).nothingFound?.title == "No problems found")
         #expect(status(good, answers: [good[0]: 0, good[1]: 4]).nothingFound == nil)
@@ -49,6 +50,25 @@ import Testing
         #expect(changed.title == "Checked 1 of 2 passwords")
         #expect(changed.message == "1 password is not checked and may be exposed.")
         #expect(changed.buttonTitle == "Check 1 Password")
+    }
+
+    @Test func checkingAgainSaysWhichResultsAreShown() {
+        let answers = [good[0]: 0, good[1]: 4]
+        let running = status(good, answers: answers, progress: .init(total: 2))
+        #expect(running.message == "Until the check is over, you see the results from before.")
+
+        let failed = status(good, answers: answers, problem: .offline)
+        #expect(failed.kind == .incomplete)
+        #expect(failed.title == "The new check is not complete")
+        #expect(failed.message.contains("not connected") && failed.message.contains("1 login has an exposed password."))
+    }
+
+    @Test func theTimeIsTrueForEveryResult() {
+        let answers = [good[0]: 0, good[1]: 0], now = Date.now
+        #expect(status(good, answers: answers, checkedAt: now...now).message.contains("Last checked at "))
+        let mixed = status(good, answers: answers, checkedAt: now.addingTimeInterval(-4 * 86_400)...now).message
+        #expect(mixed.contains("The oldest result was found on "))
+        #expect(!mixed.contains("Last checked"))
     }
 
     @Test func aLoginWithSeveralProblemsIsOnceInEachList() {

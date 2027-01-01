@@ -168,7 +168,7 @@ private struct PasswordCheckStatusView: View {
 
     var body: some View {
         let status = PasswordCheckStatus(findings: findings, progress: checker.progress, problem: checker.problem,
-                                         lastChecked: checker.lastChecked)
+                                         checkedAt: checker.checkedAt)
         VStack(spacing: 0) {
             question(status)
             if let nothing = status.nothingFound {

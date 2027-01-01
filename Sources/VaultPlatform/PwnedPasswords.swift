@@ -24,8 +24,8 @@ final class PwnedPasswords: Sendable {
 
     private let session: URLSession
 
-    /// `stub` answers in place of the network, for tests.
-    init(stub: URLProtocol.Type? = nil) {
+    /// `configure` has the last word about the connection, so that a test can cut it off from the network.
+    init(configure: (URLSessionConfiguration) -> Void) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
@@ -38,7 +38,7 @@ final class PwnedPasswords: Sendable {
         // Without a byte, and for the whole answer.
         configuration.timeoutIntervalForRequest = 15
         configuration.timeoutIntervalForResource = 60
-        if let stub { configuration.protocolClasses = [stub] }
+        configure(configuration)
         session = URLSession(configuration: configuration, delegate: RefusedRedirects(), delegateQueue: nil)
     }
 

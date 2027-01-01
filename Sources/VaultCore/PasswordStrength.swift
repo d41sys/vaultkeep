@@ -76,11 +76,11 @@ public struct PasswordStrength: Equatable, Sendable {
         guard count > 1 else { return nil }
         let names = names()
         let longest = max(common.longest, names.map(\.count).max() ?? 0)
-        // What was added stands at the ends, and never holds a letter.
+        if plain.letters == nil, let guess = guessNumber(password, names: names) { return guess }
+        // What was added stands at the ends, and never holds a letter. Symbols alone have to be half a common password.
         let (first, last, shortest) = if let letters = plain.letters {
             (letters.lowerBound, letters.upperBound, 1)
         } else {
-            // A number: any long one has some common number in it, so that one has to be at least half of it.
             (count - 1, 1, (password.unicodeScalars.count + 1) / 2)
         }
         var guess: Guess?
@@ -97,6 +97,32 @@ public struct PasswordStrength: Equatable, Sendable {
         return guess
     }
 
+    /// For a password of digits and symbols. Symbols that were added change nothing. Any long number has some common one in
+    /// it, so that one needs at least half of the digits, side by side, and not only three of them.
+    private static func guessNumber(_ password: String, names: Set<String>) -> Guess? {
+        let runs = password.unicodeScalars.split { !("0"..."9").contains($0) }.map { Plain(String($0)).characters }
+        let digits = runs.flatMap(\.self), half = (digits.count + 1) / 2
+        guard !digits.isEmpty else { return nil }
+        func has(_ run: [Unicode.Scalar], atLeast shortest: Int, in words: Set<String>, longest: Int) -> Bool {
+            run.indices.contains { start in
+                let lengths = shortest...max(shortest, min(longest, run.count - start))
+                return start + shortest <= run.count
+                    && lengths.contains { words.contains(String(String.UnicodeScalarView(run[start..<(start + $0)]))) }
+            }
+        }
+        // A phone number can be written with spaces.
+        if has(digits, atLeast: half, in: names, longest: names.map(\.count).max() ?? 0) { return .ownName }
+        let shortest = max(half, min(4, digits.count))
+        return runs.contains { has($0, atLeast: shortest, in: common.words, longest: common.longest) } ? .commonPassword : nil
+    }
+
+    /// What stands before the country in the address of a site, where anybody can have a name under it. Wider than the
+    /// list of `URLMatcher`, which decides where a password may be filled: here a mistake only costs a hint.
+    private static let registries: Set<Substring> = URLMatcher.secondLevelNames.union([
+        "ad", "asso", "ed", "gen", "go", "gob", "gouv", "govt", "gr", "gv", "ind", "lg", "ltd", "mil", "ne", "nhs", "nom",
+        "or", "pe", "plc", "re", "sch", "school", "web",
+    ])
+
     private static func names(username: String, title: String, urls: [String]) -> Set<String> {
         var names = [username, title]
         if let at = username.lastIndex(of: "@") { names.append(String(username[..<at])) }
@@ -105,7 +131,7 @@ public struct PasswordStrength: Equatable, Sendable {
             let labels = host.split(separator: ".")
             guard labels.count > 1, Int(labels[labels.count - 1]) == nil else { continue }
             let isCountrySite = labels.count > 2 && labels[labels.count - 1].count == 2
-                && URLMatcher.secondLevelNames.contains(labels[labels.count - 2])
+                && registries.contains(labels[labels.count - 2])
             let site = labels.suffix(isCountrySite ? 3 : 2)
             names.append(String(site[site.startIndex]))
             names.append(site.joined(separator: "."))
