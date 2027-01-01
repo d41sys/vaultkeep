@@ -23,7 +23,7 @@ A Backup Folder gets encrypted copies of the vault file. Whoever can read the fo
 
 ### Deleted items
 
-A deleted item stays in the vault, encrypted and with every value, for 30 days: it is in Recently Deleted. It is then in every backup, encrypted copy and Backup Folder copy made during that time, and those keep it for as long as they exist. Delete Now and Empty remove the values from the vault, not from copies made before. The vault keeps only a random identifier and the times of the changes, so that other devices remove the item too. The command line tool and Chrome never get what is in Recently Deleted.
+A deleted item goes to Recently Deleted. It stays whole, encrypted and with every value, in the vault file until it is removed: after 30 days, or when you choose Delete Now or Empty. Every backup, encrypted copy and Backup Folder copy made before the removal holds it whole too. The removal does not reach those copies: they keep the item for as long as they exist. The vault keeps only a random identifier and the times of the changes, so that other devices remove the item too. The command line tool and Chrome never get what is in Recently Deleted.
 
 If someone may have seen a password, change it at the website. Deleting the login is not enough.
 
@@ -59,7 +59,7 @@ The extension asks only for logins saved for the site of the page, so a web page
 
 ## The network
 
-VaultKeep does not use the network unless you turn on device sync or join a vault from another device. Both are experimental.
+VaultKeep does not use the network unless you turn on device sync or join a vault from another device. Both are experimental. Pairing and sync need the same version of VaultKeep on both devices. If the versions do not fit together, nothing is exchanged, and the device that shows the pairing code says so.
 
 ## The preview build
 

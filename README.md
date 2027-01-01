@@ -74,13 +74,13 @@ Each can have custom fields, tags and a favorite mark.
 
 **Archive.** Put an item there that you no longer use but want to keep. It is not listed with the others, filled in or suggested, until you take it out again.
 
-**Recently Deleted.** A deleted item stays there whole for 30 days. To get it back, open Recently Deleted and click Put Back. After 30 days, or when you choose Delete Now or Empty, it is removed from the vault for good. Backups, encrypted copies and copies in a Backup Folder that were made in the meantime still hold it.
+**Recently Deleted.** A deleted item stays there whole for 30 days. To get it back, open Recently Deleted and click Put Back. After 30 days, or when you choose Delete Now or Empty, it is removed from the vault for good. Until then it is also whole in every backup, encrypted copy and Backup Folder copy you or VaultKeep make. Removing it does not reach copies made earlier: they still hold it.
 
 ### If you come from version 0.1
 
 Version 0.2 writes the vault in a new format, from the first change you make. After that, VaultKeep 0.1 cannot open the vault. Before that change VaultKeep makes a backup of the old file, named `vault-<time>-before-<version>.vaultkeep`, in the `Backups` folder ([where that is](#your-data)). VaultKeep 0.1 can open that one.
 
-Devices that sync, which is experimental, all need version 0.2: two versions do not sync with each other. The `vaultkeep` command of version 0.1 does not work with the app of 0.2, nor the other way round.
+To pair two devices or sync them, which is experimental, both need the same version of VaultKeep. If the versions do not fit together, the device that shows the pairing code says so: update VaultKeep on both. The `vaultkeep` command of version 0.1 does not work with the app of 0.2, nor the other way round.
 
 Secure notes and cards that version 0.1 imported from 1Password stay logins with a tag. Importing the same file again does not add them a second time.
 
@@ -124,7 +124,7 @@ For any other CSV file, the first row must name the columns. You need a column f
 
 1. Unlock VaultKeep and choose File, Import, or Import a 1Password or CSV File in an empty vault.
 2. Choose the file. For a CSV file VaultKeep does not recognise, check what each column holds and click Continue.
-3. VaultKeep shows how many items it will add, complete and skip, which ones conflict with a saved login and what it cannot read.
+3. VaultKeep shows how many items it will add, complete and skip, which ones conflict with a saved item and what it cannot read.
 4. A login in the file that only adds to a saved one completes it, unless you choose otherwise. Several that complete the same login count as one and share one choice. For each conflict, keep the default or choose another: the default adds the file's login as a new one, except where the only news cannot be taken by the saved login (see below), which is skipped. Where it is offered, you can update the saved login instead.
 5. Import. VaultKeep makes a backup first and saves all items at once, or none.
 6. The file still holds your passwords in plain text. Delete it. VaultKeep offers to do that, and the file does not go to the Trash.
