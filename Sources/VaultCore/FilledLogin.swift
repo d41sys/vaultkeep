@@ -241,8 +241,9 @@ extension CredentialDraft {
         self.kind = kind
         guard kind != .login else { return false }
         let isUntitled = title.allSatisfy(\.isWhitespace)
+        if isUntitled, kind == .note { title = Self.untitledNote }
         if let clean = try? cleaned(), !clean.title.isEmpty { self = clean } else {
-            title = kind == .note ? "Secure note" : "Card"
+            title = "Card"
             if let clean = try? cleaned() { self = clean }
         }
         return isUntitled
@@ -250,12 +251,20 @@ extension CredentialDraft {
 }
 
 extension CardDetails {
-    /// Whether this has the value that `other` has for `field`, if that has one. A number is the same however it is spaced.
+    /// Whether this has the value that `other` has for `field`, if that has one. A number is the same however it is
+    /// spaced, and an expiry date with two or four digits for the year.
     func holds(_ field: ImportField, of other: CardDetails) -> Bool {
         guard let path = field.ofCard, !other[keyPath: path].isEmpty else { return true }
-        return other[keyPath: path].hasSameBytes(as: self[keyPath: path])
-            || field == .cardNumber && CardNumber(other.number) == CardNumber(number)
+        if other[keyPath: path].hasSameBytes(as: self[keyPath: path]) { return true }
+        return switch field {
+        case .cardNumber: CardNumber(other.number) == CardNumber(number)
+        case .cardExpiry: other.month != nil && other.month == month
+        default: false
+        }
     }
+
+    /// The month and the last two digits of the year it expires in, if `expiry` is a date.
+    private var month: String? { Self.expiry(expiry.filter { !$0.isWhitespace }).map { "\($0.prefix(3))\($0.suffix(2))" } }
 
     /// What the values are called in the name of the field that keeps an earlier one.
     static let names: [ImportField: String] = [

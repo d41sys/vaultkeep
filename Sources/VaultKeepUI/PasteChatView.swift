@@ -66,7 +66,7 @@ struct DraftCard: View {
         return switch item.draft.kind {
         case .login: "Login"
         case .card: "Card"
-        case .note: "Secure note"
+        case .note: CredentialDraft.untitledNote
         }
     }
 
@@ -326,10 +326,10 @@ struct SaveAllNewButton: View {
                         for (index, login) in saved {
                             open[index].settle(.saved(login.displayTitle), in: model.session)
                         }
-                        let logins = saved.count == 1 ? "1 login" : "\(saved.count) logins"
+                        let items = saved.count == 1 ? "1 item" : "\(saved.count) items"
                         // None are new if another process has saved them meanwhile.
                         announce(saved.isEmpty ? "Already in your vault"
-                                 : model.session.failedSave == nil ? "Saved \(logins)" : "\(logins) not saved yet")
+                                 : model.session.failedSave == nil ? "Saved \(items)" : "\(items) not saved yet")
                     } catch {
                         errorMessage = ErrorText.message(for: error)
                     }

@@ -6,10 +6,16 @@ import VaultCore
 
 /// The items are made up, as another program hands them over.
 @available(macOS 26.0, iOS 26.0, *)
+private func item(_ credentials: [ASImportableCredential], title: String = "Thing") -> ASImportableItem {
+    ASImportableItem(id: Data([1]), created: .now, lastModified: .now, title: title, favorite: true,
+                     credentials: credentials, tags: ["home"])
+}
+
+@available(macOS 26.0, iOS 26.0, *)
 private func map(_ credentials: [ASImportableCredential], title: String = "Thing") -> CredentialExchangeImport.Mapping {
     var mapping = CredentialExchangeImport.Mapping(drafts: [], skippedPasskeys: 0, skippedOther: 0)
-    CredentialExchangeImport.map(ASImportableItem(id: Data([1]), created: .now, lastModified: .now, title: title, favorite: true,
-                                                  credentials: credentials, tags: ["home"]), into: &mapping)
+    let item = item(credentials, title: title)
+    CredentialExchangeImport.map(item, as: CredentialExchangeImport.kind(of: item), into: &mapping)
     return mapping
 }
 
@@ -84,5 +90,29 @@ private func card(number: String = "4111111111111111", expiry: String = "2027-08
         let now = try #require(vault[saved.id])
         #expect(now.card?.code.value == "999" && now.card?.number.value == "4111111111111111")
         #expect(now.customFields.value.contains(.init(name: "Previous security code", value: "032", isSecret: true)))
+    }
+
+    /// Version 0.1 saved both as logins.
+    @Test func whatVersionOneSavedAsLoginsIsFound() throws {
+        guard #available(macOS 26.0, iOS 26.0, *) else { return }
+        let items = [item([card()], title: "Visa"), item([.note(.init(content: field("n")))], title: "Note")]
+        func drafts(_ vault: UnlockedVault) -> [CredentialDraft] {
+            let account = ASImportableAccount(id: Data([2]), userName: "", email: "", collections: [], items: items)
+            return CredentialExchangeImport.map(
+                ASExportedCredentialData(accounts: [account], formatVersion: .v1, exporterRelyingPartyIdentifier: "a.example",
+                                         exporterDisplayName: "A", timestamp: .now), against: vault).drafts
+        }
+        let vault = try UnlockedVault.create(password: "pw", kdf: TemporaryVaultFolder.kdf)
+        // A login of that name for a website is not the card.
+        vault.add(CredentialDraft(title: "Visa", urls: ["https://visa.example"], password: "pw"))
+        #expect(drafts(vault).map(\.kind) == [.card, .note])
+
+        for item in items {
+            var old = CredentialExchangeImport.Mapping(drafts: [], skippedPasskeys: 0, skippedOther: 0)
+            CredentialExchangeImport.map(item, as: .login, into: &old)
+            for draft in old.drafts { vault.add(try draft.cleaned()) }
+        }
+        #expect(drafts(vault).map(\.kind) == [.login, .login])
+        #expect(vault.newLogins(among: drafts(vault)).isEmpty)
     }
 }

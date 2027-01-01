@@ -518,6 +518,7 @@ private struct OmissionRows: View {
         case .title(let title): "The title “\(title)” is not kept"
         case .skipped: "Skipped by your choice"
         case .unreadable: names.isEmpty ? "Has more or fewer cells than there are columns" : "Cannot be read"
+        case .wrongKind: "Is of a kind VaultKeep does not know, or has card values and is not a card"
         case .empty: "Has nothing to import"
         case .attachment(let file): "Attached file \(file)"
         case .unknown(let key): "Holds “\(key)”, which VaultKeep does not know"

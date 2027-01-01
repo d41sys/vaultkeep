@@ -38,6 +38,8 @@ public struct Omission: Sendable, Equatable {
         /// The whole row, which the user left out, or which only repeats one the user left out.
         case skipped
         case unreadable
+        /// A row whose kind of item is not known, or is not the one its values are of.
+        case wrongKind
         /// Nothing in it that can be imported.
         case empty
         case attachment(String)
@@ -61,7 +63,7 @@ public struct Omission: Sendable, Equatable {
             case .fields: 2
             case .title: 3
             case .skipped: 4
-            case .unreadable: 5
+            case .unreadable, .wrongKind: 5
             case .empty: 6
             case .attachment: 7
             case .unknown, .outsideItems, .folder, .besideData: 8
@@ -100,6 +102,8 @@ public struct LoginImport: Sendable {
     /// The secure notes and cards as version 0.1 saved them from the same file, as logins, by number. The vault can still
     /// have them so.
     var asLogins: [Int: ImportPreview.Addition] = [:]
+    /// Those of `unreadable` that are so because of the kind of item they say they are.
+    var wrongKind: Set<Int> = []
     /// The numbers of the items in the trash, which are left out.
     var trashed: [Int] = []
     var attachments: [ImportAttachment] = []
@@ -198,6 +202,11 @@ public struct ImportPreview: Sendable {
             }
             if draft.isOtherCode(than: existing.totpSecret.value) { fields.append(.totp) }
             if !existing.notes.value.isEmpty, !existing.notes.value.holdsNotes(draft.notes) { fields.append(.notes) }
+            if draft.kind == .card, let card = existing.card?.details {
+                fields += ImportField.ofCard.filter { field in
+                    field.ofCard.map { !card[keyPath: $0].isEmpty } == true && !card.holds(field, of: draft.card)
+                }
+            }
             return fields
         }
 
@@ -352,7 +361,7 @@ extension LoginImport {
                                     },
                                     attachments: attachments, alwaysOmitted: [])
         var omitted = leftOut.map { Omission(nil, .column($0)) }
-        omitted += unreadable.map { .init($0, .unreadable) } + empty.map { .init($0, .empty) }
+        omitted += unreadable.map { .init($0, wrongKind.contains($0) ? .wrongKind : .unreadable) } + empty.map { .init($0, .empty) }
         omitted += trashed.map { .init($0, .trashed) } + attachments.map { .init($0.number, .attachment($0.file)) }
         omitted += unknown
         omitted += rows.compactMap {
@@ -536,6 +545,8 @@ private struct MatchedRows {
                             for all: [ImportPreview.Addition]) -> ImportPreview.Match.Outcome {
         // Nearly always so, and a new login lacks nothing of its only row.
         guard rows.count > 1 else { return .init(draft: rows[0].draft, oldPasswords: rows[0].history, leftOut: []) }
+        // A card first, then a secure note: only a card has a place for what a card holds.
+        let rows = [ItemKind.card, .note, .login].flatMap { kind in rows.filter { $0.draft.kind == kind } }
         var login = FilledLogin(new: rows[0])
         for row in rows.dropFirst() { login.take(row) }
         login.remember(rows)
@@ -546,7 +557,12 @@ private struct MatchedRows {
         let titles = all.compactMap { row in
             row.title.flatMap { $0 == login.draft.title ? nil : Omission(row.number, .title($0)) }
         }
-        return .init(draft: draft, oldPasswords: filled.oldPasswords, leftOut: filled.leftOut + titles)
+        guard draft.kind != .login else {
+            return .init(draft: draft, oldPasswords: filled.oldPasswords, leftOut: filled.leftOut + titles)
+        }
+        // It shows no password, so one that a login of the file brought becomes a field.
+        for old in filled.oldPasswords { draft.add(CustomField(name: "Old password", value: old.password, isSecret: true)) }
+        return .init(draft: (try? draft.cleaned()) ?? draft, oldPasswords: [], leftOut: filled.leftOut + titles)
     }
 }
 
@@ -626,11 +642,14 @@ private struct DuplicateIndex {
     /// Secure notes and cards by title, in the order they were inserted, and cards by number.
     private var byTitle: [ItemKind: [String: [Credential]]] = [:], byNumber: [String: [Credential]] = [:]
     private var withoutNumber: [String: [Credential]] = [:]
+    /// Secure notes by their text.
+    private var byText: [String: [Credential]] = [:]
 
     mutating func insert(_ login: Credential) {
         guard login.kind == .login else {
             let title = login.title.value.lowercased()
             byTitle[login.kind, default: [:]][title, default: []].append(login)
+            if login.kind == .note { byText[login.notes.value, default: []].append(login) }
             guard let digits = login.card.map({ CardNumber($0.number.value).digits }) else { return }
             if digits.isEmpty { withoutNumber[title, default: []].append(login) } else { byNumber[digits, default: []].append(login) }
             return
@@ -652,6 +671,10 @@ private struct DuplicateIndex {
     /// The secure notes or cards that `draft` is taken for, found without a look at each: thousands can share a title.
     func items(like draft: CredentialDraft) -> [Credential] {
         let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        // That title says only that it has none.
+        if draft.kind == .note, title == CredentialDraft.untitledNote.lowercased() {
+            return draft.notes.isEmpty ? [] : byText[draft.notes] ?? []
+        }
         guard draft.hasCardNumber else { return title.isEmpty ? [] : byTitle[draft.kind]?[title] ?? [] }
         // The same number goes before the same title on a card whose number is not known.
         return byNumber[CardNumber(draft.card.number).digits] ?? (title.isEmpty ? [] : withoutNumber[title] ?? [])

@@ -166,13 +166,40 @@ import Testing
         #expect(note.customFields.value.map(\.value) == ["12"])
     }
 
-    @Test func anUntitledNoteIsNamedByItsFirstLineAndFoundAgain() throws {
-        let item = File.item(category: "003", title: "", url: "", details: #""notesPlain":"Wi-Fi\nsecret""#)
+    /// Titles are in every list, and the first line can be the secret.
+    @Test func anUntitledNoteIsNotNamedByItsTextAndFoundAgain() throws {
+        func note(_ text: String, favorite: Int = 0) -> String {
+            File.item(category: "003", title: "", url: "", favorite: favorite, details: #""notesPlain":"\#(text)""#)
+        }
         let vault = try vault()
-        vault.apply(try preview([item], vault).batch(choices: [:]))
+        vault.apply(try preview([note("1111-2222"), note("3333")], vault).batch(choices: [:]))
 
-        #expect(vault.items.map(\.title.value) == ["Wi-Fi"])
-        #expect(try preview([item], vault).alreadySaved == [1])
+        #expect(vault.items.map(\.title.value) == ["Secure Note", "Secure Note"])
+        #expect(try preview([note("1111-2222"), note("3333")], vault).alreadySaved == [1, 2])
+        // Having no title makes no two notes the same one; having the same text does.
+        #expect(try preview([note("4444")], vault).added.count == 1)
+        #expect(try preview([note("3333", favorite: 1)], vault).completions.map(\.differences) == [[.favorite]])
+    }
+
+    /// The card is saved as the login version 0.1 made of it. A password that joins it has no place in a card.
+    @Test(arguments: [false, true])
+    func aCardMadeOfSeveralRowsKeepsAPasswordAsAField(passwordFirst: Bool) throws {
+        func card(_ more: String) -> String {
+            File.item(category: "002", title: "Visa", url: "", details: #"""
+                "sections":[{"title":"","name":"","fields":[
+                {"title":"number","id":"ccnum","value":{"creditCardNumber":"4111111111111111"}}\#(more)]}]
+                """#)
+        }
+        let old = try vault([CredentialDraft(title: "Visa", customFields: [secret("number", "4111111111111111")], tags: ["credit card"])])
+        let rows = [card(#",{"title":"limit","id":"limit","value":{"string":"100"}}"#),
+                    File.item(category: "005", title: "Visa", url: "", details: #""password":"hunter2""#)]
+        let preview = try preview(passwordFirst ? rows.reversed() : rows, old)
+
+        let choices = Dictionary(uniqueKeysWithValues: (preview.completions + preview.conflicts).map { ($0.number, ConflictChoice.add) })
+        let made = (preview.batch(choices: choices).added).map(\.draft)
+        #expect(made.filter { $0.kind == .card }.map(\.card.number) == ["4111111111111111"])
+        #expect(made.allSatisfy { $0.kind == .login || $0.password.isEmpty })
+        #expect(made.contains { $0.password == "hunter2" || $0.customFields.contains { $0.value == "hunter2" && $0.isSecret } })
     }
 
     private static let card = File.item(category: "002", title: "Visa", url: "", details: #"""
@@ -248,6 +275,22 @@ import Testing
         #expect(changed.conflicts.map(\.differences) == [[.notes]])
     }
 
+    @Test(arguments: ["08/27", "8/2027", "08 / 27"])
+    func anExpiryDateIsTheSameHoweverItIsWritten(saved: String) throws {
+        let vault = try vault()
+        vault.apply(try preview([Self.card], vault).batch(choices: [:]))
+        let card = try #require(vault.items.first)
+        var draft = CredentialDraft(card)
+        draft.card.expiry = saved
+        try vault.update(card.id, to: draft)
+        #expect(try preview([Self.card], vault).alreadySaved == [1])
+
+        draft.card.expiry = "09/27"
+        try vault.update(card.id, to: draft)
+        let other = try preview([Self.card], vault)
+        #expect(other.conflicts.map(\.replaced) == [[.cardExpiry]])
+    }
+
     @Test func cardsAreComparedByTheirValues() throws {
         func row(_ title: String, _ card: CardDetails) throws -> ImportPreview {
             let source = try vault([CredentialDraft(title: title, kind: .card, card: card)])
@@ -260,6 +303,7 @@ import Testing
         #expect(try row("Visa", CardDetails(number: "4111111111111111", pin: "9")).completions.map(\.differences) == [[.cardPIN]])
         let other = try row("Visa", CardDetails(number: "4111111111111111", code: "2"))
         #expect(other.conflicts.map(\.differences) == [[.cardCode]])
+        #expect(other.conflicts.map(\.replaced) == [[.cardCode]])
 
         saved.apply(other.batch(choices: [2: .update]))
         #expect(saved.items.map(\.card?.code.value) == ["2"])

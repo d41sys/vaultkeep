@@ -101,6 +101,7 @@ import Testing
         let preview = try preview(Data((header + "A,,a,p,,,,,,,passport\r\nB,,b,p,,,,,,,login\r\n").utf8), vault())
 
         #expect(preview.unreadable == [2])
+        #expect(preview.notImported(choices: [:]) == [.init(2, .wrongKind)])
         #expect(preview.added.map(\.draft.title) == ["B"])
     }
 

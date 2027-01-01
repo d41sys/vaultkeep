@@ -98,6 +98,7 @@ extension LoginImport {
     private init(_ table: CSVTable, source: ImportSource?, positions: [ImportField: Int], keeping kept: [Int],
                  leftOut: [String]) {
         var rows: [ImportPreview.Addition] = [], unreadable: [Int] = [], empty: [Int] = [], unusableCodes: [Int] = []
+        var wrongKind: Set<Int> = []
         var filled: Set<Int> = []
         for record in table.records {
             guard record.cells.count == table.columns.count else {
@@ -146,6 +147,7 @@ extension LoginImport {
                 // A kind that a later version may write is not guessed at.
                 guard let kind = value(.kind).isEmpty ? .login : ItemKind(rawValue: value(.kind)) else {
                     unreadable.append(record.number)
+                    wrongKind.insert(record.number)
                     continue
                 }
                 draft.archived = value(.archived) == "1"
@@ -153,6 +155,7 @@ extension LoginImport {
                 for field in ImportField.ofCard { if let path = field.ofCard { card[keyPath: path] = value(field) } }
                 guard kind == .card || card.isEmpty else {
                     unreadable.append(record.number)
+                    wrongKind.insert(record.number)
                     continue
                 }
                 draft.card = card
@@ -167,5 +170,6 @@ extension LoginImport {
         self.init(sourceName: source?.name, isOwnFile: source == .vaultKeep, rows: rows, unreadable: unreadable,
                   empty: empty, keptColumns: filled.sorted().map { table.columns[$0] }, leftOut: leftOut,
                   unusableCodes: unusableCodes)
+        self.wrongKind = wrongKind
     }
 }

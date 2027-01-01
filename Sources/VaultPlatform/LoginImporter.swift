@@ -35,7 +35,7 @@ public final class LoginImporter {
         public var leavesFiles = false
 
         public var skipped: [Int] { numbers(of: .skipped).sorted() }
-        public var unreadable: [Int] { numbers(of: .unreadable) }
+        public var unreadable: [Int] { numbers(of: .unreadable) + numbers(of: .wrongKind) }
         public var trashed: Int {
             notImported.count { omission in
                 if case .folder(_, trashed: true) = omission.what { true } else { omission.what == .trashed }
