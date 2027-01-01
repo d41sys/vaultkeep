@@ -272,7 +272,7 @@ struct CodeLinkPrompt: View {
             Button("New Login…") { isNew = true }
             // Not a bare Return: one already on its way must not save anything.
             Button("Add Code") { if let chosen { answer(.add(chosen.id)) } }
-                .keyboardShortcut(.return, modifiers: .command)
+                .vkShortcut(.return, for: chosen?.id)
                 .help("Add the code to the chosen login (⌘↵)")
                 .disabled(chosen == nil)
         }
