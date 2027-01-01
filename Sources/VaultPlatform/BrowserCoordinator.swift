@@ -65,20 +65,24 @@ public final class BrowserCoordinator: BrowserVaultProvider {
     @ObservationIgnored private let sleep: @MainActor (Duration) async -> Void
     @ObservationIgnored private var authenticating: Task<Void, Never>?
     @ObservationIgnored private let onChange: @MainActor () -> Void
+    @ObservationIgnored private let onUse: @MainActor (UUID) -> Void
     @ObservationIgnored private let clientStore: KeychainValue<[BrowserClient]>
     @ObservationIgnored private(set) var service: BrowserService!
     @ObservationIgnored private var server: LocalSocketServer?
 
     /// - Parameter onChange: called after a browser save changed the vault (e.g. to wake sync).
+    /// - Parameter onUse: called when the browser filled in or copied something of a login.
     public init(session: VaultSession, keychainAccessGroup: String?,
                 keychainService: String = "app.vaultkeep.browser-clients",
                 authentication: DeviceOwnerAuthentication = DeviceOwnerAuthentication(),
                 sleep: @escaping @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) },
-                onChange: @escaping @MainActor () -> Void) {
+                onChange: @escaping @MainActor () -> Void,
+                onUse: @escaping @MainActor (UUID) -> Void = { _ in }) {
         self.session = session
         self.authentication = authentication
         self.sleep = sleep
         self.onChange = onChange
+        self.onUse = onUse
         clientStore = KeychainValue(service: keychainService, account: "chrome", accessGroup: keychainAccessGroup)
         let stored = (try? clientStore.load()) ?? []
         clients = stored
@@ -101,6 +105,7 @@ public final class BrowserCoordinator: BrowserVaultProvider {
                 return await withCheckedContinuation { self.pendingCard = .init(request: request, reply: $0) }
             },
             showPrompt: { [weak self] in self?.askedAgainCount += 1 },
+            onUse: { [weak self] in self?.onUse($0) },
             clientsDidChange: { [weak self] clients in self?.persist(clients) })
         session.onLock { [weak self] in
             guard let self else { return }

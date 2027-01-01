@@ -383,7 +383,10 @@ const handlers = {
   // From content scripts; the URL is the sender's frame.
   'list': async (_m, sender) => ({ logins: (await logins(frameURL(sender))).map(summary) }),
   'credentials': async (m, sender) => {
-    const l = await login(frameURL(sender), m.id);
+    const url = frameURL(sender);
+    const l = await login(url, m.id);
+    // For the app's list of what was used last. An older app does not know this, and the fill does not wait for it.
+    call('used-login', { id: m.id, url }).catch(() => {});
     return { username: l.username, password: l.password };
   },
   // What tells the cards apart. The app never sends a number for this.

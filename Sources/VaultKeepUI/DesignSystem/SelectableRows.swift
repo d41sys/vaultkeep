@@ -5,6 +5,8 @@ import SwiftUI
 /// Rows that stand together, under a title or, without one, below a line.
 struct VKRowSection<Item: Identifiable> {
     var title: String?
+    /// At the end of the title's line, with what it does for its tooltip.
+    var button: (title: String, help: String, action: () -> Void)?
     let items: [Item]
 }
 
@@ -33,14 +35,22 @@ struct VKSelectableRows<Item: Identifiable, Row: View, Menu: View>: View {
         LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(Array(sections.enumerated()), id: \.offset) { index, section in
                 if let title = section.title {
-                    Text(title)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .padding(.horizontal, VKSpace.inset)
-                        .padding(.top, index == 0 ? 0 : VKSpace.xs)
-                        .frame(height: VKLayout.sectionTitleHeight + (index == 0 ? 0 : VKSpace.xs))
-                        .accessibilityAddTraits(.isHeader)
+                    HStack(spacing: VKSpace.xs) {
+                        Text(title)
+                            .lineLimit(1)
+                            .accessibilityAddTraits(.isHeader)
+                        if let button = section.button {
+                            Spacer(minLength: 0)
+                            Button(button.title, action: button.action)
+                                .buttonStyle(VKTextButtonStyle())
+                                .help(button.help)
+                        }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, VKSpace.inset)
+                    .padding(.top, index == 0 ? 0 : VKSpace.xs)
+                    .frame(height: VKLayout.sectionTitleHeight + (index == 0 ? 0 : VKSpace.xs))
                 } else if index > 0 {
                     Divider().padding(VKSpace.inset)
                 }

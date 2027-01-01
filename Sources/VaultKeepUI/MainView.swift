@@ -606,7 +606,7 @@ struct MainView: View {
         switch command {
         case .copyMain, .copyName, .copyCode, .copyExpiry, .copyPIN:
             guard command.source(in: credential) != nil else { return nil }
-            perform = { if let source = command.source(in: $0) { copy(source.value(), source.name) } }
+            perform = { if let source = command.source(in: $0) { copy(source.value(), source.name, of: $0.id) } }
         case .showLarge:
             guard LargeSecret(mainOf: credential) != nil else { return nil }
             perform = { large = LargeSecret(mainOf: $0) }
@@ -756,8 +756,10 @@ struct MainView: View {
         }
     }
 
-    private func copy(_ value: String, _ name: String) {
-        confirmCopy(model.copy(value) ? name : nil)
+    private func copy(_ value: String, _ name: String, of id: UUID) {
+        let copied = model.copy(value)
+        if copied { model.noteUse(of: id) }
+        confirmCopy(copied ? name : nil)
     }
 
     /// Without a name the copy failed, which an alert says; an earlier "Copied" is no longer true then.

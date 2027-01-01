@@ -22,6 +22,7 @@ function fakeApp() {
   const payloads = [];
   const app = {
     keys, seen, payloads, respond, state: 'unlocked', save: async () => ({ result: 'saved' }), logins: async () => [],
+    used: [], knowsUsed: true,
   };
   async function respond(request) {
     seen.push(request.action);
@@ -36,6 +37,11 @@ function fakeApp() {
     if (expected.mac !== request.mac) return { error: 'bad-mac' };
     let answer = request.action === 'associate' ? { clientID: request.clientID } : { state: app.state };
     if (request.action === 'show-prompt') answer = {};
+    if (request.action === 'used-login') {
+      if (!app.knowsUsed) return { error: 'bad-request' };
+      app.used.push(payload);
+      answer = {};
+    }
     if (request.action === 'get-logins') {
       answer = app.state === 'locked' ? { error: 'locked' } : { logins: await app.logins(payload.url) };
     }
@@ -754,6 +760,20 @@ test('a page cannot ask about or change where saving is off', async () => {
     assert.equal(chrome.listener({ type, tabId: 1 }, page(), () => {}), false, type);
   }
   assert.deepEqual(local.data.neverSave, ['https://shop.example']);
+});
+
+test('the app hears which login was filled, and an app that does not know the message loses nothing', async () => {
+  const { app, send } = await onShop();
+  const sender = page('https://shop.example/signup');
+  await send({ type: 'list' }, sender);
+  assert.deepEqual(app.used, []);
+
+  await send({ type: 'credentials', id: 'id-1' }, sender);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(app.used, [{ id: 'id-1', url: 'https://shop.example/signup' }]);
+
+  app.knowsUsed = false;
+  assert.equal((await send({ type: 'credentials', id: 'id-1' }, sender)).result.password, 'secret');
 });
 
 test('filling and generating go on where saving is off', async () => {

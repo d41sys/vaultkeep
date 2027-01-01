@@ -422,6 +422,21 @@ public final class UnlockedVault {
         return true
     }
 
+    // MARK: Local data
+
+    /// `data` for a place outside the vault file that stays on this device, readable only with the vault open. `purpose`
+    /// says what it is, so that one kind cannot be passed off as another.
+    public func seal(_ data: Data, for purpose: String) throws -> Data {
+        try AES.GCM.seal(data, using: key, authenticating: localData(purpose)).combined!
+    }
+
+    /// What `seal` was given, or nil if it was another vault or another purpose, or the data is damaged.
+    public func open(_ sealed: Data, for purpose: String) -> Data? {
+        try? AES.GCM.open(AES.GCM.SealedBox(combined: sealed), using: key, authenticating: localData(purpose))
+    }
+
+    private func localData(_ purpose: String) -> Data { Data("vaultkeep.local.v1|\(vaultID.uuidString)|\(purpose)".utf8) }
+
     // MARK: Credentials
 
     /// The logins in use, sorted by title and username: every process gives the same order. Secure notes, cards, the

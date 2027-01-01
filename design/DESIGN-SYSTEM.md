@@ -29,7 +29,7 @@ The Mac app follows a launcher: one window, one search field that keeps the keyb
 | `KeyCaps.swift` | `KeyCaps`: a shortcut drawn as one cap per key, also one the user chose |
 | `MetadataRow.swift` | `VKMetadataRow`, `VKRowDivider`: on the Mac a column of labels, a column of values, and the buttons at the trailing edge; `VKPageScroll` for every page that scrolls; `.vkPageWidth()` keeps a page of them readable in a wide window |
 | `Field.swift` | `.vkField("Name")`: filled text field, with an optional button inside its trailing edge; VoiceOver says the name, and it scrolls into view when it gets the keyboard |
-| `Buttons.swift` | `.vkPrimary`, `.vkSecondary`, `VKButtonRow` (side by side, or stacked where the words do not fit), `VKBarButtonStyle`, `VKIconButton`, `VKIconMenu` (the same button with a menu), `RevealButton` |
+| `Buttons.swift` | `.vkPrimary`, `.vkSecondary`, `VKButtonRow` (side by side, or stacked where the words do not fit), `VKBarButtonStyle`, `VKTextButtonStyle` (words at the end of a heading), `VKIconButton`, `VKIconMenu` (the same button with a menu), `RevealButton` |
 | `Components.swift` | `VKMessage` (empty states), `VKNotice`, `VKProgressLine`, `VKTitleRow` (a picture beside a name of any length: the picture does not move when the name takes a second line), `MonogramAvatar` (the first letter of a login, the symbol of a secure note or a card), `VaultShieldEmblem`, `TagPill`, `ExperimentalPill`, `CopyFeedbackButton`, `.vkCard()`, `.vkHoverFill()`, `.vkFooter()` (on the content of every form footer in `VaultKeepUI`, which otherwise looks different from one macOS SDK to the next) |
 
 ## Rules

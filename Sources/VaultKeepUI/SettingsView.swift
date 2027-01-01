@@ -43,7 +43,7 @@ public struct SettingsView: View {
                 Form {
                     security
                     LoginItemSection(item: loginItem, errorMessage: $errorMessage)
-                    QuickSearchKeysSection(panel: model.quickSearch)
+                    QuickSearchKeysSection(panel: model.quickSearch, recent: model.recentItems)
                     autoFill
                 }
                 .formStyle(.grouped)

@@ -323,6 +323,7 @@ struct CredentialDetailView: View {
 
     private func copy(_ value: String, _ name: String) -> Bool {
         let copied = model.copy(value)
+        if copied { model.noteUse(of: id) }
         onCopy(copied ? name : nil)
         return copied
     }

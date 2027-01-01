@@ -87,6 +87,8 @@ Each can have custom fields, tags and a favorite mark.
 
 **Search.** Words find items by title, username, website and tag, whatever the case and accents. To be more exact, type a name and a colon: `tag:work`, `site:github`, `user:ada`, `title:bank`, `kind:card`, `is:favorite`, `has:code` or `has:note`. A minus in front leaves items out, as in `tag:work -site:github`, and quotes keep words together. The ? beside the search lists these. They also work in the menu bar window and in `vaultkeep list`, but not in the Chrome popup.
 
+**What you used last.** The quick search in the menu bar lists the five logins you copied or filled last before you type, then your favorites. The list stays on this Mac, encrypted with the key of your vault, and is not synced or exported. Clear empties it, and a switch in Settings, General, turns it off.
+
 **Quick search from any app.** In Settings, General, set a shortcut, such as ⌥ and the space bar. It opens a small search over the app you are in: type a few letters, press Return, and the password is copied and the window gone, with the keyboard back where you were. Escape, the same keys again or a click elsewhere close it too. VaultKeep needs no permission for this, and it must be running.
 
 **Several items at once.** In the Mac app, hold ⌘ and click items in the list, or hold ⇧ and click or press ↑ and ↓ for a range. ⌘A selects every item the list shows. You can then archive, delete, favorite or tag all of them in one step, and Undo takes that step back for all of them.

@@ -122,6 +122,8 @@ public struct QuickSearchView: View {
     @State private var status = VKStatus()
     @State private var isUnlocking = false
     @State private var errorMessage: String?
+    /// As it was when the search opened: a copy must not move the row under the pointer.
+    @State private var recent: [UUID] = []
     @FocusState private var searchFocused: Bool
 
     public init(model: AppModel) {
@@ -145,11 +147,11 @@ public struct QuickSearchView: View {
     }
 
     public var body: some View {
-        let results = results
+        let sections = sections
         let current = current
         VStack(spacing: 0) {
             switch model.session.state {
-            case .unlocked: unlocked(results, current: current)
+            case .unlocked: unlocked(sections, current: current)
             case .locked: locked
             case .noVault:
                 openApp("Set up VaultKeep to start saving passwords.", symbol: "lock.shield.fill")
@@ -171,7 +173,11 @@ public struct QuickSearchView: View {
         }
         .frame(width: VKLayout.menuBarWidth)
         // What was searched for says something about the vault too.
-        .onChange(of: model.session.vault == nil) { query = "" }
+        .onChange(of: model.session.vault == nil) {
+            query = ""
+            recent = model.recentItems.ids
+        }
+        .onAppear { recent = model.recentItems.ids }
     }
 
     private var appMenu: some View {
@@ -226,19 +232,34 @@ public struct QuickSearchView: View {
     }
 
     private var current: Credential? {
-        let results = results
+        let results = sections.flatMap(\.items)
         return results.first { $0.id == selection } ?? results.first
     }
 
     private var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private var results: [Credential] {
-        let matches = trimmed.isEmpty ? model.credentials.filter(\.favorite.value) : model.credentials.matching(ItemSearch(trimmed))
-        return Array(matches.prefix(10))
+    /// At most ten logins, none of them twice.
+    private var sections: [VKRowSection<Credential>] {
+        let logins = model.credentials
+        guard trimmed.isEmpty else {
+            return [VKRowSection(title: "Results", items: Array(logins.matching(ItemSearch(trimmed)).prefix(10)))]
+        }
+        let used = Array(recent.lazy.compactMap { id in logins.first { $0.id == id } }.prefix(5))
+        let favorites = logins.filter { login in login.favorite.value && !used.contains { $0.id == login.id } }
+        return [VKRowSection(title: "Used Lately", button: ("Clear", "Forget what was used lately", clearRecent), items: used),
+                VKRowSection(title: "Favorites", items: Array(favorites.prefix(10 - used.count)))].filter { !$0.items.isEmpty }
+    }
+
+    private func clearRecent() {
+        model.recentItems.clear()
+        recent = []
+        selection = nil
+        model.session.noteActivity()
     }
 
     @ViewBuilder
-    private func unlocked(_ results: [Credential], current: Credential?) -> some View {
+    private func unlocked(_ sections: [VKRowSection<Credential>], current: Credential?) -> some View {
+        let results = sections.flatMap(\.items)
         HStack(spacing: VKSpace.xxs) {
             TextField("Search logins…", text: $query)
                 .accessibilityLabel("Search logins")
@@ -267,12 +288,13 @@ public struct QuickSearchView: View {
         Divider()
 
         if results.isEmpty {
-            VKMessage(title: trimmed.isEmpty ? "No favorites yet" : "No matches",
-                      message: trimmed.isEmpty ? "Type to search, or star logins to keep them here."
+            VKMessage(title: trimmed.isEmpty ? (model.recentItems.isOn ? "Nothing here yet" : "No favorites yet") : "No matches",
+                      message: trimmed.isEmpty ? (model.recentItems.isOn ? "Type to search. Logins you use and your favorites show up here."
+                                                                         : "Type to search, or star logins to keep them here.")
                                                : "No login matches “\(trimmed)”.",
                       systemImage: trimmed.isEmpty ? "star" : "magnifyingglass")
         } else {
-            let rows = VKSelectableRows(sections: [VKRowSection(title: trimmed.isEmpty ? "Favorites" : "Results", items: results)],
+            let rows = VKSelectableRows(sections: sections,
                                         selection: current?.id, onSelect: {
                                             selection = $0.id
                                             model.session.noteActivity()
@@ -308,7 +330,7 @@ public struct QuickSearchView: View {
         [LoginCommand.copyMain, .copyName, .copyCode].compactMap { command in
             command.source(in: credential).map { source in
                 VKAction(title: command.title(for: credential), systemImage: command.systemImage(for: credential)) {
-                    copy(source.value(), source.name)
+                    copy(source.value(), source.name, of: credential.id)
                 }
             }
         }
@@ -321,8 +343,9 @@ public struct QuickSearchView: View {
         return [primary]
     }
 
-    private func copy(_ value: String, _ name: String) {
+    private func copy(_ value: String, _ name: String, of id: UUID) {
         if model.copy(value) {
+            model.noteUse(of: id)
             guard isPanel else { return status.show("Copied \(name)") }
             announce("Copied \(name)")
             model.quickSearch.close()

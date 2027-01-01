@@ -155,7 +155,9 @@ struct CodesView: View {
     /// The code the login has now: the row may be older.
     private func copy(_ id: UUID) {
         guard let login = model.credential(id), !login.isInTrash, let totp = login.totp else { return }
-        if model.copy(totp.code()) { status.show("Copied code of “\(login.displayTitle)”") } else { status.clear() }
+        guard model.copy(totp.code()) else { return status.clear() }
+        model.noteUse(of: id)
+        status.show("Copied code of “\(login.displayTitle)”")
     }
 }
 

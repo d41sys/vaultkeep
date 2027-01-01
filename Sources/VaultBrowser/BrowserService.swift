@@ -109,6 +109,7 @@ public final class BrowserService {
     private let chooseLogin: @MainActor (BrowserAddSiteRequest) async -> UUID?
     private let confirmCard: @MainActor (BrowserCardRequest) async -> BrowserCardDecision
     private let showPrompt: @MainActor () -> Void
+    private let onUse: @MainActor (UUID) -> Void
     private let clientsDidChange: @MainActor ([BrowserClient]) -> Void
     private let now: () -> Date
     /// clientID -> nonce -> request timestamp, kept until the timestamp is too old to pass the freshness check.
@@ -133,11 +134,12 @@ public final class BrowserService {
                 chooseLogin: @escaping @MainActor (BrowserAddSiteRequest) async -> UUID? = { _ in nil },
                 confirmCard: @escaping @MainActor (BrowserCardRequest) async -> BrowserCardDecision = { _ in .decline },
                 showPrompt: @escaping @MainActor () -> Void = {},
+                onUse: @escaping @MainActor (UUID) -> Void = { _ in },
                 clientsDidChange: @escaping @MainActor ([BrowserClient]) -> Void = { _ in },
                 now: @escaping () -> Date = Date.init) {
         self.provider = provider; self.clients = clients
         self.approveAssociation = approveAssociation; self.confirmSave = confirmSave
-        self.chooseLogin = chooseLogin; self.confirmCard = confirmCard; self.showPrompt = showPrompt; self.clientsDidChange = clientsDidChange; self.now = now
+        self.chooseLogin = chooseLogin; self.confirmCard = confirmCard; self.showPrompt = showPrompt; self.onUse = onUse; self.clientsDidChange = clientsDidChange; self.now = now
     }
 
     public func revoke(clientID: String) {
@@ -214,6 +216,10 @@ public final class BrowserService {
             case .fillCard:
                 return .success(try await fillCard(try decode(BrowserPayload.FillCard.self, request.payload), for: request.clientID),
                                 nonce: request.nonce, key: key)
+            case .usedLogin:
+                let used = try decode(BrowserPayload.UsedLogin.self, request.payload)
+                onUse(try fillable(used.id, on: used.url).id)
+                return .success(BrowserResult.Noted(), nonce: request.nonce, key: key)
             case .showPrompt:
                 if hasPrompt { showPrompt() }
                 return .success(BrowserResult.Shown(), nonce: request.nonce, key: key)
@@ -256,6 +262,7 @@ public final class BrowserService {
     private func totp(_ p: BrowserPayload.TOTP) throws(BrowserErrorCode) -> BrowserResult.TOTP {
         guard let totp = TOTP(try fillable(p.id, on: p.url).totpSecret.value) else { throw .notFound }
         let date = now()
+        onUse(p.id)
         return .init(code: totp.code(at: date), remaining: totp.remaining(at: date))
     }
 
@@ -316,6 +323,7 @@ public final class BrowserService {
             value = p.field == .username ? c.username.value : c.password.value
         }
         guard provider.copy(value) else { throw .copyFailed }
+        onUse(p.id)
         return result
     }
 

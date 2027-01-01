@@ -280,6 +280,25 @@ final class ConnectAttempt {
         #expect(await h.service.handle(r).error == .badRequest)
     }
 
+    @Test func onlyALoginOfThePageCountsAsUsed() async throws {
+        let h = try Harness([login("GitHub", ["https://github.com"], totp: "JBSWY3DPEHPK3PXP")])
+        let id = h.provider.vault!.credentials[0].id
+        var used: [UUID] = []
+        let listening = h.with(BrowserService(provider: h.provider, clients: h.service.clients, approveAssociation: { _ in false },
+                                              confirmSave: { _ in .decline }, onUse: { used.append($0) }, now: { [now = h.now] in now }))
+        _ = try await listening.send(.getLogins, BrowserPayload.Logins(url: "https://github.com"), as: BrowserResult.Logins.self)
+        #expect(used.isEmpty)
+        let elsewhere = try listening.request(.usedLogin, BrowserPayload.UsedLogin(id: id, url: "https://gitlab.com"))
+        #expect(await listening.service.handle(elsewhere).error == .notFound)
+        #expect(used.isEmpty)
+
+        let page = "https://github.com/session"
+        _ = try await listening.send(.usedLogin, BrowserPayload.UsedLogin(id: id, url: page), as: BrowserResult.Noted.self)
+        #expect(used == [id])
+        _ = try await listening.send(.getTOTP, BrowserPayload.TOTP(id: id, url: page), as: BrowserResult.TOTP.self)
+        #expect(used == [id, id])
+    }
+
     @Test func getTOTPRequiresTheCredentialToMatchTheURL() async throws {
         let h = try Harness([login("GitHub", ["https://github.com"], totp: "JBSWY3DPEHPK3PXP")])
         let id = h.provider.vault!.credentials[0].id

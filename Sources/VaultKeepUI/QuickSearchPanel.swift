@@ -159,6 +159,7 @@ extension View {
 /// The keys that open the quick search: pressed here, shown, or removed.
 struct QuickSearchKeysSection: View {
     let panel: QuickSearchPanel
+    @Bindable var recent: RecentItems
     @State private var monitor: Any?
     @State private var refusal: String?
 
@@ -192,6 +193,10 @@ struct QuickSearchKeysSection: View {
             if let message = refusal ?? panel.problem?.message {
                 Label(message, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(VKTextColor.warning)
+            }
+            Toggle(isOn: $recent.isOn) {
+                Text("Show logins you used last")
+                Text("The list stays on this Mac, encrypted with your vault. Turning this off also forgets it.")
             }
         } header: {
             Text("Quick Search")

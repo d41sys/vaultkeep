@@ -79,6 +79,7 @@ public final class AppModel {
     /// What the menu bar asked of the main window.
     let windowRequests: MainWindowRequests
     let quickSearch: QuickSearchPanel
+    let recentItems: RecentItems
     private(set) var loginCommandRequest: LoginCommandRequest?
     private let captureShield: CaptureShield
     /// Whether screenshots and shared screens leave the app out. Kept in the app's defaults.
@@ -132,6 +133,13 @@ public final class AppModel {
         return session.vault?[id]
     }
 
+    /// Call when something of an item was copied.
+    func noteUse(of id: UUID) {
+        #if os(macOS)
+        recentItems.noteUse(of: id)
+        #endif
+    }
+
     private static let autoLockKey = "VaultKeepAutoLockSeconds"
 
     @ObservationIgnored private var observedRevision = -1
@@ -150,8 +158,11 @@ public final class AppModel {
                                    keychainAccessGroup: configuration.keychainAccessGroup, defaults: defaults)
         self.sync = sync
         #if os(macOS)
+        let recentItems = RecentItems(session: session, defaults: defaults)
+        self.recentItems = recentItems
         browser = BrowserCoordinator(session: session, keychainAccessGroup: configuration.keychainAccessGroup,
-                                     onChange: { [weak sync] in sync?.vaultDidChange() })
+                                     onChange: { [weak sync] in sync?.vaultDidChange() },
+                                     onUse: { [weak recentItems] in recentItems?.noteUse(of: $0) })
         loginImport = LoginImporter(session: session)
         itemExport = ItemExporter(session: session) { format in
             switch format {

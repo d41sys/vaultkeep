@@ -29,6 +29,8 @@ public enum BrowserAction: String, Codable, Sendable, CaseIterable {
     case addSite = "add-site"
     case getCards = "get-cards"
     case fillCard = "fill-card"
+    /// The user had a login filled in. The app gives all logins of a page at once, and cannot know by itself.
+    case usedLogin = "used-login"
     /// Brings the open window to the front, if there is one.
     case showPrompt = "show-prompt"
 }
@@ -186,6 +188,13 @@ public enum BrowserPayload {
 
     /// `get-totp`.
     public struct TOTP: Codable, Equatable, Sendable {
+        public var id: UUID
+        public var url: String
+        public init(id: UUID, url: String) { self.id = id; self.url = url }
+    }
+
+    /// `used-login`.
+    public struct UsedLogin: Codable, Equatable, Sendable {
         public var id: UUID
         public var url: String
         public init(id: UUID, url: String) { self.id = id; self.url = url }
@@ -357,6 +366,8 @@ public enum BrowserResult {
 
     /// `show-prompt`.
     public struct Shown: Codable, Equatable, Sendable {}
+
+    public struct Noted: Codable, Equatable, Sendable {}
 
     /// Empty, except for a one-time code, which the extension shows.
     public struct Copied: Codable, Equatable, Sendable {
