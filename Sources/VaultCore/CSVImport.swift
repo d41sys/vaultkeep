@@ -32,6 +32,9 @@ public struct ImportSource: Equatable, Sendable {
     let columns: [ImportField: String]
     /// The fields whose column some versions of the program do not write.
     let optional: Set<ImportField>
+    /// Columns without a field of their own, in lower case: those whose values are kept in a custom field, and those with
+    /// what the program notes for itself, which are left out. The program always writes them.
+    var kept: Set<String> = [], ignored: Set<String> = []
 
     static let vaultKeep = ImportSource(
         name: "VaultKeep",
@@ -45,10 +48,37 @@ public struct ImportSource: Equatable, Sendable {
         columns: [.title: "name", .url: "url", .username: "username", .password: "password", .notes: "note"],
         optional: [.notes])
 
-    public static let all = [vaultKeep, chrome]
+    /// Also what Safari exports. Apple describes the columns at
+    /// https://developer.apple.com/documentation/SafariServices/importing-data-exported-from-safari
+    static let apple = ImportSource(
+        name: "Apple Passwords",
+        columns: [.title: "title", .url: "url", .username: "username", .password: "password", .notes: "notes",
+                  .totp: "otpauth"],
+        optional: [.notes])
+
+    static let firefox = ImportSource(
+        name: "Firefox",
+        columns: [.url: "url", .username: "username", .password: "password"], optional: [],
+        kept: ["httprealm"],
+        ignored: ["formactionorigin", "guid", "timecreated", "timelastused", "timepasswordchanged"])
+
+    static let lastPass = ImportSource(
+        name: "LastPass",
+        columns: [.url: "url", .username: "username", .password: "password", .totp: "totp", .notes: "extra",
+                  .title: "name", .tags: "grouping", .favorite: "fav"],
+        optional: [.totp])
+    /// The website of a secure note in a LastPass file.
+    static let lastPassNote = "http://sn"
+
+    public static let all = [vaultKeep, chrome, apple, firefox, lastPass]
 
     static func recognise(_ header: [String]) -> (source: ImportSource, positions: [ImportField: Int])? {
         all.lazy.compactMap { source in source.positions(in: header).map { (source, $0) } }.first
+    }
+
+    /// The places in `header` of the columns called `names`.
+    func columns(_ names: Set<String>, in header: [String]) -> [Int] {
+        header.indices.filter { names.contains(header[$0].lowercased()) }
     }
 
     /// Where each field is, or nil if these are not this source's column names: all of them, each once, and no other.
@@ -62,7 +92,8 @@ public struct ImportSource: Equatable, Sendable {
                 return nil
             }
         }
-        return positions.count == names.count ? positions : nil
+        let others = kept.union(ignored)
+        return others.isSubset(of: names) && positions.count + others.count == names.count ? positions : nil
     }
 }
 
@@ -77,7 +108,8 @@ extension LoginImport {
     /// The logins of a file from a known source.
     public init(_ table: CSVTable) throws(ImportError) {
         guard let (source, positions) = ImportSource.recognise(table.columns) else { throw .unknownColumns }
-        self.init(table, source: source, positions: positions, keeping: [], leftOut: [])
+        self.init(table, source: source, positions: positions, keeping: source.columns(source.kept, in: table.columns),
+                  leftOut: source.columns(source.ignored, in: table.columns).map { table.columns[$0] })
     }
 
     /// The logins of a file whose columns were assigned by hand.
@@ -108,7 +140,8 @@ extension LoginImport {
             func value(_ field: ImportField) -> String { positions[field].map { record.cells[$0] } ?? "" }
             // VaultKeep's own file holds logins as they were saved: nothing is made up or judged.
             let isOwn = source == .vaultKeep
-            let (urls, longURLs) = isOwn ? ([value(.url)].addresses, []) : [value(.url)].importedAddresses
+            let isNote = source == .lastPass && value(.url) == ImportSource.lastPassNote
+            let (urls, longURLs) = isOwn ? ([value(.url)].addresses, []) : isNote ? ([], []) : [value(.url)].importedAddresses
             var draft = CredentialDraft(title: value(.title), urls: urls, username: value(.username),
                                         password: value(.password), notes: value(.notes))
             draft.customFields = longURLs.map { CustomField(name: "Website", value: $0) }
@@ -142,6 +175,17 @@ extension LoginImport {
                         keep(column)
                         filled.insert(column)
                     }
+                }
+            }
+            if source == .lastPass {
+                // A folder in a folder is written `Work\Servers`. A KeePass file gives such a path as one tag too.
+                let folder = value(.tags).replacing("\\", with: "/")
+                if !folder.isEmpty { draft.tags = [folder] }
+                draft.favorite = value(.favorite) == "1"
+                // With a password or a code it is more than a note can hold.
+                if isNote, [.username, .password, .totp].allSatisfy({ value($0).isEmpty }),
+                   draft != CredentialDraft(tags: draft.tags, favorite: draft.favorite) {
+                    madeUpTitle = draft.become(.note)
                 }
             }
             if isOwn {
