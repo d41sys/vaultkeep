@@ -58,6 +58,7 @@ test('lists of months are read by what they show, not by a value counted from 0'
   // A language of the page that is none, and names nobody knows: the values are left.
   assert.equal(from(named('de'), 'no such language'), 'April');
   assert.equal(from(months.map((n) => [`Month ${String.fromCharCode(64 + n)}`, pad(n)])), 'Month D');
+  assert.equal(from([['Choose', ''], ...months.map((n) => [`Month ${String.fromCharCode(64 + n)}`, String(n - 1)])]), 'Month D');
 });
 
 test('lists of years with two digits', () => {

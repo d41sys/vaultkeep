@@ -114,7 +114,7 @@
     return isShort ? year.slice(2) : year;
   }
 
-  /** The index of the option for `month`. The value goes last: some pages count it from 0. */
+  /** The index of the option for `month`. The value goes last, and only where its place does not say it: some count from 0. */
   function monthOption(d, month, language) {
     const n = Number(month);
     const names = [language, 'en'].flatMap((locale) => ['long', 'short'].map((style) => {
@@ -124,13 +124,12 @@
         return undefined; // The page's `lang` is no language.
       }
     })).filter(Boolean);
-    const isIt = [
+    const all = filled(d).slice(-12);
+    for (const rule of [
       (o) => hasNumber(o.text, n),
       (o) => names.includes(o.text.trim().toLowerCase()),
-      (o) => hasNumber(o.value, n),
-    ];
-    // Only the last one can be a number of something else, so the first rule that finds any decides.
-    for (const rule of isIt) {
+      (o) => (all.length === 12 ? o === all[n - 1] : hasNumber(o.value, n)),
+    ]) {
       const index = d.options.findIndex(rule);
       if (index >= 0) return index;
     }
