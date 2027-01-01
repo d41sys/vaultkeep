@@ -61,7 +61,7 @@ struct LoginItemSection: View {
 
     var body: some View {
         Section {
-            Toggle(isOn: Binding(get: { item.isOn }, set: turn)) {
+            Toggle(isOn: Binding(get: { item.isOn }, set: { turn($0) })) {
                 Text("Open at login")
                 Text("Only the menu bar icon appears, and the vault stays locked until you unlock it.")
             }
