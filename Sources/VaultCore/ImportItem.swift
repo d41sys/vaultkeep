@@ -143,7 +143,7 @@ extension LoginImport {
     private static func draft(of item: ImportItem, as kind: ItemKind, check: () throws -> Void) rethrows
         -> (draft: CredentialDraft, madeUpTitle: Bool, joinedFields: (field: CustomField, count: Int)?, hasOtherCode: Bool) {
         let (websites, longWebsites) = item.urls.importedAddresses
-        var draft = CredentialDraft(title: item.title, urls: unique(websites), username: item.username,
+        var draft = CredentialDraft(title: item.title, urls: unique(websites, by: ExactText.init), username: item.username,
                                     password: item.password, notes: item.notes, favorite: item.favorite,
                                     archived: item.archived)
         var madeUpTitle = false
@@ -153,7 +153,7 @@ extension LoginImport {
         var tags = item.tags.flatMap(\.lines)
         if kind == .login, let type = item.type { tags.append(type) }
         if let vault = item.vault { tags += vault.lines }
-        draft.tags = unique(tags)
+        draft.tags = unique(tags, by: \.self)
 
         var fields = item.fields
         if kind == .card { draft.card = ImportItem.takeCard(from: &fields) }
@@ -228,8 +228,8 @@ extension LoginImport {
     /// had another with its stamp.
     private static let importNode = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1))
 
-    private static func unique(_ values: [String]) -> [String] {
-        var seen: Set<String> = []
-        return values.filter { seen.insert($0).inserted }
+    private static func unique<Key: Hashable>(_ values: [String], by key: (String) -> Key) -> [String] {
+        var seen: Set<Key> = []
+        return values.filter { seen.insert(key($0)).inserted }
     }
 }

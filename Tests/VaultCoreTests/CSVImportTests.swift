@@ -348,6 +348,29 @@ import Testing
         #expect(try preview(csv, vault).alreadySaved == [2])
     }
 
+    /// A server can have another page at each, so both are kept, and a third import adds nothing.
+    @Test(arguments: [nil, ConflictChoice.update])
+    func anAddressInAnotherSpellingIsAddedToTheLogin(choice: ConflictChoice?) throws {
+        let composed = "https://a.example/caf\u{E9}", combined = "https://a.example/cafe\u{301}"
+        let vault = try vault([CredentialDraft(title: "Cafe", urls: [composed], username: "bob", password: "pw")])
+        let csv = Self.header + "Cafe,\(combined),bob,pw,\n"
+        try importing(csv, into: vault, choices: choice.map { [2: $0] } ?? [:])
+
+        #expect(vault.credentials.count == 1)
+        #expect(vault.credentials.first?.urls.value.hasSameBytes(as: [composed, combined]) == true)
+        #expect(try preview(csv, vault).alreadySaved == [2])
+    }
+
+    @Test func twoRowsWithOneAddressInTwoSpellingsKeepBoth() throws {
+        let composed = "https://a.example/caf\u{E9}", combined = "https://a.example/cafe\u{301}"
+        let vault = try vault()
+        let csv = Self.header + "Cafe,\(composed),bob,pw,\nCafe,\(combined),bob,pw,\n"
+        try importing(csv, into: vault)
+
+        #expect(Set(vault.credentials.flatMap(\.urls.value).map { Array($0.utf8) }) == [Array(composed.utf8), Array(combined.utf8)])
+        #expect(try preview(csv, vault).alreadySaved == [2, 3])
+    }
+
     @Test func aRowWithOnlyAnotherTitleCannotUpdate() throws {
         let vault = try vault([CredentialDraft(title: "Gate", urls: ["https://x.example"])])
         let csv = Self.header + "Door,https://x.example,,,\n"

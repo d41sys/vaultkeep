@@ -253,8 +253,8 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
     public var isLoginInUse: Bool { kind == .login && !archived.value && !isInTrash && !isRemoved }
 
     /// Applies a local edit. Only changed fields get the new stamp, so concurrent edits to other fields survive.
-    /// Returns whether anything changed. A username or password in another Unicode spelling is a change, which `==`
-    /// does not see: a website gets the bytes.
+    /// Returns whether anything changed. A username, password or website in another Unicode spelling is a change,
+    /// which `==` does not see: a website gets the bytes.
     mutating func apply(_ draft: CredentialDraft, stamp s: Stamp) -> Bool {
         var changed = false
         func set<V>(_ field: inout Versioned<V>, _ value: V, isSame: (V, V) -> Bool) {
@@ -264,7 +264,8 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
         }
         func set<V: Equatable>(_ field: inout Versioned<V>, _ value: V) { set(&field, value, isSame: ==) }
         if !password.value.hasSameBytes(as: draft.password) { archive(password) }
-        set(&title, draft.title); set(&urls, draft.urls); set(&username, draft.username) { $0.hasSameBytes(as: $1) }
+        set(&title, draft.title); set(&urls, draft.urls) { $0.hasSameBytes(as: $1) }
+        set(&username, draft.username) { $0.hasSameBytes(as: $1) }
         set(&password, draft.password) { $0.hasSameBytes(as: $1) }
         set(&notes, draft.notes)
         set(&totpSecret, draft.totpSecret); set(&customFields, draft.customFields); set(&tags, draft.tags)

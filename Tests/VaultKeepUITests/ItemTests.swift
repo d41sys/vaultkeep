@@ -171,6 +171,20 @@ import VaultPlatform
         #expect(merged.kind == .card)
     }
 
+    /// Swift takes the two for the same text, so the edit could be lost at three places on its way into the vault.
+    @Test func anAddressEditedToAnotherSpellingIsSaved() throws {
+        let composed = "https://a.example/caf\u{E9}", combined = "https://a.example/cafe\u{301}"
+        let vault = try UnlockedVault.create(password: "pw", kdf: KDFParams(memoryKiB: 8, iterations: 1, parallelism: 1,
+                                                                            salt: Data(repeating: 1, count: 16)))
+        let id = vault.add(CredentialDraft(title: "Cafe", urls: [composed], username: "bob", password: "pw")).id
+        let live = CredentialDraft(try #require(vault[id]))
+        var edited = live
+        edited.urls = [combined]
+        #expect(edited.differs(from: live))
+        try vault.update(id, to: edited.rebased(edited: edited, original: live, onto: live))
+        #expect(vault[id]?.urls.value.hasSameBytes(as: [combined]) == true)
+    }
+
     @Test func everyEditedValueOfACardIsSaved() throws {
         let live = CredentialDraft(try item("Thẻ du lịch"))
         var edited = live
