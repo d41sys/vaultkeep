@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import SwiftUI
+import VaultPlatform
 
 /// The quick search over the app in use, opened from any app with keys the user chose.
 @MainActor @Observable
