@@ -6,7 +6,8 @@ import Testing
 @Suite struct PasswordStrengthTests {
     @Test(arguments: ["Password123!", "P@ssw0rd2024", "P@ssw0rd", "pa$$word", "$ecret1234567", "!!Dragon!!2024",
                       "1234567890!", "Password12345678901234567890", "1q2w3e4r5t6y", "123456#%^&*()", "123456#%^&*()-_",
-                      "!@$!@$!@$123456!@$!@$!@$", "#%^&*()-_1234", "123456#%^&*()2024", "I L0VE Y0U 1999"])
+                      "!@$!@$!@$123456!@$!@$!@$", "#%^&*()-_1234", "123456#%^&*()2024", "I L0VE Y0U 1999",
+                      "pass!word1", "pass_word1", "i$love$you2024"])
     func aCommonPasswordWithAdditionsIsWeak(password: String) {
         let strength = PasswordStrength(password)
         #expect(strength.level == .weak)
@@ -16,7 +17,7 @@ import Testing
     @Test func theUsernameWithAdditionsIsWeak() {
         for (username, password) in [("mai", "mai12345"), ("mai.tran@example.com", "Mai.Tran2024!"),
                                      ("mai.tran@example.com", "maitran-1990"), ("mai_tran88", "M@iTran#2024"),
-                                     ("mai.tran@example.com", "mai.tran@example.com1"), ("ngân.đỗ", "NganDo123456"),
+                                     ("mai.tran@example.com", "mai.tran@example.com1"), ("mai+bank", "maibank2024"), ("ngân.đỗ", "NganDo123456"),
                                      ("Ngân", "nga\u{302}n123456"),
                                      ("0912873465", "0912873465#%^&*()-_"), ("0912873465", "!!!0912873465!!!2024"), ("0912 873 465", "0912-873-465#%^&*()")] {
             #expect(PasswordStrength(password, username: username).guess == .ownName, "\(username) \(password)")
@@ -30,7 +31,7 @@ import Testing
         for (url, password) in [("https://www.netflix.com/login", "netflix1!"), ("netflix.com", "Netflix.com2024"),
                                 ("https://accounts.northwind.co.uk", "N0rthw1nd#2024"),
                                 ("https://www.docomo.ne.jp", "docomo2024!"), ("https://shop.example.or.kr", "Example#2024-77"),
-                                ("https://my-bank.example", "MyBank20242024")] {
+                                ("https://my-bank.example", "MyBank20242024"), ("https://login.web.de", "Web.de-20242024")] {
             #expect(PasswordStrength(password, urls: [url]).guess == .ownName, "\(url) \(password)")
         }
         #expect(PasswordStrength("NorthwindMail-2024", title: "Northwind Mail").guess == .ownName)

@@ -72,9 +72,15 @@ public struct PasswordStrength: Equatable, Sendable {
 
     private static func guess(_ password: String, names: () -> Set<String>) -> Guess? {
         guard password.utf8.count <= longestGuess else { return nil }
-        let plain = Plain(password), count = plain.characters.count
+        let plain = Plain(password), names = names()
+        let guess = guess(password, as: plain, names: names)
+        guard guess != .ownName, plain.hasSymbolsAsLetters else { return guess }
+        return self.guess(password, as: Plain(password, symbolsAsLetters: false), names: names) ?? guess
+    }
+
+    private static func guess(_ password: String, as plain: Plain, names: Set<String>) -> Guess? {
+        let count = plain.characters.count
         guard count > 1 else { return nil }
-        let names = names()
         let longest = max(common.longest, names.map(\.count).max() ?? 0)
         if plain.letters == nil, let guess = guessNumber(password, names: names) { return guess }
         // What was added stands at the ends, and never holds a letter. Symbols alone have to be half a common password.
@@ -135,14 +141,19 @@ public struct PasswordStrength: Equatable, Sendable {
             let site = labels.suffix(isCountrySite ? 3 : 2)
             names.append(String(site[site.startIndex]))
             names.append(site.joined(separator: "."))
+            // "web.de" is a site, "web.id" is not.
+            if isCountrySite, labels[labels.count - 2].count > 2 {
+                names += [String(labels[labels.count - 2]), labels.suffix(2).joined(separator: ".")]
+            }
         }
         var result: Set<String> = []
         for name in names where name.utf8.count <= longestName {
-            let plain = Plain(name)
-            result.insert(plain.text)
-            // "mai88" is also "mai".
-            if let letters = plain.letters {
-                result.insert(String(String.UnicodeScalarView(plain.characters[letters])))
+            for plain in [Plain(name), Plain(name, symbolsAsLetters: false)] {
+                result.insert(plain.text)
+                // "mai88" is also "mai".
+                if let letters = plain.letters {
+                    result.insert(String(String.UnicodeScalarView(plain.characters[letters])))
+                }
             }
         }
         return result.filter { $0.count > 1 }
@@ -155,13 +166,19 @@ private struct Plain {
     private(set) var characters: [Unicode.Scalar] = []
     /// From the first to the last character that is a letter in the original. Nil if there is none.
     private(set) var letters: Range<Int>?
+    /// A symbol was read as the letter it looks like. It can also be only an addition, as in "pass!word".
+    private(set) var hasSymbolsAsLetters = false
 
-    init(_ original: String) {
+    init(_ original: String, symbolsAsLetters: Bool = true) {
         let isASCII = original.utf8.allSatisfy { $0 < 0x80 }
         let text = isASCII ? original : original.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: nil)
         characters.reserveCapacity(text.utf8.count)
         for scalar in text.lowercased().unicodeScalars {
             let isLetter = scalar.properties.isAlphabetic
+            if "!|@$+".unicodeScalars.contains(scalar) {
+                guard symbolsAsLetters else { continue }
+                hasSymbolsAsLetters = true
+            }
             guard let plain = Self.plain(scalar, isLetter: isLetter) else { continue }
             if isLetter { letters = (letters?.lowerBound ?? characters.count)..<(characters.count + 1) }
             characters.append(plain)

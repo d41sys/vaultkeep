@@ -39,7 +39,7 @@ struct PasswordCheckStatus {
         if let progress {
             kind = .checking
             title = "Checked \(progress.checked.formatted()) of \(Self.passwords(progress.total))"
-            parts = [findings.unchecked == 0 ? "Until the check is over, you see the results from before."
+            parts = [findings.unchecked == 0 || !findings.exposed.isEmpty ? "The list below is complete when the check is over."
                 : "Exposed passwords are listed when the check is over."]
         } else if outdated > 0 {
             kind = .incomplete

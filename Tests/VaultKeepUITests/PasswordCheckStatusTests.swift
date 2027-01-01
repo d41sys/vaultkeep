@@ -56,7 +56,7 @@ import Testing
     @Test func checkingAgainSaysWhichResultsAreShown() {
         let answers = [good[0]: 0, good[1]: 4]
         let running = status(good, answers: answers, progress: .init(total: 2))
-        #expect(running.message == "Until the check is over, you see the results from before.")
+        #expect(running.message == "The list below is complete when the check is over.")
 
         #expect(status(good, answers: [good[0]: 0, good[1]: 0], progress: .init(total: 2)).nothingFound?.title
             == "No weak or reused passwords")

@@ -260,7 +260,7 @@ private struct PasswordFindingRow: View {
     }
 
     private func button(_ action: VKAction) -> some View {
-        VKIconButton(title: action.title, systemImage: action.systemImage, action: action.perform)
+        VKIconButton(title: action.title, systemImage: action.systemImage, shortcut: action.shortcut, action: action.perform)
     }
 }
 #endif

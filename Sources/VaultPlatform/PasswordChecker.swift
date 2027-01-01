@@ -183,7 +183,8 @@ public final class PasswordChecker {
             findings = found.findings
             checkedAt = found.checkedAt
             outdated = found.outdated
-            asked.formIntersection(found.open)
+            // A new check may have begun since.
+            if round == self.round { asked.formIntersection(found.open) }
             if !isAsking, asked.isEmpty { problem = nil }
             if !isAsking { progress = nil }
         }
