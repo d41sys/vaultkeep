@@ -17,11 +17,8 @@ struct GitQuestion: Equatable {
             guard let equals = line.firstIndex(of: "=") else { continue }
             values[line[..<equals]] = line[line.index(after: equals)...]
         }
-        guard values["protocol"] == "https", let host = values["host"], !host.isEmpty,
-              // Anything else could end the host early for one reader of the address and not for another.
-              host.allSatisfy({ $0.isLetter || $0.isNumber || ".-:[]".contains($0) }),
-              URLMatcher.site("https://\(host)") != nil else { return nil }
-        url = "https://\(host)"
+        guard values["protocol"] == "https", let url = WebsiteLogin.address(of: values["host"] ?? "") else { return nil }
+        self.url = url
         username = String(values["username"] ?? "")
     }
 }
@@ -44,31 +41,19 @@ struct GitCredential: ParsableCommand {
     func run() throws {
         // Others that git may have one day are to be passed over in silence.
         guard operation == "get", let question = GitQuestion(try SecretInput.standardInput("question from git")) else { return }
-        guard case .logins(let all) = try AppConnection.send(.list(query: nil, url: question.url, kind: .login))
-        else { throw AppConnection.unexpectedAnswer() }
+        let all = try WebsiteLogin.all(for: [question.url])
         let logins = question.username.isEmpty ? all : all.filter { $0.username == question.username }
         guard let login = logins.first else { return }
         guard logins.count == 1 else {
             throw AppConnection.fail("More than one login fits \(question.url). Put the username in the address, as in "
                                      + "https://<username>@example.com. They are:", candidates: logins, code: 14)
         }
-        // By its identifier, so that another of the same title cannot come in between.
-        let name = LoginName(login.id.uuidString)
-        guard case .login(let details) = try AppConnection.send(.get(name, reveal: false))
-        else { throw AppConnection.unexpectedAnswer() }
-        let field = details.custom.contains { $0.name == Self.token } ? LoginField.custom(Self.token) : .password
-        switch try AppConnection.send(.values([NamedValue(name, field)])) {
-        case .eachValue(let values) where values.count == 1:
-            // A line of its own in a value would be another answer, such as another host.
-            guard (values + [login.username]).allSatisfy({ !$0.utf8.contains { $0 == 0 || $0 == 10 || $0 == 13 } }) else {
-                throw AppConnection.fail("The username or password of “\(login.title)” has more than one line, which git cannot take.", code: 13)
-            }
-            if !login.username.isEmpty { try Output.write("username=\(login.username)") }
-            try Output.write("password=\(values[0])")
-        case .valueFailed(_, let error): throw AppConnection.fail(error)
-        default: throw AppConnection.unexpectedAnswer()
+        let secret = try WebsiteLogin.secret(of: login)
+        // A line of its own in a value would be another answer, such as another host.
+        guard [secret, login.username].allSatisfy({ !$0.utf8.contains { $0 == 0 || $0 == 10 || $0 == 13 } }) else {
+            throw AppConnection.fail("The username or password of “\(login.title)” has more than one line, which git cannot take.", code: 13)
         }
+        if !login.username.isEmpty { try Output.write("username=\(login.username)") }
+        try Output.write("password=\(secret)")
     }
-
-    private static let token = "token"
 }

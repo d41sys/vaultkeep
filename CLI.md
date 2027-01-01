@@ -26,6 +26,7 @@ For VaultKeep 0.2 on macOS 15 or later. See the [README](README.md#command-line)
 | `unarchive <item>...` | Takes items out of the archive | yes | no |
 | `delete <item>...` | Moves items to Recently Deleted | yes, asks every time | no |
 | `git-credential <operation>` | Gives git the username and password of a website | yes | no |
+| `docker-credential <operation>` | Gives Docker the username and password of a registry | yes | no |
 | `generate` | Prints a new password or passphrase | needs neither | needs neither |
 | `lock` | Locks the vault | yes, no approval | no |
 
@@ -428,6 +429,31 @@ The first line switches off the helpers git would ask before, such as the macOS 
 The login must fit the website by the rules for filling in Chrome, and only `https` is answered. A custom field named `token` goes before the password. If two logins fit, none is given and their usernames are on standard error: put the one you want in the address, as in `https://ada@github.com/ada/app.git`. Then only a login with exactly that username fits.
 
 If no login fits, the vault is locked or you refuse, git asks you as usual. Git also tells its helpers to store or erase a password; this command does nothing then, so git never changes the vault. Like `run`, it hands the secret to another program: git, and whatever git passes it on to.
+
+## docker-credential
+
+Docker asks a helper program for the login of a registry, so that no password has to be in its settings file. It finds the helper by its name, so make a link with that name in a folder of your `PATH`:
+
+```sh
+ln -s "$(command -v vaultkeep)" /usr/local/bin/docker-credential-vaultkeep
+```
+
+Then name the helper for each registry in `~/.docker/config.json`. Keep what else is in that file:
+
+```json
+{
+  "credHelpers": {
+    "ghcr.io": "vaultkeep",
+    "https://index.docker.io/v1/": "vaultkeep"
+  }
+}
+```
+
+If you signed in before, run `docker logout <registry>` first: that removes the password Docker kept.
+
+The login must fit the registry by the rules for filling in Chrome, and only `https` is answered. For Docker Hub, whose address is `https://index.docker.io/v1/`, a login saved for `hub.docker.com`, `login.docker.com` or `docker.com` fits too. A custom field named `token` goes before the password. If no login fits, or more than one, Docker is told that there is none, and the reason is on standard error. If the vault is locked or you refuse, the command ends with the code below.
+
+`docker login` and `docker logout` cannot change the vault: both say so and end with an error. Like `run`, this command hands the secret to another program.
 
 ## Exit codes
 

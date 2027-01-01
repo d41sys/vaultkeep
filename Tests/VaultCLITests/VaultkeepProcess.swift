@@ -17,9 +17,9 @@ struct CLIResult: Sendable {
 /// task, for example by a time limit, ends the program.
 ///
 /// `socket` is where the program looks for the app. It is always set, so that no test reaches a VaultKeep the person
-/// running the tests has open: without one, nothing listens there.
+/// running the tests has open: without one, nothing listens there. `program` is a link to it under another name.
 func vaultkeep(_ arguments: [String], input: Data = Data(), socket: String = "/nonexistent/cli.sock",
-               standardOutput: StandardOutput = .file) async throws -> CLIResult {
+               standardOutput: StandardOutput = .file, program: URL? = nil) async throws -> CLIResult {
     // Files instead of pipes: no amount of output can stall the program while nobody reads.
     let folder = FileManager.default.temporaryDirectory.appending(path: "vaultkeep-cli-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -31,7 +31,7 @@ func vaultkeep(_ arguments: [String], input: Data = Data(), socket: String = "/n
     try Data().write(to: stderr)
 
     let process = Process()
-    process.executableURL = try builtExecutable()
+    process.executableURL = try program ?? builtExecutable()
     process.arguments = arguments
     process.environment = ProcessInfo.processInfo.environment
         .merging(["VAULTKEEP_CLI_SOCKET": socket]) { _, new in new }
