@@ -11,6 +11,12 @@ const MESSAGES = {
   'bad-mac': 'VaultKeep did not recognise this browser. Connect it again.',
   'unsupported-page': 'VaultKeep works on http and https pages only.',
   'no-fields': 'No login fields found on this page.',
+  'no-field': 'VaultKeep cannot fill this field.',
+  'click-again': 'Right-click the field again, then choose from the VaultKeep menu.',
+  'empty': 'This login has nothing for this field.',
+  'no-code': 'No login for this site has a one-time code.',
+  'cross-origin-frame': 'This field belongs to another site inside the page, so VaultKeep does not fill it.',
+  'choose-login': 'Choose the login for the field you right-clicked.',
   'save-failed': 'VaultKeep could not save the password, so none was generated.',
   'copy-failed': 'VaultKeep could not put it on the clipboard. Copy it in the app.',
   'not-found': 'That login is no longer saved for this site.',
@@ -34,6 +40,8 @@ const UNSAVED_REASONS = {
 const $ = (id) => document.getElementById(id);
 let tabId;
 let logins = [];
+/** The right-clicked field the popup was opened for, if any; its `kind` is 'username', 'password' or 'code'. */
+let field;
 let toastTimer = 0;
 
 async function ask(message) {
@@ -98,8 +106,8 @@ function render() {
     const actions = document.createElement('div');
     actions.className = 'actions';
     actions.append(
-      button('Fill', async () => {
-        await ask({ type: 'popup-fill', tabId, id: login.id });
+      button(field ? `Fill ${field.kind}` : 'Fill', async () => {
+        await ask({ type: 'popup-fill', tabId, id: login.id, field });
         window.close();
       }),
       ...(login.username ? [button('Copy username', () => copy(login, 'username', 'Username'))] : []),
@@ -199,6 +207,7 @@ async function list() {
   const result = await ask({ type: 'popup-list', tabId });
   $('site').textContent = new URL(result.url).host;
   logins = result.logins;
+  field = result.field;
   $('search').hidden = false;
   render();
   // Offered where there is nothing to fill; otherwise it is in the menu.
@@ -237,7 +246,7 @@ async function load() {
     await showShortcut();
     const result = await list();
     $('search').focus();
-    if (result.notice) say(result.notice);
+    if (result.notice ?? field) say(result.notice ?? 'choose-login');
   } catch (e) {
     say(e.message);
   }

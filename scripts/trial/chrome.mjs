@@ -171,13 +171,13 @@ class Page {
     }, async () => `expected "${text}", but it says: ${(await this.text()).slice(0, 300)}`);
   }
 
-  /** Every element, also in closed shadow roots: [{ backendNodeId, name, classes, text }]. */
+  /** Every element, also in frames and closed shadow roots: [{ backendNodeId, name, classes, text }]. */
   async #elements() {
     const { root } = await this.send('DOM.getDocument', { depth: -1, pierce: true });
     const found = [];
     const visit = (node) => {
       let text = node.nodeName === '#text' ? node.nodeValue : '';
-      for (const child of [...node.shadowRoots ?? [], ...node.children ?? []]) text += visit(child);
+      for (const child of [...node.shadowRoots ?? [], ...node.children ?? [], ...node.contentDocument ? [node.contentDocument] : []]) text += visit(child);
       const attributes = {};
       for (let i = 0; i < (node.attributes?.length ?? 0); i += 2) attributes[node.attributes[i]] = node.attributes[i + 1];
       if (node.nodeType === 1) found.push({ backendNodeId: node.backendNodeId, name: node.localName, attributes, text: text.trim() });
@@ -188,7 +188,7 @@ class Page {
   }
 
   /** Clicks the middle of an element with the mouse. False if it is not drawn. */
-  async #clickNode(backendNodeId) {
+  async #clickNode(backendNodeId, button = 'left') {
     let quad;
     try {
       quad = (await this.send('DOM.getContentQuads', { backendNodeId })).quads[0];
@@ -200,19 +200,22 @@ class Page {
     const y = (quad[1] + quad[5]) / 2;
     await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
     for (const type of ['mousePressed', 'mouseReleased']) {
-      await this.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+      await this.send('Input.dispatchMouseEvent', { type, x, y, button, clickCount: 1 });
     }
     return true;
   }
 
-  async #click(matches, failure) {
+  async #click(matches, failure, button) {
     await until(async () => {
       const element = (await this.#elements()).find(matches);
-      return element && this.#clickNode(element.backendNodeId);
+      return element && this.#clickNode(element.backendNodeId, button);
     }, failure);
   }
 
   clickField(name) { return this.#click((e) => e.attributes.name === name, `no field "${name}" to click`); }
+
+  /** Opens Chrome's own menu there, which nobody can see or use here. */
+  rightClickField(name) { return this.#click((e) => e.attributes.name === name, `no field "${name}" to click`, 'right'); }
 
   clickButton(text) {
     return this.#click((e) => e.name === 'button' && e.text === text, async () => `no button "${text}" to click: ${(await this.text()).slice(0, 300)}`);

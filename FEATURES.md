@@ -71,6 +71,7 @@ Priority: **P0** first release · **P1** next · **P2** later · **Skip** does n
 | Chrome extension through a native messaging host connected to the Mac app | KeePassXC, Strongbox | P0 |
 | Cards filled on payment pages in Chrome, after a question in the app each time | 1Password, Bitwarden | P1 |
 | Keyboard shortcut in Chrome: fill the only login, else open the popup (Chrome 127 or later) | 1Password, Bitwarden | P1 |
+| Right-click menu in Chrome: fill one field, also one that was not recognized | Bitwarden | P1 |
 | Safari through system AutoFill | Apple, 1Password | P0 |
 | Fill only on the saved domain or its subdomains (phishing protection) | 1Password, Dashlane | P0 |
 | Look-alike domain warning | 1Password, Dashlane | P1 |

@@ -34,6 +34,9 @@ const pages = {
       document.querySelector('[name=password]').value = 'planted-by-the-page';
       document.querySelector('button').click();
     }, 1000);</script>`,
+  // Fields that say nothing about what they are for.
+  '/odd': form(['<p>A <input name="a1"></p>', '<p>B <input name="a2"></p>', '<p>C <input name="a3" type="password"></p>'], 'Go'),
+  '/odd-frame': '<iframe src="/odd" width="600" height="300"></iframe>',
   '/done': '<p id="done">Thank you</p>',
 };
 

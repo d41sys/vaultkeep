@@ -127,6 +127,12 @@ extension ID shown in `chrome://extensions` (`chrome-extension://jnpmkdcgfenmdid
   if another extension already has it, and cannot open the popup in a window without a toolbar. Without another login
   form on the page, a lone email field (a newsletter box) or a sign-up form with one password field looks like one and
   is filled.
+- A right click in a text field has a **VaultKeep** menu: **Fill Username**, **Fill Password**, **Fill One-Time Code** and
+  **Generate Password**. It works on fields the extension did not recognize, and changes that field only, unless each
+  digit of a code has a box of its own. With several logins for the site, the toolbar popup opens to choose one. Before a
+  password goes into a field that shows its text, the page's menu asks. The same site rules apply as for any fill, also
+  in frames, and only your choice in Chrome's menu starts it, not a page. Needs the `contextMenus` permission, for which
+  Chrome shows no warning.
 - When you submit a form with a password VaultKeep does not have, the app asks whether to save it or update an
   existing login. It asks only after you click or press Enter; a page that submits a form by itself does not count.
 - **Never for this site** in that prompt stops the offers on exactly that scheme, host and port: the `http` page, another
