@@ -81,7 +81,8 @@ Priority: **P0** first release · **P1** next · **P2** later · **Skip** does n
 | Credential Exchange export | Apple, Bitwarden, Dashlane | P1 |
 | CSV and 1Password `.1pux` and `.1pif` import | all | P0 |
 | Encrypted copy of the vault, and starting a new Mac from it | KeePassXC, Strongbox | P0 |
-| KDBX import and export | all | P1 |
+| KeePass `.kdbx` import: KDBX 3.1, 4.0 and 4.1 with a password, a key file or both | all | P0 |
+| KDBX export | all | P1 |
 | Mac relays to NAS / SFTP / encrypted iCloud backup | Strongbox | P2 |
 | Optional CloudKit sync | Strongbox Sync, Secrets | P2 |
 

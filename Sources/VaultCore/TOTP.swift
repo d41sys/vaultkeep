@@ -99,6 +99,21 @@ public struct TOTP: Hashable, Sendable {
 }
 
 public enum Base32 {
+    /// Without padding.
+    static func encode(_ data: Data) -> String {
+        let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".utf8)
+        var bits: UInt32 = 0, count: UInt32 = 0, out: [UInt8] = []
+        for byte in data {
+            bits = (bits << 8 | UInt32(byte)) & 0xffff
+            count += 8
+            while count >= 5 {
+                count -= 5
+                out.append(alphabet[Int(bits >> count & 31)])
+            }
+        }
+        if count > 0 { out.append(alphabet[Int(bits << (5 - count) & 31)]) }
+        return String(decoding: out, as: UTF8.self)
+    }
     /// RFC 4648 alphabet; ignores spaces, dashes and padding; case-insensitive.
     public static func decode(_ string: String) -> Data? {
         let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".utf8)

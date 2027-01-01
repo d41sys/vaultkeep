@@ -26,7 +26,7 @@ public struct ImportAttachment: Sendable, Equatable {
 
 /// Something a file holds that the vault does not get.
 public struct Omission: Sendable, Equatable {
-    public enum What: Sendable, Equatable {
+    public enum What: Sendable, Hashable {
         /// An http address, kept from a login that has an https one.
         case address(String)
         /// So many old passwords that the history has no place for.
@@ -41,6 +41,14 @@ public struct Omission: Sendable, Equatable {
         /// Nothing in it that can be imported.
         case empty
         case attachment(String)
+        /// A passkey. Nothing of it is told.
+        case passkey
+        /// A reference to another entry, in the field of this name, that does not lead to one value.
+        case reference(String)
+        /// An old password that was a reference to another entry, which is not kept.
+        case oldReference
+        /// Something a program does with the item, by what the program calls it.
+        case setting(String)
         case trashed
         /// A key of the item that the format does not describe. Only its name is told, never what it holds.
         case unknown(String)
@@ -56,17 +64,19 @@ public struct Omission: Sendable, Equatable {
         /// The place of this kind in a list of omissions: what only the file may still hold comes first.
         public var rank: Int {
             switch self {
-            case .address: 0
-            case .oldPasswords: 1
-            case .fields: 2
-            case .title: 3
-            case .skipped: 4
-            case .unreadable: 5
-            case .empty: 6
-            case .attachment: 7
-            case .unknown, .outsideItems, .folder, .besideData: 8
-            case .trashed: 9
-            case .column: 10
+            case .passkey: 0
+            case .reference, .oldReference: 1
+            case .address: 2
+            case .oldPasswords: 3
+            case .fields: 4
+            case .title: 5
+            case .skipped: 6
+            case .unreadable: 7
+            case .empty: 8
+            case .attachment: 9
+            case .unknown, .setting, .outsideItems, .folder, .besideData: 10
+            case .trashed: 11
+            case .column: 12
             }
         }
     }
@@ -102,7 +112,7 @@ public struct LoginImport: Sendable {
     var attachments: [ImportAttachment] = []
     /// What the items hold that the reader does not know, by name.
     var unknown: [Omission] = []
-    var isFromOnePassword = false
+    var itemSource: ItemSource?
     var onePif: OnePifPick?
     /// The picked folder holds files besides the one that is read.
     var leavesFiles = false
@@ -209,7 +219,9 @@ public struct ImportPreview: Sendable {
 
     /// The program the file is from; nil if the columns were assigned by hand.
     public let sourceName: String?
-    public let isFromOnePassword: Bool
+    /// The password manager whose items these are; nil for a file with columns.
+    public let itemSource: ItemSource?
+    public var isFromOnePassword: Bool { itemSource == .onePassword }
     /// How the file of 1Password 7 was picked; nil if it is another file.
     public let onePif: OnePifPick?
     /// The picked folder of 1Password 7 holds files besides its data file.
@@ -338,7 +350,7 @@ public enum ConflictChoice: CaseIterable, Sendable {
 extension LoginImport {
     /// Compares with `logins`, the vault's. Takes them rather than the vault, so that it can run off the main actor.
     public func preview(against logins: [Credential]) -> ImportPreview {
-        var preview = ImportPreview(sourceName: sourceName, isFromOnePassword: isFromOnePassword,
+        var preview = ImportPreview(sourceName: sourceName, itemSource: itemSource,
                                     onePif: onePif, leavesFiles: leavesFiles, keptColumns: keptColumns, leftOut: leftOut, unusableCodes: unusableCodes,
                                     empty: empty, unreadable: unreadable, names: names,
                                     usernames: Dictionary(rows.compactMap {

@@ -2,7 +2,8 @@ import Foundation
 import Observation
 import VaultCore
 
-/// One import of a CSV or 1Password file, from the picked file to the question whether to delete it. A lock ends it.
+/// One import of a CSV, 1Password or KeePass file, from the picked file to the question whether to delete it. A lock
+/// ends it.
 @MainActor
 @Observable
 public final class LoginImporter {
@@ -11,6 +12,8 @@ public final class LoginImporter {
         case reading
         /// The file cannot be imported.
         case refused(any Error)
+        /// A KeePass file, which needs its password or key file, or is being opened with them.
+        case locked(isOpening: Bool)
         /// The file is of no known source: `assignment` says what its columns hold.
         case assigning(CSVTable)
         case preview(ImportPreview)
@@ -29,7 +32,8 @@ public final class LoginImporter {
         public let notImported: [Omission]
         public var names: [Int: String] = [:], usernames: [Int: String] = [:]
         public var alikeItems: Set<Int> = []
-        public var isFromOnePassword = false
+        public var itemSource: ItemSource?
+        public var isFromOnePassword: Bool { itemSource == .onePassword }
         /// How a file of 1Password 7 was picked, and whether its folder holds files that deleting it leaves there.
         public var onePif: OnePifPick?
         public var leavesFiles = false
@@ -68,6 +72,10 @@ public final class LoginImporter {
     public private(set) var phase = Phase.idle
     public private(set) var fileName = ""
     public private(set) var fileState = FileState.kept
+    /// The key file chosen for a KeePass file. Only its key is kept, until the file is open.
+    public private(set) var keyFileName: String?
+    /// Why the KeePass file did not open, or the key file cannot be used.
+    public private(set) var unlockError: (any Error)?
     /// Why the last attempt to save failed. Nothing was imported then.
     public private(set) var saveError: (any Error)?
     /// While the logins are being saved.
@@ -87,6 +95,10 @@ public final class LoginImporter {
     @ObservationIgnored private var contents: LoginImport?
     /// The file, if its columns are assigned by hand.
     @ObservationIgnored private var table: CSVTable?
+    @ObservationIgnored private var keePass: KeePassFile?
+    @ObservationIgnored private var keyFile: KeePassKeyFile?
+    /// Ends the opening of a KeePass file, which can take a minute.
+    @ObservationIgnored private var opening: CancellationFlag?
     /// The `session.revision` the preview was made from.
     @ObservationIgnored private var revision = 0
     /// Raised by `close`, so that what is still reading comes to nothing.
@@ -100,7 +112,9 @@ public final class LoginImporter {
     /// Forgets the file and everything read from it.
     public func close() {
         generation += 1
+        opening?.cancel()
         phase = .idle
+        (keePass, keyFile, keyFileName, unlockError, opening) = (nil, nil, nil, nil, nil)
         (file, picked, contents, table, saveError, isSaving, vaultChanged) = (nil, nil, nil, nil, nil, false, false)
         (fileName, fileState, choices, assignment, digest) = ("", .kept, [:], ColumnAssignment(), Data())
     }
@@ -122,6 +136,10 @@ public final class LoginImporter {
                 (self.table, assignment) = (table, ColumnAssignment(suggestedFor: table.columns))
                 phase = .assigning(table)
                 return
+            case .keePass(let file):
+                keePass = file
+                phase = .locked(isOpening: false)
+                return
             case .logins(let contents):
                 self.contents = contents
             }
@@ -129,6 +147,74 @@ public final class LoginImporter {
         } catch {
             if generation == self.generation { phase = .refused(error) }
         }
+    }
+
+    /// Takes the key file that the KeePass file needs besides its password or instead of it.
+    public func chooseKeyFile(_ url: URL) async {
+        guard case .locked(isOpening: false) = phase else { return }
+        let generation = generation
+        do {
+            let key = try await Self.readKeyFile(url)
+            guard generation == self.generation, case .locked(isOpening: false) = phase else { return }
+            (keyFile, keyFileName, unlockError) = (key, url.lastPathComponent, nil)
+        } catch {
+            if generation == self.generation { unlockError = error }
+        }
+    }
+
+    public func removeKeyFile() {
+        guard case .locked(isOpening: false) = phase else { return }
+        (keyFile, keyFileName, unlockError) = (nil, nil, nil)
+    }
+
+    /// Opens the KeePass file and makes the preview. With a wrong password or key file it stays as it is, for another
+    /// try.
+    public func unlock(password: String) async {
+        guard case .locked(isOpening: false) = phase, let keePass, !password.isEmpty || keyFile != nil else { return }
+        let generation = generation, keyFile = keyFile, opening = CancellationFlag()
+        self.opening = opening
+        unlockError = nil
+        phase = .locked(isOpening: true)
+        do {
+            let contents = try await Self.onOwnThread {
+                try keePass.logins(password: password, keyFile: keyFile, opening)
+            }
+            guard generation == self.generation else { return }
+            self.contents = contents
+            (self.keePass, self.keyFile, keyFileName, self.opening) = (nil, nil, nil, nil)
+            await compare()
+        } catch {
+            guard generation == self.generation else { return }
+            self.opening = nil
+            if case KeePassFileError.wrongKey = error {
+                unlockError = error
+                phase = .locked(isOpening: false)
+            } else {
+                (self.keePass, self.keyFile, keyFileName) = (nil, nil, nil)
+                phase = .refused(error)
+            }
+        }
+    }
+
+    /// Not one of Swift's own threads: making the key keeps one busy for as long as the file wants.
+    private nonisolated static func onOwnThread<T: Sendable>(
+        _ body: @escaping @Sendable () throws -> T
+    ) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            let thread = Thread { continuation.resume(with: Result { try body() }) }
+            thread.qualityOfService = .userInitiated
+            thread.start()
+        }
+    }
+
+    private nonisolated static func readKeyFile(_ url: URL) async throws -> KeePassKeyFile {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        // Looked at first, so that nothing without an end is read into memory.
+        let values = try url.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard values.isRegularFile == true else { throw CocoaError(.fileReadUnknown) }
+        guard values.fileSize ?? 0 <= KeePassKeyFile.maxBytes else { throw KeePassFileError.keyFileTooLarge }
+        return try KeePassKeyFile(Data(contentsOf: url))
     }
 
     /// Makes the preview from the columns as they are assigned, if that can be imported.
@@ -220,7 +306,7 @@ public final class LoginImporter {
                     added: done.added.count, completed: done.result.completed, updated: done.result.updated - others,
                     alreadySaved: shown.alreadySaved.count - skippedRepeats, notImported: omitted,
                     names: shown.names, usernames: shown.usernames, alikeItems: shown.alikeItems,
-                    isFromOnePassword: shown.isFromOnePassword, onePif: shown.onePif, leavesFiles: shown.leavesFiles))
+                    itemSource: shown.itemSource, onePif: shown.onePif, leavesFiles: shown.leavesFiles))
                 (self.contents, table) = (nil, nil)
             } else {
                 try session.reloadFromDisk()
@@ -238,9 +324,10 @@ public final class LoginImporter {
         }
     }
 
-    /// Deletes the imported file, not to the Trash, if it still holds what was imported.
+    /// Deletes the imported file, not to the Trash, if it still holds what was imported. Never a KeePass file: that is
+    /// no export, but the user's other vault.
     public func deleteFile() async {
-        guard case .imported = phase, let file, let picked else { return }
+        guard case .imported(let report) = phase, report.itemSource != .keePass, let file, let picked else { return }
         if case .deleting = fileState { return }
         fileState = .deleting
         let generation = generation
@@ -268,6 +355,8 @@ public final class LoginImporter {
     private enum File: Sendable {
         /// A CSV file of no known source, whose columns have to be assigned first.
         case columns(CSVTable)
+        /// Its password has to be asked for first.
+        case keePass(KeePassFile)
         case logins(LoginImport)
     }
 
@@ -292,6 +381,11 @@ public final class LoginImporter {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         let head = isFolder ? nil : try handle.read(upToCount: 4)
+        if !isFolder, KeePassFile.isKeePass(head ?? Data()) || ["kdbx", "kdb"].contains(url.pathExtension.lowercased()) {
+            guard values.fileSize ?? 0 <= KeePassFile.maxBytes else { throw KeePassFileError.tooLarge }
+            // Not mapped: KeePass may save over the file while its password is being typed.
+            return (.keePass(try KeePassFile(try Data(contentsOf: url))), Data(), url)
+        }
         let isArchive = head == Data([0x50, 0x4B, 0x03, 0x04])
         var isPif = isFolder || !isArchive && url.pathExtension.lowercased() == "1pif"
         // Under another name, its first line tells a `.1pif` file.

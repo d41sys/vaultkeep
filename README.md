@@ -10,7 +10,7 @@ VaultKeep 0.1 is a preview. It has not had an independent security audit. Read [
 |---|---|
 | Mac app, macOS 15 or later | Supported |
 | Chrome extension, loaded unpacked, Chrome 127 or later | Supported. Other Chromium browsers are not tested |
-| CSV and 1Password (`.1pux`, `.1pif`) import in the Mac app | Supported. See [Import your logins](#import-your-logins) |
+| CSV, 1Password (`.1pux`, `.1pif`) and KeePass (`.kdbx`) import in the Mac app | Supported. See [Import your logins](#import-your-logins) |
 | CSV export in the Mac app | Supported. See [Export your logins](#export-your-logins) |
 | Encrypted copy, and starting from it on a new Mac | Supported. See [Move to a new Mac](#move-to-a-new-mac) |
 | `vaultkeep` command line tool | Supported. See [CLI.md](CLI.md) |
@@ -87,12 +87,13 @@ Any web page can send such a link, so add the code only if you asked the website
 
 ## Import your logins
 
-VaultKeep imports the `.1pux` file of 1Password 8, the `.1pif` file of 1Password 7 and CSV files. A CSV file is UTF-8 text with commas between the values. It recognises its own export and a Chrome export by their column names, not by their file names.
+VaultKeep imports the `.1pux` file of 1Password 8, the `.1pif` file of 1Password 7, the `.kdbx` file of KeePass apps and CSV files. A CSV file is UTF-8 text with commas between the values. It recognises its own export and a Chrome export by their column names, not by their file names.
 
 | File from | State |
 |---|---|
 | 1Password 8, `.1pux` ([how to export](https://support.1password.com/export/)) | Read as [1Password describes it](https://support.1password.com/1pux-format/). Not yet confirmed with a real export |
 | 1Password 7, `.1pif` file or folder | 1Password does not describe it; read as open-source converters show it. Not yet confirmed with a real export |
+| KeePass, KeePassXC and other KeePass apps, `.kdbx` | Versions 3.1, 4.0 and 4.1. Tested with files saved by KeePassXC 2.8, not with other apps |
 | VaultKeep ([Export your logins](#export-your-logins)) | Recognised. Every field is read back |
 | Chrome ([how to export](https://support.google.com/chrome/answer/95606)) | Recognised. Confirmed with an export from Chrome 159 on a Mac |
 | Any other CSV file | You say what each column holds |
@@ -101,16 +102,16 @@ To export from Chrome, open Google Password Manager, choose Settings and, next t
 
 For any other CSV file, the first row must name the columns. You need a column for the password and one for the title or the website. Columns you do not assign are kept as secret custom fields, unless you choose to leave them out. If VaultKeep does not know the names, it asks whether the first row really names the columns.
 
-1. Unlock VaultKeep and choose File, Import, or Import a 1Password or CSV File in an empty vault.
-2. Choose the file. For a CSV file VaultKeep does not recognise, check what each column holds and click Continue.
+1. Unlock VaultKeep and choose File, Import, or Import a 1Password, KeePass or CSV File in an empty vault.
+2. Choose the file. For a KeePass file, enter its password, choose its key file if it has one, and click Open. For a CSV file VaultKeep does not recognise, check what each column holds and click Continue.
 3. VaultKeep shows how many logins it will add, complete and skip, which ones conflict with a saved login and what it cannot read.
 4. A login in the file that only adds to a saved one completes it, unless you choose otherwise. Several that complete the same login count as one and share one choice. For each conflict, keep the default or choose another: the default adds the file's login as a new one, except where the only news cannot be taken by the saved login (see below), which is skipped. Where it is offered, you can update the saved login instead.
 5. Import. VaultKeep makes a backup first and saves all logins at once, or none.
-6. The file still holds your passwords in plain text. Delete it. VaultKeep offers to do that, and the file does not go to the Trash.
+6. Unless it is a KeePass file, the file still holds your passwords in plain text. Delete it. VaultKeep offers to do that, and the file does not go to the Trash.
 
 Completing and updating never clear anything. An update takes the file's values: the old password goes to the history, and an old username, note or one-time code is kept as a secret field. An `http` address is never added to a login that has an `https` one, unless an `http` address of the login already covers it. Old passwords from a file fill only the free places of the history, which keeps 50, and a login takes custom fields from a file up to 1,000 in all. A login in the file whose only news is an `http` address, old passwords or custom fields that the saved login cannot take is skipped, unless you choose to add it as a new one. Before and after saving, VaultKeep lists the items, values and files it leaves out. The labels of websites, and the name, email address and sign-in address of the 1Password account, are not imported and are not in that list. Another title alone does not add a login that is already saved, and the list names that title.
 
-A CSV file can be at most 20 MB and 20,000 rows. A `.1pux` file can be at most 4 GB, with at most 200 MB of data besides attached files, and 20,000 items. A `.1pif` file can be at most 200 MB and 20,000 items.
+A CSV file can be at most 20 MB and 20,000 rows. A `.1pux` file can be at most 4 GB, with at most 200 MB of data besides attached files, and 20,000 items. A `.1pif` file can be at most 200 MB and 20,000 items. A `.kdbx` file can be at most 256 MB, 512 MB once unpacked, with 20,000 entries and 20,000 groups.
 
 ### From 1Password
 
@@ -118,6 +119,15 @@ A CSV file can be at most 20 MB and 20,000 rows. A `.1pux` file can be at most 4
 - **Not imported:** passkeys, attached files and documents, the labels of websites, the descriptions of vaults, details of the 1Password account, and items in the trash. VaultKeep names each attached file; save those from 1Password before you leave it.
 - **Passkeys** are not in the file. On each site where you use one, create a new passkey elsewhere or set a password before you leave 1Password.
 - **1Password 7** exports one vault at a time, so import the file of each vault. Its folders become tags. Choose the `.1pif` folder rather than the `data.1pif` file in it, so that VaultKeep can name the attached files; it never opens them, and Delete File removes only `data.1pif`: the attached files stay on disk, unencrypted, until you delete the folder. An archived item may arrive without the tag `archived`. This import is not yet confirmed with a real export: check your logins before you delete anything.
+
+### From KeePass
+
+- **Imported:** entries with title, username, password, websites, notes, tags, one-time code, custom fields and old passwords (the newest 50). The path of an entry's groups becomes one tag, such as `Work/Servers`. An expiry date becomes a custom field. A `{REF:…}` reference to another entry is replaced by what it stands for.
+- **References that stay text:** one that leads to no entry or to more than one, and one to a password in a title, username, website or note, where it could be seen. VaultKeep lists them.
+- **Not imported:** passkeys, attached files, entries in the Recycle Bin, and the notes of groups and of the file. VaultKeep names each of these entries, files and groups. Auto-Type and URL override settings are listed too. Icons, colors, what plugins store, and what earlier versions of an entry had besides the password are left out without a word.
+- **Passkeys:** on each site where you use one, create a new passkey elsewhere or set a password before you leave KeePass.
+- **Cannot be opened:** files that need a YubiKey or another security key, files encrypted with Twofish, `.kdb` files of KeePass 1, and files whose key takes more than 2 GB of memory or far more time than usual. VaultKeep says what to change in your KeePass app.
+- VaultKeep only reads the file. It does not change it, offer to delete it, or keep its password.
 
 You can also add logins one at a time, or paste text on the Paste & Parse screen and check what VaultKeep read before you save it. Updating a saved login from pasted text never replaces its one-time code. A different code is kept as a secret field.
 

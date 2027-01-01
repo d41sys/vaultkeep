@@ -135,8 +135,8 @@ jobs:
           cat > notes.md <<'EOF'
           **Preview, not notarized.** Apple has not checked this build. For Apple silicon Macs with macOS 15 or later.
 
-          Supported: the Mac app, filling and saving in Chrome 127 or later, CSV import and export, 1Password import, and the
-          `vaultkeep` command line tool. Experimental: device sync, the iPhone app (source only) and Credential Exchange import.
+          Supported: the Mac app, filling and saving in Chrome 127 or later, CSV import and export, 1Password and KeePass import,
+          and the `vaultkeep` command line tool. Experimental: device sync, the iPhone app (source only) and Credential Exchange import.
           AutoFill and Touch ID unlock are not in this build, and you approve Chrome again after VaultKeep or Chrome
           restarts. Intel Macs can build from source, which is not tested.
 
@@ -154,6 +154,11 @@ jobs:
           Not imported: passkeys (they are not in the file; replace them before you leave 1Password), attached files and
           documents (the app names each one; for 1Password 7 only if you pick the folder), the labels of websites, the descriptions of vaults, details of the
           1Password account and items in the trash.
+
+          KeePass import reads `.kdbx` files of version 3.1, 4.0 and 4.1 with their password, their key file or both. It is
+          tested with files saved by KeePassXC 2.8. Usernames, passwords, websites, notes, one-time codes, custom fields,
+          tags and old passwords arrive, and groups become tags. Not imported: passkeys, attached files and the Recycle
+          Bin. Files that need a YubiKey, files encrypted with Twofish and `.kdb` files cannot be opened.
 
           VaultKeep has not had an independent security audit. It does not protect against malware running as your
           user. Read [SECURITY.md] before you trust it with passwords, and keep another copy of them. [README.md] and

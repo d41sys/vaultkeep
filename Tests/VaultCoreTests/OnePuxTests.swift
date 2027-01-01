@@ -571,8 +571,8 @@ import Testing
         let vault = try vault((0..<logins).map {
             CredentialDraft(title: "Example", urls: ["https://site\($0).example"], username: "bob", password: "pw")
         })
-        let items: [OnePasswordItem?] = (0..<LoginImport.rowLimit).map { number in
-            var item = OnePasswordItem(title: "Example", username: "bob", password: "pw")
+        let items: [ImportItem?] = (0..<LoginImport.rowLimit).map { number in
+            var item = ImportItem(title: "Example", username: "bob", password: "pw")
             item.urls = ["https://site\(number % logins).example", "https://other\(number).example"]
             item.fields = [.init(title: "PIN", value: "\(number)", isSecret: true)]
             item.history = [.init(password: "old \(number)", time: Double(1_600_000_000 + number))]
