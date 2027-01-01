@@ -17,32 +17,55 @@ struct LoginArguments: ParsableArguments {
     }
 }
 
+/// The arguments that name one item of any kind.
+struct ItemArguments: ParsableArguments {
+    @Argument(help: "The full title of the login, secure note or card, ignoring case, or its identifier. A login goes before the others.")
+    var item: String
+
+    @Option(help: "Only the login with this username.")
+    var username: String?
+
+    @Option(help: "Only an item of this kind: login, note or card.")
+    var kind: ItemKind?
+
+    @Flag(help: "Look in the archive instead.")
+    var archived = false
+
+    var name: LoginName { LoginName(item, username: username, kind: kind, archived: archived) }
+
+    func validate() throws {
+        if item.isEmpty { throw ValidationError("<item> is empty.") }
+    }
+}
+
+extension ItemKind: ExpressibleByArgument {}
+
 extension LoginField: ExpressibleByArgument {
     public init?(argument: String) { self.init(argument) }
 
     /// The names `--field` takes.
-    static let names = "title, username, password, urls, notes, tags, totp (the current code), totp-secret "
-        + "or custom:<name>"
+    static let names = "title, username, password, urls, notes (also the text of a secure note), tags, totp (the current "
+        + "code), totp-secret, a card's holder, number, expiry, code or pin, or custom:<name>"
 }
 
 struct Get: ParsableCommand {
     static let configuration = CommandConfiguration(
-        abstract: "Show one login, or print one of its fields.",
+        abstract: "Show one login, secure note or card, or print one of its fields.",
         discussion: """
-            Secret fields and the current one-time code are hidden unless --reveal is given. --field prints the \
+            Secret fields, the current one-time code and the text of a secure note are hidden unless --reveal is given. --field prints the \
             value alone, secret or not; a list prints one value per line. Needs VaultKeep running and unlocked, \
             with command-line access turned on, and your approval of the terminal. With --vault it reads that file \
             instead, with the master password.
             """)
 
-    @OptionGroup var target: LoginArguments
+    @OptionGroup var target: ItemArguments
 
     @OptionGroup var source: SourceOptions
 
     @Option(help: "Print only this field: \(LoginField.names).")
     var field: LoginField?
 
-    @Flag(help: "Show secret fields and the current one-time code.")
+    @Flag(help: "Show secret fields, the current one-time code and the text of a secure note.")
     var reveal = false
 
     @Flag(help: "Print JSON.")
@@ -67,7 +90,7 @@ struct Get: ParsableCommand {
     static func show(_ login: LoginDetails, json: Bool) throws {
         if json { return try Output.json(login) }
 
-        /// Nothing for a field the login does not have.
+        /// Nothing for a field the item does not have.
         func line(_ name: String, _ value: String?) throws {
             if login.hidden.contains(name) {
                 try Output.write("\(name): (hidden)")
@@ -76,18 +99,28 @@ struct Get: ParsableCommand {
             }
         }
         try line("id", login.id.uuidString)
+        // A login in use is shown as it was before there was anything else.
+        if login.kind != .login { try line("kind", login.kind.rawValue) }
+        if login.archived { try line("archived", "yes") }
         try line("title", login.title)
         try line("username", login.username)
         for url in login.urls { try line("urls", url) }
         for tag in login.tags { try line("tags", tag) }
+        try line("holder", login.holder)
+        try line("number", login.number)
+        try line("expiry", login.expiry)
+        try line("code", login.code)
+        try line("pin", login.pin)
         try line("password", login.password)
         try line("totp", login.totp)
         try line("totp-secret", login.totpSecret)
         for field in login.custom { try Output.write("custom:\(field.name): \(field.value ?? "(hidden)")") }
         // Last, so that no line of them can pass for another field.
-        if !login.notes.isEmpty {
+        if let notes = login.notes, !notes.isEmpty {
             try Output.write("notes:")
-            try Output.value(login.notes)
+            try Output.value(notes)
+        } else {
+            try line("notes", nil)
         }
     }
 }
