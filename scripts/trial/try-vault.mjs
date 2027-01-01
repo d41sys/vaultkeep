@@ -145,6 +145,8 @@ await trial.run(async () => {
   await step('Another code over a saved one is asked about first', async () => {
     await app.click('Search items and tools', { role: 'AXTextField' });
     await app.type('Northwind');
+    // A button misses a click that comes some 30 ms after the typing, while the window is drawn anew. No person is as fast.
+    await app.find('Results');
     await app.click('Edit login');
     const before = await codeField();
     await pasteQR(codeLink('Northwind', 'mai.tran@example.com'));
