@@ -69,7 +69,15 @@ function browser(app, local = area(), session = area()) {
   return {
     storage: { local, session },
     commands: { onCommand: { addListener(listener) { this.press = listener; } } },
-    contextMenus: { onClicked: { addListener(listener) { this.click = listener; } } },
+    contextMenus: {
+      items: [],
+      onClicked: { addListener(listener) { this.click = listener; } },
+      removeAll(done) { this.items = []; done(); },
+      create(item) {
+        assert.ok(!this.items.some(({ id }) => id === item.id), 'the same menu item twice');
+        this.items.push(item);
+      },
+    },
     action: {
       badge: '',
       opened: [],
@@ -80,7 +88,7 @@ function browser(app, local = area(), session = area()) {
     runtime: {
       id: 'ext',
       getURL: (path) => `chrome-extension://ext/${path}`,
-      onInstalled: { addListener() {} },
+      onInstalled: { ...events('added').added, install() { this.emit({ reason: 'update' }); } },
       onConnect: { addListener(listener) { this.open = listener; } },
       sendNativeMessage: (_host, request) => app.respond(request),
       /** A native port: the app answers, unless the worker has disconnected by then. */
@@ -574,6 +582,30 @@ test('a right click for a code looks only at the logins that have one', async ()
   await none.choose('code');
   assert.deepEqual([none.page.filled, none.chrome.action.opened.length], [[], 1]);
   assert.equal((await none.send({ type: 'popup-list', tabId: 1 })).result.notice, 'no-code');
+});
+
+test('installing and updating leave one menu, for text fields of web pages', async () => {
+  const { chrome } = await onShop();
+  for (let i = 0; i < 2; i++) chrome.runtime.onInstalled.install();
+  const { items } = chrome.contextMenus;
+  assert.deepEqual(items.map((item) => item.title), ['Fill Username', 'Fill Password', 'Fill One-Time Code', 'Generate Password']);
+  assert.ok(items.every((item) => item.contexts.join() === 'editable' && item.documentUrlPatterns.every((p) => /^https?:/.test(p))));
+});
+
+test('the frame is told which page the click was on', async () => {
+  const { chrome, choose } = await onShop();
+  const told = [];
+  chrome.tabs.sendMessage = async (_tab, message) => { told.push(message); return { ok: false, error: 'click-again' }; };
+  await choose('username', { frameId: 4, frameUrl: 'https://shop.example/inner' });
+  assert.deepEqual(told, [{ type: 'field-request', kind: 'username', id: 'id-1', url: 'https://shop.example/inner' }]);
+});
+
+test('what the popup finds out itself is not kept for it', async () => {
+  const { app, send, choose } = await onShop();
+  app.state = 'locked';
+  await choose('password');
+  app.state = 'unlocked';
+  assert.equal((await send({ type: 'popup-list', tabId: 1 })).result.notice, undefined);
 });
 
 test('a right click in a frame of another site is refused before the app is asked', async () => {

@@ -254,7 +254,7 @@ async function tellFrame(tabId, frameId, message) {
 const fillTab = (tabId, id) => tellFrame(tabId, 0, { type: 'fill-request', id });
 
 /** Fills `id` into the field that was right-clicked and no other. */
-const fillField = (tabId, { frameId, kind }, id) => tellFrame(tabId, frameId, { type: 'field-request', kind, id });
+const fillField = (tabId, { frameId, url, kind }, id) => tellFrame(tabId, frameId, { type: 'field-request', kind, id, url });
 
 /**
  * What the popup is opened with, until it has read it: `notice`, a reason to show, and `field`, the right-clicked field
@@ -262,8 +262,11 @@ const fillField = (tabId, { frameId, kind }, id) => tellFrame(tabId, frameId, { 
  */
 let opening;
 
-async function openPopup(tab, url, why) {
-  opening = { ...why, tabId: tab.id, url };
+/** The popup finds these out itself. Kept, they would still be shown once they are settled. */
+const KNOWN_TO_POPUP = new Set(['locked', 'unknown-client', 'bad-mac', 'app-not-running', 'host-not-installed', 'folder-unreachable']);
+
+async function openPopup(tab, url, { notice, field }) {
+  opening = { notice: KNOWN_TO_POPUP.has(notice) ? undefined : notice, field, tabId: tab.id, url };
   try {
     await chrome.action.openPopup({ windowId: tab.windowId });
   } catch {
@@ -301,14 +304,14 @@ chrome.commands.onCommand.addListener((command, tab) => {
   if (command === 'fill-login' && tab) return fillByShortcut(tab);
 });
 
-const MENU = {
-  username: 'Fill Username', password: 'Fill Password', code: 'Fill One-Time Code', 'new-password': 'Generate Password',
-};
+const MENU = new Map([
+  ['username', 'Fill Username'], ['password', 'Fill Password'], ['code', 'Fill One-Time Code'], ['new-password', 'Generate Password'],
+]);
 
 // Chrome keeps the menu, under the extension's name, until the next install or update.
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
-    for (const [id, title] of Object.entries(MENU)) {
+    for (const [id, title] of MENU) {
       chrome.contextMenus.create({ id, title, contexts: ['editable'], documentUrlPatterns: ['https://*/*', 'http://*/*'] });
     }
   });
@@ -335,7 +338,7 @@ async function fillByMenu(kind, { frameId, frameUrl, pageUrl }, tab) {
 
 // Only Chrome raises this, from a menu item the user chose: no message reaches it.
 chrome.contextMenus.onClicked.addListener((info, tab) => {
-  if (Object.hasOwn(MENU, info.menuItemId) && tab) return fillByMenu(info.menuItemId, { frameId: 0, ...info }, tab);
+  if (MENU.has(info.menuItemId) && tab) return fillByMenu(info.menuItemId, { frameId: 0, ...info }, tab);
 });
 
 const handlers = {

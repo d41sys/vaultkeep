@@ -147,6 +147,7 @@
     root.addEventListener('submit', onSubmit, true);
     root.addEventListener('click', onClick, true);
     root.addEventListener('keydown', onEnter, true);
+    root.addEventListener('contextmenu', onRightClick, true);
     new MutationObserver(scheduleScan).observe(root, {
       childList: true, subtree: true, attributes: true, attributeFilter: ['type', 'autocomplete', 'style', 'class', 'hidden'],
     });
@@ -222,7 +223,8 @@
     'host-not-installed': 'Click Connect Chrome in VaultKeep’s Settings, Browser.',
     'not-found': 'That login is no longer available.',
     'save-failed': 'VaultKeep could not save the password, so none was generated.',
-    'no-password': 'This login has no password.',
+    'no-field': 'VaultKeep cannot fill this field.',
+    'empty': 'This login has nothing for this field.',
   };
 
   const CARD_MESSAGES = {
@@ -601,6 +603,20 @@
   }
 
   const PICKABLE_TYPES = new Set([...FILLABLE_TYPES, 'search', 'url', 'textarea']);
+  /**
+   * What the user right-clicked last. Not the field with the cursor: the page can move that while Chrome's menu, the
+   * toolbar popup or the app is in front.
+   */
+  let clicked = null;
+
+  function onRightClick(e) {
+    // The listener inside a closed shadow root comes last, and is the one that sees the field.
+    if (e.isTrusted) clicked = eventTarget(e);
+  }
+
+  function takesText(el) {
+    return el.isConnected && PICKABLE_TYPES.has(el.type) && !el.disabled && !el.readOnly;
+  }
 
   /** Whether `el` shows dots for what is typed. */
   function isMasked(el) {
@@ -617,10 +633,10 @@
   }
 
   /**
-   * Fills the field that was right-clicked: Chrome gives it the focus. No other field changes, unless each digit of a
-   * code has a box of its own.
+   * Fills the field that was right-clicked. No other field changes, unless each digit of a code has a box of its own.
+   * `mayFill` is asked once more when the app has answered.
    */
-  async function fillPicked(el, kind, id, visible = () => true) {
+  async function fillPicked(el, kind, id, mayFill) {
     let value;
     let said;
     if (kind === 'new-password') {
@@ -634,9 +650,9 @@
       const r = await ask(kind === 'code' ? { type: 'totp', id } : { type: 'credentials', id });
       if (!r.ok) return r;
       value = kind === 'code' ? r.result.code : r.result[kind];
-      if (!value) return { ok: false, error: `no-${kind}` };
+      if (!value) return { ok: false, error: 'empty' };
     }
-    if (!el.isConnected || !visible()) return { ok: false, error: 'no-field' };
+    if (!takesText(el) || !mayFill()) return { ok: false, error: 'no-field' };
     const role = roles.get(el);
     if (kind === 'code' && role?.kind === 'otp' && el.maxLength === 1) fillOTP(role.group, value);
     else setValue(el, value);
@@ -649,11 +665,16 @@
     return { ok: true };
   }
 
-  async function fieldRequest({ kind, id }) {
+  const withoutFragment = (url) => url.split('#')[0];
+
+  async function fieldRequest({ kind, id, url }) {
+    // The click was on a page that is gone, or before this script was here.
+    if (!clicked || withoutFragment(location.href) !== withoutFragment(url)) return { ok: false, error: 'click-again' };
     scan();
-    const el = focusedField();
-    if (!el || !PICKABLE_TYPES.has(el.type) || el.disabled || el.readOnly) return { ok: false, error: 'no-field' };
-    if (kind === 'username' || kind === 'code' || isMasked(el)) return fillPicked(el, kind, id);
+    const el = clicked;
+    if (!takesText(el)) return { ok: false, error: 'no-field' };
+    if (kind === 'username' || kind === 'code') return fillPicked(el, kind, id, () => true);
+    if (isMasked(el)) return fillPicked(el, kind, id, () => isMasked(el));
     openAt(el);
     ui.menu.replaceChildren(
       noteItem('This field shows what is in it. Anyone who sees your screen could read the password.'),

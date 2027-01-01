@@ -12,8 +12,8 @@ const MESSAGES = {
   'unsupported-page': 'VaultKeep works on http and https pages only.',
   'no-fields': 'No login fields found on this page.',
   'no-field': 'VaultKeep cannot fill this field.',
-  'no-username': 'This login has no username.',
-  'no-password': 'This login has no password.',
+  'click-again': 'Right-click the field again, then choose from the VaultKeep menu.',
+  'empty': 'This login has nothing for this field.',
   'no-code': 'No login for this site has a one-time code.',
   'cross-origin-frame': 'This field belongs to another site inside the page, so VaultKeep does not fill it.',
   'choose-login': 'Choose the login for the field you right-clicked.',
@@ -37,12 +37,10 @@ const UNSAVED_REASONS = {
   'never-failed': 'Chrome could not remember “Never for this site”, so VaultKeep will ask again.',
 };
 
-const FILL = { username: 'Fill username', password: 'Fill password', code: 'Fill code' };
-
 const $ = (id) => document.getElementById(id);
 let tabId;
 let logins = [];
-/** The right-clicked field the popup was opened for, if any. */
+/** The right-clicked field the popup was opened for, if any; its `kind` is 'username', 'password' or 'code'. */
 let field;
 let toastTimer = 0;
 
@@ -108,7 +106,7 @@ function render() {
     const actions = document.createElement('div');
     actions.className = 'actions';
     actions.append(
-      button(FILL[field?.kind] ?? 'Fill', async () => {
+      button(field ? `Fill ${field.kind}` : 'Fill', async () => {
         await ask({ type: 'popup-fill', tabId, id: login.id, field });
         window.close();
       }),

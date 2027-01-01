@@ -124,13 +124,24 @@ async function promptCloses() {
  * Chooses an item of VaultKeep's menu in Chrome's right-click menu, which cannot be used here. Like the shortcut, it would
  * let the extension see the page, which the toolbar button does as well.
  */
-async function chooseInMenu(menuItemId) {
+async function chooseInMenu(menuItemId, { inFrame = false } = {}) {
   await (await chrome.popup()).close();
-  await chrome.worker(`chrome.tabs.query({ active: true }).then((tabs) => {
-    const tab = tabs.find((t) => t.url);
+  await chrome.worker(`(async () => {
+    const tab = (await chrome.tabs.query({ active: true })).find((t) => t.url);
     if (!tab) throw new Error('the page is not visible to the extension');
-    chrome.contextMenus.onClicked.dispatch({ menuItemId: '${menuItemId}', editable: true, frameId: 0, pageUrl: tab.url }, tab);
-  })`);
+    const frames = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: () => location.href });
+    const { frameId, result } = frames.find((f) => (f.frameId !== 0) === ${inFrame});
+    chrome.contextMenus.onClicked.dispatch({
+      menuItemId: '${menuItemId}', editable: true, frameId, pageUrl: tab.url, ...(frameId && { frameUrl: result }),
+    }, tab);
+  })()`);
+}
+
+/** The toolbar popup that a right click opened says `text`. */
+async function popupSays(text) {
+  const popup = await chrome.extensionPage('popup.html');
+  await popup.sees(text);
+  await popup.close();
 }
 
 const badge = () => chrome.worker('chrome.action.getBadgeText({})');
@@ -255,6 +266,32 @@ async function steps() {
     await page.pick('Fill it anyway');
     await until(() => page.value('a1'), 'nothing was filled');
     expect(await values(), [mail.password, mail.username, mail.password], 'the fields');
+  });
+
+  await step('A right click fills the clicked field wherever the page moves the cursor, and none that is gone', async () => {
+    await visit(`${mail.url}/odd-frame`);
+    const inFrame = (code) => page.eval(`{ const d = frames[0].document, field = (name) => d.querySelector('[name=' + name + ']'); ${code} }`);
+    const values = () => inFrame('["a1", "a2", "a3"].map((name) => field(name).value)');
+    await page.rightClickField('a2');
+    await inFrame('field("a3").focus()');
+    await chooseInMenu('username', { inFrame: true });
+    await until(async () => (await values()).some(Boolean), 'nothing was filled');
+    expect(await values(), ['', mail.username, ''], 'the fields');
+    await page.rightClickField('a3');
+    await inFrame('field("a1").focus(); field("a3").type = "text"');
+    await chooseInMenu('password', { inFrame: true });
+    await page.pick('Do not fill');
+    await page.rightClickField('a3');
+    await inFrame('field("a1").focus(); field("a3").remove()');
+    await chooseInMenu('password', { inFrame: true });
+    await popupSays('VaultKeep cannot fill this field.');
+    expect(await inFrame('[field("a1").value, field("a2").value]'), ['', mail.username], 'the fields left');
+    await page.rightClickField('a1');
+    await page.eval('new Promise((done) => { document.querySelector("iframe").onload = done; frames[0].location.reload(); })');
+    await pause(0.5);
+    await chooseInMenu('username', { inFrame: true });
+    await popupSays('Right-click the field again');
+    expect(await values(), ['', '', ''], 'the fields');
   });
 
   await step('A one-time code is filled', async () => {
