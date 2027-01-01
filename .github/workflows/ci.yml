@@ -135,8 +135,14 @@ jobs:
           cat > notes.md <<'EOF'
           **Preview, not notarized.** Apple has not checked this build. For Apple silicon Macs with macOS 15 or later.
 
-          Supported: the Mac app, filling and saving in Chrome 127 or later, CSV import and export, 1Password and KeePass import,
-          and the `vaultkeep` command line tool. Experimental: device sync, the iPhone app (source only) and Credential Exchange import.
+          New since 0.1.0: secure notes and cards, an archive, Recently Deleted (30 days), Password Check for weak, reused
+          and exposed passwords, 1Password and KeePass import, and VaultKeep is left out of screenshots and shared screens.
+
+          **If you come from 0.1.0:** the first change you make writes the vault in a new format that 0.1.0 cannot open.
+          VaultKeep makes a backup of the old file before that. See "If you come from version 0.1" in [README.md].
+
+          Supported: the Mac app, filling and saving in Chrome 127 or later, CSV import and export, 1Password and KeePass
+          import, and the `vaultkeep` command line tool. Experimental: device sync, the iPhone app (source only) and Credential Exchange import.
           AutoFill and Touch ID unlock are not in this build, and you approve Chrome again after VaultKeep or Chrome
           restarts. Intel Macs can build from source, which is not tested.
 
@@ -147,8 +153,8 @@ jobs:
           For any other CSV file whose first row names the columns, you say what each column holds.
 
           1Password import reads the `.1pux` file of 1Password 8, as 1Password describes it; it is not yet confirmed with a
-          real export. Logins, passwords, one-time codes, tags, favorites, custom fields and old passwords arrive. Other
-          items become logins without username and password, tagged with their type.
+          real export. Logins, passwords, one-time codes, secure notes, cards, tags, favorites, custom fields, old
+          passwords and the archive arrive. Other items become logins without username and password, tagged with their type.
           It also reads the `.1pif` file or folder of 1Password 7, one vault at a time. This import is unconfirmed: the
           format is not described by 1Password, and it has not been tried with a real export.
           Not imported: passkeys (they are not in the file; replace them before you leave 1Password), attached files and
@@ -159,6 +165,9 @@ jobs:
           tested with files saved by KeePassXC 2.8. Usernames, passwords, websites, notes, one-time codes, custom fields,
           tags and old passwords arrive, and groups become tags. Not imported: passkeys, attached files and the Recycle
           Bin. Files that need a YubiKey, files encrypted with Twofish and `.kdb` files cannot be opened.
+
+          Password Check uses the network only when you press its button. It asks Have I Been Pwned, and sends the first 5
+          characters of each password's SHA-1 hash, never the password.
 
           VaultKeep has not had an independent security audit. It does not protect against malware running as your
           user. Read [SECURITY.md] before you trust it with passwords, and keep another copy of them. [README.md] and

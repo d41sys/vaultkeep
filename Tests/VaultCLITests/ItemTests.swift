@@ -5,7 +5,7 @@ import Testing
 import VaultPlatform
 
 #if DEBUG
-private let secrets = ["login-secret", "note-secret", "4111 1111 1111 1111", "032", "0077", "field-secret", "gone-secret"]
+private let secrets = ["login-secret", "note-secret", "4111 1111 1111 1111", "code-032", "pin-0077", "field-secret", "gone-secret"]
 
 /// The running app with a login, a secure note and a card, some of one title, others in the archive, and one of each
 /// kind in Recently Deleted.
@@ -19,7 +19,7 @@ private func appWithItems() async throws -> RunningApp {
         CredentialDraft(title: "bank", notes: "note-secret\nnhà số 9", kind: .note),
         CredentialDraft(title: "Alarm", notes: "note-secret\nsecond", tags: ["home"], kind: .note),
         CredentialDraft(title: "Visa", notes: "blue", customFields: [.init(name: "Key", value: "field-secret", isSecret: true)], kind: .card,
-                        card: CardDetails(holder: "NGUYỄN A", number: "4111 1111 1111 1111", expiry: "08/27", code: "032", pin: "0077")),
+                        card: CardDetails(holder: "NGUYỄN A", number: "4111 1111 1111 1111", expiry: "08/27", code: "code-032", pin: "pin-0077")),
         CredentialDraft(title: "Old mail", urls: ["https://old.example"], username: "bob", password: "login-secret", archived: true),
         CredentialDraft(title: "Old note", notes: "note-secret", kind: .note, archived: true),
     ] { try app.session.add(draft) }
@@ -113,7 +113,7 @@ private func object(_ result: CLIResult) throws -> [String: Any] {
 
         let shown = try object(try await app.vaultkeep("get", "visa", "--json", "--reveal"))
         #expect(["holder", "number", "expiry", "code", "pin", "kind"].map { shown[$0] as? String }
-            == ["NGUYỄN A", "4111 1111 1111 1111", "08/27", "032", "0077", "card"])
+            == ["NGUYỄN A", "4111 1111 1111 1111", "08/27", "code-032", "pin-0077", "card"])
     }
 
     @Test func theTextOfANoteIsASecret() async throws {
@@ -129,7 +129,7 @@ private func object(_ result: CLIResult) throws -> [String: Any] {
     }
 
     @Test(arguments: [("Visa", "number", "4111 1111 1111 1111"), ("Visa", "holder", "NGUYỄN A"), ("Visa", "expiry", "08/27"),
-                      ("Visa", "code", "032"), ("Visa", "pin", "0077"), ("Alarm", "notes", "note-secret\nsecond")])
+                      ("Visa", "code", "code-032"), ("Visa", "pin", "pin-0077"), ("Alarm", "notes", "note-secret\nsecond")])
     func oneFieldIsReadAndCopiedByItsName(item: String, field: String, value: String) async throws {
         let app = try await appWithItems()
         let kind = item == "Visa" ? "card" : "note"

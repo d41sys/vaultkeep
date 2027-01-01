@@ -82,7 +82,7 @@ Priority: **P0** first release · **P1** next · **P2** later · **Skip** does n
 | ★ Multipeer Connectivity sync (Bluetooth + peer-to-peer Wi-Fi), QR pairing, per-field merge | Strongbox/Enpass do LAN-only Wi-Fi sync | P0 |
 | Credential Exchange import (`ASCredentialImportManager`, iOS/macOS 26) | Apple, Bitwarden, Dashlane | P0 |
 | Credential Exchange export | Apple, Bitwarden, Dashlane | P1 |
-| CSV and 1Password `.1pux` and `.1pif` import, with secure notes, cards and the archive | all | P0 |
+| CSV, 1Password `.1pux` and `.1pif`, and KeePass `.kdbx` import, with secure notes, cards and the archive | all | P0 |
 | Encrypted copy of the vault, and starting a new Mac from it | KeePassXC, Strongbox | P0 |
 | KeePass `.kdbx` import: KDBX 3.1, 4.0 and 4.1 with a password, a key file or both | all | P0 |
 | KDBX export | all | P1 |
@@ -130,7 +130,7 @@ or other people: **Skip**. One exception: AirDrop / QR handoff of a single item 
 
 ## P0 release scope
 
-v0.2.0 supports the Mac app, the Chrome extension, CSV import and the `vaultkeep` CLI on macOS 15 and later. The iPhone app,
+v0.2.0 supports the Mac app, the Chrome extension, CSV, 1Password and KeePass import, and the `vaultkeep` CLI on macOS 15 and later. The iPhone app,
 system AutoFill, device sync and Credential Exchange import are in the repository as experimental.
 
 To move to a new Mac, save an encrypted copy on the old one and start from it on the new one: see
