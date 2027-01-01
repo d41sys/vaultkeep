@@ -22,7 +22,9 @@ private enum Files {
         http://sn,,,,"correct horse, battery",Recovery words,Home,0
         http://sn,,,,only text,,,0
         http://sn,linh,made-up,,more than a note,Odd,,0
-        http://sn,,,,,,,0
+        http://sn,,,,,,Home,1
+        http://group,,,,,,Empty\Folder,0
+        http://,admin,a&amp;b,,,Router,(none),0
 
         """#
 }
@@ -76,7 +78,10 @@ private enum Files {
             CredentialDraft(title: "Secure Note", notes: "only text", kind: .note),
             // Nothing of it is lost, and the made-up website is not one.
             CredentialDraft(title: "Odd", username: "linh", password: "made-up", notes: "more than a note"),
+            CredentialDraft(title: "Router", username: "admin", password: "a&amp;b"),
         ])
+        // The rows a person has to look at, and those with nothing in them.
+        #expect(preview.notImported(choices: [:]) == [Omission(8, .htmlEscape), Omission(6, .empty), Omission(7, .folder("Empty/Folder", trashed: false))])
     }
 
     /// Older versions of both programs wrote fewer columns.

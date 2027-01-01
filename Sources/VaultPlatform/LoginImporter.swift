@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import VaultCore
 
-/// One import of a CSV, 1Password or KeePass file, from the picked file to the question whether to delete it. A lock
+/// One import of a CSV, 1Password, Bitwarden or KeePass file, from the picked file to the question whether to delete it. A lock
 /// ends it.
 @MainActor
 @Observable
@@ -32,6 +32,7 @@ public final class LoginImporter {
         public let notImported: [Omission]
         public var names: [Int: String] = [:], usernames: [Int: String] = [:]
         public var alikeItems: Set<Int> = []
+        public var sourceName: String?
         public var itemSource: ItemSource?
         public var isFromOnePassword: Bool { itemSource == .onePassword }
         /// How a file of 1Password 7 was picked, and whether its folder holds files that deleting it leaves there.
@@ -354,7 +355,7 @@ public final class LoginImporter {
                     added: done.added.count, completed: done.result.completed, updated: done.result.updated - others,
                     alreadySaved: shown.alreadySaved.count - skippedRepeats, notImported: omitted,
                     names: shown.names, usernames: shown.usernames, alikeItems: shown.alikeItems,
-                    itemSource: shown.itemSource, onePif: shown.onePif, leavesFiles: shown.leavesFiles))
+                    sourceName: shown.sourceName, itemSource: shown.itemSource, onePif: shown.onePif, leavesFiles: shown.leavesFiles))
                 (self.contents, table) = (nil, nil)
             } else {
                 try session.reloadFromDisk()
@@ -445,10 +446,17 @@ public final class LoginImporter {
         guard isArchive || isPif || url.pathExtension.lowercased() != "1pux" else {
             throw OnePasswordFileError.damagedArchive
         }
-        let limit = isArchive ? Int(UInt32.max) : isPif ? LoginImport.onePasswordDataLimit : LoginImport.byteLimit
+        var isJSON = !isArchive && !isPif && url.pathExtension.lowercased() == "json"
+        if !isArchive, !isPif, !isJSON {
+            try handle.seek(toOffset: 0)
+            isJSON = LoginImport.startsAsJSON(try handle.read(upToCount: 1000) ?? Data())
+        }
+        let limit = isArchive ? Int(UInt32.max) : isPif ? LoginImport.onePasswordDataLimit
+            : isJSON ? LoginImport.bitwardenDataLimit : LoginImport.byteLimit
         guard values.fileSize ?? 0 <= limit else {
             if isArchive { throw OnePasswordFileError.fileTooLarge }
             if isPif { throw OnePasswordFileError.tooLarge }
+            if isJSON { throw BitwardenFileError.tooLarge }
             throw ImportError.tooLarge
         }
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
@@ -458,6 +466,8 @@ public final class LoginImporter {
         } else if isPif {
             let found = isFolder ? try folderFiles(picked) : nil
             file = .logins(try LoginImport(onePif: data, attached: found?.attached, beside: found?.beside ?? []))
+        } else if isJSON {
+            file = .logins(try LoginImport(bitwarden: data))
         } else {
             let table = try CSVTable(data)
             file = table.source == nil ? .columns(table) : .logins(try LoginImport(table))

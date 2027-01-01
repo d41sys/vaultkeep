@@ -186,9 +186,7 @@ struct ImportPreviewList: View {
                     .foregroundStyle(VKTextColor.danger)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if preview.isFromOnePassword {
-                PasskeyNotice()
-            }
+            MissingNotice(itemSource: preview.itemSource, sourceName: preview.sourceName)
             if let picked = preview.onePif {
                 OnePifNotice(picked: picked)
             }
@@ -233,7 +231,7 @@ struct ImportPreviewList: View {
                         explanation("Save the attached files from \(preview.sourceName ?? "the other app") before you leave it."
                             + (preview.attachments.isEmpty ? "" : " Each item keeps the names of its files."))
                     }
-                    PasskeyRow(omitted: omitted)
+                    PasskeyRow(omitted: omitted, source: preview.itemSource)
                     OmissionRows(omitted: omitted, names: preview.names, usernames: preview.usernames,
                                  alike: preview.alikeItems, source: preview.itemSource)
                 }
@@ -365,10 +363,27 @@ private struct ImportNotice: View {
     }
 }
 
-/// Said before and after an import from 1Password, whose file does not show which logins had a passkey.
-private struct PasskeyNotice: View {
+/// Said before and after an import from a program whose file leaves something out without a sign of it.
+private struct MissingNotice: View {
+    let itemSource: ItemSource?
+    let sourceName: String?
+
     var body: some View {
-        ImportNotice(text: "Passkeys are not in this file. On each site where you use one, create a new passkey elsewhere or set a password before you leave 1Password.",
+        if itemSource == .onePassword {
+            passkeys("1Password")
+        } else if itemSource == .bitwarden {
+            ImportNotice(text: "Attached files are not in this file. Save them from Bitwarden before you leave it.",
+                         systemImage: "paperclip", color: .orange)
+        } else if sourceName == ImportSource.apple.name {
+            passkeys(ImportSource.apple.name)
+        } else if sourceName == ImportSource.lastPass.name {
+            ImportNotice(text: "LastPass leaves one-time codes and attached files out of this file. Set the codes up again and save the files before you leave LastPass.",
+                         systemImage: "exclamationmark.triangle", color: .orange)
+        }
+    }
+
+    private func passkeys(_ program: String) -> some View {
+        ImportNotice(text: "Passkeys are not in this file. On each site where you use one, create a new passkey elsewhere or set a password before you leave \(program).",
                      systemImage: "person.badge.key", color: .orange)
     }
 }
@@ -381,11 +396,12 @@ private extension ItemSource? {
 /// Said above the passkeys of a list: what to do about them.
 private struct PasskeyRow: View {
     let omitted: [Omission]
+    let source: ItemSource?
 
     var body: some View {
         // They come first.
         if omitted.first?.what == .passkey {
-            ImportNotice(text: "VaultKeep does not import passkeys. On each site where you use one, create a new passkey elsewhere or set a password before you leave KeePass.",
+            ImportNotice(text: "VaultKeep does not import passkeys. On each site where you use one, create a new passkey elsewhere or set a password before you leave \(source?.name ?? "the other app").",
                          systemImage: "person.badge.key", color: .orange)
         }
     }
@@ -412,9 +428,7 @@ struct ImportReportForm: View {
     var body: some View {
         // A list, not a form: everything that was left behind has a row, and there can be thousands.
         List {
-            if report.isFromOnePassword {
-                PasskeyNotice()
-            }
+            MissingNotice(itemSource: report.itemSource, sourceName: report.sourceName)
             Section {
                 LabeledContent("Added", value: report.added, format: .number)
                 if report.completed > 0 {
@@ -456,7 +470,7 @@ struct ImportReportForm: View {
             }
             if !report.notImported.isEmpty {
                 Section("Not in your vault") {
-                    PasskeyRow(omitted: report.notImported)
+                    PasskeyRow(omitted: report.notImported, source: report.itemSource)
                     OmissionRows(omitted: report.notImported, names: report.names, usernames: report.usernames,
                                  alike: report.alikeItems, source: report.itemSource)
                 }
@@ -595,6 +609,7 @@ private struct OmissionRows: View {
         case .oldReference: "An old password refers to another entry, so it is not kept"
         case .reference(let field): "“\(field)” refers to another entry. VaultKeep keeps the reference as text, not what it stands for"
         case .repeated(let field): "“\(field)” is in the entry more than once. VaultKeep imports only the last"
+        case .htmlEscape: "Has a sign written like “&amp;”. VaultKeep keeps it as it is, but it may stand for “&”: compare it with \(ImportSource.lastPass.name)"
         case .expiry: "Its expiry date cannot be read, so it is not imported"
         case .setting(let name): "\(name) settings are not imported"
         case .unknown(let key): "Holds “\(key)”, which VaultKeep does not know"
