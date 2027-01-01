@@ -77,6 +77,8 @@ Each can have custom fields, tags and a favorite mark.
 
 **Large letters.** To type a password on a TV or another computer, or to answer a bank that asks for "the 3rd and 7th character", click the button with the two letters beside it, or press Option-Command-L. Each character stands in a box with its number. Spaces and characters that cannot be seen are marked.
 
+**Wi-Fi for guests.** For a login or secure note with your Wi-Fi password, choose Show Wi-Fi as QR Code in its actions (Command-K). A guest points the phone's camera at it and joins. The command is there if the item has a field called Network or SSID, or if its title or a tag says Wi-Fi. You can correct the name of the network before the phone reads it, and save it in the item. The code has the password in it, so treat a picture of it like the password.
+
 **A password for something else.** Choose Vault, Password Generator, or open it from the menu bar icon, for a Wi-Fi network, a PIN or someone else. The choices are kept for the next time, and what you copy is listed in Generated Passwords. It also works while the vault is locked; then nothing is listed.
 
 **One account saved twice.** Type "double" in the Mac app to open Double Logins. It lists logins with the same username on the same website, shows what differs, and makes them one: the login you keep gets the websites, tags, notes and fields of the others, and their passwords as old passwords. The others move to Recently Deleted, and Undo takes it back. If it is two accounts after all, choose Not a Double.

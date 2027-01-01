@@ -38,6 +38,7 @@ struct MainView: View {
     @State private var managesTags = false
     @State private var editor: EditorTarget?
     @State private var large: LargeSecret?
+    @State private var wifi: WiFiItem?
     @State private var isPairing = false
     @State private var isPickingImport = false
     @State private var showsActions = false
@@ -73,6 +74,7 @@ struct MainView: View {
             .onChange(of: showsActions) { model.session.noteActivity() }
             .onChange(of: editor?.id) { model.session.noteActivity() }
             .onChange(of: large?.id) { model.session.noteActivity() }
+            .onChange(of: wifi?.id) { model.session.noteActivity() }
             // Here, not on the menu: sync can remove a tag while a tool is open. That is not the user's activity.
             .onChange(of: tags) {
                 if case .tag(let tag) = filter, !tags.contains(tag) { filter = .all }
@@ -94,6 +96,10 @@ struct MainView: View {
             }
             .sheet(item: $large, onDismiss: focusSearch) { secret in
                 LargeSecretView(secret: secret, isLocked: model.session.vault == nil)
+                    .privacyCover()
+            }
+            .sheet(item: $wifi, onDismiss: focusSearch) { item in
+                WiFiCodeView(item: item, isLocked: model.session.vault == nil) { saveNetworkName($0, in: item.id) }
                     .privacyCover()
             }
             .sheet(isPresented: $managesTags, onDismiss: focusSearch) {
@@ -124,7 +130,7 @@ struct MainView: View {
         }
     }
 
-    private var hasOpenSheet: Bool { editor != nil || large != nil || managesTags || isPairing || isPickingImport || isImporting.wrappedValue
+    private var hasOpenSheet: Bool { editor != nil || large != nil || wifi != nil || managesTags || isPairing || isPickingImport || isImporting.wrappedValue
         || isExporting.wrappedValue || model.codeTransfer.isOpen || model.copySaver.isChoosing }
 
     private var isImporting: Binding<Bool> {
@@ -582,6 +588,9 @@ struct MainView: View {
         case .showLarge:
             guard LargeSecret(mainOf: credential) != nil else { return nil }
             perform = { large = LargeSecret(mainOf: $0) }
+        case .showWiFi:
+            guard WiFiItem(credential) != nil else { return nil }
+            perform = { wifi = WiFiItem($0) }
         case .openWebsite:
             guard website(of: credential) != nil else { return nil }
             perform = {
@@ -709,6 +718,19 @@ struct MainView: View {
             guard !Task.isCancelled, model.session.vault != nil else { return }
             status.show(page == nil ? "Opened the website itself" : "Opened the password page")
             openURL(page ?? website)
+        }
+    }
+
+    private func saveNetworkName(_ name: String, in id: UUID) -> Bool {
+        guard let item = model.credential(id) else { return false }
+        var draft = CredentialDraft(item)
+        draft.setNetworkName(name)
+        do {
+            try model.session.update(id, to: draft)
+            return true
+        } catch {
+            errorMessage = ErrorText.message(for: error)
+            return false
         }
     }
 

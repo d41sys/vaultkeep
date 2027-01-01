@@ -463,8 +463,10 @@ struct PairingContent: View {
 /// A QR code rendered with Core Image, drawn without smoothing so it stays sharp at any size.
 struct QRCodeView: View {
     private let image: CGImage?
+    private let label: String
 
-    init(text: String) {
+    init(text: String, label: String = "Pairing QR code") {
+        self.label = label
         image = Self.render(text)
     }
 
@@ -478,7 +480,7 @@ struct QRCodeView: View {
                 .padding(VKSpace.md)
                 .background(.white, in: RoundedRectangle(cornerRadius: VKRadius.md))
                 .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
-                .accessibilityLabel("Pairing QR code")
+                .accessibilityLabel(label)
         } else {
             Label("The QR code could not be drawn. Use the code below instead.", systemImage: "exclamationmark.triangle")
         }

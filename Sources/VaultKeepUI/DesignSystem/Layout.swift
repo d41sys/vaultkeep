@@ -52,6 +52,9 @@ enum VKLayout {
     /// The box of one character of a secret shown large.
     static let largeCharacterWidth: CGFloat = 44
     static let largeCharacterHeight: CGFloat = 60
+    /// The QR code of a network, with its white edge.
+    static let wifiCode: CGFloat = 220
+    static let wifiWidth: CGFloat = 340
     static let menuBarWidth: CGFloat = 372
     static let menuBarScrollHeight: CGFloat = 264
 
