@@ -21,7 +21,7 @@ let package = Package(
         // Argon2 reference implementation (CC0 / Apache-2.0), vendored from P-H-C/phc-winner-argon2.
         .target(name: "CArgon2", exclude: ["LICENSE"]),
         // Pure model, crypto, merge, parsing. No UI, no platform services.
-        .target(name: "VaultCore", dependencies: ["CArgon2"]),
+        .target(name: "VaultCore", dependencies: ["CArgon2"], exclude: ["PasswordRulesList-LICENSE.txt", "CommonPasswordsList-LICENSE.txt"]),
         // Device pairing and encrypted peer-to-peer sync protocol, plus the Multipeer transport.
         .target(name: "VaultSync", dependencies: ["VaultCore"]),
         // Message framing and the owner-only unix socket, server and client. Knows nothing about its messages.
@@ -35,7 +35,7 @@ let package = Package(
         // App and extension entry points. Xcode (project.yml) builds them into signed bundles; these SwiftPM
         // targets exist so `swift build` type-checks them on a Mac without Xcode. iOS-only files are `#if os(iOS)`.
         .executableTarget(name: "VaultKeepMac", dependencies: ["VaultKeepUI"], path: "Apps/macOS",
-                          exclude: ["Info.plist", "VaultKeep.entitlements"]),
+                          exclude: ["Info.plist", "VaultKeep.entitlements", "Helper.entitlements"]),
         .target(name: "AutoFillExtension", dependencies: ["VaultPlatform"], path: "Apps/AutoFill",
                 exclude: ["Info-iOS.plist", "Info-macOS.plist", "AutoFill-iOS.entitlements", "AutoFill-macOS.entitlements"]),
         // The `vaultkeep` command-line tool. No platform or UI modules.
@@ -55,6 +55,6 @@ let package = Package(
         .testTarget(name: "VaultSyncTests", dependencies: ["VaultSync"]),
         .testTarget(name: "VaultBrowserTests", dependencies: ["VaultBrowser", "LocalTransport"]),
         .testTarget(name: "VaultPlatformTests", dependencies: ["VaultPlatform"]),
-        .testTarget(name: "VaultKeepUITests", dependencies: ["VaultKeepUI", "VaultCore"]),
+        .testTarget(name: "VaultKeepUITests", dependencies: ["VaultKeepUI", "VaultCore", "VaultPlatform"]),
     ]
 )

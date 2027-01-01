@@ -23,23 +23,34 @@ public struct ApprovalRequest: Equatable, Sendable {
         self.action = action
     }
 
-    static func listing(query: String?, url: String?) -> String {
-        var action = "List your logins"
+    static func listing(query: String?, url: String?, kind: ItemKind?, archived: Bool) -> String {
+        let items = switch kind ?? (url == nil ? nil : .login) {
+        case .login?: "logins"
+        case .note?: "secure notes"
+        case .card?: "cards"
+        case nil: "items"
+        }
+        var action = archived ? "List the \(items) in your archive" : "List your \(items)"
         if let query { action += " matching \(quoted(query))" }
         if let url { action += " for the website \(quoted(url))" }
         return action
     }
 
     static func showing(_ name: LoginName, reveal: Bool) -> String {
-        "Show \(naming(name)), \(reveal ? "with its password and other secrets" : "without its secrets")"
+        let secrets = switch name.kind ?? .login {
+        case .login: "its password and other secrets"
+        case .note: "its text and other secrets"
+        case .card: "its number and other secrets"
+        }
+        return "Show \(naming(name)), \(reveal ? "with \(secrets)" : "without its secrets")"
     }
 
     static func reading(_ field: LoginField, of name: LoginName) -> String {
-        "Read the \(words(field)) of \(naming(name))"
+        "Read the \(words(field, of: name.kind)) of \(naming(name))"
     }
 
-    static func copying(_ field: LoginField, of name: LoginName) -> String {
-        "Copy the \(words(field)) of \(naming(name)) to the clipboard"
+    static func copying(_ field: LoginField?, of name: LoginName) -> String {
+        "Copy the \(words(field ?? .main(of: name.kind ?? .login), of: name.kind)) of \(naming(name)) to the clipboard"
     }
 
     static func adding(_ draft: CredentialDraft) throws(CommandError) -> String {
@@ -57,7 +68,7 @@ public struct ApprovalRequest: Equatable, Sendable {
             changes.tags.map { _ in .tags }, changes.notes.map { _ in .notes },
             changes.totpSecret.map { _ in .totpSecret },
         ]
-        let fields = given.compactMap { $0 }.map(words).formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))
+        let fields = given.compactMap { $0 }.map { words($0) }.formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))
         var action = "Change the \(fields) of \(naming(name))"
         // Where Chrome will offer the login from now on.
         let urls = (changes.urls ?? []).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -65,14 +76,19 @@ public struct ApprovalRequest: Equatable, Sendable {
         return action
     }
 
-    private static func words(_ field: LoginField) -> String {
+    private static func words(_ field: LoginField, of kind: ItemKind? = nil) -> String {
         switch field {
         case .title: "title"
         case .username: "username"
         case .password: "password"
         case .urls: "websites"
-        case .notes: "notes"
+        case .notes: kind == .note ? "text" : "notes"
         case .tags: "tags"
+        case .holder: "name"
+        case .number: "number"
+        case .expiry: "expiry date"
+        case .code: "security code"
+        case .pin: "PIN"
         case .totp: "one-time code"
         case .totpSecret: "one-time-code secret"
         case .custom(let field): "custom field \(quoted(field))"
@@ -80,7 +96,12 @@ public struct ApprovalRequest: Equatable, Sendable {
     }
 
     private static func naming(_ name: LoginName) -> String {
-        var words = "the login \(quoted(name.login))"
+        let kind = switch name.kind ?? .login {
+        case .login: "login"
+        case .note: "secure note"
+        case .card: "card"
+        }
+        var words = "the \(kind) \(quoted(name.login))"
         if let username = name.username { words += " with the username \(quoted(username))" }
         return words
     }
@@ -433,6 +454,7 @@ public final class CommandService {
         case .noVault: throw .noVault
         case .locked: throw .vaultLocked
         case .recovery: throw .needsRecovery
+        case .unreachable: throw .unreachable
         }
     }
 
@@ -446,20 +468,20 @@ public final class CommandService {
                 return .status(status(for: peer))
             case .lock:
                 return lock()
-            case .list(let query, let url):
-                try await authorize(ApprovalRequest.listing(query: query, url: url), from: peer)
+            case .list(let query, let url, let kind, let archived):
+                try await authorize(ApprovalRequest.listing(query: query, url: url, kind: kind, archived: archived), from: peer)
                 return try read(request)
             case .get(let name, let reveal):
                 try await authorize(ApprovalRequest.showing(titled(name), reveal: reveal), from: peer)
                 return try read(request)
             case .field(let name, let field):
-                try await authorize(ApprovalRequest.reading(field, of: titled(name)), from: peer)
+                try await authorize(ApprovalRequest.reading(field, of: titled(name, forValue: true)), from: peer)
                 return try read(request)
             case .totp(let name):
-                try await authorize(ApprovalRequest.reading(.totp, of: titled(name)), from: peer)
+                try await authorize(ApprovalRequest.reading(.totp, of: titled(name, onlyLogins: true)), from: peer)
                 return try read(request)
             case .copy(let name, let field):
-                try await authorize(ApprovalRequest.copying(field, of: titled(name)), from: peer)
+                try await authorize(ApprovalRequest.copying(field, of: titled(name, forValue: true)), from: peer)
                 return try copy(field, of: name)
             case .add(let changes, let allowDuplicate):
                 // Before the user is asked: it needs nothing from the vault.
@@ -467,7 +489,7 @@ public final class CommandService {
                 try await authorize(ApprovalRequest.adding(draft), from: peer)
                 return try add(draft, allowDuplicate: allowDuplicate)
             case .edit(let name, let changes):
-                try await authorize(ApprovalRequest.editing(changes, of: titled(name)), from: peer)
+                try await authorize(ApprovalRequest.editing(changes, of: titled(name, onlyLogins: true)), from: peer)
                 return try edit(name, changes)
             }
         } catch let error as CommandError {
@@ -477,12 +499,21 @@ public final class CommandService {
         }
     }
 
-    /// `name` as the prompt shows it: an identifier says nothing to the user, so the login's title and username stand for it.
-    private func titled(_ name: LoginName) -> LoginName {
-        guard let id = UUID(uuidString: name.login), let login = session.vault?[id], !login.title.value.isEmpty
-        else { return name }
+    /// `name` as the prompt shows it, with the kind of what it means: an identifier says nothing to the user, so the
+    /// item's title and username stand for it.
+    private func titled(_ name: LoginName, onlyLogins: Bool = false, forValue: Bool = false) -> LoginName {
+        var shown = name
+        if onlyLogins { shown.kind = .login }
+        guard let vault = session.vault else { return shown }
+        guard let id = UUID(uuidString: name.login), let item = vault[id], !onlyLogins || item.kind == .login,
+              !item.title.value.isEmpty
+        else {
+            shown.kind = (try? vault.item(shown, forValue: forValue))?.kind ?? shown.kind
+            return shown
+        }
         // With its username, which tells apart logins that share a title.
-        return LoginName(login.title.value, username: login.username.value.isEmpty ? name.username : login.username.value)
+        return LoginName(item.title.value, username: item.username.value.isEmpty ? name.username : item.username.value,
+                         kind: item.kind)
     }
 
     private func read(_ request: CommandRequest) throws(CommandError) -> CommandResponse {
@@ -491,10 +522,11 @@ public final class CommandService {
     }
 
     /// Not user activity, unlike a copy button: a script must not keep the vault open this way.
-    private func copy(_ field: LoginField, of name: LoginName) throws(CommandError) -> CommandResponse {
+    private func copy(_ field: LoginField?, of name: LoginName) throws(CommandError) -> CommandResponse {
         guard let vault = session.vault else { throw .vaultLocked }
         // A list is copied as `get --field` prints it, one value per line.
-        let value = try vault.credentials.login(name).values(of: field).joined(separator: "\n")
+        let item = try vault.item(name, forValue: true)
+        let value = try item.values(of: field ?? .main(of: item.kind)).joined(separator: "\n")
         guard session.clipboard.copy(value) else { throw .copyFailed }
         return .copied
     }
@@ -541,6 +573,7 @@ public final class CommandService {
         // There is a vault, and it is not open.
         case .locked, .recovery: .locked
         case .unlocked: .unlocked
+        case .unreachable: .unreachable
         }
         let grant = identify(peer).flatMap { grants[$0.session] }
         return CommandStatus(vault: vault, grant: grant.map { !Self.hasEnded($0, now()) } ?? false)

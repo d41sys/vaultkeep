@@ -51,7 +51,7 @@ struct DevicesView: View {
                     model.session.noteActivity()
                 }
             } message: { _ in
-                Text("The devices stop syncing. Logins already on that device stay there.")
+                Text("The devices stop syncing. Items already on that device stay there.")
             }
         #else
         iosBody
@@ -195,7 +195,7 @@ struct DevicesView: View {
                     model.session.noteActivity()
                 }
             } message: { _ in
-                Text("The devices stop syncing. Logins already on that device stay there.")
+                Text("The devices stop syncing. Items already on that device stay there.")
             }
         }
     }
@@ -338,6 +338,9 @@ struct PairingContent: View {
             case .idle, .hosting, .joining: break
             }
         }
+        .onChange(of: model.sync.hasMetOtherVersion) { _, met in
+            if met { announce(SyncCoordinator.differentVersions) }
+        }
         .errorAlert($errorMessage)
     }
 
@@ -353,6 +356,12 @@ struct PairingContent: View {
 
     @ViewBuilder
     private func hosting(_ invite: PairingInvite) -> some View {
+        if model.sync.hasMetOtherVersion {
+            Section {
+                Label(SyncCoordinator.differentVersions, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(VKTextColor.warning)
+            }
+        }
         Section {
             VStack(spacing: VKSpace.sm) {
                 QRCodeView(text: invite.encoded)

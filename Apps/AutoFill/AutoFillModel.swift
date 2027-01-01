@@ -13,9 +13,9 @@ import VaultPlatform
 enum ExtensionSession {
     static let shared: VaultSession = {
         let bundle = Bundle.main
-        let group = bundle.object(forInfoDictionaryKey: "VaultKeepAppGroup") as? String ?? "group.dev.vaultkeep"
         let keychain = (bundle.object(forInfoDictionaryKey: "VaultKeepKeychainGroup") as? String)
             .flatMap { $0.isEmpty ? nil : $0 }
+        let group = VaultSession.appGroup(in: bundle)
         return VaultSession(store: VaultStore(directory: VaultSession.vaultDirectory(appGroup: group)),
                             biometrics: BiometricKeyStore(accessGroup: keychain),
                             publishesAutoFillIdentities: false)
@@ -24,7 +24,7 @@ enum ExtensionSession {
 
 /// What the system asked the extension to do.
 enum AutoFillMode {
-    /// Pick a login; `sites` are the requesting domains/URLs, most specific first.
+    /// Pick a login; `sites` are the requesting URLs, or else domains, most specific first.
     case passwords(sites: [String])
     case oneTimeCodes(sites: [String])
     /// Unlock, then return the credential the user already chose in the QuickType bar or password menu.
@@ -135,6 +135,7 @@ final class AutoFillModel {
         case VaultError.wrongPasswordOrCorrupted: "Wrong master password, or the file is damaged."
         case VaultError.damaged, VaultError.unsupportedKDF:
             "The vault file is damaged. Open the VaultKeep app to recover it."
+        case VaultSession.SessionError.unreachable: "VaultKeep cannot reach its folder. Open the VaultKeep app."
         case VaultSession.SessionError.noVault: "There is no vault yet. Create one in the VaultKeep app."
         case VaultSession.SessionError.locked: "The vault was locked. Unlock it again."
         default: "Couldn't unlock the vault: \(error.localizedDescription)"
@@ -158,26 +159,21 @@ final class AutoFillModel {
 
     // MARK: Lists
 
-    /// Logins matching any of `sites` (in site order, best match first), then every other login, both filtered
-    /// by `query` and `include`.
+    /// `UnlockedVault.logins(offeredOn:)`, filtered by `query` and `include`. `leftOut` says whether a login that passes
+    /// both is missing because the page is plain http.
     func sections(sites: [String], query: String,
-                  include: (Credential) -> Bool = { _ in true }) -> (matches: [Credential], others: [Credential]) {
-        guard let vault = session.vault else { return ([], []) }
-        var seen = Set<UUID>()
-        var matches: [Credential] = []
-        for site in sites {
-            for c in vault.credentials(matching: site) where include(c) && seen.insert(c.id).inserted {
-                matches.append(c)
-            }
-        }
-        let others = vault.credentials.filter { !seen.contains($0.id) && include($0) }
+                  include: (Credential) -> Bool = { _ in true })
+        -> (matches: [Credential], others: [Credential], leftOut: Bool) {
+        guard let vault = session.vault else { return ([], [], false) }
+        let offered = vault.logins(offeredOn: sites)
+        let matches = offered.matching.filter(include), others = offered.others.filter(include)
         let needle = query.trimmingCharacters(in: .whitespaces)
-        guard !needle.isEmpty else { return (matches, others) }
+        guard !needle.isEmpty else { return (matches, others, offered.leftOut.contains(where: include)) }
         let found = { (c: Credential) in
             c.title.value.localizedStandardContains(needle) || c.username.value.localizedStandardContains(needle)
                 || c.urls.value.contains { $0.localizedStandardContains(needle) }
         }
-        return (matches.filter(found), others.filter(found))
+        return (matches.filter(found), others.filter(found), offered.leftOut.contains { include($0) && found($0) })
     }
 
     // MARK: Completing requests
@@ -201,7 +197,7 @@ final class AutoFillModel {
     func provide(_ request: any ASCredentialRequest) {
         guard let vault = session.vault else { return cancel(.userInteractionRequired) }
         guard let id = request.credentialIdentity.recordIdentifier.flatMap(UUID.init(uuidString:)),
-              let credential = vault[id]
+              let credential = vault.login(id, suggestedFor: request.credentialIdentity.serviceIdentifier.identifier)
         else { return cancel(.credentialIdentityNotFound) }
         switch request.type {
         case .password:
@@ -247,9 +243,7 @@ final class AutoFillModel {
     /// identities before the request completes. Failures only cost the suggestion, never the fill.
     private func learnIfNeeded(_ credential: Credential, sites: [String]) async {
         guard let site = sites.first,
-              !credential.urls.value.contains(where: { saved in
-                  sites.contains { URLMatcher.match(saved: saved, requested: $0) != nil }
-              })
+              !sites.contains(where: credential.fills(on:))
         else { return }
         do {
             try session.reloadFromDisk()
@@ -285,6 +279,7 @@ final class AutoFillModel {
             if let existing = existingLogin(for: draft) {
                 var updated = CredentialDraft(existing)
                 updated.password = draft.password
+                updated.archived = false
                 try session.update(existing.id, to: updated)
             } else {
                 try session.add(draft.credentialDraft)

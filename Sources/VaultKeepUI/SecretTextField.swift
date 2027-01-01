@@ -1,16 +1,19 @@
 import SwiftUI
+import VaultPlatform
 
 /// An editable secret shown in clear. On the Mac, Copy and Cut hand the selected text to `onCopy` instead of the
 /// system, which would put it on the clipboard without `ClipboardService`: shared with other devices and never
-/// cleared. On iOS this is an ordinary text field.
+/// cleared. With `onImage`, an image pasted or dropped there goes to it; text is pasted as ever. On iOS this is an
+/// ordinary text field.
 struct SecretTextField: View {
     let title: String
     @Binding var text: String
     let onCopy: (String) -> Bool
+    var onImage: ((QRImage) -> Void)?
 
     var body: some View {
         #if os(macOS)
-        MacSecretTextField(title: title, text: $text, onCopy: onCopy)
+        MacSecretTextField(title: title, text: $text, onCopy: onCopy, onImage: onImage)
         #else
         TextField(title, text: $text)
             .font(.body.monospaced())
@@ -22,10 +25,109 @@ struct SecretTextField: View {
 #if os(macOS)
 import AppKit
 
+/// Several lines of text that may be a secret: the text of a secure note, the notes of a login. Copy and Cut work as in
+/// `SecretTextField`. It is as high as its text, and at least as high as `minHeight`. Without a binding it is read only.
+struct SecretTextArea: View {
+    let text: String
+    var edit: ((String) -> Void)?
+    var placeholder = ""
+    var minHeight: CGFloat = 0
+    let onCopy: (String) -> Bool
+
+    init(text: String, onCopy: @escaping (String) -> Bool) {
+        self.text = text
+        self.onCopy = onCopy
+    }
+
+    init(_ placeholder: String, text: Binding<String>, minHeight: CGFloat, onCopy: @escaping (String) -> Bool) {
+        self.placeholder = placeholder
+        self.text = text.wrappedValue
+        edit = { text.wrappedValue = $0 }
+        self.minHeight = minHeight
+        self.onCopy = onCopy
+    }
+
+    var body: some View {
+        MacSecretTextArea(text: text, edit: edit, minHeight: minHeight, onCopy: onCopy)
+            .background(alignment: .topLeading) {
+                if text.isEmpty {
+                    Text(placeholder)
+                        .foregroundStyle(Color(nsColor: .placeholderTextColor))
+                        .accessibilityHidden(true)
+                }
+            }
+            // The first line stands where that of a `Text` would.
+            .alignmentGuide(.firstTextBaseline) { _ in MacSecretTextArea.font.ascender.rounded() }
+    }
+}
+
+private struct MacSecretTextArea: NSViewRepresentable {
+    static let font = NSFont.preferredFont(forTextStyle: .body)
+
+    let text: String
+    let edit: ((String) -> Void)?
+    let minHeight: CGFloat
+    let onCopy: (String) -> Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> SecretFieldEditor {
+        let view = SecretFieldEditor(isFieldEditor: false)
+        view.isEditable = edit != nil
+        view.font = Self.font
+        view.textColor = .labelColor
+        // `vkField` draws the surface and the ring.
+        view.drawsBackground = false
+        view.focusRingType = .none
+        // SwiftUI sets its height. Resizing itself, it would leave the top of a tall field empty.
+        view.isVerticallyResizable = false
+        view.textContainerInset = .zero
+        view.textContainer?.lineFragmentPadding = 0
+        view.textContainer?.widthTracksTextView = true
+        view.onCopy = { [coordinator = context.coordinator] in coordinator.parent.onCopy($0) }
+        view.string = text
+        view.delegate = context.coordinator
+        return view
+    }
+
+    func updateNSView(_ view: SecretFieldEditor, context: Context) {
+        context.coordinator.parent = self
+        guard view.string != text else { return }
+        view.string = text
+        // The recorded edits belong to the replaced text.
+        view.undoHistory.removeAllActions()
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: SecretFieldEditor, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
+        // An empty last line has no height of its own.
+        let measured = text.isEmpty || text.last?.isNewline == true ? text + " " : text
+        let height = (measured as NSString).boundingRect(
+            with: CGSize(width: width, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: Self.font]).height
+        return CGSize(width: width, height: max(height.rounded(.up), minHeight))
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: MacSecretTextArea
+
+        init(_ parent: MacSecretTextArea) { self.parent = parent }
+
+        func textDidChange(_ notification: Notification) {
+            guard let view = notification.object as? NSTextView else { return }
+            parent.edit?(view.string)
+            // Once the view has grown by the new line, which is out of sight until then.
+            Task { view.scrollRangeToVisible(view.selectedRange()) }
+        }
+    }
+}
+
 private struct MacSecretTextField: NSViewRepresentable {
     let title: String
     @Binding var text: String
     let onCopy: (String) -> Bool
+    let onImage: ((QRImage) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -41,6 +143,9 @@ private struct MacSecretTextField: NSViewRepresentable {
         cell.isScrollable = true
         cell.usesSingleLineMode = true
         cell.editor.onCopy = { [coordinator = context.coordinator] in coordinator.parent.onCopy($0) }
+        if onImage != nil {
+            cell.editor.onImage = { [coordinator = context.coordinator] in coordinator.parent.onImage?($0) }
+        }
         field.cell = cell
         field.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
         field.placeholderString = title
@@ -55,8 +160,15 @@ private struct MacSecretTextField: NSViewRepresentable {
 
     func updateNSView(_ field: NSTextField, context: Context) {
         context.coordinator.parent = self
-        guard field.stringValue != text else { return }
+        let old = field.stringValue
+        guard old != text else { return }
+        let caret = field.currentEditor()?.selectedRange.location
         field.stringValue = text
+        // A card number is grouped anew while it is typed.
+        if let caret {
+            field.currentEditor()?.selectedRange = NSRange(location: CardNumberText.caret(after: caret, in: old, movedTo: text),
+                                                           length: 0)
+        }
         // The recorded edits belong to the replaced text.
         (field.cell as? SecretFieldCell)?.editor.undoHistory.removeAllActions()
     }
@@ -76,13 +188,14 @@ private struct MacSecretTextField: NSViewRepresentable {
 
 /// Gives the field an editor of its own. The window's shared one also serves ordinary fields.
 private final class SecretFieldCell: NSTextFieldCell {
-    let editor = SecretFieldEditor()
+    let editor = SecretFieldEditor(isFieldEditor: true)
 
     override func fieldEditor(for controlView: NSView) -> NSTextView? { editor }
 }
 
 private final class SecretFieldEditor: NSTextView {
     var onCopy: ((String) -> Bool)?
+    var onImage: ((QRImage) -> Void)?
     /// Its own, because the window's would outlive this editor and keep the secret.
     let undoHistory = UndoManager()
     override var undoManager: UndoManager? { undoHistory }
@@ -95,13 +208,64 @@ private final class SecretFieldEditor: NSTextView {
         switch item.action {
         case #selector(undo(_:)): undoHistory.canUndo
         case #selector(redo(_:)): undoHistory.canRedo
+        // An image alone would leave Paste disabled.
+        case #selector(paste(_:)) where onImage != nil && QRImage.mayHoldImage(.general): true
         default: super.validateUserInterfaceItem(item)
         }
     }
 
-    convenience init() {
+    override func paste(_ sender: Any?) {
+        if let onImage, let image = QRImage(pasteboard: .general) { onImage(image) } else { super.paste(sender) }
+    }
+
+    // Left to the text view, a dropped image file would be typed into the field as its path.
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
+        super.acceptableDragTypes + (onImage == nil ? [] : [.fileURL, .png, .tiff])
+    }
+
+    /// Decided when a drag comes in: it asks again at every move, and the image is loaded only when it is dropped.
+    private var dragHoldsImage = false
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        dragHoldsImage = onImage != nil && QRImage.isOffered(on: sender.draggingPasteboard)
+        return dragHoldsImage ? .copy : super.draggingEntered(sender)
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        dragHoldsImage ? .copy : super.draggingUpdated(sender)
+    }
+
+    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        dragHoldsImage || super.prepareForDragOperation(sender)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard dragHoldsImage, let onImage, let image = QRImage(pasteboard: sender.draggingPasteboard) else {
+            return super.performDragOperation(sender)
+        }
+        onImage(image)
+        return true
+    }
+
+    // On its own, not as the editor of a field, Tab and Esc leave it as they leave a field. Option-Tab types a tab.
+    override func insertTab(_ sender: Any?) {
+        if isFieldEditor { super.insertTab(sender) } else { window?.selectNextKeyView(self) }
+    }
+
+    override func insertBacktab(_ sender: Any?) {
+        if isFieldEditor { super.insertBacktab(sender) } else { window?.selectPreviousKeyView(self) }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        // While a letter is being composed, Esc ends that.
+        let isEscape = event.charactersIgnoringModifiers == "\u{1b}"
+        if isEscape, !isFieldEditor, !hasMarkedText() { nextResponder?.keyDown(with: event) } else { super.keyDown(with: event) }
+    }
+
+    /// Without a default: `init()` is the one of `NSView`, which sets nothing of this.
+    convenience init(isFieldEditor: Bool) {
         self.init(frame: .zero)
-        isFieldEditor = true
+        self.isFieldEditor = isFieldEditor
         isRichText = false
         allowsUndo = true
         isAutomaticSpellingCorrectionEnabled = false
@@ -111,6 +275,8 @@ private final class SecretFieldEditor: NSTextView {
         isContinuousSpellCheckingEnabled = false
         smartInsertDeleteEnabled = false
         inlinePredictionType = .no
+        isAutomaticTextCompletionEnabled = false
+        writingToolsBehavior = .none
         mathExpressionCompletionType = .no
         for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(undoHistoryDidChange), name: name,

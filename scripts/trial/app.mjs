@@ -78,6 +78,9 @@ export class App {
     await this.#ask('click', button.index);
   }
 
+  /** Puts the pointer on something. */
+  async hover(text, wanted) { await this.#ask('hover', (await this.find(text, wanted)).index); }
+
   async type(text) { await this.#ask('type', text); }
 
   /** Whether something on screen has this text, right now. */
@@ -88,7 +91,7 @@ export class App {
     if (await this.shows('Lock the vault')) return;
     await this.click('Master password', { role: 'AXTextField' });
     await this.type('trial\r');
-    await this.find('Search logins and tools');
+    await this.find('Search items and tools');
   }
 
   async menu(title) {
@@ -107,6 +110,31 @@ export class App {
     }
   }
 
+  /** Clicks what has this text, whatever it is. */
+  async pick(text, wanted) { await this.#ask('click', (await this.find(text, wanted)).index); }
+
+  /** The menu commands with a tick, each as "Menu > Command". */
+  async tickedMenus() { return this.#ask('tickedMenus'); }
+
+  /** What is chosen in every open or save panel from now on: a file or folder to open, or the folder to save in. */
+  async picks(path) { await this.#ask('picks', path); }
+
+  /** Opens `url` the way a click in a browser does. */
+  async link(url) {
+    const problem = await this.#ask('link', url);
+    if (problem) throw new Error(`the link was not sent: ${problem}`);
+  }
+
+  /** The title of the window that gets what is typed. */
+  async keyWindow() { return this.#ask('keyWindow'); }
+
+  async minimize(title) { await this.#ask('minimize', title); }
+
+  async closeWindow(title) { await this.#ask('closeWindow', title); }
+
+  /** Puts an image of a QR code with this text on the app's stand-in for the clipboard. */
+  async copyQR(text) { await this.#ask('copyQR', text); }
+
   /** The app's stand-in for the clipboard. */
   async clipboard() { return this.#ask('clipboard'); }
 
@@ -117,6 +145,19 @@ export class App {
   async asked() { return this.#ask('asked'); }
 
   async dark(on) { await this.#ask('dark', on); }
+
+  /** Lets the app keep its windows out of pictures, or not, as from the start. */
+  async letHide(may) { await this.#ask('letHide', may); }
+
+  /** Remembers what the front window looks like, to look for it in a screenshot. */
+  async rememberWindow() { if (!await this.#ask('rememberWindow')) throw new Error('no picture of the window'); }
+
+  /** How much the picture of the screen at `path` differs from that, in the place of the window: 0 if it shows it, up to 1. */
+  async missingFromScreenshot(path) {
+    const difference = await this.#ask('missingFromScreenshot', path);
+    if (difference === null) throw new Error('no picture of the screen');
+    return difference;
+  }
 
   async pictures(path) { return this.#ask('pictures', path); }
 

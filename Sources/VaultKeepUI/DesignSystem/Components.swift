@@ -18,15 +18,23 @@ extension View {
 extension View {
     /// For whatever stands in the footer of a form section: small gray text that starts where the text of the rows does.
     /// A Mac app built with the macOS 26 SDK gets that by itself. With the next one a footer looks like the text of a
-    /// row, ends at the trailing edge and starts outside the rows.
+    /// row, ends at the trailing edge and starts outside the rows. In a sheet that form also puts the parts of a footer
+    /// side by side, and overrules an alignment that is set outside a stack.
     func vkFooter() -> some View {
-        multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            #if os(macOS)
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .padding(.leading, VKLayout.footerInset)
-            #endif
+        Group(subviews: self) { parts in
+            // An empty stack would still take the room of a footer.
+            if !parts.isEmpty {
+                VStack(alignment: .leading, spacing: VKSpace.xxs) {
+                    parts.multilineTextAlignment(.leading)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                #if os(macOS)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .padding(.leading, VKLayout.footerInset)
+                #endif
+            }
+        }
     }
 }
 
@@ -50,6 +58,9 @@ struct VKNotice: View {
     let actionTitle: String
     /// Puts the action below the text, for narrow places.
     var isCompact = false
+    /// A second button, for an offer that can be turned down.
+    var declineTitle: String?
+    var decline: () -> Void = {}
     let action: () -> Void
 
     var body: some View {
@@ -70,9 +81,16 @@ struct VKNotice: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
-                Button(actionTitle, action: action)
-                    .buttonStyle(.vkSecondary)
-                    .fixedSize(horizontal: !isCompact, vertical: true)
+                VKButtonRow { fillsWidth in
+                    Group {
+                        if let declineTitle {
+                            Button(declineTitle, action: decline)
+                        }
+                        Button(actionTitle, action: action)
+                    }
+                    .buttonStyle(.vk(isPrimary: false, fillsWidth: fillsWidth))
+                }
+                .fixedSize(horizontal: !isCompact, vertical: true)
             }
         }
         .vkWarningSurface()
@@ -145,6 +163,8 @@ struct MonogramAvatar: View {
 
     let title: String
     var seed: String?
+    /// Stands in for the first letter of the title.
+    var systemImage: String?
     var size: Size = .medium
 
     private var initial: String {
@@ -154,19 +174,21 @@ struct MonogramAvatar: View {
     }
 
     var body: some View {
-        Text(initial)
-            .font(.system(size: size.fontSize, weight: .semibold, design: .rounded))
-            .foregroundStyle(.white)
-            .frame(width: size.dimension, height: size.dimension)
-            .background(
-                VKPalette.badgeGradient(for: seed ?? title),
-                in: RoundedRectangle(cornerRadius: size.cornerRadius)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: size.cornerRadius)
-                    .strokeBorder(.white.opacity(0.18), lineWidth: 0.75)
-            }
-            .accessibilityHidden(true)
+        Group {
+            if let systemImage { Image(systemName: systemImage) } else { Text(initial) }
+        }
+        .font(.system(size: size.fontSize, weight: .semibold, design: .rounded))
+        .foregroundStyle(.white)
+        .frame(width: size.dimension, height: size.dimension)
+        .background(
+            VKPalette.badgeGradient(for: seed ?? title),
+            in: RoundedRectangle(cornerRadius: size.cornerRadius)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: size.cornerRadius)
+                .strokeBorder(.white.opacity(0.18), lineWidth: 0.75)
+        }
+        .accessibilityHidden(true)
     }
 }
 
@@ -280,12 +302,17 @@ struct TagPill: View {
     var systemImage = "tag.fill"
 
     var body: some View {
-        Label(text, systemImage: systemImage)
-            .font(.caption.weight(.medium))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, VKSpace.sm - 2)
-            .padding(.vertical, VKSpace.xxs)
-            .background(VKSurface.subtle, in: Capsule())
+        // Not a Label: a form gives one's icon a column of its own, far from the words.
+        HStack(spacing: VKSpace.xxs) {
+            Image(systemName: systemImage)
+                .accessibilityHidden(true)
+            Text(text)
+        }
+        .font(.caption.weight(.medium))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, VKSpace.sm - 2)
+        .padding(.vertical, VKSpace.xxs)
+        .background(VKSurface.subtle, in: Capsule())
     }
 }
 

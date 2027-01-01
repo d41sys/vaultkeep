@@ -137,7 +137,7 @@ func waitForChange(in folder: URL) throws {
 /// What a killed program left of files it had not finished writing, by their paths.
 func unfinishedFiles(in store: VaultStore) throws -> Set<String> {
     let files = FileManager.default.enumerator(atPath: store.directory.path(percentEncoded: false))
-    return Set((files?.allObjects as? [String] ?? []).filter { !["vault.lock", "Backups"].contains($0) && !$0.hasSuffix(".vaultkeep") })
+    return Set((files?.allObjects as? [String] ?? []).filter { !["vault.lock", "last-write.json", "Backups"].contains($0) && !$0.hasSuffix(".vaultkeep") })
 }
 
 /// Opens the vault again and compares it with what was `saved`, and with what it is if the change on its way made it.

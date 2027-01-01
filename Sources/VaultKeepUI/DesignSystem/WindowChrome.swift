@@ -2,6 +2,14 @@
 import AppKit
 import SwiftUI
 
+extension NSEvent {
+    /// The keys of what runs now are being held, so it ran at least once already.
+    @MainActor static var isHeldKey: Bool {
+        guard let event = NSApp.currentEvent, event.type == .keyDown else { return false }
+        return event.isARepeat
+    }
+}
+
 extension View {
     /// One frosted surface over the whole window, under a title bar that only holds the window buttons.
     func vkWindowChrome() -> some View { modifier(WindowChrome()) }

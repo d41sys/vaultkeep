@@ -21,6 +21,10 @@ public struct RootView: View {
         VStack(spacing: 0) {
             content
             SaveNotices(model: model, inset: VKSpace.sm, isCompact: isNarrow)
+            #if os(macOS)
+            BackupFolderOverdueNotice(model: model, inset: VKSpace.sm, isCompact: isNarrow)
+            ChromeReconnectNotice(model: model, inset: VKSpace.sm)
+            #endif
         }
         #if os(macOS)
         .vkWindowChrome()
@@ -36,6 +40,7 @@ public struct RootView: View {
     private var content: some View {
         switch model.session.state {
         case .noVault: OnboardingView(model: model)
+        case .unreachable: UnreachableView(model: model)
         case .locked: UnlockView(model: model)
         case .unlocked: MainView(model: model)
         case .recovery(let problem): RecoveryView(model: model, problem: problem)
@@ -160,13 +165,13 @@ struct ImportReviewView: View {
 
     private func load() async {
         guard case .loading = phase else { return }
-        guard let vault = model.session.vault else {
+        guard model.session.vault != nil else {
             phase = .failed(ErrorText.message(for: VaultSession.SessionError.locked))
             return
         }
         do {
-            let preview = try await CredentialExchangeImport.preview(activity, against: vault)
-            items = preview.candidates.map { DraftItem($0.draft) }
+            let preview = try await CredentialExchangeImport.preview(activity)
+            items = preview.candidates.map { DraftItem($0.draft, asLogin: $0.asLogin) }
             phase = .loaded(preview)
         } catch {
             phase = .failed(ErrorText.message(for: error))

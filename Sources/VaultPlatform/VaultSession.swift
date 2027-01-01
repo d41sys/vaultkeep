@@ -32,6 +32,8 @@ import AppKit
 public final class VaultSession {
     public enum State {
         case noVault
+        /// The folder of the vault cannot be looked into (`VaultStore.isReachable`): there may or may not be a vault.
+        case unreachable
         case locked
         case unlocked(UnlockedVault)
         /// There is a vault, but only a backup can bring it back.
@@ -48,11 +50,16 @@ public final class VaultSession {
     public enum SessionError: Error, Equatable {
         case locked
         case noVault
+        case unreachable
         case vaultExists
         /// The vault file is gone, but there are backups.
         case needsRecovery
         /// The vault file is no longer the one the user agreed to replace.
         case fileChanged
+        /// The place picked for a copy is in the folder of the vault.
+        case inVaultFolder
+        /// What was picked to start from is not a regular file, or too large for a vault file.
+        case notAVaultFile
     }
 
     /// Changes that are only in memory because they could not be written.
@@ -82,7 +89,7 @@ public final class VaultSession {
     public private(set) var autoFillError: (any Error)?
     /// Increments whenever vault contents may have changed (unlock, local edit, merge from disk or sync).
     /// `UnlockedVault` is not observable, so views read this to re-render.
-    public private(set) var revision = 0
+    public private(set) var revision = 0 { didSet { changeHandlers.forEach { $0() } } }
     /// Set while the open vault holds changes that failed to save.
     public private(set) var failedSave: FailedSave?
     /// What automatic locking dropped, until `dismissLostChanges()`. Kept in `defaults`, so it also outlives the app.
@@ -103,6 +110,8 @@ public final class VaultSession {
     private static let damagedFileKey = "VaultKeepDamagedFile"
     /// A backup opened with no vault open, to look at until the user confirms replacing the vault file with it.
     public internal(set) var openedBackup: OpenedBackup?
+    /// A file opened where there is no vault, until the user confirms starting from it.
+    public internal(set) var openedFile: OpenedFile?
     /// Raised to make a backup that is still opening come to nothing, like `lockCount` for unlocking.
     @ObservationIgnored var backupRequest = 0
     /// Runs before the vault file is replaced with a backup: what was synced from other devices has to be asked for
@@ -110,6 +119,9 @@ public final class VaultSession {
     @ObservationIgnored var willReplaceVaultFile: (() -> Void)?
     /// Run at every lock, for what was allowed only while the vault was open.
     @ObservationIgnored private var lockHandlers: [() -> Void] = []
+    @ObservationIgnored private var changeHandlers: [() -> Void] = []
+    @ObservationIgnored private var unlockHandlers: [() -> Void] = []
+    @ObservationIgnored private var discardHandlers: [() -> Void] = []
 
     @ObservationIgnored public let store: VaultStore
     @ObservationIgnored public let biometrics: any BiometricKeyStoring
@@ -129,7 +141,7 @@ public final class VaultSession {
     @ObservationIgnored public private(set) var lockCount = 0
     /// Counts the batches `apply` wrote, so that an unlock can tell that one was written while it ran.
     @ObservationIgnored private var batchesSaved = 0
-    @ObservationIgnored private var lastActivity = ContinuousClock.now
+    @ObservationIgnored private(set) var lastActivity = ContinuousClock.now
     @ObservationIgnored private var autoLockTask: Task<Void, Never>?
     @ObservationIgnored private var autoFillTask: Task<Void, Never>?
     @ObservationIgnored private var observers: NotificationObservers?
@@ -235,6 +247,21 @@ public final class VaultSession {
         lockHandlers.append(handler)
     }
 
+    /// Run whenever `revision` changes.
+    func onVaultChange(_ handler: @escaping () -> Void) {
+        changeHandlers.append(handler)
+    }
+
+    /// Run after every unlock.
+    func onUnlock(_ handler: @escaping () -> Void) {
+        unlockHandlers.append(handler)
+    }
+
+    /// Run at a lock that drops an open vault, once it has been saved for the last time and while it is still open.
+    func onDiscard(_ handler: @escaping () -> Void) {
+        discardHandlers.append(handler)
+    }
+
     /// Locks whatever happens, for locks nobody can answer a question about (idle, sleep, screen lock). Tries to save
     /// unsaved changes first; if that fails they are lost, which `lostChanges` then says. Also makes an unlock that is
     /// still running end locked.
@@ -273,6 +300,7 @@ public final class VaultSession {
         lockHandlers.forEach { $0() }
         guard case .unlocked = state else { return nil }
         if saving { try? ensureSaved() }
+        discardHandlers.forEach { $0() }
         let failure = failedSave
         failedSave = nil
         // Not simply locked: the file may be one that could not be put right.
@@ -331,7 +359,7 @@ public final class VaultSession {
     }
 
     private var autoLockDeadline: ContinuousClock.Instant? {
-        guard vault != nil || openedBackup != nil, let autoLockInterval else { return nil }
+        guard vault != nil || openedBackup != nil || openedFile != nil, let autoLockInterval else { return nil }
         return lastActivity.advanced(by: autoLockInterval)
     }
 
@@ -362,16 +390,45 @@ public final class VaultSession {
         return credential
     }
 
+    /// Changes nothing else, whatever an older copy of the login says.
+    public func setFavorite(_ isFavorite: Bool, for id: UUID) throws {
+        guard let login = vault?[id], login.favorite.value != isFavorite else { return }
+        var draft = CredentialDraft(login)
+        draft.favorite = isFavorite
+        try update(id, to: draft)
+    }
+
     public func update(_ id: UUID, to draft: CredentialDraft) throws {
         try unlockedVault().update(id, to: draft)
         noteActivity()
         try? save()
     }
 
+    /// Moves an item to Recently Deleted.
     public func delete(_ id: UUID) throws {
         try unlockedVault().delete(id)
         noteActivity()
         try? save()
+    }
+
+    public func restore(_ id: UUID) throws {
+        try unlockedVault().restore(id)
+        noteActivity()
+        try? save()
+    }
+
+    /// Removes items in Recently Deleted for good. Returns how many: another device may have put one back meanwhile.
+    @discardableResult
+    public func remove(_ ids: [UUID]) throws -> Int {
+        let count = try unlockedVault().remove(ids)
+        noteActivity()
+        try? save()
+        return count
+    }
+
+    /// Lets go of what has been in Recently Deleted long enough. Not a change the user made, so it is no activity.
+    public func removeExpired(at now: Date = .now) {
+        if let vault, vault.removeExpired(at: now) { try? save() }
     }
 
     /// Self-learning AutoFill: remembers that the user picked `id` for `url`.
@@ -549,7 +606,7 @@ public final class VaultSession {
     public func reloadFromDisk() throws {
         guard case .unlocked(let vault) = state else {
             switch (state, Self.closedState(store: store, defaults: defaults)) {
-            case (.noVault, .noVault), (.locked, .locked): break
+            case (.noVault, .noVault), (.locked, .locked), (.unreachable, .unreachable): break
             case (.recovery(let shown), .recovery(let problem)) where shown == problem: break
             case (_, let now):
                 state = now
@@ -582,11 +639,13 @@ public final class VaultSession {
         case .unlocked(let vault): vault
         case .locked, .recovery: throw .locked
         case .noVault: throw .noVault
+        case .unreachable: throw .unreachable
         }
     }
 
     /// What the session shows while no vault is in memory.
     private static func closedState(store: VaultStore, defaults: UserDefaults) -> State {
+        guard store.isReachable else { return .unreachable }
         guard store.exists else {
             // Backups that cannot be listed may well be there.
             return (try? store.datedBackups())?.isEmpty == true ? .noVault : .recovery(.missing)
@@ -603,8 +662,12 @@ public final class VaultSession {
     }
 
     /// Creating and joining write a new vault file, which must never happen where a vault is or was.
-    private func expectNoVaultToReplace() throws(SessionError) {
-        guard case .noVault = Self.closedState(store: store, defaults: defaults) else { throw .vaultExists }
+    func expectNoVaultToReplace() throws(SessionError) {
+        switch Self.closedState(store: store, defaults: defaults) {
+        case .noVault: return
+        case .unreachable: throw .unreachable
+        case .locked, .unlocked, .recovery: throw .vaultExists
+        }
     }
 
     private func noteDamaged(_ data: Data) {
@@ -628,6 +691,7 @@ public final class VaultSession {
             // Removed since this session last looked: with backups, the lock screen gives way to recovery.
             try? reloadFromDisk()
             if case .recovery = state { throw SessionError.needsRecovery }
+            if case .unreachable = state { throw SessionError.unreachable }
             throw SessionError.noVault
         }
         do {
@@ -657,6 +721,7 @@ public final class VaultSession {
         isBiometricUnlockEnabled = biometrics.hasKey(for: vault.vaultID)
         noteActivity()
         scheduleAutoLock()
+        unlockHandlers.forEach { $0() }
         return true
     }
 
@@ -690,16 +755,25 @@ public final class VaultSession {
 
     // MARK: Location
 
-    /// `<App Group container>/Vault` when the process is entitled to `appGroup`, so the app and its AutoFill
-    /// extension share one file; otherwise `<Application Support>/VaultKeep` (unsigned development builds and
-    /// the ad-hoc signed release). In a trial run, `VaultKeep` in the `TrialDirectory`.
-    public nonisolated static func vaultDirectory(appGroup: String?) -> URL {
+    /// The app group of this app or extension, from its signature and the name in its bundle.
+    public nonisolated static func appGroup(in bundle: Bundle) -> String? {
+        AppGroup.current(bundleName: bundle.object(forInfoDictionaryKey: "VaultKeepAppGroup") as? String)
+    }
+
+    /// `<shared folder>/Vault` for a program with an app group, so the app and its AutoFill extension share one file;
+    /// `<Application Support>/VaultKeep` for one without (source builds). In a trial run, `VaultKeep` in the
+    /// `TrialDirectory`. A shared folder that cannot be reached is not swapped for the other: that would show another
+    /// vault, or none, as this app's own.
+    public nonisolated static func vaultDirectory(
+        appGroup: String?,
+        container: (String) -> URL? = { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) }
+    ) -> URL {
         if let trial = TrialDirectory.url() { return trial.appending(path: "VaultKeep", directoryHint: .isDirectory) }
-        if let appGroup, SocketLocation.isEntitled(toAppGroup: appGroup),
-           let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) {
-            return container.appending(path: "Vault", directoryHint: .isDirectory)
+        guard let appGroup else {
+            return URL.applicationSupportDirectory.appending(path: "VaultKeep", directoryHint: .isDirectory)
         }
-        return URL.applicationSupportDirectory.appending(path: "VaultKeep", directoryHint: .isDirectory)
+        return (container(appGroup) ?? SocketLocation.sharedFolder(appGroup))
+            .appending(path: "Vault", directoryHint: .isDirectory)
     }
 
 }

@@ -1,7 +1,7 @@
 import Foundation
 
-/// The characters a password may draw from. `required` sets must each contribute at least one character;
-/// `allowed` is the rest of the pool (the effective pool is `allowed` plus every required character).
+/// The characters a password may draw from. `required` sets must each contribute at least one character, and a set
+/// named twice two; `allowed` is the rest of the pool (the effective pool is `allowed` plus every required character).
 public struct PasswordOptions: Equatable, Sendable {
     public var length: Int
     public var required: [[Character]]
@@ -94,11 +94,11 @@ public enum PasswordGenerator {
         if let max = options.maxConsecutive, max < 1 || (pool.count == 1 && max < length) {
             throw .unsatisfiable
         }
-        let requiredSets = required.map(Set.init)
+        let requiredSets = Dictionary(required.map { (Set($0), 1) }, uniquingKeysWith: +)
 
         func isValid(_ chars: [Character]) -> Bool {
-            let present = Set(chars)
-            guard requiredSets.allSatisfy({ !$0.isDisjoint(with: present) }) else { return false }
+            guard requiredSets.allSatisfy({ set, count in chars.lazy.filter(set.contains).count >= count })
+            else { return false }
             guard let max = options.maxConsecutive else { return true }
             var run = 0
             for (i, c) in chars.enumerated() {
@@ -216,6 +216,104 @@ public struct PasswordRules: Equatable, Sendable {
         let allowed = required.isEmpty && allowed.isEmpty ? PasswordCharacters.asciiPrintable : allowed
         return PasswordOptions(length: length, required: required.map(filter), allowed: filter(allowed),
                                maxConsecutive: maxConsecutive)
+    }
+
+    /// The options for a password on a web page that states these rules. A page is not trusted to weaken a
+    /// password: nil, meaning the rules are to be ignored, when they would lead below 8 characters or 10 different
+    /// characters. When they name so many required sets that these would decide more than half of the password,
+    /// only the sets are ignored: the length limits hold, with the usual classes. Without `required` and `allowed`
+    /// the usual classes are used too.
+    public func pageOptions(preferredLength: Int) -> (options: PasswordOptions, setsIgnored: Bool)? {
+        var options = optionsWithUsualClasses(preferredLength: preferredLength)
+        options.length = min(options.length, PasswordGenerator.maxLength)
+        guard options.length >= 8 else { return nil }
+        return Self.withinPageLimits(options)
+    }
+
+    /// The options for a password on a listed site, whose entry these rules are. The list wins over the page, and is
+    /// trusted to go below what a page may ask for. Where it says nothing, the page's rules hold: its minimum length and
+    /// longest run, its maximum length, from 8 characters up and not below the listed minimum, and its character
+    /// classes, as far as a page's classes are trusted. `pageIgnored` tells that one of these was refused.
+    public func listedOptions(preferredLength: Int,
+                              page: PasswordRules) -> (options: PasswordOptions, pageIgnored: Bool) {
+        var rules = self
+        var ignored = false
+        if maxLength == nil, let n = page.maxLength {
+            if n >= Swift.max(8, minLength ?? 8) { rules.maxLength = n } else { ignored = true }
+        }
+        rules.minLength = minLength ?? page.minLength.map { Swift.min($0, PasswordGenerator.maxLength) }
+        rules.maxConsecutive = maxConsecutive ?? page.maxConsecutive
+        let takesPageClasses = required.isEmpty && allowed.isEmpty && !(page.required.isEmpty && page.allowed.isEmpty)
+        if takesPageClasses { (rules.required, rules.allowed) = (page.required, page.allowed) }
+        let options = rules.optionsWithUsualClasses(preferredLength: preferredLength)
+        guard takesPageClasses else { return (options, ignored) }
+        guard let bounded = Self.withinPageLimits(options) else {
+            rules.required = []
+            rules.allowed = []
+            return (rules.optionsWithUsualClasses(preferredLength: preferredLength), true)
+        }
+        return (bounded.options, ignored || bounded.setsIgnored)
+    }
+
+    /// `options`, but rules that name no characters get the usual classes, each required.
+    private func optionsWithUsualClasses(preferredLength: Int) -> PasswordOptions {
+        let options = self.options(preferredLength: preferredLength)
+        guard required.isEmpty && allowed.isEmpty else { return options }
+        return Self.usualOptions(length: options.length, maxConsecutive: maxConsecutive)
+    }
+
+    private static func usualOptions(length: Int, maxConsecutive: Int?) -> PasswordOptions {
+        var usual = PasswordOptions(length: length)
+        usual.maxConsecutive = maxConsecutive
+        return usual
+    }
+
+    /// What a page may ask of the characters: nil below 10 different ones, and the usual classes instead of its
+    /// required sets when these are too many for the length.
+    private static func withinPageLimits(_ options: PasswordOptions) -> (options: PasswordOptions, setsIgnored: Bool)? {
+        // A set named twice asks for nothing more.
+        let sets = Set(options.required.map(Set.init))
+        let pool = sets.reduce(into: Set(options.allowed)) { $0.formUnion($1) }
+        guard pool.count >= 10 else { return nil }
+        guard sets.count <= options.length / 2 else {
+            return (usualOptions(length: options.length, maxConsecutive: options.maxConsecutive), true)
+        }
+        var options = options
+        options.required = sets.map(Array.init)
+        return (options, false)
+    }
+}
+
+/// What Apple's list of site rules, a copy of which is built in, says about one domain.
+public struct ListedPasswordRules: Decodable, Sendable {
+    public var rules: String
+    /// Set where the rules hold for the listed domain only, not for its subdomains.
+    public var exactDomainOnly: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case rules = "password-rules"
+        case exactDomainOnly = "exact-domain-match-only"
+    }
+
+    /// The built-in list by domain. Read when first asked for; the tests read every entry of it.
+    public static let bundled = try! JSONDecoder().decode([String: ListedPasswordRules].self,
+                                                          from: Data(PasswordRulesList.json.utf8))
+}
+
+extension PasswordRules {
+    /// The rules listed for the site of the page at `url`, those of the closest listed domain: the page's host itself
+    /// or one it is a subdomain of. Nil if there is none. Unlike a page's own rules these are trusted as they are.
+    public static func listed(for url: String,
+                              in list: [String: ListedPasswordRules] = ListedPasswordRules.bundled) -> PasswordRules? {
+        guard let host = URLMatcher.site(url)?.host else { return nil }
+        var domain = Substring(host)
+        while true {
+            if let entry = list[String(domain)], entry.exactDomainOnly != true || domain.startIndex == host.startIndex {
+                return PasswordRules(parsing: entry.rules)
+            }
+            guard let dot = domain.firstIndex(of: ".") else { return nil }
+            domain = domain[domain.index(after: dot)...]
+        }
     }
 }
 

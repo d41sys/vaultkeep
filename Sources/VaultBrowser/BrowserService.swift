@@ -48,6 +48,8 @@ public struct BrowserSaveRequest: Sendable {
     public var draft: CredentialDraft
     /// Existing logins this one would duplicate; offer to update one of them instead.
     public var duplicates: [Credential]
+    /// Whether the browser can keep a `never` answer.
+    public var offersNever = false
 
     /// The login the prompt may offer to update without being asked: the only one it would duplicate, saved for
     /// the page's own host. Any other choice is the user's to make.
@@ -66,6 +68,14 @@ public enum BrowserSaveDecision: Equatable, Sendable {
     /// into this existing credential.
     case update(UUID, username: String, password: String)
     case decline
+    /// The browser is to stop asking on this site. Nothing is saved.
+    case never
+}
+
+/// What the app shows when the user asks to add the page's site to a login.
+public struct BrowserAddSiteRequest: Equatable, Sendable {
+    /// Origin of the page, which is what gets added.
+    public var url: String
 }
 
 /// App-side handler for extension requests. Authenticates every request (known client, HMAC, timestamp within
@@ -82,28 +92,35 @@ public final class BrowserService {
     private let provider: any BrowserVaultProvider
     private let approveAssociation: @MainActor (BrowserAssociationRequest) async -> Bool
     private let confirmSave: @MainActor (BrowserSaveRequest) async -> BrowserSaveDecision
+    private let chooseLogin: @MainActor (BrowserAddSiteRequest) async -> UUID?
+    private let showPrompt: @MainActor () -> Void
     private let clientsDidChange: @MainActor ([BrowserClient]) -> Void
     private let now: () -> Date
     /// clientID -> nonce -> request timestamp, kept until the timestamp is too old to pass the freshness check.
     private var seenNonces: [String: [String: Int64]] = [:]
     private var associationPending = false
-    private var savePending = false
+    /// A save prompt or the window that adds a site is open.
+    private var loginPromptPending = false
 
     /// - Parameters:
     ///   - clients: previously approved clients, as last passed to `clientsDidChange`.
     ///   - approveAssociation: asks the user whether to trust a new extension install. Its task is cancelled when
     ///     the browser stops waiting.
     ///   - confirmSave: asks the user whether to save or update a submitted login.
+    ///   - chooseLogin: asks the user which login gets the page's site; nil if they choose none.
+    ///   - showPrompt: brings the open window to the front, for someone who asks again.
     ///   - clientsDidChange: persist the list (Keychain); called after an approval or revocation.
     public init(provider: any BrowserVaultProvider,
                 clients: [BrowserClient] = [],
                 approveAssociation: @escaping @MainActor (BrowserAssociationRequest) async -> Bool,
                 confirmSave: @escaping @MainActor (BrowserSaveRequest) async -> BrowserSaveDecision,
+                chooseLogin: @escaping @MainActor (BrowserAddSiteRequest) async -> UUID? = { _ in nil },
+                showPrompt: @escaping @MainActor () -> Void = {},
                 clientsDidChange: @escaping @MainActor ([BrowserClient]) -> Void = { _ in },
                 now: @escaping () -> Date = Date.init) {
         self.provider = provider; self.clients = clients
         self.approveAssociation = approveAssociation; self.confirmSave = confirmSave
-        self.clientsDidChange = clientsDidChange; self.now = now
+        self.chooseLogin = chooseLogin; self.showPrompt = showPrompt; self.clientsDidChange = clientsDidChange; self.now = now
     }
 
     public func revoke(clientID: String) {
@@ -164,7 +181,7 @@ public final class BrowserService {
             case .getTOTP:
                 return .success(try totp(try decode(BrowserPayload.TOTP.self, request.payload)), nonce: request.nonce, key: key)
             case .saveLogin:
-                return .success(try await save(try decode(BrowserPayload.SaveLogin.self, request.payload)),
+                return .success(try await save(try decode(BrowserPayload.SaveLogin.self, request.payload), for: request.clientID),
                                 nonce: request.nonce, key: key)
             case .generatePassword:
                 return .success(try generate(try decode(BrowserPayload.GeneratePassword.self, request.payload)),
@@ -172,6 +189,12 @@ public final class BrowserService {
             case .copy:
                 return .success(try copy(try decode(BrowserPayload.Copy.self, request.payload)),
                                 nonce: request.nonce, key: key)
+            case .addSite:
+                return .success(try await addSite(try decode(BrowserPayload.AddSite.self, request.payload), for: request.clientID),
+                                nonce: request.nonce, key: key)
+            case .showPrompt:
+                if hasPrompt { showPrompt() }
+                return .success(BrowserResult.Shown(), nonce: request.nonce, key: key)
             }
         } catch {
             return .failure(error)
@@ -184,8 +207,9 @@ public final class BrowserService {
                            key: Data) async throws(BrowserErrorCode) -> BrowserResult.Associate {
         guard provider.vault != nil else { throw .locked }
         if clients.contains(where: { $0.id == clientID && $0.key == key }) { return .init(clientID: clientID) }
-        // Its window would cover a save prompt, and closing it would answer both.
-        guard !associationPending && !savePending else { throw .busy }
+        // Its window would cover a login prompt, and closing it would answer both. Any program of the user can send
+        // this request, so it brings nothing forward.
+        guard !hasPrompt else { throw .busy }
         associationPending = true
         defer { associationPending = false }
         let approved = await approveAssociation(BrowserAssociationRequest(clientID: clientID, name: p.name, key: key))
@@ -223,12 +247,39 @@ public final class BrowserService {
         guard provider.vault != nil else { throw .locked }
         let length = min(max(p.length ?? Self.defaultPasswordLength, Self.passwordLengthRange.lowerBound),
                          Self.passwordLengthRange.upperBound)
+        let (options, ignored) = Self.passwordOptions(length: length, url: p.url, page: p.rules)
         let password: String
-        do { password = try PasswordGenerator.password(PasswordOptions(length: length)) } catch { throw .badRequest }
+        do { password = try PasswordGenerator.password(options) } catch { throw .badRequest }
         do { try provider.keepGeneratedPassword(password, site: site) } catch { throw .saveFailed }
-        guard p.copy == true else { return .init(password: password) }
+        var result = BrowserResult.GeneratedPassword(password: password, rulesIgnored: ignored)
+        if options.length != length { result.length = options.length }
+        guard p.copy == true else { return result }
         guard provider.copy(password) else { throw .copyFailed }
-        return .init(password: nil)
+        result.password = nil
+        return result
+    }
+
+    /// The options for a new password, and whether rules of the page were ignored as untrustworthy; nil if it stated
+    /// none. The listed rules of the site at `url` win over the page's.
+    private static func passwordOptions(length: Int, url: String?,
+                                        page: BrowserPayload.PageRules?) -> (PasswordOptions, ignored: Bool?) {
+        let listed = url.flatMap { PasswordRules.listed(for: $0) }
+        let usual = PasswordOptions(length: length)
+        if listed == nil && page == nil { return (usual, nil) }
+        var text = page?.passwordRules ?? ""
+        let tooLong = page?.tooLong == true || text.utf16.count > BrowserPayload.PageRules.maxTextLength
+        if tooLong { text = "" }
+        var rules = PasswordRules(parsing: text)
+        if let n = page?.minLength { rules.minLength = max(rules.minLength ?? n, n) }
+        if let n = page?.maxLength { rules.maxLength = min(rules.maxLength ?? n, n) }
+        if let listed {
+            let result = listed.listedOptions(preferredLength: length, page: rules)
+            // Rules too long to read matter only where the list leaves the characters or the maximum to the page.
+            let unread = tooLong && (listed.maxLength == nil || listed.required.isEmpty && listed.allowed.isEmpty)
+            return (result.options, page.map { _ in unread || result.pageIgnored })
+        }
+        guard let page = rules.pageOptions(preferredLength: length) else { return (usual, true) }
+        return (page.options, tooLong || page.setsIgnored)
     }
 
     private func copy(_ p: BrowserPayload.Copy) throws(BrowserErrorCode) -> BrowserResult.Copied {
@@ -246,14 +297,15 @@ public final class BrowserService {
         return result
     }
 
-    private func save(_ p: BrowserPayload.SaveLogin) async throws(BrowserErrorCode) -> BrowserResult.SaveLogin {
+    private func save(_ p: BrowserPayload.SaveLogin, for clientID: String) async throws(BrowserErrorCode) -> BrowserResult.SaveLogin {
         guard let origin = Self.webOrigin(p.url), let site = URLMatcher.site(p.url), !p.password.isEmpty else {
             throw .badRequest
         }
         guard let vault = provider.vault else { throw .locked }
         let draft = CredentialDraft(title: site.host, urls: [origin], username: p.username, password: p.password)
         let duplicates = vault.duplicates(of: draft)
-        if let same = duplicates.first(where: { $0.password.value.hasSameBytes(as: p.password) }) {
+        // One in the archive is not offered on the page: saving it again takes it out.
+        if let same = duplicates.first(where: { $0.isLoginInUse && $0.password.value.hasSameBytes(as: p.password) }) {
             // An earlier save may have failed and left this login only in memory.
             if vault.hasUnsavedChanges {
                 do { try provider.vaultDidChange() } catch { throw .unsavedChanges }
@@ -261,15 +313,21 @@ public final class BrowserService {
             return .init(result: .unchanged, id: same.id)
         }
         // A connect prompt hides this one, and closing that window would decline a save nobody saw.
-        guard !savePending && !associationPending else { throw .busy }
-        savePending = true
-        defer { savePending = false }
-        let decision = await confirmSave(BrowserSaveRequest(url: p.url, draft: draft, duplicates: duplicates))
+        try requireNoPrompt()
+        loginPromptPending = true
+        defer { loginPromptPending = false }
+        let decision = await confirmSave(BrowserSaveRequest(url: p.url, draft: draft, duplicates: duplicates,
+                                                           offersNever: p.offersNever == true))
+        // An answer whatever happened meanwhile: the browser would list the login as not saved after any error.
+        if decision == .decline { return .init(result: .declined, id: nil) }
+        try requireClient(clientID)
+        // About the site, not the vault, which may have locked meanwhile.
+        if decision == .never { return .init(result: .never, id: nil) }
         // The user may have locked the vault while the prompt was up.
         guard let vault = provider.vault else { throw .locked }
         let result: BrowserResult.SaveLogin
         switch decision {
-        case .decline:
+        case .never, .decline:
             return .init(result: .declined, id: nil)
         case .save(let edited):
             result = .init(result: .saved, id: vault.add(edited).id)
@@ -278,11 +336,8 @@ public final class BrowserService {
             var updated = CredentialDraft(existing)
             updated.username = username
             updated.password = password
-            let matches = updated.urls.contains { URLMatcher.match(saved: $0, requested: p.url) != nil }
-            // A login with an https address never gains an http one: it would start filling on pages the
-            // network can read and rewrite.
-            let downgrades = !site.isSecure && updated.urls.contains { URLMatcher.site($0)?.isSecure == true }
-            if !matches && !downgrades { updated.urls.append(origin) }
+            updated.archived = false
+            updated.remember(origin)
             do { try vault.update(id, to: updated) } catch { throw .notFound }
             result = .init(result: .updated, id: id)
         }
@@ -290,7 +345,48 @@ public final class BrowserService {
         return result
     }
 
+    private func addSite(_ p: BrowserPayload.AddSite, for clientID: String) async throws(BrowserErrorCode) -> BrowserResult.AddSite {
+        guard let origin = Self.webOrigin(p.url), URLMatcher.site(origin) != nil else { throw .badRequest }
+        guard provider.vault != nil else { throw .locked }
+        try requireNoPrompt()
+        loginPromptPending = true
+        defer { loginPromptPending = false }
+        let chosen = await chooseLogin(BrowserAddSiteRequest(url: origin))
+        try requireClient(clientID)
+        // The user may have locked the vault while the window was up.
+        guard let vault = provider.vault else { throw .locked }
+        guard let id = chosen else { return .init(result: .declined, login: nil) }
+        guard let existing = vault[id], existing.isLoginInUse else { throw .notFound }
+        var updated = CredentialDraft(existing)
+        // The window says why and does not offer it; the login may have changed under it.
+        guard !updated.mustNotRemember(origin) else { return .init(result: .declined, login: nil) }
+        updated.remember(origin)
+        if updated != CredentialDraft(existing) {
+            do { try vault.update(id, to: updated) } catch { throw .notFound }
+        }
+        // Also when nothing was added now: an earlier try may have failed and left the site only in memory.
+        if vault.hasUnsavedChanges {
+            do { try provider.vaultDidChange() } catch { throw .saveFailed }
+        }
+        return .init(result: .added, login: .init(id: id, title: existing.title.value, username: existing.username.value,
+                                                  hasTOTP: TOTP(existing.totpSecret.value) != nil))
+    }
+
     // MARK: Helpers
+
+    private var hasPrompt: Bool { associationPending || loginPromptPending }
+
+    /// One window at a time. An approved browser that asks while one is open gets to see it.
+    private func requireNoPrompt() throws(BrowserErrorCode) {
+        guard hasPrompt else { return }
+        showPrompt()
+        throw .busy
+    }
+
+    /// The user may have disconnected the browser while a window was up.
+    private func requireClient(_ id: String) throws(BrowserErrorCode) {
+        guard clients.contains(where: { $0.id == id }) else { throw .unknownClient }
+    }
 
     private func decode<T: Decodable>(_ type: T.Type, _ payload: String) throws(BrowserErrorCode) -> T {
         do { return try JSONDecoder().decode(T.self, from: Data(payload.utf8)) } catch { throw .badRequest }
@@ -300,16 +396,13 @@ public final class BrowserService {
     private func fillable(_ id: UUID, on url: String) throws(BrowserErrorCode) -> Credential {
         guard Self.webOrigin(url) != nil else { throw .badRequest }
         guard let vault = provider.vault else { throw .locked }
-        guard let c = vault[id], c.urls.value.contains(where: { URLMatcher.match(saved: $0, requested: url) != nil })
-        else { throw .notFound }
+        guard let c = vault[id], c.isLoginInUse, c.fills(on: url) else { throw .notFound }
         return c
     }
 
     /// Text that stays on its own line in a prompt: no line breaks, controls or direction overrides.
     private static func isName(_ name: String) -> Bool {
-        !name.isEmpty && name.count <= 100 && name.unicodeScalars.allSatisfy {
-            ![.control, .format, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory)
-        }
+        !name.isEmpty && name.count <= 100 && !name.unicodeScalars.contains(where: \.breaksAName)
     }
 
     /// `scheme://host[:port]` for an absolute http(s) URL, else nil.

@@ -1,14 +1,14 @@
 import Foundation
 import Testing
 @testable import VaultCore
-import VaultPlatform
+@testable import VaultPlatform
 
 /// The files are written by hand with made-up data. One test at a time: several let a save wait, each on one of the
 /// few threads Swift runs tasks on, and together they could take them all.
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(2))) struct CSVImporterTests {
     let folder = TemporaryVaultFolder()
-    let downloads = FileManager.default.temporaryDirectory.appending(path: "CSVImporterTests-\(UUID().uuidString)")
+    var downloads: URL { folder.downloads }
 
     private func file(_ rows: String = "New,https://new.example,bob,pw,\n") throws -> URL {
         try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
@@ -30,11 +30,11 @@ import VaultPlatform
 
     private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) }
 
-    private func preview(_ importer: CSVImporter) -> ImportPreview? {
+    private func preview(_ importer: LoginImporter) -> ImportPreview? {
         if case .preview(let preview) = importer.phase { preview } else { nil }
     }
 
-    private func report(_ importer: CSVImporter) -> CSVImporter.Report? {
+    private func report(_ importer: LoginImporter) -> LoginImporter.Report? {
         if case .imported(let report) = importer.phase { report } else { nil }
     }
 
@@ -43,7 +43,7 @@ import VaultPlatform
         // A backup that was just made does not stand in for the one before an import.
         try session.store.makeBackup(of: try #require(session.vault))
         let backups = try session.store.backups().count
-        let importer = CSVImporter(session: session)
+        let importer = LoginImporter(session: session)
         let url = try file()
 
         await importer.open(url)
@@ -56,13 +56,13 @@ import VaultPlatform
         #expect(try session.store.backups().count == backups + 1)
         #expect(exists(url))
 
-        importer.deleteFile()
+        await importer.deleteFile()
         #expect(!exists(url))
     }
 
     @Test func ifTheSaveFailsNothingIsImportedAndItCanBeTriedAgain() async throws {
         let session = try await unlocked()
-        let importer = CSVImporter(session: session)
+        let importer = LoginImporter(session: session)
         await importer.open(try file("A,https://a.example,a,1,\nB,https://b.example,b,2,\n"))
         // With the folder for backups there, the backup is made and the write of the vault fails.
         try FileManager.default.createDirectory(at: folder.store.backupsURL, withIntermediateDirectories: true)
@@ -88,7 +88,7 @@ import VaultPlatform
 
     @Test func locksDiscardTheOpenPreview() async throws {
         let session = try await unlocked()
-        let importer = CSVImporter(session: session)
+        let importer = LoginImporter(session: session)
         await importer.open(try file())
 
         session.lock()
@@ -114,18 +114,56 @@ import VaultPlatform
         deinit { close(descriptor) }
     }
 
-    /// Starts the import and returns once it is saving, which it goes on doing while `lock` is held.
-    private func startImporting(_ importer: CSVImporter) async throws -> Task<Void, Never> {
+    /// Starts the import and returns once its batch is made, which is not saved while `lock` is held.
+    private func startImporting(_ importer: LoginImporter) async throws -> Task<Void, Never> {
         let importing = Task { await importer.importLogins() }
-        for _ in 0..<2000 where !importer.isSaving { try await Task.sleep(for: .milliseconds(5)) }
-        try #require(importer.isSaving)
+        func isMade() -> Bool { importer.isSaving && importer.work?.isFinished == true }
+        for _ in 0..<2000 where !isMade() { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(isMade())
         return importing
+    }
+
+    /// Holds the comparison at its first check until it is cancelled, or for so long that the test fails.
+    private final class HoldingFlag: CancellationFlag, @unchecked Sendable {
+        private let lock = NSLock()
+        private var isHolding = false
+        var hasStarted: Bool { lock.withLock { isHolding } }
+
+        override func check() throws {
+            lock.withLock { isHolding = true }
+            let end = Date(timeIntervalSinceNow: 45)
+            while !isCancelled, Date() < end { Thread.sleep(forTimeInterval: 0.005) }
+            try super.check()
+        }
+    }
+
+    /// Until the batch is made, a lock or a close ends the import like a preview that is still being made.
+    @Test(arguments: [true, false]) func aLockAndCloseEndTheComparisonBeforeTheSave(byLock: Bool) async throws {
+        let session = try await unlocked()
+        let importer = LoginImporter(session: session)
+        await importer.open(try file())
+        let flag = HoldingFlag()
+        importer.importFlag = { flag }
+        let importing = Task { await importer.importLogins() }
+        for _ in 0..<6000 where !flag.hasStarted { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(flag.hasStarted && importer.isSaving)
+
+        if byLock { session.lock() } else { importer.close() }
+        #expect(flag.isCancelled && !flag.isFinished)
+        await importing.value
+
+        guard case .idle = importer.phase else { return #expect(Bool(false), "the import is not closed") }
+        #expect(!importer.isSaving && importer.saveError == nil && !flag.isFinished)
+        #expect(try titlesOnDisk() == ["Example"])
+        #expect(try folder.store.backups().isEmpty)
+        // The user had asked for the import, and after a lock only the lasting notice says that it was not done.
+        #expect((session.lostChanges != nil) == byLock)
     }
 
     /// The user asked for the import. It is finished, whole, and the session stays locked.
     @Test func aLockWhileTheImportIsSavedKeepsTheSessionLocked() async throws {
         let session = try await unlocked()
-        let importer = CSVImporter(session: session)
+        let importer = LoginImporter(session: session)
         await importer.open(try file("New,https://new.example,bob,pw,\nTwo,https://two.example,bob,pw,\n"))
         let held = try HeldVaultLock(folder.store.lockURL)
         let importing = try await startImporting(importer)
@@ -145,7 +183,7 @@ import VaultPlatform
     @Test(arguments: [false, true])
     func anImportThatFailsAfterALockIsReported(isUnlockedAgain: Bool) async throws {
         let session = try await unlocked()
-        let importer = CSVImporter(session: session)
+        let importer = LoginImporter(session: session)
         await importer.open(try file())
         let start = Date()
         let held = try HeldVaultLock(folder.store.lockURL)
@@ -167,7 +205,7 @@ import VaultPlatform
     /// Another process changed the vault, so that the import would do something else than the preview said.
     @Test func anImportThatCallsForAnotherPreviewAfterALockIsReported() async throws {
         let session = try await unlocked()
-        let importer = CSVImporter(session: session)
+        let importer = LoginImporter(session: session)
         await importer.open(try file())
         try saveElsewhere(CredentialDraft(title: "New", urls: ["https://new.example"], username: "bob", password: "other"))
 
@@ -180,7 +218,7 @@ import VaultPlatform
 
     @Test func aSessionUnlockedAgainWhileTheImportIsSavedHasWhatWasImported() async throws {
         let session = try await unlocked()
-        let importer = CSVImporter(session: session)
+        let importer = LoginImporter(session: session)
         await importer.open(try file())
         let held = try HeldVaultLock(folder.store.lockURL)
         let importing = try await startImporting(importer)
@@ -201,7 +239,7 @@ import VaultPlatform
         let session = folder.session(biometrics: keys)
         try await session.unlock(password: TemporaryVaultFolder.password)
         try session.enableBiometrics()
-        let importer = CSVImporter(session: session)
+        let importer = LoginImporter(session: session)
         await importer.open(try file())
         let held = try HeldVaultLock(folder.store.lockURL)
         let importing = try await startImporting(importer)
@@ -220,7 +258,7 @@ import VaultPlatform
     /// An import must not hold up the window while it is saved.
     @Test func theMainActorStaysFreeWhileTheImportIsSaved() async throws {
         let session = try await unlocked()
-        let importer = CSVImporter(session: session)
+        let importer = LoginImporter(session: session)
         await importer.open(try file())
         let held = try HeldVaultLock(folder.store.lockURL)
         let importing = try await startImporting(importer)
@@ -238,7 +276,7 @@ import VaultPlatform
 
     @Test func aDamagedVaultFileIsWrittenAgainBeforeTheImport() async throws {
         let session = try await unlocked()
-        let importer = CSVImporter(session: session)
+        let importer = LoginImporter(session: session)
         await importer.open(try file())
         try Data("broken".utf8).write(to: folder.store.vaultURL)
 
@@ -250,7 +288,7 @@ import VaultPlatform
 
     @Test func aLockWhileTheFileIsReadWins() async throws {
         let session = try await unlocked()
-        let importer = CSVImporter(session: session)
+        let importer = LoginImporter(session: session)
         let url = try file()
 
         let reading = Task { await importer.open(url) }
@@ -263,13 +301,13 @@ import VaultPlatform
 
     @Test func theImportUsesWhatWasReadAndAChangedFileIsNotDeleted() async throws {
         let session = try await unlocked()
-        let importer = CSVImporter(session: session)
+        let importer = LoginImporter(session: session)
         let url = try file()
         await importer.open(url)
         _ = try file("Later,https://later.example,bob,pw,\n")
 
         await importer.importLogins()
-        importer.deleteFile()
+        await importer.deleteFile()
 
         #expect(try titlesOnDisk() == ["Example", "New"])
         #expect(exists(url))
@@ -278,13 +316,13 @@ import VaultPlatform
 
     @Test func aFileThatIsGoneIsReportedAsGone() async throws {
         let session = try await unlocked()
-        let importer = CSVImporter(session: session)
+        let importer = LoginImporter(session: session)
         let url = try file()
         await importer.open(url)
         try FileManager.default.removeItem(at: url)
 
         await importer.importLogins()
-        importer.deleteFile()
+        await importer.deleteFile()
 
         #expect(try titlesOnDisk() == ["Example", "New"])
         guard case .gone = importer.fileState else { return #expect(Bool(false), "not reported as gone") }
@@ -292,24 +330,24 @@ import VaultPlatform
 
     @Test func deletingALinkDeletesTheFileWithThePasswords() async throws {
         let session = try await unlocked()
-        let importer = CSVImporter(session: session)
+        let importer = LoginImporter(session: session)
         let url = try file()
         let link = downloads.appending(path: "link.csv")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: url)
 
         await importer.open(link)
         await importer.importLogins()
-        importer.deleteFile()
+        await importer.deleteFile()
 
         #expect(!exists(url))
     }
 
     @Test func aVeryLargeFileAndAFolderAreRefused() async throws {
         let session = try await unlocked()
-        let importer = CSVImporter(session: session)
+        let importer = LoginImporter(session: session)
         let url = try file()
         let handle = try FileHandle(forWritingTo: url)
-        try handle.truncate(atOffset: UInt64(CSVImport.byteLimit) + 1)
+        try handle.truncate(atOffset: UInt64(LoginImport.byteLimit) + 1)
         try handle.close()
 
         await importer.open(url)
@@ -322,7 +360,7 @@ import VaultPlatform
 
     @Test func thePreviewFollowsTheVault() async throws {
         let session = try await unlocked()
-        let importer = CSVImporter(session: session)
+        let importer = LoginImporter(session: session)
         await importer.open(try file())
         try session.add(CredentialDraft(title: "New", urls: ["https://new.example"], username: "bob", password: "pw"))
 
@@ -344,7 +382,7 @@ import VaultPlatform
 
     @Test func aLoginAnotherProcessJustSavedIsNotImportedAgain() async throws {
         let session = try await unlocked()
-        let importer = CSVImporter(session: session)
+        let importer = LoginImporter(session: session)
         await importer.open(try file())
         try saveElsewhere(CredentialDraft(title: "New", urls: ["https://new.example"], username: "bob", password: "pw"))
 
@@ -416,7 +454,7 @@ import VaultPlatform
             CredentialDraft(title: "Site \($0)", urls: ["https://site\($0).example"], username: "bob", password: "pw\($0)")
         }
         try await session.apply { _ in (LoginBatch(added: drafts), ()) }
-        let importer = CSVImporter(session: session)
+        let importer = LoginImporter(session: session)
         let rows = (5000..<10000).map { "Site \($0),https://site\($0).example,bob,pw\($0),\n" }.joined()
         let url = try file(rows)
 
@@ -439,13 +477,13 @@ import VaultPlatform
         return url
     }
 
-    private func isAssigning(_ importer: CSVImporter) -> Bool {
+    private func isAssigning(_ importer: LoginImporter) -> Bool {
         if case .assigning = importer.phase { true } else { false }
     }
 
     @Test func aFileOfAnotherProgramIsAssignedPreviewedAndImported() async throws {
         let session = try await unlocked()
-        let importer = CSVImporter(session: session)
+        let importer = LoginImporter(session: session)
 
         await importer.open(try otherFile())
         #expect(isAssigning(importer))
@@ -472,7 +510,7 @@ import VaultPlatform
 
     @Test func nothingHappensWithAnAssignmentThatCannotBeImported() async throws {
         let session = try await unlocked()
-        let importer = CSVImporter(session: session)
+        let importer = LoginImporter(session: session)
         await importer.open(try otherFile())
         importer.assignment.uses[3] = .secretField
 
@@ -483,7 +521,7 @@ import VaultPlatform
 
     @Test func unknownColumnNamesWaitForTheUsersWordAndCanBeRefused() async throws {
         let session = try await unlocked()
-        let importer = CSVImporter(session: session)
+        let importer = LoginImporter(session: session)
         let url = try otherFile("Namn,Hemsida,Losen\nNew,new,pw\n")
         await importer.open(url)
         importer.assignment.uses = [.field(.title), .secretField, .field(.password)]
@@ -505,7 +543,7 @@ import VaultPlatform
     @Test(arguments: [false, true])
     func aLockDiscardsTheAssignment(afterPreview: Bool) async throws {
         let session = try await unlocked()
-        let importer = CSVImporter(session: session)
+        let importer = LoginImporter(session: session)
         await importer.open(try otherFile())
         if afterPreview { await importer.assign() }
 

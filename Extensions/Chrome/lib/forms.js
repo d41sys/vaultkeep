@@ -79,7 +79,8 @@
   /**
    * Classifies the fields of one form (in document order). Hidden fields are ignored.
    * Returns indices into `fields`: { username: number (-1 if none), passwords: number[], otp: number[] }, plus
-   * `newPasswords`, one flag per entry of `passwords`, and `isNewPassword` if any is set.
+   * `newPasswords`, one flag per entry of `passwords`, `isNewPassword` if any is set, and `asksForCurrent` if the page
+   * calls one of them the current password.
    * Without a password field, a field that looks like a username on its own counts (username-first sign-in pages).
    * Unlabelled pairs are (new, confirm) and unlabelled triples (current, new, confirm).
    */
@@ -100,7 +101,10 @@
       }
     }
     const newPasswords = newPasswordFlags(passwords.map((i) => fields[i]));
-    return { username, passwords, otp, newPasswords, isNewPassword: newPasswords.some(Boolean) };
+    return {
+      username, passwords, otp, newPasswords, isNewPassword: newPasswords.some(Boolean),
+      asksForCurrent: passwords.some((i) => isCurrentPasswordField(fields[i])),
+    };
   }
 
   function isCurrentPasswordField(d) {
@@ -140,7 +144,76 @@
     };
   }
 
-  const api = { passwordMemory, otpScore, isOTPField, isPasswordField, isNewPasswordField, usernameScore, classify, submittedPassword };
+  /** The password fields a saved login goes into: the current ones, else a lone password field. */
+  function loginPasswords({ passwords, newPasswords }) {
+    return passwords.length === 1 ? passwords : passwords.filter((_, k) => !newPasswords[k]);
+  }
+
+  /**
+   * The group a saved login is filled into, of those the content script found: the focused one if its password is not
+   * marked new, else one the page says asks for the current password, else one not marked new, else one with a lone
+   * password field marked new, as some login forms have it, else a username alone, the focused one before others.
+   * Undefined if there is none: codes, or several new passwords, take no login.
+   */
+  function loginGroup(groups, focused, isVisible) {
+    const takesSaved = (g) => g.passwords.some((_, k) => !g.newPasswords[k]);
+    const kinds = [
+      (g) => g === focused && takesSaved(g),
+      (g) => g.asksForCurrent,
+      takesSaved,
+      (g) => g.passwords.length === 1,
+      (g) => g.passwords.length === 0 && g.username,
+    ];
+    const isShown = (g) => g === focused || [...loginPasswords(g), g.username].some((field) => field && isVisible(field));
+    const candidates = [...(focused ? [focused] : []), ...groups].filter(isShown);
+    for (const isKind of kinds) {
+      const group = candidates.find(isKind);
+      if (group) return group;
+    }
+    return undefined;
+  }
+
+  /** What filling `group` with a login writes, as [field, value] pairs. What the login does not have is left as it is. */
+  function loginValues(group, { username, password }) {
+    const values = password ? loginPasswords(group).map((field) => [field, password]) : [];
+    if (group.username && username) values.unshift([group.username, username]);
+    return values;
+  }
+
+  const MAX_RULES_LENGTH = 1000;
+
+  /**
+   * What the new-password fields of a form say about the password, from [{ passwordRules, minLength, maxLength }] in
+   * order, with the DOM's -1 for a length that is not set. Undefined if they say nothing. The page wrote all of it:
+   * longer rules than the app takes never leave the page, and only the app reads them.
+   */
+  function pageRules(fields) {
+    const rules = {};
+    const text = fields.map((f) => f.passwordRules?.trim()).find(Boolean);
+    if (text) {
+      if (text.length > MAX_RULES_LENGTH) rules.tooLong = true;
+      else rules.passwordRules = text;
+    }
+    const minimums = fields.map((f) => f.minLength).filter((n) => n > 0);
+    const maximums = fields.map((f) => f.maxLength).filter((n) => n >= 0);
+    if (minimums.length) rules.minLength = Math.max(...minimums);
+    if (maximums.length) rules.maxLength = Math.min(...maximums);
+    return Object.keys(rules).length ? rules : undefined;
+  }
+
+  /** What the menu says after a generated password was filled; undefined if no rules changed it. */
+  function generatedNote({ length, rulesIgnored }) {
+    // Only the app's list of site rules goes below 8.
+    const filled = length < 8 ? `This site allows only ${length} characters.`
+      : length ? `Filled a password of ${length} characters.` : '';
+    if (rulesIgnored) return `${filled} VaultKeep ignored this form’s password rules. Check that the site accepts the password.`.trim();
+    return filled || undefined;
+  }
+
+  const api = {
+    passwordMemory, otpScore, isOTPField, isPasswordField, isNewPasswordField, usernameScore, classify, submittedPassword, generatedNote,
+    loginPasswords, loginGroup, loginValues, pageRules,
+  };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.VaultKeepForms = api;
 })(globalThis);

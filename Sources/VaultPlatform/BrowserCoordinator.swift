@@ -6,12 +6,18 @@ import Security
 import VaultBrowser
 import VaultCore
 
-/// Mac only: serves the Chrome extension through a `LocalSocketServer` and turns its association and save
-/// requests into prompts the UI answers (`pendingAssociation`, `pendingSave`). Approved extension keys are
+/// Mac only: serves the Chrome extension through a `LocalSocketServer` and turns its association, save and add-site
+/// requests into prompts the UI answers (`pendingAssociation`, `pendingSave`, `pendingAddSite`). Approved extension keys are
 /// kept in the Keychain.
 @MainActor
 @Observable
 public final class BrowserCoordinator: BrowserVaultProvider {
+    public struct ReconnectOffer {
+        /// The browsers that start another copy's host.
+        public let browsers: [NativeHostManifest.Browser]
+        fileprivate let reconnect: () throws -> Void
+    }
+
     public struct PendingAssociation: Identifiable {
         public let id: UUID
         public let request: BrowserAssociationRequest
@@ -26,10 +32,21 @@ public final class BrowserCoordinator: BrowserVaultProvider {
         fileprivate let reply: CheckedContinuation<BrowserSaveDecision, Never>
     }
 
+    public struct PendingAddSite: Identifiable {
+        public let id = UUID()
+        public let request: BrowserAddSiteRequest
+        fileprivate let reply: CheckedContinuation<UUID?, Never>
+    }
+
     public private(set) var pendingAssociation: PendingAssociation?
+    public private(set) var pendingAddSite: PendingAddSite?
     public private(set) var pendingSave: PendingSave?
     public private(set) var clients: [BrowserClient] = []
+    /// Counts the times the browser asked again while a window was open, so the UI can bring it forward.
+    public private(set) var askedAgainCount = 0
     public private(set) var serverError: String?
+    /// Set while the user is offered to reconnect a browser that starts another copy's host (`checkRegistration`).
+    public private(set) var reconnectOffer: ReconnectOffer?
     /// Counts logins from the browser that could not be saved, so the UI can show the app and its warning.
     public private(set) var failedSaveCount = 0
 
@@ -63,12 +80,21 @@ public final class BrowserCoordinator: BrowserVaultProvider {
             approveAssociation: { [weak self] request in await self?.ask(request) ?? false },
             confirmSave: { [weak self] request in
                 guard let self else { return .decline }
+                self.session.noteActivity()
                 return await withCheckedContinuation { self.pendingSave = .init(request: request, reply: $0) }
             },
+            chooseLogin: { [weak self] request in
+                guard let self else { return nil }
+                self.session.noteActivity()
+                return await withCheckedContinuation { self.pendingAddSite = .init(request: request, reply: $0) }
+            },
+            showPrompt: { [weak self] in self?.askedAgainCount += 1 },
             clientsDidChange: { [weak self] clients in self?.persist(clients) })
         session.onLock { [weak self] in
-            guard let self, let pending = pendingAssociation else { return }
-            finish(pending.id, approved: false)
+            guard let self else { return }
+            // Its window lists the logins.
+            if let pending = pendingAddSite { answerAddSite(pending.id, login: nil) }
+            if let pending = pendingAssociation { finish(pending.id, approved: false) }
         }
     }
 
@@ -101,7 +127,7 @@ public final class BrowserCoordinator: BrowserVaultProvider {
 
     // MARK: Server
 
-    public func start(socketPath: String = BrowserConfiguration.defaultSocketPath()) {
+    public func start(socketPath: String = BrowserConfiguration.socketPath()) {
         guard server == nil else { return }
         let service = service!
         let server = LocalSocketServer.browser(path: socketPath) { await service.handle(message: $0) }
@@ -166,13 +192,52 @@ public final class BrowserCoordinator: BrowserVaultProvider {
         pendingSave = nil
     }
 
+    /// Closing the window is "Not now", never an answer that lasts.
+    public func closeSavePrompt() {
+        answerSave(.decline)
+    }
+
+    /// The login that gets the site, or nil to add it to none. An answer to a window that has closed does nothing.
+    public func answerAddSite(_ id: PendingAddSite.ID, login: UUID?) {
+        guard let pending = pendingAddSite, pending.id == id else { return }
+        pendingAddSite = nil
+        pending.reply.resume(returning: login)
+    }
+
     public func revoke(_ clientID: String) {
         service.revoke(clientID: clientID)
     }
 
     /// Writes the native messaging host manifests for `extensionIDs`, pointing at the host embedded in the app.
     public func installNativeHost(extensionIDs: [String]) throws -> [URL] {
-        try NativeHostManifest.register(appBundle: Bundle.main.bundleURL, extensionIDs: extensionIDs)
+        let written = try NativeHostManifest.register(appBundle: Bundle.main.bundleURL, extensionIDs: extensionIDs)
+        reconnectOffer = nil
+        return written
+    }
+
+    /// Call once at launch: offers to reconnect if a browser's registration starts another copy's host. Changes
+    /// nothing by itself.
+    public func checkRegistration(appBundle: URL = Bundle.main.bundleURL,
+                                  applicationSupport: URL = NativeHostManifest.applicationSupportDirectory,
+                                  temporaryFolders: [String] = NativeHostManifest.temporaryFolders) {
+        let browsers = NativeHostManifest.browsersStartingAnotherCopy(
+            appBundle: appBundle, applicationSupport: applicationSupport, temporaryFolders: temporaryFolders)
+        guard !browsers.isEmpty else { return }
+        reconnectOffer = ReconnectOffer(browsers: browsers) {
+            try NativeHostManifest.reconnect(appBundle: appBundle, applicationSupport: applicationSupport,
+                                             temporaryFolders: temporaryFolders)
+        }
+    }
+
+    /// The user's yes. The offer stays if a registration could not be written.
+    public func reconnect() throws {
+        try reconnectOffer?.reconnect()
+        reconnectOffer = nil
+    }
+
+    /// Until the next launch.
+    public func declineReconnect() {
+        reconnectOffer = nil
     }
 
     private func persist(_ clients: [BrowserClient]) {

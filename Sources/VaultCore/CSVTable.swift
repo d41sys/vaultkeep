@@ -12,10 +12,10 @@ public struct CSVTable: Sendable {
     let records: [CSV.Record]
 
     public init(_ data: Data) throws(ImportError) {
-        guard data.count <= CSVImport.byteLimit else { throw .tooLarge }
+        guard data.count <= LoginImport.byteLimit else { throw .tooLarge }
         // The first row is looked at before the rest, so that a file of another kind is called that, and not one with
         // a broken row.
-        var records = try CSV.records(of: data, limit: CSVImport.rowLimit + 1) { header throws(ImportError) in
+        var records = try CSV.records(of: data, limit: LoginImport.rowLimit + 1) { header throws(ImportError) in
             guard Self.canBeColumnNames(header) else { throw .noHeader }
         }[...]
         guard let header = records.popFirst()?.cells else { throw .empty }
@@ -78,8 +78,9 @@ public enum ColumnUse: Hashable, Sendable {
     public var samples: Samples {
         switch self {
         case .field(.title), .field(.url), .field(.username): .shown
-        case .secretField, .leftOut, .field(.notes), .field(.customFields): .onRequest
-        case .field(.password), .field(.totp): .hidden
+        case .secretField, .leftOut, .field(.notes), .field(.customFields), .field(.tags), .field(.favorite),
+             .field(.otherURLs), .field(.kind), .field(.archived), .field(.cardHolder), .field(.cardExpiry): .onRequest
+        case .field(.password), .field(.totp), .field(.cardNumber), .field(.cardCode), .field(.cardPIN): .hidden
         }
     }
 }

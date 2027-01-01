@@ -34,7 +34,7 @@ private let secrets = ["hunter2-secret", "note-secret", "JBSWY3DPEHPK3PXP", "pin
         #expect(app.system.dialogs == 1)
         #expect(app.asked.first?.program == "/bin/zsh")
         #expect(app.asked.first?.app == "/Applications/Utilities/Terminal.app")
-        #expect(app.asked.first?.action == "List your logins")
+        #expect(app.asked.first?.action == "List your items")
         #expect(app.asked.first?.coversSession == true)
 
         app.user = .refuses
@@ -341,10 +341,11 @@ private let secrets = ["hunter2-secret", "note-secret", "JBSWY3DPEHPK3PXP", "pin
 
         #expect(json.exitCode == 0)
         let object = try #require(try JSONSerialization.jsonObject(with: json.output) as? [String: [[String: Any]]])
-        #expect(Array(object.keys) == ["logins"])
+        #expect(object.keys.sorted() == ["cards", "logins", "notes"])
+        #expect(object["cards"]?.isEmpty == true && object["notes"]?.isEmpty == true)
         let logins = try #require(object["logins"])
         #expect(logins.count == 2)
-        #expect(logins.first?.keys.sorted() == ["id", "tags", "title", "urls", "username"])
+        #expect(logins.first?.keys.sorted() == ["archived", "id", "kind", "tags", "title", "urls", "username"])
         #expect(logins.first?["id"] as? String == app.session.vault?.credentials.first?.id.uuidString)
         #expect(logins.first?["urls"] as? [String] == ["https://bank.example.com", "https://old.bank.test"])
         #expect(logins.first?["tags"] as? [String] == ["money"])
@@ -388,7 +389,7 @@ private let secrets = ["hunter2-secret", "note-secret", "JBSWY3DPEHPK3PXP", "pin
         let request = try #require(app.asked.first)
         #expect(request.program == "/tmp/a\\nb\\u{202E}")
         #expect(request.app == "/tmp/c\\u{1B}.app")
-        #expect(request.action.hasPrefix("List your logins matching “x\\nApproved\\u{202E}yyy"))
+        #expect(request.action.hasPrefix("List your items matching “x\\nApproved\\u{202E}yyy"))
         #expect(request.action.count < 160)
 
         // One character, however long. Each prompt is asked past the pause that refusing the last one started.
@@ -399,12 +400,12 @@ private let secrets = ["hunter2-secret", "note-secret", "JBSWY3DPEHPK3PXP", "pin
         app.wait(.seconds(60))
         _ = try await app.vaultkeep("list", "x” for the website “bank.com")
         #expect(app.asked.last?.action
-            == "List your logins matching “x\\u{201D} for the website \\u{201C}bank.com”")
+            == "List your items matching “x\\u{201D} for the website \\u{201C}bank.com”")
         // Look-alikes, and a quote with a mark combined into it.
         app.wait(.seconds(60))
         _ = try await app.vaultkeep("list", "x❞❝\"”\u{FE0F}")
         #expect(app.asked.last?.action
-            == "List your logins matching “x\\u{275E}\\u{275D}\\u{22}\\u{201D}\u{FE0F}”")
+            == "List your items matching “x\\u{275E}\\u{275D}\\u{22}\\u{201D}\u{FE0F}”")
     }
 
     /// The one test with the real operating system. A shell of its own stands for a terminal tab.

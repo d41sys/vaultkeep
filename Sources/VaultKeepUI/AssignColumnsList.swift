@@ -137,7 +137,17 @@ extension ImportField {
         case .password: "password"
         case .totp: "one-time code"
         case .notes: "notes"
+        case .tags: "tags"
+        case .favorite: "favorite mark"
+        case .otherURLs: "other websites"
         case .customFields: "custom fields"
+        case .kind: "kind"
+        case .archived: "archive mark"
+        case .cardHolder: "name on the card"
+        case .cardNumber: "card number"
+        case .cardExpiry: "expiry date"
+        case .cardCode: "security code"
+        case .cardPIN: "PIN"
         }
     }
 

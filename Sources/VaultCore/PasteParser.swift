@@ -129,7 +129,7 @@ public enum PasteParser {
                 case .password: if d.password.isEmpty { d.password = value }
                 case .url:
                     let url = normalizedURL(value) ?? value
-                    if !d.urls.contains(url) { d.urls.append(url) }
+                    d.urls.add(address: url)
                 case .title: if d.title.isEmpty { d.title = value }
                 case .totp:
                     addSecret(value.replacingOccurrences(of: " ", with: ""), to: &d)
@@ -141,7 +141,7 @@ public enum PasteParser {
             // A bare domain ("site.com") is only a URL when the block has none yet: later bare-domain lines are
             // more likely passwords such as "hunter2.io". Lines with a scheme or "www." are always URLs.
             if let url = normalizedURL(line), d.urls.isEmpty || hasURLPrefix(line) {
-                if !d.urls.contains(url) { d.urls.append(url) }
+                d.urls.add(address: url)
                 continue
             }
             if d.username.isEmpty, d.password.isEmpty, let (u, p) = combo(line) {
@@ -171,12 +171,12 @@ public enum PasteParser {
            let (name, url) = siteHeading(first), d.title.isEmpty || d.title.lowercased() == name.lowercased() {
             free.removeFirst()
             d.title = name
-            if !d.urls.contains(url) { d.urls.append(url) }
+            d.urls.add(address: url)
         }
         if d.title.isEmpty, let first = free.first, first.count <= 40 { d.title = free.removeFirst() }
         d.notes = free.joined(separator: "\n")
         if d.title.isEmpty, let host = d.urls.first.flatMap({ URL(string: $0)?.host() }) {
-            d.title = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+            d.title = URLMatcher.withoutWWW(host)
         }
         return Block(draft: d, refusedLink: refusedLink)
     }
@@ -184,7 +184,7 @@ public enum PasteParser {
     private static func mergeAll(_ drafts: [CredentialDraft]) -> CredentialDraft {
         drafts.dropFirst().reduce(drafts[0]) { a, b in
             var m = a
-            m.urls += b.urls.filter { !m.urls.contains($0) }
+            for url in b.urls { m.urls.add(address: url) }
             if m.title.isEmpty { m.title = b.title }
             if m.username.isEmpty { m.username = b.username }
             if m.password.isEmpty { m.password = b.password }
@@ -325,7 +325,7 @@ public enum PasteParser {
               let url = normalizedURL(String(match.2)), let host = URL(string: url)?.host()?.lowercased() else { return nil }
         // "github" of "help.github.com", "shop" of "www.shop.co.uk".
         var labels = host.split(separator: ".").dropLast()
-        if labels.count > 1, ["co", "com", "net", "org", "gov", "edu", "ac"].contains(labels.last) { labels.removeLast() }
+        if labels.count > 1, let last = labels.last, URLMatcher.secondLevelNames.contains(last) { labels.removeLast() }
         let name = String(match.1)
         let words = name.lowercased().split { !$0.isLetter && !$0.isNumber }
         guard let domain = labels.last, words.contains(where: { $0.count >= 3 && domain.contains($0) }) else { return nil }
@@ -349,17 +349,7 @@ public enum PasteParser {
 
     private static func otpauth(_ line: String) -> LinkNames? {
         // Also a link TOTP refuses: it belongs in the one-time-code field, where the user is told it cannot be used.
-        guard TOTP.isOTPAuthLink(line) else { return nil }
-        guard let comps = TOTP.components(ofLink: line) else { return (nil, nil) }
-        // The names may have spaces around them ("GitHub:%20alice").
-        func name(_ s: String?) -> String? {
-            s.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
-        }
-        let label = String(comps.path.dropFirst())
-        let parts = label.split(separator: ":", maxSplits: 1).map(String.init)
-        let issuer = comps.queryItems?.first(where: { $0.name.lowercased() == "issuer" })?.value
-            ?? (parts.count == 2 ? parts[0] : nil)
-        return (name(issuer), name(parts.last))
+        TOTP.isOTPAuthLink(line) ? CodeSetup.names(ofLink: line) : nil
     }
 
     private static let commonTLDs: Set<String> = [

@@ -1,6 +1,7 @@
 import Foundation
 import LocalTransport
 import Observation
+import UniformTypeIdentifiers
 import VaultCore
 import VaultPlatform
 import VaultSync
@@ -13,21 +14,21 @@ import UIKit
 
 /// Identifiers the signed apps share with their extensions. Set from the Xcode build (Info.plist keys
 /// `VaultKeepAppGroup` and `VaultKeepKeychainGroup`), so one source tree serves any team / bundle prefix.
+/// A source build has neither.
 public struct AppConfiguration: Sendable {
-    public var appGroup: String
+    public var appGroup: String?
     /// Full keychain access group including the team prefix, e.g. `ABCDE12345.dev.vaultkeep.shared`.
     public var keychainAccessGroup: String?
 
-    public init(appGroup: String, keychainAccessGroup: String?) {
+    public init(appGroup: String?, keychainAccessGroup: String?) {
         self.appGroup = appGroup
         self.keychainAccessGroup = keychainAccessGroup
     }
 
-    /// Reads the two Info.plist keys; falls back to `group.dev.vaultkeep` and the default keychain group.
+    /// The app group this process is signed for, and the keychain group of its Info.plist, if any.
     public static func fromBundle(_ bundle: Bundle = .main) -> AppConfiguration {
-        let group = bundle.object(forInfoDictionaryKey: "VaultKeepAppGroup") as? String
         let keychain = bundle.object(forInfoDictionaryKey: "VaultKeepKeychainGroup") as? String
-        return AppConfiguration(appGroup: group ?? "group.dev.vaultkeep",
+        return AppConfiguration(appGroup: VaultSession.appGroup(in: bundle),
                                 keychainAccessGroup: keychain.flatMap { $0.isEmpty ? nil : $0 })
     }
 
@@ -47,7 +48,8 @@ public struct AppConfiguration: Sendable {
 
     /// Settings shared with the app's extensions.
     var sharedDefaults: UserDefaults {
-        TrialDirectory.url() == nil ? UserDefaults(suiteName: appGroup) ?? .standard : defaults
+        TrialDirectory.url() == nil
+            ? appGroup.flatMap { UserDefaults(suiteName: $0) } ?? .standard : defaults
     }
 }
 
@@ -63,10 +65,26 @@ public final class AppModel {
     #if os(macOS)
     public let browser: BrowserCoordinator
     public let commands: CommandCoordinator
-    let csvImport: CSVImporter
+    public let folderBackup: FolderBackup
+    public let backupChecker: BackupChecker
+    let passwordChecker: PasswordChecker
+    /// The one-time-code set-up link the user clicked.
+    public let codeLinks: CodeLinkRequests
+    let loginImport: LoginImporter
+    let csvExport: CSVExporter
+    let copySaver: EncryptedCopySaver
     /// What the menu bar asked of the main window.
     let windowRequests: MainWindowRequests
     private(set) var loginCommandRequest: LoginCommandRequest?
+    private let captureShield: CaptureShield
+    /// Whether screenshots and shared screens leave the app out. Kept in the app's defaults.
+    var hidesFromCaptures: Bool {
+        didSet {
+            captureShield.isOn = hidesFromCaptures
+            defaults.set(hidesFromCaptures, forKey: Self.hidesFromCapturesKey)
+        }
+    }
+    private static let hidesFromCapturesKey = "VaultKeepHidesFromCaptures"
     #else
     /// Shows the question before a lock that would lose changes.
     var asksBeforeLocking = false
@@ -79,15 +97,30 @@ public final class AppModel {
             defaults.set(autoLockInterval.map { Int($0.components.seconds) } ?? 0, forKey: Self.autoLockKey)
         }
     }
+    /// The order of the list of items. Kept in the app's defaults.
+    var loginOrder = LoginOrder.title {
+        didSet { defaults.loginOrder = loginOrder }
+    }
     /// A Credential Exchange import the system handed over; reviewed once the vault is unlocked.
     public var pendingImport: NSUserActivity?
     /// A failure to show at the root, for errors whose screen went away (e.g. vault created but biometrics failed).
     public var errorMessage: String?
 
-    /// Live credentials, sorted by title. Reading `revision` makes views re-render after vault changes.
+    /// The logins in use, sorted by title. Reading `revision` makes views re-render after vault changes.
     public var credentials: [Credential] {
         _ = session.revision
         return session.vault?.credentials ?? []
+    }
+
+    /// Everything outside Recently Deleted: also secure notes, cards and the archive.
+    public var items: [Credential] {
+        _ = session.revision
+        return session.vault?.items ?? []
+    }
+
+    public var recentlyDeleted: [Credential] {
+        _ = session.revision
+        return session.vault?.recentlyDeleted ?? []
     }
 
     public func credential(_ id: UUID) -> Credential? {
@@ -108,22 +141,38 @@ public final class AppModel {
         let session = VaultSession(store: configuration.vaultStore, biometrics: configuration.biometricKeyStore,
                                    defaults: defaults)
         self.session = session
-        let sync = SyncCoordinator(session: session, device: Self.localDevice(defaults: configuration.sharedDefaults),
+        let device = Self.localDevice(defaults: configuration.sharedDefaults)
+        let sync = SyncCoordinator(session: session, device: device,
                                    keychainAccessGroup: configuration.keychainAccessGroup, defaults: defaults)
         self.sync = sync
         #if os(macOS)
         browser = BrowserCoordinator(session: session, keychainAccessGroup: configuration.keychainAccessGroup,
                                      onChange: { [weak sync] in sync?.vaultDidChange() })
-        csvImport = CSVImporter(session: session)
+        loginImport = LoginImporter(session: session)
+        csvExport = CSVExporter(session: session) {
+            await chooseFileToSave(named: "VaultKeep Export.csv", of: .commaSeparatedText)
+        }
+        copySaver = EncryptedCopySaver(session: session) {
+            await chooseFileToSave(named: "VaultKeep Copy.vaultkeep",
+                                   of: UTType(filenameExtension: "vaultkeep") ?? .data)
+        }
         windowRequests = MainWindowRequests(session: session)
-        commands = CommandCoordinator(session: session, socketPath: SocketLocation.serverPath(
+        folderBackup = FolderBackup(session: session, deviceID: device.id, defaults: defaults)
+        backupChecker = BackupChecker(session: session, folder: folderBackup)
+        passwordChecker = PasswordChecker(session: session)
+        codeLinks = CodeLinkRequests(session: session)
+        commands = CommandCoordinator(session: session, socketPath: SocketLocation.path(
             CommandProtocol.socketFileName, override: CommandProtocol.socketPathEnvironmentKey,
-            appGroupID: configuration.appGroup), defaults: defaults)
+            appGroup: configuration.appGroup), defaults: defaults)
+        let hides = defaults.object(forKey: Self.hidesFromCapturesKey) as? Bool ?? true
+        hidesFromCaptures = hides
+        captureShield = CaptureShield(isOn: hides)
         #endif
         if let seconds = defaults.object(forKey: Self.autoLockKey) as? Int {
             autoLockInterval = seconds > 0 ? .seconds(seconds) : nil
         }
         session.autoLockInterval = autoLockInterval
+        loginOrder = defaults.loginOrder
         observeSession()
     }
 
@@ -135,8 +184,9 @@ public final class AppModel {
         try? session.saveUnsavedChanges()
         sync.start()
         #if os(macOS)
-        browser.start(socketPath: BrowserConfiguration.defaultSocketPath(appGroupID: configuration.appGroup))
+        browser.start(socketPath: BrowserConfiguration.socketPath(appGroup: configuration.appGroup))
         commands.start()
+        folderBackup.resume()
         #endif
     }
 
@@ -148,13 +198,24 @@ public final class AppModel {
     }
 
     #if os(macOS)
-    public func requestNewLogin() { windowRequests.make(.newLogin) }
+    public func requestNew(_ kind: ItemKind) {
+        switch kind {
+        case .login: windowRequests.make(.newLogin)
+        case .note: windowRequests.make(.newNote)
+        case .card: windowRequests.make(.newCard)
+        }
+    }
 
-    public func requestFocusSearch() { windowRequests.make(.findLogins) }
+    public func requestFocusSearch() { windowRequests.make(.findItems) }
 
     public func requestOpenPaste() { windowRequests.make(.paste) }
 
     public func requestImport() { windowRequests.make(.importFile) }
+
+    public func requestExport() { windowRequests.make(.exportFile) }
+
+    /// Ignored while the vault is locked.
+    public func requestEncryptedCopy() { windowRequests.make(.saveCopy) }
 
     func request(_ command: LoginCommand) {
         guard session.vault != nil else { return }
@@ -172,6 +233,7 @@ public final class AppModel {
             Task { @MainActor in
                 guard let self else { return }
                 let unlocked = self.session.vault != nil
+                if unlocked && !self.wasUnlocked { self.session.removeExpired() }
                 if self.session.revision != self.observedRevision || (unlocked && !self.wasUnlocked) {
                     self.sync.vaultDidChange()
                 }
@@ -188,7 +250,8 @@ public final class AppModel {
         }
     }
 
-    /// A stable random id per installation (stored in the App Group defaults) and the user-visible device name.
+    /// A stable random id per installation (stored in the defaults shared with the extensions) and the user-visible
+    /// device name.
     private static func localDevice(defaults: UserDefaults) -> DeviceInfo {
         let key = "VaultKeepDeviceID"
         let id = defaults.string(forKey: key).flatMap(UUID.init(uuidString:)) ?? {

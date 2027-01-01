@@ -8,8 +8,6 @@ enum VKLayout {
     static let listWidth: CGFloat = 320
     static let rowHeight: CGFloat = 36
     static let rowIcon: CGFloat = 24
-    /// The least of an account that is worth showing beside a login's title.
-    static let rowAccountMinWidth: CGFloat = 48
     static let sectionTitleHeight: CGFloat = 28
     static let metadataRowHeight: CGFloat = 40
     #if os(macOS)
@@ -47,6 +45,11 @@ enum VKLayout {
     static let promptWidth: CGFloat = 460
     static let menuBarWidth: CGFloat = 372
     static let menuBarScrollHeight: CGFloat = 264
+
+    /// The text of a secure note in the editor, while it is short.
+    static let noteMinHeight: CGFloat = 160
+    /// Three lines of the notes beside other values.
+    static let notesMinHeight: CGFloat = 48
 
     static let editorWidth: CGFloat = 580
     /// Low enough to stay inside a window of `MacWindowSize.initial`.

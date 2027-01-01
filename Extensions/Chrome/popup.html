@@ -10,19 +10,32 @@
   <header>
     <strong>VaultKeep</strong>
     <span id="site"></span>
+    <button id="more" popovertarget="menu" aria-label="More actions" title="More actions" hidden>⋯</button>
   </header>
+  <div id="menu" popover>
+    <button id="add-item">Add this site to a login…</button>
+  </div>
   <section id="unsaved" aria-labelledby="unsaved-title" hidden>
     <h2 id="unsaved-title">Not saved</h2>
     <ul id="unsaved-list"></ul>
     <p class="reason">To save a login, submit its form again.</p>
   </section>
+  <section id="never" hidden>
+    <p id="never-text" role="status"></p>
+    <button id="never-off">Ask to save again</button>
+  </section>
+  <section id="added" hidden>
+    <p id="added-text" role="status"></p>
+  </section>
   <p id="message" hidden></p>
   <button id="connect" class="primary" hidden>Connect to VaultKeep</button>
   <input id="search" type="search" placeholder="Search logins for this site" autocomplete="off" hidden>
   <ul id="logins"></ul>
+  <button id="add" class="primary" hidden>Add this site to a login</button>
   <footer id="footer" hidden>
     <button id="generate">Generate password</button>
     <span id="toast" role="status"></span>
   </footer>
+  <p id="shortcut" hidden></p>
 </body>
 </html>

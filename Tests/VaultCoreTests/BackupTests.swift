@@ -25,8 +25,9 @@ import Testing
         let kept = [store.directory.appending(path: "vault.vaultkeep.copy"),
                     store.backupsURL.appending(path: "vault-copy.vaultkeep.sb"), try #require(store.backups().first)]
         let left = [store.directory.appending(path: "vault.vaultkeep.sb-c0804acf-RXITOW"),
-                    store.backupsURL.appending(path: "vault-20250101T000000.000Z.vaultkeep.sb-c0804acf-XBtHx1")]
-        for url in kept + left { try store.load().write(to: url) }
+                    store.backupsURL.appending(path: "vault-20250101T000000.000Z.vaultkeep.sb-c0804acf-XBtHx1"),
+                    store.directory.appending(path: "last-write.json.sb-c0804acf-Qm3kTz")]
+        for url in kept.dropLast() + left { try store.load().write(to: url) }
 
         try store.save(vault)
 
@@ -156,7 +157,7 @@ import Testing
         source.password.stamp.millis += 1_000_000_000
         let vault = try makeVault()
 
-        let copy = vault.add(copying: source)
+        let copy = try #require(vault.add(copying: [source]).first)
 
         #expect(copy.id != source.id)
         #expect(CredentialDraft(copy) == changed)
@@ -193,7 +194,7 @@ import Testing
         try vault.delete(bare.id)
         #expect(vault.stillHas(backup.credentials).isEmpty)
 
-        vault.add(copying: try #require(backup[bare.id]))
+        vault.add(copying: [try #require(backup[bare.id])])
 
         #expect(vault.stillHas(backup.credentials) == [bare.id])
     }

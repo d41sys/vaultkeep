@@ -7,7 +7,7 @@ import Testing
 @testable import VaultPlatform
 
 /// Stands in for the system's authentication dialog.
-private final class Dialog: AuthenticationContext, Sendable {
+final class Dialog: AuthenticationContext, Sendable {
     enum Behaviour: Sendable {
         case confirms
         case refuses
@@ -92,6 +92,37 @@ private final class Dialog: AuthenticationContext, Sendable {
             return response
         }
 
+        /// The connected browser submits a new login; waits for the save prompt.
+        func save() async throws -> (response: Task<BrowserResponse, Never>, nonce: String) {
+            let request = try BrowserRequest.signed(
+                .saveLogin, clientID: "client-001", key: key,
+                payload: BrowserPayload.SaveLogin(url: "https://shop.example/signup", username: "alice",
+                                                  password: "new-password", offersNever: true))
+            let service = browser.service!
+            let response = Task { await service.handle(request) }
+            while browser.pendingSave == nil { await Task.yield() }
+            return (response, request.nonce)
+        }
+
+        /// The connected browser asks to add its page's site; waits for the window.
+        func addSite() async throws -> (response: Task<BrowserResponse, Never>, nonce: String) {
+            let request = try BrowserRequest.signed(
+                .addSite, clientID: "client-001", key: key,
+                payload: BrowserPayload.AddSite(url: "https://shop.example/login"))
+            let service = browser.service!
+            let response = Task { await service.handle(request) }
+            while browser.pendingAddSite == nil { await Task.yield() }
+            return (response, request.nonce)
+        }
+
+        func added(_ add: (response: Task<BrowserResponse, Never>, nonce: String)) async throws -> BrowserResult.AddSite {
+            try await add.response.value.result(BrowserResult.AddSite.self, key: key, nonce: add.nonce)
+        }
+
+        func outcome(of save: (response: Task<BrowserResponse, Never>, nonce: String)) async throws -> BrowserResult.SaveLogin.Outcome {
+            try await save.response.value.result(BrowserResult.SaveLogin.self, key: key, nonce: save.nonce).result
+        }
+
         /// Clicks Approve and waits for the system's dialog.
         func approve() async {
             browser.answerAssociation(browser.pendingAssociation!.id, allow: true)
@@ -161,6 +192,152 @@ private final class Dialog: AuthenticationContext, Sendable {
         app.browser.answerAssociation(app.browser.pendingAssociation!.id, allow: false)
         _ = await second.value
         #expect(app.browser.clients.isEmpty)
+    }
+
+    @Test func closingTheSavePromptIsNotNeverForTheSite() async throws {
+        let app = try await App()
+        let response = try await app.connect()
+        await app.approve()
+        _ = await response.value
+        let saved = app.session.vault!.credentials.count
+
+        let closed = try await app.save()
+        app.browser.closeSavePrompt()
+        #expect(try await app.outcome(of: closed) == .declined)
+
+        let never = try await app.save()
+        app.browser.answerSave(.never)
+        #expect(try await app.outcome(of: never) == .never)
+        #expect(app.session.vault!.credentials.count == saved)
+        #expect(app.browser.pendingSave == nil)
+    }
+
+    /// The answer is on disk before the browser hears it, and a window that closes late answers nothing.
+    @Test func theChosenLoginGetsTheSiteInTheVaultFile() async throws {
+        let app = try await App()
+        let response = try await app.connect()
+        await app.approve()
+        _ = await response.value
+        let id = app.session.vault!.credentials[0].id
+
+        let first = try await app.addSite()
+        let earlier = try #require(app.browser.pendingAddSite?.id)
+        app.browser.answerAddSite(earlier, login: nil)
+        #expect(try await app.added(first).result == .declined)
+
+        let add = try await app.addSite()
+        app.browser.answerAddSite(earlier, login: nil)
+        app.browser.answerAddSite(try #require(app.browser.pendingAddSite?.id), login: id)
+        #expect(try await app.added(add).result == .added)
+        #expect(app.browser.pendingAddSite == nil)
+
+        let reopened = app.folder.session()
+        try await reopened.unlock(password: TemporaryVaultFolder.password)
+        #expect(reopened.vault?[id]?.fills(on: "https://shop.example/login") == true)
+    }
+
+    /// The window lists the logins, so it does not stay up over a locked vault.
+    @Test func lockingClosesTheWindowThatAddsASite() async throws {
+        let app = try await App()
+        let response = try await app.connect()
+        await app.approve()
+        _ = await response.value
+
+        let add = try await app.addSite()
+        app.session.lock()
+        try #require(app.browser.pendingAddSite == nil)
+        #expect(await add.response.value.error == .locked)
+    }
+
+
+    /// A window that opens is the user at work, so the vault does not lock under it at once. Any program of the user
+    /// can ask to be connected, so that must not keep the vault open.
+    @Test func onlyAnApprovedBrowsersWindowCountsAsActivity() async throws {
+        let app = try await App()
+        var before = ContinuousClock.now
+        let response = try await app.connect()
+        #expect(app.session.lastActivity < before)
+        await app.approve()
+        _ = await response.value
+
+        before = .now
+        let save = try await app.save()
+        #expect(app.session.lastActivity >= before)
+        app.browser.answerSave(.decline)
+        _ = await save.response.value
+
+        before = .now
+        let add = try await app.addSite()
+        #expect(app.session.lastActivity >= before)
+        app.browser.answerAddSite(try #require(app.browser.pendingAddSite?.id), login: nil)
+        _ = await add.response.value
+    }
+
+
+    @Test func askingToConnectWhileAWindowIsOpenDoesNotBringItForward() async throws {
+        let app = try await App()
+        let response = try await app.connect()
+        await app.approve()
+        _ = await response.value
+        let save = try await app.save()
+
+        let key = Data(repeating: 1, count: 32)
+        let other = try BrowserRequest.signed(.associate, clientID: "client-002", key: key,
+                                              payload: BrowserPayload.Associate(key: key.base64EncodedString(), name: "Other"))
+        #expect(await app.browser.service!.handle(other).error == .busy)
+        #expect(app.browser.askedAgainCount == 0)
+        app.browser.answerSave(.decline)
+        _ = await save.response.value
+    }
+
+}
+
+/// The offer at launch to point Chrome at this copy.
+@MainActor
+@Suite struct BrowserReconnectTests {
+    private let folder = TemporaryVaultFolder()
+    private var support: URL { folder.store.directory.appending(path: "Application Support") }
+    private var app: URL { folder.store.directory.appending(path: "VaultKeep.app") }
+    private var manifest: URL { NativeHostManifest.manifestURL(for: .chrome, applicationSupport: support) }
+
+    private func launch(registered: String) throws -> (BrowserCoordinator, Data) {
+        let host = app.appending(path: "Contents/Helpers/vaultkeep-browser-host")
+        try FileManager.default.createDirectory(at: host.deletingLastPathComponent(), withIntermediateDirectories: true)
+        #expect(FileManager.default.createFile(atPath: host.path(percentEncoded: false), contents: Data(),
+                                               attributes: [.posixPermissions: 0o755]))
+        try NativeHostManifest(hostPath: registered, extensionIDs: []).install(applicationSupport: support)
+        let browser = BrowserCoordinator(session: folder.session(), keychainAccessGroup: nil,
+                                         keychainService: "vkb-test-\(UUID().uuidString)", onChange: {})
+        browser.checkRegistration(appBundle: app, applicationSupport: support, temporaryFolders: [])
+        return (browser, try Data(contentsOf: manifest))
+    }
+
+    private let other = "/Applications/Old/VaultKeep.app/Contents/Helpers/vaultkeep-browser-host"
+
+    @Test func anotherCopysRegistrationIsOfferedAndOnlyAYesChangesIt() throws {
+        let (browser, before) = try launch(registered: other)
+        #expect(browser.reconnectOffer?.browsers == [.chrome])
+        #expect(try Data(contentsOf: manifest) == before)
+        try browser.reconnect()
+        #expect(browser.reconnectOffer == nil)
+        #expect(try Data(contentsOf: manifest) != before)
+    }
+
+    @Test func turningItDownChangesNothing() throws {
+        let (browser, before) = try launch(registered: other)
+        browser.declineReconnect()
+        #expect(browser.reconnectOffer == nil)
+        #expect(try Data(contentsOf: manifest) == before)
+    }
+
+    @Test func theOfferStaysWhenTheRegistrationCannotBeWritten() throws {
+        let (browser, before) = try launch(registered: other)
+        let hosts = manifest.deletingLastPathComponent().path(percentEncoded: false)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: hosts)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: hosts) }
+        #expect(throws: (any Error).self) { try browser.reconnect() }
+        #expect(browser.reconnectOffer != nil)
+        #expect(try Data(contentsOf: manifest) == before)
     }
 }
 #endif

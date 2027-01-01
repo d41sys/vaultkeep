@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { base64ToBytes, bytesToBase64, canonicalResponse, connectCode, signRequest } from '../lib/protocol.js';
 
 /** chrome.storage area backed by a plain object, so tests can read what was written and wipe it. */
@@ -19,7 +20,9 @@ function fakeApp() {
   const keys = new Map();
   const seen = [];
   const payloads = [];
-  const app = { keys, seen, payloads, respond, save: async () => ({ result: 'saved' }) };
+  const app = {
+    keys, seen, payloads, respond, state: 'unlocked', save: async () => ({ result: 'saved' }), logins: async () => [],
+  };
   async function respond(request) {
     seen.push(request.action);
     const payload = JSON.parse(request.payload);
@@ -31,8 +34,13 @@ function fakeApp() {
     const expected = await signRequest(key, request.action, request.clientID, payload,
       { nonce: request.nonce, timestamp: request.timestamp });
     if (expected.mac !== request.mac) return { error: 'bad-mac' };
-    let answer = request.action === 'associate' ? { clientID: request.clientID } : { state: 'unlocked' };
+    let answer = request.action === 'associate' ? { clientID: request.clientID } : { state: app.state };
+    if (request.action === 'show-prompt') answer = {};
+    if (request.action === 'get-logins') {
+      answer = app.state === 'locked' ? { error: 'locked' } : { logins: await app.logins(payload.url) };
+    }
     if (request.action === 'save-login') answer = await app.save(payload);
+    if (request.action === 'add-site') answer = await app.addSite(payload);
     if (answer.error) return answer;
     const result = JSON.stringify(answer);
     const k = await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -58,8 +66,11 @@ async function startWorker(chrome) {
 function browser(app, local = area(), session = area()) {
   return {
     storage: { local, session },
+    commands: { onCommand: { addListener(listener) { this.press = listener; } } },
     action: {
       badge: '',
+      opened: [],
+      async openPopup(options) { this.opened.push(options); },
       async setBadgeText({ text }) { this.badge = text; },
       async setBadgeBackgroundColor() {},
     },
@@ -169,6 +180,23 @@ test('a generated password is asked for with the page it is for, when there is a
 
   assert.deepEqual(app.payloads.slice(1),
     [{ url: 'https://pay.example/register' }, { url: 'https://popup.example/signup' }, {}]);
+});
+
+test('the rules of a page go to the app with the request; the popup sends none', async () => {
+  const app = fakeApp();
+  const chrome = browser(app);
+  chrome.tabs = { get: async () => ({ url: 'https://shop.example/signup' }) };
+  const send = await startWorker(chrome);
+  await connect(chrome);
+  const rules = { passwordRules: 'required: digit;', maxLength: 12 };
+
+  // The address decides which site's listed rules the app applies: it is the browser's, never one a message names.
+  await send({ type: 'generate', rules, url: 'https://bank.example/' },
+    { id: 'ext', tab: { id: 1, url: 'https://shop.example/' }, frameId: 0, url: 'https://shop.example/signup' });
+  await send({ type: 'generate', tabId: 1, rules });
+
+  assert.deepEqual(app.payloads.slice(1),
+    [{ url: 'https://shop.example/signup', rules }, { url: 'https://shop.example/signup' }]);
 });
 
 test('before the app approved this session, pages get unknown-client and nothing is sent to the app', async () => {
@@ -414,4 +442,328 @@ test('only the connect window can ask to connect', async () => {
 
   assert.deepEqual(window.posted, []);
   assert.deepEqual(app.seen, []);
+});
+
+const manifest = JSON.parse(await readFile(new URL('../manifest.json', import.meta.url), 'utf8'));
+const alice = { id: 'id-1', title: 'Shop', username: 'alice', password: 'secret', hasTOTP: false };
+
+/**
+ * A connected browser showing shop.example in tab 1. `saved` are the app's logins for that site; `page.form` says
+ * whether the top frame has a login form, and `page.filled` collects what it was asked to fill.
+ */
+async function onShop({ saved = [alice], approve = true } = {}) {
+  const app = fakeApp();
+  app.logins = async (url) => (new URL(url).host === 'shop.example' ? saved : []);
+  const chrome = browser(app);
+  const page = { url: 'https://shop.example/login', form: true, filled: [], active: 1 };
+  chrome.tabs = {
+    get: async () => ({ url: page.url }),
+    query: async () => [{ id: page.active, url: page.url }],
+    sendMessage: async (tabId, message, { frameId }) => {
+      if (!page.form) return { ok: false, error: 'no-fields' };
+      page.filled.push({ tabId, frameId, id: message.id });
+      return { ok: true };
+    },
+  };
+  const send = await startWorker(chrome);
+  if (approve) await connect(chrome);
+  // Chrome ignores what the listener returns; here it says when the key press has been dealt with.
+  const press = () => chrome.commands.onCommand.press(Object.keys(manifest.commands)[0], { id: 1, windowId: 9, url: page.url });
+  return { app, chrome, page, send, press };
+}
+
+test('the shortcut fills the only login into the top frame, without opening the popup', async () => {
+  const { chrome, page, press } = await onShop();
+  await press();
+  assert.deepEqual(page.filled, [{ tabId: 1, frameId: 0, id: 'id-1' }]);
+  assert.deepEqual(chrome.action.opened, []);
+});
+
+for (const [name, setUp] of [
+  ['no login', { saved: [] }],
+  ['several logins', { saved: [alice, { ...alice, id: 'id-2', username: 'bob' }] }],
+  ['a locked vault', { state: 'locked' }],
+  ['a browser not approved', { approve: false }],
+  ['a page that is not a web page', { url: 'chrome://newtab/' }],
+]) {
+  test(`the shortcut opens the popup and fills nothing with ${name}`, async () => {
+    const { app, chrome, page, press } = await onShop(setUp);
+    if (setUp.state) app.state = setUp.state;
+    if (setUp.url) page.url = setUp.url;
+    await press();
+    assert.deepEqual(chrome.action.opened, [{ windowId: 9 }]);
+    assert.deepEqual(page.filled, []);
+  });
+}
+
+test('without a login form the shortcut opens the popup, which is told once that there is none', async () => {
+  const { chrome, page, send, press } = await onShop();
+  page.form = false;
+  await press();
+  assert.deepEqual(chrome.action.opened, [{ windowId: 9 }]);
+  assert.equal((await send({ type: 'popup-list', tabId: 1 })).result.notice, 'no-fields');
+  assert.equal((await send({ type: 'popup-list', tabId: 1 })).result.notice, undefined);
+  // The popup's own Fill says so as well.
+  assert.deepEqual(await send({ type: 'popup-fill', tabId: 1, id: 'id-1' }), { ok: false, error: 'no-fields' });
+});
+
+test('a tab that moved on, or is no longer in front, while the app was answering is not filled', async () => {
+  for (const change of [{ url: 'https://other.example/' }, { url: 'https://shop.example/other' }, { active: 2 }]) {
+    const { app, chrome, page, press } = await onShop();
+    app.logins = async () => {
+      Object.assign(page, change);
+      return [alice];
+    };
+    await press();
+    assert.deepEqual(page.filled, [], JSON.stringify(change));
+    assert.deepEqual(chrome.action.opened, [], JSON.stringify(change));
+  }
+});
+
+test('no message from a page or content script presses the shortcut', async () => {
+  const { app, chrome, page } = await onShop();
+  const asked = app.seen.length;
+  const sender = { id: 'ext', tab: { id: 1, url: page.url }, frameId: 0, url: page.url };
+  for (const type of [...Object.keys(manifest.commands), 'command', 'popup-fill']) {
+    assert.equal(chrome.listener({ type, command: 'fill-login', tabId: 1, id: 'id-1' }, sender, () => {}), false, type);
+  }
+  await settle();
+  assert.equal(app.seen.length, asked);
+  assert.deepEqual(page.filled, []);
+  assert.deepEqual(chrome.action.opened, []);
+});
+
+/** A connected browser whose user picks "Never for this site" at every prompt. `never` lists what was stored. */
+async function answeringNever() {
+  const app = fakeApp();
+  const local = area();
+  const session = area();
+  const chrome = browser(app, local, session);
+  const send = await startWorker(chrome);
+  await connect(chrome);
+  app.save = async () => ({ result: 'never' });
+  const prompts = () => app.seen.filter((a) => a === 'save-login').length;
+  return { app, chrome, local, session, send, prompts };
+}
+
+test('"Never for this site" keeps the scheme, host and port and nothing else, also after Chrome restarts', async () => {
+  const { app, chrome, local, session, send, prompts } = await answeringNever();
+  const clientID = local.data.clientID;
+  assert.deepEqual(await send(save(), page('https://shop.example/signup?user=alice#x')), { ok: true, result: { result: 'never' } });
+  assert.equal(app.payloads.at(-1).offersNever, true);
+  assert.deepEqual(local.data, { clientID, neverSave: ['https://shop.example'] });
+  assert.deepEqual(session.data.unsaved, [], 'not a failure');
+  assert.equal(chrome.action.badge, '');
+  assert.ok(!/alice|hunter2/.test(JSON.stringify([local.data, session.data.unsaved])));
+
+  // Nothing is offered there again, on any page of the site, connected or not.
+  for (const restarted of [send, await startWorker(browser(app, local, area()))]) {
+    assert.deepEqual(await restarted(save('other-pw', 'bob'), page('https://shop.example:443/login')),
+      { ok: true, result: { result: 'never' } });
+    assert.deepEqual((await restarted({ type: 'unsaved-list' })).result, []);
+  }
+  assert.equal(prompts(), 1);
+});
+
+test('another port, plain http and other hosts of a "never" site are still offered', async () => {
+  const { app, local, send, prompts } = await answeringNever();
+  await send(save(), page('https://shop.example/signup'));
+  app.save = async () => ({ result: 'declined' });
+  for (const url of ['https://shop.example:8443/', 'http://shop.example/', 'https://www.shop.example/', 'https://example/']) {
+    assert.deepEqual(await send(save(url), page(url)), { ok: true, result: { result: 'declined' } }, url);
+  }
+  assert.equal(prompts(), 5);
+  assert.deepEqual(local.data.neverSave, ['https://shop.example']);
+});
+
+test('"Not now", a closed prompt and a failure are not "never"', async () => {
+  const { app, local, send, prompts } = await answeringNever();
+  // The app answers "declined" for both "Not now" and a closed prompt.
+  for (const answer of [{ result: 'declined' }, { error: 'locked' }, { error: 'busy' }, { error: 'save-failed' }]) {
+    app.save = async () => answer;
+    await send(save(), page());
+  }
+  assert.equal(prompts(), 4);
+  assert.equal(local.data.neverSave, undefined);
+});
+
+test('a "never" that Chrome could not store is reported, and the site is still offered', async () => {
+  const { chrome, local, send, prompts } = await answeringNever();
+  local.set = async () => { throw new Error('QUOTA_BYTES quota exceeded'); };
+  assert.deepEqual(await send(save(), page()), { ok: true, result: { result: 'never-failed' } });
+  assert.deepEqual((await send({ type: 'unsaved-list' })).result.map((e) => e.reason), ['never-failed']);
+  assert.equal(chrome.action.badge, '1');
+  await send(save(), page());
+  assert.equal(prompts(), 2);
+});
+
+test('a list of "never" sites that cannot be read does not stop the offer', async () => {
+  const { app, local, send, prompts } = await answeringNever();
+  const get = local.get;
+  local.get = async (keys) => {
+    if (keys === 'neverSave') throw new Error('read failed');
+    return get(keys);
+  };
+  app.save = async () => ({ result: 'saved' });
+  assert.deepEqual(await send(save(), page()), { ok: true, result: { result: 'saved' } });
+  assert.equal(prompts(), 1);
+});
+
+test('two sites answered "never" at once are both kept', async () => {
+  const { app, local, send } = await answeringNever();
+  const waiting = [];
+  app.save = () => new Promise((answer) => waiting.push(answer));
+  const both = ['https://a.example/', 'https://b.example/'].map((url) => send(save(), page(url)));
+  while (waiting.length < 2) await settle();
+  waiting.forEach((answer) => answer({ result: 'never' }));
+  await Promise.all(both);
+  assert.deepEqual(local.data.neverSave.toSorted(), ['https://a.example', 'https://b.example']);
+});
+
+test('the popup learns that saving is off for its tab, and turns it on again', async () => {
+  const { app, chrome, local, send, prompts } = await answeringNever();
+  let url = 'https://shop.example/account';
+  chrome.tabs = { get: async () => ({ url }) };
+  await send(save(), page());
+
+  const state = async () => (await send({ type: 'never-state', tabId: 1 })).result;
+  assert.deepEqual(await state(), { site: 'https://shop.example', off: true });
+  for (url of ['http://shop.example/', 'https://shop.example:8443/']) assert.equal((await state()).off, false, url);
+  url = 'https://shop.example/account';
+
+  const set = local.set;
+  local.set = async () => { throw new Error('disk full'); };
+  assert.deepEqual(await send({ type: 'never-remove', tabId: 1 }), { ok: false, error: 'storage-failed' });
+  assert.equal((await state()).off, true);
+  local.set = set;
+
+  assert.equal((await send({ type: 'never-remove', tabId: 1 })).ok, true);
+  assert.equal((await state()).off, false);
+  assert.deepEqual(local.data.neverSave, []);
+  app.save = async () => ({ result: 'saved' });
+  assert.equal((await send(save(), page())).result.result, 'saved');
+  assert.equal(prompts(), 2);
+});
+
+test('a page cannot ask about or change where saving is off', async () => {
+  const { chrome, local, send } = await answeringNever();
+  await send(save(), page());
+  for (const type of ['never-state', 'never-remove']) {
+    assert.equal(chrome.listener({ type, tabId: 1 }, page(), () => {}), false, type);
+  }
+  assert.deepEqual(local.data.neverSave, ['https://shop.example']);
+});
+
+test('filling and generating go on where saving is off', async () => {
+  const { app, chrome, page: tab, send, press } = await onShop();
+  await chrome.storage.local.set({ neverSave: ['https://shop.example'] });
+  const sender = page('https://shop.example/signup');
+
+  assert.equal((await send({ type: 'list' }, sender)).result.logins.length, 1);
+  assert.deepEqual((await send({ type: 'credentials', id: 'id-1' }, sender)).result, { username: 'alice', password: 'secret' });
+  await press();
+  await send({ type: 'popup-fill', tabId: 1, id: 'id-1' });
+  assert.equal(tab.filled.length, 2);
+  // The app stores a generated password before it answers, so it has to be asked there as anywhere.
+  assert.equal((await send({ type: 'generate' }, sender)).ok, true);
+  assert.equal(app.seen.at(-1), 'generate-password');
+  assert.deepEqual(app.payloads.at(-1), { url: 'https://shop.example/signup' });
+});
+
+/** A connected browser on a tab of shop.example, and the app's window that the test answers. */
+async function addingSite() {
+  const app = fakeApp();
+  const chrome = browser(app);
+  chrome.tabs = { get: async () => ({ url: 'https://shop.example/signin?next=%2Fcart#top' }) };
+  const send = await startWorker(chrome);
+  await connect(chrome);
+  const windows = [];
+  app.addSite = (payload) => new Promise((answer) => windows.push({ payload, answer }));
+  const ask = () => send({ type: 'add-site', tabId: 1 });
+  const answer = async () => (await send({ type: 'add-site-answer', tabId: 1 })).result;
+  return { app, chrome, send, windows, ask, answer };
+}
+
+const shown = (app) => app.seen.filter((action) => action === 'show-prompt').length;
+
+test('adding a site sends only its address, and keeps the answer until the popup has shown it', async () => {
+  const { app, windows, ask, answer } = await addingSite();
+  const summary = { id: 'id-1', title: 'Shop', username: 'alice', hasTOTP: false };
+
+  assert.equal(await answer(), null);
+  const asked = ask();
+  await settle();
+  assert.deepEqual(await answer(), { result: 'pending' });
+  assert.equal(shown(app), 0);
+  const again = ask();
+  await settle();
+  assert.equal(shown(app), 1);
+  assert.deepEqual(windows.map((w) => w.payload), [{ url: 'https://shop.example' }]);
+
+  windows[0].answer({ result: 'added', login: summary });
+  assert.equal((await asked).ok, true);
+  assert.equal((await again).ok, true);
+  assert.deepEqual(await answer(), { result: 'added', login: summary });
+  assert.equal(await answer(), null);
+});
+
+test('a refusal or an error of the app is kept as the answer', async () => {
+  const { windows, ask, answer } = await addingSite();
+  for (const [reply, result] of [[{ result: 'declined' }, 'declined'], [{ error: 'busy' }, 'busy'],
+    [{ error: 'save-failed' }, 'save-failed']]) {
+    const asked = ask();
+    await settle();
+    windows.at(-1).answer(reply);
+    await asked;
+    assert.deepEqual(await answer(), { result });
+  }
+});
+
+test('no message from a page or content script adds its site to a login', async () => {
+  const { app, chrome, windows } = await addingSite();
+  for (const sender of [page('https://shop.example/signin'), page('chrome-extension://ext/popup.html')]) {
+    for (const type of ['add-site', 'add-site-answer']) {
+      let answered = false;
+      assert.equal(chrome.listener({ type, tabId: 1 }, sender, () => { answered = true; }), false, type);
+      await settle();
+      assert.equal(answered, false, type);
+    }
+  }
+  assert.equal(windows.length, 0);
+  assert.deepEqual(app.seen, ['associate']);
+});
+
+test('an answer that names a login waits for the vault to be open', async () => {
+  const { app, windows, ask, answer } = await addingSite();
+  const login = { id: 'id-1', title: 'Shop', username: 'alice', hasTOTP: false };
+  const asked = ask();
+  await settle();
+  windows[0].answer({ result: 'added', login });
+  await asked;
+
+  app.state = 'locked';
+  assert.equal(await answer(), null);
+  app.state = 'unlocked';
+  assert.deepEqual(await answer(), { result: 'added', login });
+});
+
+test('sending a login again while its prompt is open brings the prompt forward', async () => {
+  const { app, send } = await connected();
+  let saved;
+  app.save = () => new Promise((resolve) => { saved = resolve; });
+  const first = send(save(), page());
+  await settle();
+  const again = send(save(), page());
+  await settle();
+  assert.equal(app.seen.filter((a) => a === 'save-login').length, 1);
+  assert.equal(app.seen.filter((a) => a === 'show-prompt').length, 1);
+  saved({ result: 'declined' });
+  assert.deepEqual(await first, await again);
+});
+
+test('a signature the app does not accept ends the connection', async () => {
+  const { app, chrome, send } = await connected();
+  app.respond = async () => ({ error: 'bad-mac' });
+  assert.deepEqual(await send({ type: 'status' }), { ok: false, error: 'bad-mac' });
+  assert.equal(chrome.storage.session.data.associated, false);
 });

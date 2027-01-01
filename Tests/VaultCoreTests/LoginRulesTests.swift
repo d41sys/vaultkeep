@@ -4,6 +4,18 @@ import Testing
 
 /// Labels are never searched for inside a web address (S9).
 @Suite struct PastedAddressTests {
+    /// A server can have another page at each.
+    @Test func twoSpellingsOfAnAddressAreBothPasted() throws {
+        let composed = "https://a.example/caf\u{E9}", combined = "https://a.example/cafe\u{301}"
+        let draft = try #require(PasteParser.parse("\(composed)\n\(combined)\n\(composed)\nuser: bob\npassword: pw").first)
+        #expect(draft.urls.hasSameBytes(as: [composed, combined]))
+
+        let vault = try UnlockedVault.create(password: "pw", kdf: KDFParams(memoryKiB: 8, iterations: 1, parallelism: 1,
+                                                                            salt: Data(repeating: 1, count: 16)))
+        let saved = vault.add(CredentialDraft(title: "Cafe", urls: [composed], username: "bob", password: "pw"))
+        #expect(draft.applied(to: saved).urls.hasSameBytes(as: [composed, combined]))
+    }
+
     @Test(arguments: [
         "https://shop.example/login?id=42", "http://10.0.0.5:8443/ui?user=x&pass=y", "HTTPS://a.com/#id=1&email=me@x.com",
         "https://a.com/;user=1", "shop.example/login?id=42", "www.shop.example/login?id=42", "192.168.1.1/login?id=42",
@@ -413,6 +425,15 @@ import Testing
 }
 
 @Suite struct DraftCleanupTests {
+    /// The CSV export writes one tag or website per line.
+    @Test func aTagOrWebsiteOfSeveralLinesBecomesSeveral() throws {
+        let draft = CredentialDraft(title: "A", urls: ["a.example\nb.example", "c.example\r\nd.example"],
+                                    tags: ["work\nhome", "work"])
+        let cleaned = try draft.cleaned()
+        #expect(cleaned.urls == ["a.example", "b.example", "c.example", "d.example"])
+        #expect(cleaned.tags == ["work", "home"])
+    }
+
     @Test func trimsEverythingButThePasswordAndDropsBlanks() throws {
         let draft = CredentialDraft(title: "  GitHub \n", urls: [" github.com ", "  "], username: " alice ",
                                     password: "  pass word \n", notes: " note ", totpSecret: " JBSWY3DPEHPK3PXP ",
@@ -586,7 +607,9 @@ import Testing
         let login = vault.add(CredentialDraft(title: "GitHub", username: "alice", password: "old"))
 
         var batch = LoginBatch()
-        batch.updated = [.init(id: login.id, draft: CredentialDraft(totpSecret: code))]
+        var filled = FilledLogin(login)
+        filled.take(.init(number: 1, draft: CredentialDraft(totpSecret: code)))
+        batch.updated = [.init(id: login.id, draft: filled.draft)]
         vault.apply(batch)
 
         #expect(vault[login.id]?.totpSecret.value == code)
@@ -692,7 +715,7 @@ import Testing
 
     @Test func anImportedRowConflictsWithALoginStoredWithSpaces() throws {
         let (vault, login) = try vault()
-        let preview = try CSVImport(Data("name,url,username,password,note\nMail,https://mail.com,bob,new,\n".utf8))
+        let preview = try LoginImport(Data("name,url,username,password,note\nMail,https://mail.com,bob,new,\n".utf8))
             .preview(against: vault.credentials)
 
         #expect(preview.conflicts.map(\.existing.id) == [login.id])

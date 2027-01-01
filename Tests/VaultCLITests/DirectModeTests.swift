@@ -132,6 +132,28 @@ private func appToCompareWith() async throws -> RunningApp {
 #endif
 
 @Suite(.timeLimit(.minutes(1))) struct DirectModeTests {
+    @Test @MainActor func anEncryptedCopyOpens() async throws {
+        let vault = try VaultFolder()
+        let copy = FileManager.default.temporaryDirectory.appending(path: "vaultkeep-copy-\(UUID().uuidString).vaultkeep")
+        let settings = "vaultkeep-direct-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: FileManager.default.temporaryDirectory
+            .appending(path: settings).path(percentEncoded: false)))
+        defer {
+            try? FileManager.default.removeItem(at: copy)
+            try? FileManager.default.removeItem(at: FileManager.default.temporaryDirectory
+                .appending(path: "\(settings).plist"))
+        }
+        let session = VaultSession(store: VaultStore(directory: vault.folder), biometrics: NoBiometrics(),
+                                   defaults: defaults, publishesAutoFillIdentities: false, observesSystemEvents: false)
+        try await session.unlock(password: password)
+        try session.saveEncryptedCopy(to: copy)
+
+        let result = try await direct(["list"], file: copy.path(percentEncoded: false))
+
+        #expect(result.exitCode == 0)
+        #expect(result.text == "Bank\tann\t\nOld\tann\t\n")
+    }
+
     @Test func theFileThatIsNamedIsRead() async throws {
         let vault = try VaultFolder()
 
@@ -199,7 +221,7 @@ private func appToCompareWith() async throws -> RunningApp {
                 records[0]["box"] = Data(repeating: 0, count: 64).base64EncodedString()
                 object["records"] = records
             }
-        case .newerFormat: data = try changing { $0["format"] = 2 }
+        case .newerFormat: data = try changing { $0["format"] = 3 }
         case .hugeKeyDerivation:
             data = Data(String(decoding: data, as: UTF8.self)
                 .replacingOccurrences(of: "\"memoryKiB\":8", with: "\"memoryKiB\":4000000000").utf8)

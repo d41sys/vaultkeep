@@ -4,7 +4,7 @@ import VaultCore
 
 /// A page of the main window besides the search, listed there like a login.
 enum VaultTool: CaseIterable, Identifiable {
-    case paste, generated, devices
+    case paste, generated, check, devices, deleted
 
     var id: Self { self }
 
@@ -12,7 +12,9 @@ enum VaultTool: CaseIterable, Identifiable {
         switch self {
         case .paste: "Paste & Parse"
         case .generated: "Generated Passwords"
+        case .check: "Password Check"
         case .devices: "Devices & Sync"
+        case .deleted: "Recently Deleted"
         }
     }
 
@@ -20,7 +22,9 @@ enum VaultTool: CaseIterable, Identifiable {
         switch self {
         case .paste: "text.bubble"
         case .generated: "wand.and.stars"
+        case .check: "checkmark.shield"
         case .devices: "laptopcomputer.and.iphone"
+        case .deleted: "trash"
         }
     }
 
@@ -28,29 +32,9 @@ enum VaultTool: CaseIterable, Identifiable {
         switch self {
         case .paste: "Turn notes, messages or exports into logins. Everything is read on this Mac."
         case .generated: "Passwords generated in Chrome, also when the login was never saved."
+        case .check: "Find weak and reused passwords, and ask whether any is in a known breach."
         case .devices: "Sync directly between your own devices. Nothing passes through a server."
-        }
-    }
-}
-
-/// Which logins the search looks through.
-enum VaultFilter: Hashable {
-    case all, favorites
-    case tag(String)
-
-    var title: String {
-        switch self {
-        case .all: "All Logins"
-        case .favorites: "Favorites"
-        case .tag(let tag): tag
-        }
-    }
-
-    func includes(_ credential: Credential) -> Bool {
-        switch self {
-        case .all: true
-        case .favorites: credential.favorite.value
-        case .tag(let tag): credential.tags.value.contains(tag)
+        case .deleted: "Put back what you deleted in the last \(Credential.daysInTrash) days."
         }
     }
 }
@@ -79,10 +63,27 @@ enum VaultItem: Identifiable {
         }
     }
 
-    /// Favorites, other logins and tools; while searching, one list of logins with the best matches first.
-    static func sections(_ credentials: [Credential], filter: VaultFilter, search: String) -> [VKRowSection<VaultItem>] {
+    /// What the next key works on. The first row until the user moves, so that Return always has a target. A selected item
+    /// stays when a change takes it out of the list, and once it is gone nothing is selected: the next key must not work
+    /// on another one.
+    static func current(_ selection: ID?, in items: [VaultItem], saved: (UUID) -> Credential?) -> VaultItem? {
+        guard let selection else { return items.first }
+        if let item = items.first(where: { $0.id == selection }) { return item }
+        if case .login(let id) = selection { return saved(id).map(VaultItem.login) }
+        return nil
+    }
+
+    /// What to select once `id` leaves the list: the saved item beside it. Never a tool, which the next Return would
+    /// open: without such an item `id` stays, and nothing is selected.
+    static func selection(afterRemoving id: ID, from items: [VaultItem]) -> ID {
+        items.filter { if case .login = $0 { true } else { false } }.map(\.id).neighbor(of: id) ?? id
+    }
+
+    /// Favorites, other items and tools; while searching, one list of items with the best matches first.
+    static func sections(_ credentials: [Credential], filter: VaultFilter, order: LoginOrder,
+                         search: String) -> [VKRowSection<VaultItem>] {
         let query = SearchQuery(search)
-        let logins = credentials.filter(filter.includes).matching(query)
+        let logins = credentials.filter(filter.includes).ordered(by: order).matching(query)
         let tools = filter == .all ? VaultTool.allCases.filter { query.matches($0.title) } : []
         var sections: [VKRowSection<VaultItem>] = []
         func add(_ title: String, _ items: [VaultItem]) {
@@ -90,7 +91,7 @@ enum VaultItem: Identifiable {
         }
         if filter == .all, query.isEmpty {
             add("Favorites", logins.filter(\.favorite.value).map(VaultItem.login))
-            add("Logins", logins.filter { !$0.favorite.value }.map(VaultItem.login))
+            add("Items", logins.filter { !$0.favorite.value }.map(VaultItem.login))
         } else {
             add(query.isEmpty ? filter.title : "Results", logins.map(VaultItem.login))
         }
@@ -140,7 +141,33 @@ struct VaultItemRow: View {
     }
 }
 
-/// A login on one line: monogram, title with its marks, the account, and what the caller adds at the end.
+/// A title and the account after it. The account may be all that tells two logins apart, so a long title gives way to
+/// it, up to half the row. What a short title leaves free is the account's too.
+private struct TitleAndAccount: Layout {
+    /// `.trailing` puts the account at the end of the row, `.leading` right after the title.
+    let accountAlignment: Alignment
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let title = subviews[0].sizeThatFits(.unspecified), account = subviews[1].sizeThatFits(.unspecified)
+        let ideal = title.width + VKSpace.xs + account.width
+        let width = proposal.width ?? ideal
+        return CGSize(width: width.isFinite ? width : ideal, height: max(title.height, account.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let free = bounds.width - subviews[0].sizeThatFits(.unspecified).width - VKSpace.xs
+        let limit = ProposedViewSize(width: min(subviews[1].sizeThatFits(.unspecified).width, max(bounds.width / 2, free)),
+                                     height: bounds.height)
+        let account = subviews[1].sizeThatFits(limit).width
+        let rest = ProposedViewSize(width: max(bounds.width - account - VKSpace.xs, 0), height: bounds.height)
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: rest)
+        let atEnd = accountAlignment == .trailing
+        let x = atEnd ? bounds.maxX : bounds.minX + subviews[0].sizeThatFits(rest).width + VKSpace.xs
+        subviews[1].place(at: CGPoint(x: x, y: bounds.midY), anchor: atEnd ? .trailing : .leading, proposal: limit)
+    }
+}
+
+/// An item on one line: its picture, title with its marks, what tells it apart, and what the caller adds at the end.
 struct LoginRow<Marks: View, Trailing: View>: View {
     let credential: Credential
     /// At the trailing edge the accounts of a list end in one line. Beside the title they stay where they are when
@@ -150,28 +177,20 @@ struct LoginRow<Marks: View, Trailing: View>: View {
     @ViewBuilder let trailing: Trailing
 
     var body: some View {
-        let account = credential.username.value.isEmpty ? credential.primaryHost ?? "" : credential.username.value
+        let account = credential.subtitle
         HStack(spacing: VKSpace.xs) {
-            MonogramAvatar(title: credential.displayTitle, seed: credential.avatarSeed, size: .small)
+            MonogramAvatar(credential, size: .small)
             Group {
-                if account.isEmpty || account == credential.displayTitle {
+                if account.text.isEmpty {
                     title(spoken: credential.displayTitle)
                 } else {
-                    // Beside a long title the account would be a sliver, so then the title stands alone.
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: VKSpace.xs) {
-                            title(spoken: credential.displayTitle)
-                                .layoutPriority(1)
-                            Text(account)
-                                .fontWeight(.regular)
-                                .foregroundStyle(.secondary)
-                                .truncationMode(.middle)
-                                // Text that was shortened leaves a few points free, by default at its end.
-                                .multilineTextAlignment(accountAlignment == .trailing ? .trailing : .leading)
-                                .frame(minWidth: VKLayout.rowAccountMinWidth, idealWidth: VKLayout.rowAccountMinWidth,
-                                       maxWidth: .infinity, alignment: accountAlignment)
-                        }
-                        title(spoken: "\(credential.displayTitle), \(account)")
+                    TitleAndAccount(accountAlignment: accountAlignment) {
+                        title(spoken: credential.displayTitle)
+                        Text(account.text)
+                            .accessibilityLabel(account.spoken)
+                            .fontWeight(.regular)
+                            .foregroundStyle(.secondary)
+                            .truncationMode(.middle)
                     }
                 }
             }

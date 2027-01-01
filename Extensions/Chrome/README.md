@@ -1,7 +1,7 @@
 # VaultKeep for Chrome
 
 Fills and saves logins from the VaultKeep Mac app in Chrome. It can also be registered for Chromium, Brave, Edge,
-Vivaldi and Arc, which are not tested. The extension has no build step and no dependencies; it talks to the app through the native messaging host
+Vivaldi and Arc, which are not tested. It needs Chrome 127 or later. The extension has no build step and no dependencies; it talks to the app through the native messaging host
 `vaultkeep-browser-host`, which relays each message to the running app over a Unix socket.
 
 ## Development setup (unsigned Mac bundle)
@@ -59,13 +59,12 @@ swift build -c release --product vaultkeep-browser-host
 supported browser that is installed. The manifest points at the binary's current path, so run `install` again if you
 move it. `vaultkeep-browser-host uninstall` removes the manifests.
 
-Socket path resolution:
-- Signed builds with the `group.dev.vaultkeep` entitlement listen on
-  `~/Library/Group Containers/group.dev.vaultkeep/browser.sock`.
-- Builds that are not signed for it (development builds and the ad-hoc signed download) cannot access the App Group container, so they listen on
+Socket path. The app and the host each read their own code signature, and a host reaches only an app of its own kind:
+- Signed builds listen in their app group's folder:
+  `~/Library/Group Containers/<team identifier>.dev.vaultkeep/browser.sock`.
+- Source builds and the ad-hoc signed download have no app group, so they listen on
   `~/Library/Application Support/VaultKeep/browser.sock` (where they also store the vault).
-- `vaultkeep-browser-host` tries that socket and then the group container socket, connecting to
-  whichever is accepting connections.
+- Neither tries the other path. If Chrome is registered for another copy's host, the app offers at launch to reconnect.
 - Debug builds of the app and the host use `$VAULTKEEP_BROWSER_SOCKET` instead if it is set, and the host also takes
   `--socket <path>`. Release builds accept no other path.
 
@@ -95,19 +94,48 @@ extension ID shown in `chrome://extensions` (`chrome-extension://jnpmkdcgfenmdid
 
 - Shows a VaultKeep button in login, sign-up and one-time-code fields. Choose a login to fill it, pick
   **Generate strong password** on a sign-up or change-password form, or fill a one-time code. A generated password
-  is stored in your vault before it is filled, and listed in the app under **Generated Passwords**. To stop a page from
+  is stored in your vault before it is filled, and listed in the app under **Generated Passwords**. It follows the
+  `passwordrules`, `minlength` and `maxlength` of the new-password fields, and the menu says how long it is when
+  the form's rules change that. A page cannot weaken it: rules that lead below 8 characters or 10 different characters,
+  or are over 1,000 characters long, are ignored, and so are required kinds of character that are too many for the
+  length, while the length limits still hold. The menu says when rules were ignored.
+- The app has a copy of Apple's list of the password rules of popular sites
+  ([password-manager-resources](https://github.com/apple/password-manager-resources), MIT), updated with releases; it
+  never downloads it. On a listed domain and its subdomains the list wins over the page. Only the list's maximum can
+  take a password below 8 characters; the menu then says how many characters the site allows. Where the list states no
+  maximum, the page's maximum still applies, from 8 characters up and not below the list's minimum. Where it names no
+  characters, the usual kinds are used, or the page's if it names any, with the same limits as above. The menu says when
+  one of these was ignored. **Generate password** in the toolbar popup follows the list too, but knows no form and no
+  page's rules.
+- To stop a page from
   tricking you into clicking a hidden menu, the menu only accepts a mouse click made at least 0.3 s after it
   appeared, while the page has not covered, faded, clipped or moved it. If the page changes the menu, it closes
   without filling; use the toolbar popup instead.
 - The toolbar popup lists the logins saved for the current site. You can search them by words of the title and username,
   with or without accents, copy the username, password or current one-time code, and fill the page. VaultKeep does the
   copying, so a copy is cleared and kept on this Mac like one made in the app; the popup never writes to the clipboard.
+- **Add this site to a login**, a button in the popup on a site without a login and otherwise under its **⋯** button,
+  adds the page's scheme, host and port to a login you choose in the app. The app gets only that address and answers with
+  the chosen login's title and username, never its password. An `http` page is not added to a login with an `https`
+  address. The popup closes when the app comes forward; open it again to see what happened.
+- Command-Shift-L fills the page when exactly one login is saved for it and the page has a login form outside any frame.
+  Otherwise, or when VaultKeep is locked or the browser is not connected, it opens the toolbar popup. The same site
+  rules apply as for any fill, and only your key press starts it, not a page. You can change the key at
+  `chrome://extensions/shortcuts`; the popup shows the one in force once VaultKeep is unlocked. Chrome may leave it unset
+  if another extension already has it, and cannot open the popup in a window without a toolbar. Without another login
+  form on the page, a lone email field (a newsletter box) or a sign-up form with one password field looks like one and
+  is filled.
 - When you submit a form with a password VaultKeep does not have, the app asks whether to save it or update an
   existing login. It asks only after you click or press Enter; a page that submits a form by itself does not count.
+- **Never for this site** in that prompt stops the offers on exactly that scheme, host and port: the `http` page, another
+  port or a subdomain is still offered. Only that address is kept, in the extension's local storage, until you click
+  **Ask to save again** in the popup on the site or remove the extension. Filling and generating go on there. The app
+  offers this answer only to an extension that can keep it, so update both if you do not see it.
 - If a submitted login is not saved (the app is closed or locked, the browser is not connected, another VaultKeep prompt
   is open or the vault cannot be written), the toolbar button shows a count and the popup lists the site, the
   username and why. The password is not kept, and the list is gone
-  when you quit the browser or reload the extension. Choosing **Not now** in the app is not listed.
+  when you quit the browser or reload the extension. Choosing **Not now** or **Never for this site** in the app is not
+  listed, unless Chrome could not store the latter.
 
 Logins fill only on the site they were saved for and its subdomains. A login saved for an `https` address never fills
 on plain `http`. The extension does not fill into frames from another origin.

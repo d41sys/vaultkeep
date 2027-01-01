@@ -5,7 +5,10 @@ import Foundation
 /// passwords there are (from the length of their box) are readable without the key; every credential field and
 /// generated password is inside an AES-GCM box.
 struct VaultFile: Codable {
-    static let currentFormat = 1
+    /// 2 added the kind, the archive, Recently Deleted and cards. A version that knows only 1 would drop them, so it must
+    /// not open such a file.
+    static let currentFormat = 2
+    static let readableFormats = 1...currentFormat
     var format: Int
     var vaultID: UUID
     var passwordKey: Versioned<PasswordWrappedKey>
@@ -25,15 +28,23 @@ public struct PasswordChange: Sendable {
 
 /// Changes that are saved together or not at all: an import, or "Save all" on the paste screen.
 public struct LoginBatch: Sendable {
-    public struct Update: Sendable {
-        public var id: UUID
+    public struct New: Sendable {
         public var draft: CredentialDraft
+        public var oldPasswords: [PasswordHistoryEntry] = []
     }
 
-    public var added: [CredentialDraft]
+    public struct Update: Sendable {
+        public var id: UUID
+        /// All the values of the login from now on.
+        public var draft: CredentialDraft
+        /// The old passwords to add.
+        public var oldPasswords: [PasswordHistoryEntry] = []
+    }
+
+    public var added: [New]
     public var updated: [Update] = []
 
-    public init(added: [CredentialDraft] = []) { self.added = added }
+    public init(added: [CredentialDraft] = []) { self.added = added.map { New(draft: $0) } }
 }
 
 /// A login as `VaultStore` wrote it from a copy of the vault.
@@ -47,6 +58,13 @@ public struct VaultIdentity: Codable, Sendable {
     public var vaultID: UUID
     public var vaultKey: Data
     public var passwordKey: Versioned<PasswordWrappedKey>
+}
+
+/// What a user can check a vault file by: the last change, by its own time stamps, and the number of items outside
+/// Recently Deleted.
+public struct VaultSummary: Equatable, Sendable {
+    public let lastChange: Date
+    public let itemCount: Int
 }
 
 /// A decrypted vault held in memory. Mutations stamp each changed field with this device's clock.
@@ -158,14 +176,14 @@ public final class UnlockedVault {
     }
 
     /// The wrapping of the vault key in a file, which is stored in clear, without reading the records. Throws for a
-    /// file of another format, which may mean something else by it.
+    /// file of an unknown format, which may mean something else by it.
     static func passwordKey(in data: Data) throws -> Versioned<PasswordWrappedKey> {
         struct Header: Decodable {
             var format: Int
             var passwordKey: Versioned<PasswordWrappedKey>
         }
         let header = try JSONDecoder().decode(Header.self, from: data)
-        guard header.format == VaultFile.currentFormat else { throw VaultError.unsupportedFormat(header.format) }
+        guard VaultFile.readableFormats.contains(header.format) else { throw VaultError.unsupportedFormat(header.format) }
         return header.passwordKey
     }
 
@@ -234,7 +252,7 @@ public final class UnlockedVault {
             throw VaultError.damaged
         }
         guard file.format <= VaultFile.currentFormat else { throw VaultError.unsupportedFormat(file.format) }
-        guard file.format == VaultFile.currentFormat else { throw VaultError.damaged }
+        guard VaultFile.readableFormats.contains(file.format) else { throw VaultError.damaged }
         return file
     }
 
@@ -257,6 +275,8 @@ public final class UnlockedVault {
                 sequences[sealed.id] = sealed.sequence
             }
             if let box = file.generated { generated = try GeneratedBox.open(box, vaultID: file.vaultID, key: key) }
+        } catch VaultError.unsupportedFormat(let format) {
+            throw VaultError.unsupportedFormat(format)
         } catch {
             throw VaultError.damaged
         }
@@ -383,29 +403,50 @@ public final class UnlockedVault {
 
     // MARK: Credentials
 
-    /// Live (not deleted) credentials, sorted by title and username: every process gives the same order.
+    /// The logins in use, sorted by title and username: every process gives the same order. Secure notes, cards, the
+    /// archive and Recently Deleted are left out, so that whatever fills in or suggests logins cannot offer them.
     public var credentials: [Credential] {
-        records.values.filter { !$0.deleted.value }
-            .sorted { $0.precedes($1) }
+        records.values.filter(\.isLoginInUse).sorted { $0.precedes($1) }
     }
 
-    public subscript(id: UUID) -> Credential? { records[id].flatMap { $0.deleted.value ? nil : $0 } }
+    /// Everything outside Recently Deleted, of every kind and with the archive, in the order of `credentials`.
+    public var items: [Credential] {
+        records.values.filter { !$0.isRemoved && !$0.isInTrash }.sorted { $0.precedes($1) }
+    }
+
+    /// The newest first.
+    public var recentlyDeleted: [Credential] {
+        records.values.filter(\.isInTrash).sorted {
+            $0.trashed.stamp == $1.trashed.stamp ? $0.precedes($1) : $0.trashed.stamp > $1.trashed.stamp
+        }
+    }
+
+    /// One of `items`.
+    public subscript(id: UUID) -> Credential? { records[id].flatMap { $0.isRemoved || $0.isInTrash ? nil : $0 } }
 
     @discardableResult
     public func add(_ draft: CredentialDraft) -> Credential {
-        let c = Credential(id: UUID(), draft: draft, stamp: clock.now())
+        add(draft, stamp: clock.now())
+    }
+
+    private func add(_ draft: CredentialDraft, stamp: Stamp) -> Credential {
+        let c = Credential(id: UUID(), draft: draft, stamp: stamp)
         store(c)
         return c
     }
 
-    /// Adds a login taken from another copy of a vault, e.g. a backup, as a new one with its password history.
+    /// Adds logins taken from another copy of a vault, e.g. a backup, as new ones with their password histories. All
+    /// count as added at the same time.
     @discardableResult
-    public func add(copying source: Credential) -> Credential {
-        // The password keeps the time it was set, which the history shows once it is replaced.
-        clock.observe(source.password.stamp)
-        let c = Credential(id: UUID(), copying: source, stamp: clock.now())
-        store(c)
-        return c
+    public func add(copying sources: [Credential]) -> [Credential] {
+        // A password keeps the time it was set, which the history shows once it is replaced.
+        for source in sources { clock.observe(source.password.stamp) }
+        let stamp = clock.now()
+        return sources.map { source in
+            let c = Credential(id: UUID(), copying: source, stamp: stamp)
+            store(c)
+            return c
+        }
     }
 
     /// Stamps only the fields whose value changed, so concurrent edits to different fields both survive a merge.
@@ -415,11 +456,43 @@ public final class UnlockedVault {
         if c.apply(draft, stamp: clock.now()) { store(c) }
     }
 
-    /// Tombstones the record and wipes its secrets; the tombstone syncs to other devices.
+    /// Moves an item to Recently Deleted.
     public func delete(_ id: UUID) throws {
         guard var c = self[id] else { throw VaultError.unknownRecord(id) }
-        c.markDeleted(stamp: clock.now())
+        c.setInTrash(true, stamp: clock.now())
         store(c)
+    }
+
+    /// Puts an item in Recently Deleted back.
+    public func restore(_ id: UUID) throws {
+        guard var c = records[id], c.isInTrash else { throw VaultError.unknownRecord(id) }
+        c.setInTrash(false, stamp: clock.now())
+        store(c)
+    }
+
+    /// Removes items in Recently Deleted for good; those that are not in there are left alone. What stays of them has no
+    /// values, and brings the removal to other devices. Returns how many were removed.
+    @discardableResult
+    public func remove(_ ids: some Sequence<UUID>) -> Int {
+        let stamp = clock.now()
+        var count = 0
+        for id in ids {
+            guard var c = records[id], c.isInTrash else { continue }
+            c.markRemoved(stamp: stamp)
+            store(c)
+            count += 1
+        }
+        return count
+    }
+
+    /// Removes what has been in Recently Deleted for `Credential.daysInTrash`. Returns whether there was any.
+    public func removeExpired(at now: Date = .now) -> Bool {
+        let expired = records.values.filter { $0.isInTrash && $0.removalDate <= now }
+        for var c in expired {
+            c.expire()
+            store(c)
+        }
+        return !expired.isEmpty
     }
 
     private func store(_ c: Credential) {
@@ -431,20 +504,30 @@ public final class UnlockedVault {
 
     // MARK: Batches
 
-    /// Makes all the changes in `batch`, and returns the logins that were added. A login is updated once: a second
-    /// update of it, or one of a login that is gone, is added as a new one, so that no value is lost. `VaultSession`
-    /// runs it on a copy of the vault, which it throws away if the copy cannot be saved.
+    /// Makes all the changes in `batch`, and returns the logins that were added. An update of a login that is gone
+    /// adds it as a new one, so that no value is lost. `VaultSession`
+    /// runs it on a copy of the vault, which it throws away if the copy cannot be saved. All its changes have the same
+    /// date, so that the logins of one import are listed by title.
     @discardableResult
     public func apply(_ batch: LoginBatch) -> [Credential] {
-        var updated: Set<UUID> = [], others: [Credential] = []
+        var others: [Credential] = []
+        let stamp = clock.now()
         for update in batch.updated {
-            if var login = self[update.id], updated.insert(update.id).inserted {
-                if login.apply(update.draft.applied(to: login), stamp: clock.now()) { store(login) }
+            if var login = self[update.id] {
+                var changed = login.apply(update.draft, stamp: stamp)
+                if login.remember(update.oldPasswords) { changed = true }
+                if changed { store(login) }
             } else {
-                others.append(add(update.draft))
+                others.append(add(.init(draft: update.draft, oldPasswords: update.oldPasswords), stamp: stamp))
             }
         }
-        return batch.added.map { add($0) } + others
+        return batch.added.map { add($0, stamp: stamp) } + others
+    }
+
+    private func add(_ new: LoginBatch.New, stamp: Stamp) -> Credential {
+        var login = add(new.draft, stamp: stamp)
+        if login.remember(new.oldPasswords) { records[login.id] = login }
+        return login
     }
 
     /// The logins changed after `sequence`, with their change numbers, for `adopt`.
@@ -482,8 +565,12 @@ public final class UnlockedVault {
     /// changes this device received from a third device.
     public private(set) var sequence: UInt64
 
-    /// When the newest change to a login or the master password was made, on whichever device.
-    public var lastChange: Date { newestStamp.date }
+    /// When the newest change to a login or the master password was made, on whichever device, or the newest password
+    /// was generated.
+    public var lastChange: Date { generatedPasswords.reduce(newestStamp) { max($0, $1.stamp) }.date }
+
+    /// Opening a file decodes every login in it, so this is what there is in one that opened.
+    public var summary: VaultSummary { VaultSummary(lastChange: lastChange, itemCount: items.count) }
 
     private var newestStamp: Stamp { records.values.reduce(passwordKey.stamp) { max($0, $1.lastModified) } }
 

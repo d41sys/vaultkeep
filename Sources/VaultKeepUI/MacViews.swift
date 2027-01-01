@@ -9,6 +9,7 @@ import VaultPlatform
 public enum MacWindowID {
     public static let main = "main"
     public static let browserRequest = "browser-request"
+    public static let codeLink = "code-link"
 }
 
 /// The main window's sizes.
@@ -91,6 +92,10 @@ struct BrowserRequestPresenter: ViewModifier {
             .onChange(of: model.browser.pendingSave?.id, initial: true) { _, id in
                 if id != nil { present() }
             }
+            .onChange(of: model.browser.pendingAddSite?.id, initial: true) { _, id in
+                if id != nil { present() }
+            }
+            .onChange(of: model.browser.askedAgainCount) { present() }
     }
 
     private func present() {
@@ -126,6 +131,8 @@ public struct QuickSearchView: View {
             case .locked: locked
             case .noVault:
                 openApp("Set up VaultKeep to start saving passwords.", symbol: "lock.shield.fill")
+            case .unreachable:
+                openApp("VaultKeep cannot reach its folder.", symbol: "exclamationmark.shield.fill")
             case .recovery:
                 openApp("Your vault file needs recovery.", symbol: "exclamationmark.shield.fill")
             }
@@ -273,9 +280,11 @@ public struct QuickSearchView: View {
     }
 
     private func copyActions(_ credential: Credential) -> [VKAction] {
-        [LoginCommand.copyPassword, .copyUsername, .copyCode].compactMap { command in
+        [LoginCommand.copyMain, .copyName, .copyCode].compactMap { command in
             command.source(in: credential).map { source in
-                VKAction(title: command.title, systemImage: command.systemImage) { copy(source.value(), source.name) }
+                VKAction(title: command.title(for: credential), systemImage: command.systemImage(for: credential)) {
+                    copy(source.value(), source.name)
+                }
             }
         }
     }
@@ -317,7 +326,7 @@ public struct QuickSearchView: View {
 
 // MARK: Browser requests
 
-/// Asks the user about the Chrome extension's pending association or save request. Closing the window
+/// Asks the user about the Chrome extension's pending association, save or add-site request. Closing the window
 /// without answering denies or declines it.
 public struct BrowserRequestView: View {
     let model: AppModel
@@ -344,6 +353,14 @@ public struct BrowserRequestView: View {
                     model.session.noteActivity()
                 }
                 .id(save.id)
+            } else if let add = model.browser.pendingAddSite {
+                AddSitePrompt(request: add.request, logins: model.credentials,
+                              onActivity: { model.session.noteActivity() }) { login in
+                    model.browser.answerAddSite(add.id, login: login)
+                    model.session.noteActivity()
+                }
+                .id(add.id)
+                .onDisappear { model.browser.answerAddSite(add.id, login: nil) }
             } else {
                 Text("No browser requests are waiting.")
                     .foregroundStyle(.secondary)
@@ -353,12 +370,12 @@ public struct BrowserRequestView: View {
         .frame(width: VKLayout.promptWidth)
         .fixedSize(horizontal: false, vertical: true)
         // Closes after an answer and also when a request goes away by itself (e.g. declined because the vault locked).
-        .onChange(of: model.browser.pendingAssociation == nil && model.browser.pendingSave == nil,
-                  initial: true) { _, idle in
+        .onChange(of: model.browser.pendingAssociation == nil && model.browser.pendingSave == nil
+                  && model.browser.pendingAddSite == nil, initial: true) { _, idle in
             if idle { dismissWindow(id: MacWindowID.browserRequest) }
         }
         .onDisappear {
-            if model.browser.pendingSave != nil { model.browser.answerSave(.decline) }
+            model.browser.closeSavePrompt()
         }
     }
 }
@@ -467,9 +484,7 @@ struct SavePrompt: View {
                             Text("Choose a login").tag(UUID?.none)
                         }
                         ForEach(request.duplicates) { credential in
-                            Text(credential.username.value.isEmpty ? credential.displayTitle
-                                                                   : "\(credential.displayTitle) · \(credential.username.value)")
-                                .tag(UUID?.some(credential.id))
+                            Text(credential.choiceLabel).tag(UUID?.some(credential.id))
                         }
                     }
                     Text("The submitted username and password replace the selected login's; its old password stays in its history.")
@@ -478,23 +493,46 @@ struct SavePrompt: View {
                 }
             }
 
-            HStack(spacing: VKSpace.xs) {
-                Button("Not now", role: .cancel) { answer(.decline) }
-                    .keyboardShortcut(.cancelAction)
-                Spacer()
-                if let updateTarget, !request.duplicates.isEmpty {
-                    Button("Update") { answer(.update(updateTarget, username: draft.username, password: draft.password)) }
+            // One row, or where it does not hold them all, the ways to save above the ways not to.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: VKSpace.xs) {
+                    refusals(fillsWidth: false)
+                    Spacer()
+                    saves(fillsWidth: false)
                 }
-                // No default button: a page decides when this window appears, and a Return already on its way must
-                // not save anything.
-                Button("Save as new") {
-                    reportingErrors(to: $errorMessage) { answer(.save(try draft.cleaned())) }
+                VStack(spacing: VKSpace.xs) {
+                    HStack(spacing: VKSpace.xs) { saves(fillsWidth: true) }
+                    HStack(spacing: VKSpace.xs) { refusals(fillsWidth: true) }
                 }
             }
-            .buttonStyle(.vkSecondary)
         }
         .padding(VKSpace.lg)
         .errorAlert($errorMessage)
+    }
+
+    @ViewBuilder private func refusals(fillsWidth: Bool) -> some View {
+        Group {
+            Button("Not now", role: .cancel) { answer(.decline) }
+                .keyboardShortcut(.cancelAction)
+            if request.offersNever {
+                Button("Never for this site") { answer(.never) }
+            }
+        }
+        .buttonStyle(.vk(isPrimary: false, fillsWidth: fillsWidth))
+    }
+
+    @ViewBuilder private func saves(fillsWidth: Bool) -> some View {
+        Group {
+            if let updateTarget, !request.duplicates.isEmpty {
+                Button("Update") { answer(.update(updateTarget, username: draft.username, password: draft.password)) }
+            }
+            // No default button: a page decides when this window appears, and a Return already on its way must
+            // not save anything.
+            Button("Save as new") {
+                reportingErrors(to: $errorMessage) { answer(.save(try draft.cleaned())) }
+            }
+        }
+        .buttonStyle(.vk(isPrimary: false, fillsWidth: fillsWidth))
     }
 }
 #endif

@@ -27,6 +27,47 @@ struct RecoveryView: View {
     }
 }
 
+/// Shown when the folder of the vault cannot be looked into. What is in it is not known, so it offers nothing that
+/// would create, open or replace a vault.
+struct UnreachableView: View {
+    let model: AppModel
+    @State private var lastTried: Date?
+
+    var body: some View {
+        VStack(spacing: VKSpace.lg) {
+            VaultShieldEmblem(symbol: "exclamationmark.shield.fill", size: 72)
+            VStack(spacing: VKSpace.xs) {
+                Text("VaultKeep cannot reach its folder")
+                    .font(.title2.weight(.semibold))
+                Text("It cannot tell whether your vault is there, so it changes nothing. If trying again does not help, restart your device.")
+                    .foregroundStyle(.secondary)
+                if let lastTried {
+                    Text("Still out of reach at \(lastTried.formatted(date: .omitted, time: .standard)).")
+                        .font(.callout)
+                        .foregroundStyle(VKTextColor.danger)
+                }
+            }
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            Button("Try Again", action: retry)
+                .buttonStyle(.vkPrimary)
+                .keyboardShortcut(.defaultAction)
+        }
+        .frame(maxWidth: VKLayout.onboardingWidth)
+        .padding(VKSpace.xl)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func retry() {
+        // Looks again, and starts what could not be started without the folder.
+        model.activate()
+        if case .unreachable = model.session.state {
+            lastTried = .now
+            announce("VaultKeep still cannot reach its folder")
+        }
+    }
+}
+
 /// `BackupRecoveryForm` on the lock screen, after the vault file could not be opened.
 struct BackupRecoverySheet: View {
     let model: AppModel
@@ -106,14 +147,15 @@ struct BackupRecoveryForm: View {
 
     private var opener: some View {
         VStack(spacing: VKSpace.sm) {
-            explanation("Open a backup to get your logins back. Nothing is replaced until you confirm it.")
+            explanation("Open a backup to get your items back. Nothing is replaced until you confirm it.")
             HStack {
                 Text("Backup")
                 Spacer(minLength: VKSpace.xs)
                 Picker("Backup", selection: $choice) {
                     Text("Newest that opens").tag(VaultStore.Backup?.none)
                     ForEach(backups ?? []) { backup in
-                        Text(backup.title).tag(Optional(backup))
+                        Text([backup.title, backup.versionMark].compactMap(\.self).joined(separator: " · "))
+                            .tag(Optional(backup))
                     }
                 }
                 .labelsHidden()
@@ -166,11 +208,11 @@ struct BackupRecoveryForm: View {
             }
             .multilineTextAlignment(.center)
             if opened.logins.isEmpty {
-                Text("This backup has no logins.")
+                Text("This backup has no items.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             } else {
-                List(opened.logins) { LoginSummary(login: $0) }
+                List(opened.logins) { ItemSummary(item: $0) }
                     .scrollContentBackground(.hidden)
                     .frame(height: VKLayout.recoveryListHeight)
                     .background(VKSurface.subtle)
@@ -191,7 +233,7 @@ struct BackupRecoveryForm: View {
             Button("Cancel", role: .cancel) {}
             Button("Replace Vault", role: .destructive, action: replace)
         } message: {
-            Text("Backup from \(opened.date.backupTitle), with \(opened.logins.count == 1 ? "1 login" : "\(opened.logins.count) logins").\n"
+            Text("Backup from \(opened.date.backupTitle), with \(opened.logins.count == 1 ? "1 item" : "\(opened.logins.count) items").\n"
                  + currentFile(opened)
                  + (opened.currentFileDate == nil ? "" : "\nThe current file is kept as a copy."))
         }

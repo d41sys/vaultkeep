@@ -20,6 +20,7 @@ struct VaultKeepMacApp: App {
         // Starts the browser socket, and sync if it is on, right away: Chrome and the menu bar item work without a
         // window.
         model.activate()
+        model.browser.checkRegistration()
         _model = State(initialValue: model)
         appDelegate.model = model
     }
@@ -41,10 +42,7 @@ struct VaultKeepMacApp: App {
             // None of these is disabled while the vault is locked: SwiftUI does not refresh a closed menu, so the
             // shortcut would stay blocked after unlocking. The model ignores them until then.
             CommandGroup(replacing: .newItem) {
-                Button("New Login") {
-                    model.requestNewLogin()
-                }
-                .keyboardShortcut("n", modifiers: .command)
+                NewItemButtons(model: model, bindsShortcuts: true)
             }
 
             // In place of the system's item, which only says that there is no help.
@@ -57,10 +55,18 @@ struct VaultKeepMacApp: App {
                 Button("Import…") {
                     model.requestImport()
                 }
+                Button("Export…") {
+                    model.requestExport()
+                }
+                Button("Save an Encrypted Copy…") {
+                    model.requestEncryptedCopy()
+                }
             }
 
+            LoginOrderCommands(model: model)
+
             CommandMenu("Vault") {
-                Button("Find Logins") {
+                Button("Find Items") {
                     model.requestFocusSearch()
                 }
                 .keyboardShortcut("f", modifiers: .command)
@@ -92,6 +98,17 @@ struct VaultKeepMacApp: App {
         // Opens only when a browser asks: without a request it closes itself, so its menu item would do nothing.
         .commandsRemoved()
 
+        Window("One-Time Code Setup", id: MacWindowID.codeLink) {
+            CodeLinkView(model: model)
+                .vkThemed(model.theme)
+        }
+        .windowResizability(.contentSize)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+        .commandsRemoved()
+        // Opened by `presentsCodeLinks` alone, which knows whether the link is still wanted.
+        .handlesExternalEvents(matching: [])
+
         Window("Terminal Access", id: MacWindowID.commandApproval) {
             CommandApprovalView(model: model)
                 .vkThemed(model.theme)
@@ -118,6 +135,7 @@ struct VaultKeepMacApp: App {
                               : model.session.vault == nil ? "lock.shield" : "lock.open")
                 .presentsBrowserRequests(model)
                 .presentsCommandApprovals(model)
+                .presentsCodeLinks(model)
                 .presentsFailedBrowserSaves(model)
                 .presentsMainWindowRequests(model)
                 .accessibilityLabel(!model.hasSaveNotice
@@ -132,8 +150,19 @@ struct VaultKeepMacApp: App {
 private final class AppDelegate: NSObject, NSApplicationDelegate {
     var model: AppModel?
 
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls { model?.codeLinks.receive(url) }
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        model?.confirmQuit() == false ? .terminateCancel : .terminateNow
+        guard let model else { return .terminateNow }
+        guard model.confirmQuit() else { return .terminateCancel }
+        guard model.folderBackup.hasWorkBeforeQuit else { return .terminateNow }
+        Task {
+            await model.folderBackup.finishBeforeQuit()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 }
 

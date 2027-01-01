@@ -1,16 +1,20 @@
 # VaultKeep
 
-A password manager that keeps your logins in an encrypted file on your Mac. It has no account and no server. It is free and open source under the MIT license.
+A password manager that keeps your logins, secure notes and cards in an encrypted file on your Mac. It has no account and no server. It is free and open source under the MIT license.
 
-VaultKeep 0.1 is a preview. It has not had an independent security audit. Read [SECURITY.md](SECURITY.md) for what it protects against and what it does not, and keep another copy of your passwords while you try it.
+VaultKeep 0.2 is a preview. It has not had an independent security audit. Read [SECURITY.md](SECURITY.md) for what it protects against and what it does not, and keep another copy of your passwords while you try it.
 
 ## What works
 
 | Part | State |
 |---|---|
 | Mac app, macOS 15 or later | Supported |
-| Chrome extension, loaded unpacked | Supported. Other Chromium browsers are not tested |
-| CSV import in the Mac app | Supported. See [Import your logins](#import-your-logins) |
+| Chrome extension, loaded unpacked, Chrome 127 or later | Supported. Other Chromium browsers are not tested |
+| Secure notes, cards, an archive and Recently Deleted | Supported. See [What you can save](#what-you-can-save) |
+| CSV, 1Password (`.1pux`, `.1pif`) and KeePass (`.kdbx`) import in the Mac app | Supported. See [Import your logins](#import-your-logins) |
+| CSV export in the Mac app | Supported. See [Export your logins](#export-your-logins) |
+| Encrypted copy, and starting from it on a new Mac | Supported. See [Move to a new Mac](#move-to-a-new-mac) |
+| Password Check: exposed, reused and weak passwords, in the Mac app | Supported. See [Check your passwords](#check-your-passwords) |
 | `vaultkeep` command line tool | Supported. See [CLI.md](CLI.md) |
 | Sync between your devices | Experimental |
 | AutoFill in Safari and apps, Touch ID unlock | Experimental. Not in the preview build |
@@ -53,7 +57,7 @@ cd vaultkeep
 sh scripts/release.sh
 ```
 
-The app is `.build/dist/VaultKeep.app`, with the command line tool and the Chrome helper inside. Move it to the Applications folder. It is built for the processor of your Mac and has the same limits as the preview build. The extension is in `Extensions/Chrome`, and also in a ZIP next to the app.
+The app is `.build/dist/VaultKeep.app`, with the command line tool and the Chrome helper inside. Move it to the Applications folder. It is built for the processor of your Mac and has the same limits as the preview build. A build you make this way (a source build) keeps its vault in `~/Library/Application Support/VaultKeep`, apart from the one a signed build will keep. The extension is in `Extensions/Chrome`, and also in a ZIP next to the app.
 
 ## First start
 
@@ -61,39 +65,128 @@ Create a vault and choose a master password of at least 8 characters. A few unre
 
 VaultKeep locks after 5 minutes without use, which you can change in Settings, and when your Mac sleeps or the screen locks. Closing the window does not lock it. A copied password is cleared from the clipboard after 90 seconds, when VaultKeep locks and when it quits.
 
+Screenshots and shared screens leave VaultKeep out, so that a password is not shown by accident in a call. To take a picture of the app, turn this off in Settings. On macOS 15 a screen share can sometimes show it anyway; see [SECURITY.md](SECURITY.md#what-vaultkeep-does-not-protect-against).
+
+## What you can save
+
+- **Logins**, with websites, username, password, one-time code, notes and custom fields. Only logins are filled in and suggested.
+- **Secure notes**, a text under a title.
+- **Cards**, with the name on the card, number, expiry date, security code and PIN. VaultKeep does not fill them in on web pages.
+
+Each can have custom fields, tags and a favorite mark.
+
+**Archive.** Put an item there that you no longer use but want to keep. It is not listed with the others, filled in or suggested, until you take it out again.
+
+**Recently Deleted.** A deleted item stays there whole for 30 days. To get it back, open Recently Deleted and click Put Back. After 30 days, or when you choose Delete Now or Empty, it is removed from the vault for good. Until then it is also whole in every backup, encrypted copy and Backup Folder copy you or VaultKeep make. Removing it does not reach copies made earlier: they still hold it.
+
+### If you come from version 0.1
+
+Version 0.2 writes the vault in a new format, from the first change you make. After that, VaultKeep 0.1 cannot open the vault. Before that change VaultKeep makes a backup of the old file, named `vault-<time>-before-<version>.vaultkeep`, in the `Backups` folder ([where that is](#your-data)). VaultKeep 0.1 can open that one.
+
+To pair two devices or sync them, which is experimental, both need the same version of VaultKeep. If the versions do not fit together, the device that shows the pairing code says so: update VaultKeep on both. The `vaultkeep` command of version 0.1 does not work with the app of 0.2, nor the other way round.
+
+Secure notes and cards that version 0.1 imported from 1Password stay logins with a tag. Importing the same file again does not add them a second time.
+
 ## Connect Chrome
 
-1. In VaultKeep, open Settings, choose Browser and click Connect Chrome. You do this once, and again if you move the app.
+1. In VaultKeep, open Settings, choose Browser and click Connect Chrome. You do this once, and again if you move the app. If Chrome is set up for another copy of VaultKeep, VaultKeep offers at launch to reconnect it, and changes nothing unless you say yes.
 2. Unzip the extension into a folder you will keep, because Chrome loads it from there.
 3. In Chrome, open `chrome://extensions`, turn on Developer mode, click Load unpacked and choose that folder.
 4. Unlock VaultKeep. Click the VaultKeep button in Chrome's toolbar, then Connect to VaultKeep.
 5. A small window shows six digits and VaultKeep shows a request with six digits. If they are the same, click Approve in VaultKeep and confirm with Touch ID or your Mac password. If they differ, or you did not click Connect, click Deny.
 
+If a site has no login because you saved yours for another address, open the VaultKeep button on that site and click Add this site to a login (under ⋯ if the site has a login already). Choose the login in VaultKeep and click Add site. Chrome fills it there from then on. An `http` page is not added to a login with an `https` address.
+
 Repeat steps 4 and 5 after VaultKeep or Chrome restarts, or after the extension reloads. [Extensions/Chrome/README.md](Extensions/Chrome/README.md) says what the extension does.
+
+## One-time codes
+
+A login can make the codes a website asks for in two-factor authentication. When the website sets this up, give VaultKeep what it shows, in one of these ways:
+
+- **A setup key or link.** Edit the login and type or paste it as the one-time code.
+- **A QR code.** Edit the login, then drop or paste an image of the QR code, or choose the file.
+- **A setup link you can click** (it starts with `otpauth:`). The Mac app opens, asks you to unlock if it is locked, and shows the service and account from the link. Choose a login or make a new one. Nothing is saved until you do. A login that has another code is replaced only after you agree. VaultKeep forgets a link that you have not used after 10 minutes.
+
+Any web page can send such a link, so add the code only if you asked the website for it. Another app on your Mac may also open `otpauth:` links, and then macOS decides which app gets them.
 
 ## Import your logins
 
-VaultKeep imports CSV files, UTF-8 text with commas between the values. It recognises a Chrome export by its column names, not by its file name.
+VaultKeep imports the `.1pux` file of 1Password 8, the `.1pif` file of 1Password 7, the `.kdbx` file of KeePass apps and CSV files. A CSV file is UTF-8 text with commas between the values. It recognises its own export and a Chrome export by their column names, not by their file names.
 
 | File from | State |
 |---|---|
+| 1Password 8, `.1pux` ([how to export](https://support.1password.com/export/)) | Read as [1Password describes it](https://support.1password.com/1pux-format/). Not yet confirmed with a real export |
+| 1Password 7, `.1pif` file or folder | 1Password does not describe it; read as open-source converters show it. Not yet confirmed with a real export |
+| KeePass, KeePassXC and other KeePass apps, `.kdbx` | Versions 3.1, 4.0 and 4.1. Tested with files saved by KeePassXC 2.8, not with other apps |
+| VaultKeep ([Export your logins](#export-your-logins)) | Recognised. Every field is read back, with secure notes, cards and what is in the archive |
 | Chrome ([how to export](https://support.google.com/chrome/answer/95606)) | Recognised. Confirmed with an export from Chrome 159 on a Mac |
-| Anything else | You say what each column holds |
+| Any other CSV file | You say what each column holds |
 
 To export from Chrome, open Google Password Manager, choose Settings and, next to Export Passwords, Download file.
 
 For any other CSV file, the first row must name the columns. You need a column for the password and one for the title or the website. Columns you do not assign are kept as secret custom fields, unless you choose to leave them out. If VaultKeep does not know the names, it asks whether the first row really names the columns.
 
-1. Unlock VaultKeep and choose File, Import, or Import from a CSV File in an empty vault.
-2. Choose the file. For a file VaultKeep does not recognise, check what each column holds and click Continue.
-3. VaultKeep shows how many logins it will add, how many are already saved, which ones conflict with a saved login and which rows it cannot read.
-4. For each conflict, keep the default, which adds the file's login as a new one, or skip it. Where it is offered, you can update the saved login instead.
-5. Import. VaultKeep makes a backup first and saves all logins at once, or none.
-6. The CSV file still holds your passwords in plain text. Delete it. VaultKeep offers to do that, and the file does not go to the Trash.
+1. Unlock VaultKeep and choose File, Import, or Import a 1Password, KeePass or CSV File in an empty vault.
+2. Choose the file. For a KeePass file, enter its password, choose its key file if it has one, and click Open. For a CSV file VaultKeep does not recognise, check what each column holds and click Continue.
+3. VaultKeep shows how many items it will add, complete and skip, which ones conflict with a saved item and what it cannot read.
+4. A login in the file that only adds to a saved one completes it, unless you choose otherwise. Several that complete the same login count as one and share one choice. For each conflict, keep the default or choose another: the default adds the file's login as a new one, except where the only news cannot be taken by the saved login (see below), which is skipped. Where it is offered, you can update the saved login instead.
+5. Import. VaultKeep makes a backup first and saves all items at once, or none.
+6. Unless it is a KeePass file, the file still holds your passwords in plain text. Delete it. VaultKeep offers to do that, and the file does not go to the Trash.
 
-A file can be at most 20 MB and 20,000 rows.
+Completing and updating never clear anything. An update takes the file's values: the old password goes to the history, and an old username, note or one-time code is kept as a secret field. An `http` address is never added to a login that has an `https` one, unless an `http` address of the login already covers it. Old passwords from a file fill only the free places of the history, which keeps 50, and a login takes custom fields from a file up to 1,000 in all. A login in the file whose only news is an `http` address, old passwords or custom fields that the saved login cannot take is skipped, unless you choose to add it as a new one. Before and after saving, VaultKeep lists the items, values and files it leaves out. The labels of websites, and the name, email address and sign-in address of the 1Password account, are not imported and are not in that list. Another title alone does not add a login that is already saved, and the list names that title.
 
-You can also add logins one at a time, or paste text on the Paste & Parse screen and check what VaultKeep read before you save it. Updating a saved login from pasted text or a CSV file never replaces its one-time code. A different code is kept as a secret field.
+Secure notes are compared by title and text, and cards by number, or by title if one has no number. A note whose text has changed is a conflict, and two notes of one title are both kept. What is saved stays where it is, in use or in the archive, wherever the file has it.
+
+A CSV file can be at most 20 MB and 20,000 rows. A `.1pux` file can be at most 4 GB, with at most 200 MB of data besides attached files, and 20,000 items. A `.1pif` file can be at most 200 MB and 20,000 items. A `.kdbx` file can be at most 256 MB, 512 MB once unpacked, with 20,000 entries and 20,000 groups.
+
+### From 1Password
+
+- **Imported:** logins and passwords with title, websites, username, password, notes, favorite, tags, one-time code, custom fields and old passwords (the newest 50). Secure notes become secure notes, and credit cards become cards; what a card has no place for, such as the bank, is kept as a custom field. Other items, such as identities and bank accounts, become logins without username and password, tagged with their type. Archived items go to the archive. With more than one vault, the vault's name is a tag.
+- **Not imported:** passkeys, attached files and documents, the labels of websites, the descriptions of vaults, details of the 1Password account, and items in the trash. VaultKeep names each attached file; save those from 1Password before you leave it.
+- **Passkeys** are not in the file. On each site where you use one, create a new passkey elsewhere or set a password before you leave 1Password.
+- **1Password 7** exports one vault at a time, so import the file of each vault. Its folders become tags. Choose the `.1pif` folder rather than the `data.1pif` file in it, so that VaultKeep can name the attached files; it never opens them, and Delete File removes only `data.1pif`: the attached files stay on disk, unencrypted, until you delete the folder. An archived item may arrive outside the archive. This import is not yet confirmed with a real export: check your logins before you delete anything.
+
+### From KeePass
+
+- **Imported:** every entry, as a login, with title, username, password, websites, notes, tags, one-time code, custom fields and old passwords (the newest 50). The path of an entry's groups becomes one tag, such as `Work/Servers`. An expiry date becomes a custom field; one that cannot be read is listed. A `{REF:…}` reference to another entry is replaced by what it stands for.
+- **References that stay text:** one that leads to no entry or to more than one, and one to a password in a title, username, website or note, where it could be seen. In a file with very long notes or very many references, some also stay. VaultKeep lists them.
+- **Not imported:** passkeys, attached files, entries in the Recycle Bin, and the notes of groups and of the file. VaultKeep names each of these entries, files and groups. Auto-Type and URL override settings are listed too. Icons, colors, what plugins store, and what earlier versions of an entry had besides the password are left out without a word.
+- **Passkeys:** on each site where you use one, create a new passkey elsewhere or set a password before you leave KeePass.
+- **Cannot be opened:** files that need a YubiKey or another security key, files encrypted with Twofish, `.kdb` files of KeePass 1, and files whose key takes more than 2 GB of memory or far more time than usual. VaultKeep says what to change in your KeePass app.
+- **Limits:** one import takes up to 20,000 entries and 20,000 groups, and from all entries together 1,000,000 fields, 400,000 earlier versions and 200,000 websites and attached files. One entry can have up to 1,000 websites. VaultKeep refuses a file with more, and one with very long names, tags, usernames, passwords or notes.
+- VaultKeep only reads the file. It does not change it, offer to delete it, or keep its password.
+
+You can also add logins one at a time, or paste text on the Paste & Parse screen and check what VaultKeep read before you save it. Updating a saved login from pasted text never replaces its one-time code. A different code is kept as a secret field.
+
+## Check your passwords
+
+Open Password Check from the search. It lists:
+
+- **Exposed:** the password is in a data breach that [Have I Been Pwned](https://haveibeenpwned.com/Passwords) knows.
+- **Reused:** two or more logins have the same password.
+- **Weak:** the password is short or simple, or it is a common password, the username or the site's name with digits, symbols, capitals or swapped letters added. The strength meter uses the same rule.
+
+Weak and reused passwords are found on your Mac. Exposed ones are looked up only when you press the button. VaultKeep then sends the first 5 characters of each password's SHA-1 hash to `api.pwnedpasswords.com`, and compares the answers on your Mac. It does not send the password, or which login it is for. Besides this, only sync uses the network, and both are off until you start them. If a check stops early, VaultKeep says how many passwords were checked. The results are gone when VaultKeep locks or quits.
+
+A password that is in none of the lists can still be known to someone. The check covers the current password of each login. It leaves out the archive, Recently Deleted, and old or generated passwords.
+
+## Export your logins
+
+Unlock VaultKeep and choose File, Export. After you confirm with Touch ID or your Mac password, VaultKeep saves all logins, secure notes and cards, those in the archive too, as a CSV file that only your user account can read. On a disk without file permissions, such as one formatted as FAT or exFAT, others can read it too.
+
+The file is plain text: anyone who can open it can read every password, secure note and card number. Delete it after you have used it, and do not open it in a spreadsheet, which can change values or run them as formulas. Password history, the list of generated passwords and what is in Recently Deleted are not in it.
+
+The first six columns have the names Apple Passwords uses. Columns for the kind of item, the archive and the values of a card come last, and only if the file has any: a file of logins in use is the same as from version 0.1, which cannot read one with these columns. VaultKeep can import the whole file again, unless it is over 20 MB or 20,000 items or a value holds a NUL character. It still saves such a file, and says that it cannot import it.
+
+## Move to a new Mac
+
+1. On the old Mac, unlock VaultKeep and choose File, Save an Encrypted Copy. The copy is your whole vault in one file, with password history and generated passwords, and it opens with your master password.
+2. Bring the file to the new Mac, for example on a USB stick.
+3. On the new Mac, open VaultKeep and choose Start from a Backup File. Choose the file and enter the master password. VaultKeep shows the last change and the number of items; click Use This Vault if that is the file you meant.
+
+Any backup from `Backups` works the same way. VaultKeep offers this only while there is no vault and no backup on the Mac. Settings, Touch ID, the connection to Chrome and command-line approvals are not in the file: set them up again. Changes made on the old Mac after you saved the copy are not in it.
+
+The file is encrypted, so it is safe to carry, and only as safe as your master password. Delete it once you no longer need it. It does not follow a later change of the master password.
 
 ## Command line
 
@@ -115,9 +208,13 @@ vaultkeep copy "Example"
 
 ## Your data
 
-The vault is `~/Library/Application Support/VaultKeep/vault.vaultkeep`. Next to it, `Backups` holds up to 30 earlier copies, made when you save changes, at most one every 15 minutes, and before every import. A backup opens with the master password you had when it was made. A `Kept` folder holds vault files you replaced with a backup and damaged ones; VaultKeep never deletes them. These copies are on the same disk, so they do not replace a backup of your Mac.
+The preview build and a build from source keep the vault at `~/Library/Application Support/VaultKeep/vault.vaultkeep`. A signed build, which is not published yet, keeps it in the folder it shares with its AutoFill extension, `~/Library/Group Containers/<team identifier>.dev.vaultkeep/Vault`, and neither kind of build opens the other's vault. Next to it, `Backups` holds up to 30 earlier copies, made when you save changes, at most one every 15 minutes, and before every import. The first time a different version of VaultKeep, newer or older, changes your vault, it makes a backup first, and if it cannot, the change is not saved. VaultKeep does the same when another program has changed the vault file. It marks these backups with the version and keeps up to three of them on top of the 30, holding on longest to the first one made for each version. A backup opens with the master password you had when it was made. A `Kept` folder holds vault files you replaced with a backup and damaged ones; VaultKeep never deletes them. These copies are on the same disk, so they do not replace a backup of your Mac.
 
-To bring back a deleted login, open Settings, choose Backups, open a backup and copy the login back. If the vault file is damaged or missing, VaultKeep says so and offers to open a backup. You can also read a backup from the terminal; see [CLI.md](CLI.md#read-a-file-without-the-app).
+For a copy that survives this Mac, open Settings, choose Backups and pick a Backup Folder, such as an external disk or a folder in iCloud Drive. Five minutes after your last change, and when it locks or quits, the Mac app copies the vault there: one file per vault, device and day, keeping the newest 30 of its own and touching nothing else. Each copy is read back and opened before it counts; one made at lock or quit is opened at your next unlock. Changes made by AutoFill are copied at the next unlock. If a week passes with changes and no copy, the window says why. The copies are encrypted, but anyone who gets one can try passwords against it for as long as they like.
+
+To see that your master password still opens a backup, a copy in the Backup Folder or any vault file, choose Check a Backup… there. It shows when the vault in the file was last changed and how many items it holds, and changes nothing.
+
+To bring back something you deleted, look in [Recently Deleted](#what-you-can-save) first. If it is no longer there, open Settings, choose Backups, open a backup and copy it back. Every backup, encrypted copy and copy in a Backup Folder also holds, whole, what was in Recently Deleted when it was made. If the vault file is damaged or missing, VaultKeep says so and offers to open a backup. You can also read a backup from the terminal; see [CLI.md](CLI.md#read-a-file-without-the-app).
 
 ## Development
 

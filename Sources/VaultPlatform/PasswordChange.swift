@@ -21,7 +21,9 @@ extension VaultSession {
 
     /// Makes a backup, and once it has proven to open with `password`, the master password, deletes the backups of
     /// this vault that do not hold the current wrapping of the key. If this throws before that, no backup was deleted.
-    public func deleteOldBackups(password: String) async throws {
+    /// Returns how many were deleted.
+    @discardableResult
+    public func deleteOldBackups(password: String) async throws -> Int {
         noteActivity()
         let lockCountAtStart = lockCount
         // The new backup has to hold what the open vault holds.
@@ -36,8 +38,9 @@ extension VaultSession {
             throw error
         }
         guard lockCount == lockCountAtStart else { throw SessionError.locked }
-        try store.deleteBackups(of: vault, provenBy: backup)
+        let deleted = try store.deleteBackups(of: vault, provenBy: backup)
         noteActivity()
+        return deleted
     }
 
     private nonisolated static func passwordChange(of identity: VaultIdentity, from current: String, to new: String,

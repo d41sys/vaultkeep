@@ -8,10 +8,9 @@ enum AppConnection {
     /// The app's answer. A request it could not carry out ends the program here, with the message on standard error
     /// and the exit code of that failure.
     static func send(_ request: CommandRequest) throws -> CommandResponse {
-        let client = LocalSocketClient(
-            paths: SocketLocation.clientPaths(CommandProtocol.socketFileName,
-                                              override: CommandProtocol.socketPathEnvironmentKey),
-            maxMessageLength: CommandProtocol.maxMessageLength)
+        let socket = SocketLocation.path(CommandProtocol.socketFileName, override: CommandProtocol.socketPathEnvironmentKey,
+                                         appGroup: AppGroup.current())
+        let client = LocalSocketClient(path: socket, maxMessageLength: CommandProtocol.maxMessageLength)
         let response: CommandResponse
         do {
             let reply = try client.exchange(CommandProtocol.encode(request)) { message in
@@ -31,6 +30,11 @@ enum AppConnection {
             // The socket is only there while access is on, so the two cannot be told apart.
             throw fail("VaultKeep is not running, or command-line access is off. Open VaultKeep and turn on "
                        + "command-line access in Settings, under Command Line.", code: 10)
+        } catch LocalSocketError.folderRefused {
+            throw fail("macOS refused access to VaultKeep's folder, \((socket as NSString).deletingLastPathComponent).",
+                       code: 11)
+        } catch LocalSocketError.pathTooLong {
+            throw fail("The path of VaultKeep's socket is too long for macOS: \(socket)", code: 1)
         } catch let error as CommandError {
             throw fail(error)
         } catch FramingError.tooLarge {
@@ -51,7 +55,8 @@ enum AppConnection {
     static func fail(_ error: CommandError) -> ExitCode {
         switch error {
         case .unsupportedVersion:
-            fail("The app and the vaultkeep command are different versions. Update VaultKeep.", code: 1)
+            fail("The app and the vaultkeep command are different versions. Update VaultKeep. If you just did, quit "
+                 + "VaultKeep and open it again.", code: 1)
         case .badRequest:
             fail("VaultKeep did not understand the request. Update VaultKeep.", code: 1)
         case .messageTooLarge:
@@ -62,6 +67,8 @@ enum AppConnection {
             fail("The vault is locked. Unlock it in VaultKeep and try again.", code: 11)
         case .needsRecovery:
             fail("The vault needs recovery. Finish it in VaultKeep, or read a backup with --vault.", code: 11)
+        case .unreachable:
+            fail("VaultKeep cannot reach its folder. See the app.", code: 11)
         case .noVault:
             fail("There is no vault yet. Create one in VaultKeep.", code: 11)
         case .refused:
@@ -77,14 +84,21 @@ enum AppConnection {
             fail("Refused: VaultKeep could not tell which terminal is asking.", code: 12)
         case .noSuchLogin:
             fail("No login matches. Name one by its full title or its identifier.", code: 13)
+        case .noSuchItem:
+            fail("No item matches. Name one by its full title or its identifier.", code: 13)
+        case .needsKind:
+            fail("No login matches, but a secure note or card does. Use --kind note or --kind card for it.", code: 13)
         case .noValue:
-            fail("The login has no such field, or it is empty.", code: 13)
+            fail("There is no such field, or it is empty.", code: 13)
         case .copyFailed:
             fail("VaultKeep could not write to the clipboard.", code: 1)
         case .saveFailed:
             // Also for a duplicate of a login that an earlier save left in memory, so not "this change".
             fail("VaultKeep could not save the vault. Changes are held in the app, but are not on disk yet. "
                  + "See the app.", code: 1)
+        case .duplicate(let logins) where logins.allSatisfy(\.archived):
+            fail("This login is already saved, in the archive. Take it out of the archive in VaultKeep, or add another with "
+                 + "--allow-duplicate:", candidates: logins, code: 15)
         case .duplicate(let logins):
             fail("This login is already saved. Change it with vaultkeep edit, or add another with --allow-duplicate:",
                  candidates: logins, code: 15)
@@ -98,16 +112,18 @@ enum AppConnection {
         case .unusableTOTP:
             fail("The login's one-time-code secret cannot be used.", code: 13)
         case .severalFields:
-            fail("More than one custom field of the login has that name.", code: 14)
+            fail("More than one custom field has that name.", code: 14)
         case .severalLogins(let logins):
-            fail("More than one login matches. Name one by its identifier:", candidates: logins, code: 14)
+            fail("More than one \(logins.allSatisfy { $0.kind == .login } ? "login" : "item") matches. Name one by its identifier:",
+                 candidates: logins, code: 14)
         }
     }
 
     static func fail(_ message: String, candidates: [CommandLogin] = [], code: Int32) -> ExitCode {
         try? Output.write(message, to: .standardError)
         for login in candidates {
-            try? Output.write([login.id.uuidString, login.title, login.username], to: .standardError)
+            try? Output.write([login.id.uuidString, login.title, login.lastDigits ?? login.username] + login.marks,
+                              to: .standardError)
         }
         return ExitCode(code)
     }

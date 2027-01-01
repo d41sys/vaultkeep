@@ -4,13 +4,13 @@ import UniformTypeIdentifiers
 import VaultCore
 import VaultPlatform
 
-/// The unlocked main window. One search field finds logins and tools, the arrow keys and Return work without leaving
+/// The unlocked main window. One search field finds items and tools, the arrow keys and Return work without leaving
 /// it, and the bar along the bottom says what Return does.
 struct MainView: View {
     let model: AppModel
 
     private enum EditorTarget: Identifiable {
-        case new
+        case new(ItemKind)
         /// A new login from a generated password. Unlike after `new`, the page it was chosen on stays.
         case generated(CredentialDraft)
         case edit(Credential)
@@ -32,7 +32,6 @@ struct MainView: View {
     @State private var editor: EditorTarget?
     @State private var isPairing = false
     @State private var isPickingImport = false
-    @State private var pendingDelete: Credential?
     @State private var showsActions = false
     @State private var errorMessage: String?
     @State private var status = VKStatus()
@@ -51,6 +50,14 @@ struct MainView: View {
             .onChange(of: tool) { model.session.noteActivity() }
             .onChange(of: selection) { model.session.noteActivity() }
             .onChange(of: search) { model.session.noteActivity() }
+            // Chosen here or in the View menu. The first row of the new list is selected by name: by date, a save from
+            // Chrome or a sync moves rows, and Return must not move with them.
+            .onChange(of: model.loginOrder) {
+                selection = sections.first?.items.first?.id
+                // Its actions are those of the item that was selected before.
+                if showsActions { closeActions() }
+                model.session.noteActivity()
+            }
             .onChange(of: showsActions) { model.session.noteActivity() }
             .onChange(of: editor?.id) { model.session.noteActivity() }
             // Here, not on the menu: sync can remove a tag while a tool is open. That is not the user's activity.
@@ -60,42 +67,51 @@ struct MainView: View {
             .sheet(item: $editor, onDismiss: focusSearch) { target in
                 Group {
                     switch target {
-                    case .new: CredentialEditorView(model: model, existing: nil, onSaved: show)
+                    case .new(let kind):
+                        CredentialEditorView(model: model, existing: nil, prefill: CredentialDraft(kind: kind), onSaved: show)
                     case .generated(let draft): CredentialEditorView(model: model, existing: nil, prefill: draft) { _ in }
-                    case .edit(let credential): CredentialEditorView(model: model, existing: credential, onSaved: show)
+                    case .edit(let credential): CredentialEditorView(model: model, existing: credential) {
+                        // A page it was opened from stays.
+                        if tool == nil { show($0) }
+                    }
                     }
                 }
                 .privacyCover()
             }
-            // Any file can be picked: one that is not a CSV export is refused with what is supported.
-            .fileImporter(isPresented: $isPickingImport, allowedContentTypes: [.data]) { result in
-                switch result {
-                case .success(let url):
-                    model.session.noteActivity()
-                    Task { await model.csvImport.open(url) }
-                case .failure(let error):
-                    errorMessage = ErrorText.message(for: error)
-                }
-            }
+            .modifier(ImportPicker(isPresented: $isPickingImport, onPick: openImport))
             .sheet(isPresented: isImporting, onDismiss: focusSearch) {
-                CSVImportView(importer: model.csvImport, session: model.session)
+                LoginImportView(importer: model.loginImport, session: model.session)
             }
-            .confirmationDialog("Delete “\(pendingDelete?.displayTitle ?? "")”?",
-                                isPresented: isConfirmingDelete,
-                                titleVisibility: .visible, presenting: pendingDelete) { credential in
-                Button("Delete", role: .destructive) { delete(credential) }
-            } message: { _ in
-                Text("The login is also removed from your paired devices.")
+            .sheet(isPresented: isExporting, onDismiss: focusSearch) {
+                CSVExportView(exporter: model.csvExport)
+                    .privacyCover()
             }
             .errorAlert($errorMessage)
     }
 
-    private var hasOpenSheet: Bool { editor != nil || isPairing || isPickingImport || isImporting.wrappedValue }
+    private func openImport(_ result: Result<URL, any Error>) {
+        switch result {
+        case .success(let url):
+            model.session.noteActivity()
+            Task { await model.loginImport.open(url) }
+        case .failure(let error):
+            errorMessage = ErrorText.message(for: error)
+        }
+    }
+
+    private var hasOpenSheet: Bool { editor != nil || isPairing || isPickingImport || isImporting.wrappedValue
+        || isExporting.wrappedValue || model.copySaver.isChoosing }
 
     private var isImporting: Binding<Bool> {
         Binding(get: {
-            if case .idle = model.csvImport.phase { false } else { true }
-        }, set: { if !$0 { model.csvImport.close() } })
+            if case .idle = model.loginImport.phase { false } else { true }
+        }, set: { if !$0 { model.loginImport.close() } })
+    }
+
+    private var isExporting: Binding<Bool> {
+        Binding(get: {
+            if case .idle = model.csvExport.phase { false } else { true }
+        }, set: { if !$0 { model.csvExport.close() } })
     }
 
     /// The menu bar stays usable while a sheet is open: nothing chosen there may close it or take its place.
@@ -105,7 +121,10 @@ struct MainView: View {
             case nil: searchPage
             case .paste: PasteChatView(model: model, conversation: pasteConversation, onBack: goBack)
             case .generated: GeneratedPasswordsView(model: model, onBack: goBack, onSave: { editor = .generated($0) })
+            case .check: PasswordCheckView(model: model, status: status, onBack: goBack, onShow: show, action: action,
+                                           isCovered: hasOpenSheet)
             case .devices: DevicesView(model: model, onBack: goBack, isPairing: $isPairing)
+            case .deleted: RecentlyDeletedView(model: model, status: status, onBack: goBack, isCovered: hasOpenSheet)
             }
         }
         // `initial`: a menu command chosen with no window open waits for this view.
@@ -116,39 +135,56 @@ struct MainView: View {
     private func carryOutMenuRequest() {
         guard let request = model.windowRequests.take(), !hasOpenSheet else { return }
         switch request {
-        case .newLogin:
-            showsActions = false
-            editor = .new
-        case .findLogins:
+        case .newLogin: startNew(.login)
+        case .newNote: startNew(.note)
+        case .newCard: startNew(.card)
+        case .findItems:
             goBack()
             focusSearch()
         case .importFile:
             showsActions = false
             isPickingImport = true
+        case .exportFile:
+            showsActions = false
+            model.csvExport.start()
+        case .saveCopy:
+            showsActions = false
+            // Where the bar says that it is saved.
+            goBack()
+            saveEncryptedCopy()
         case .paste:
             open(.paste)
         }
     }
 
-    private var isConfirmingDelete: Binding<Bool> {
-        Binding(get: { pendingDelete != nil }, set: {
-            guard !$0 else { return }
-            pendingDelete = nil
+    private func startNew(_ kind: ItemKind) {
+        showsActions = false
+        editor = .new(kind)
+    }
+
+    private func saveEncryptedCopy() {
+        Task {
+            do {
+                if try await model.copySaver.save() != nil { status.show("Saved an encrypted copy") }
+            } catch {
+                errorMessage = "No copy was saved. \(ErrorText.message(for: error))"
+            }
             focusSearch()
-        })
+        }
     }
 
     // MARK: Search
 
     private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private var tags: [String] {
-        Set(model.credentials.flatMap(\.tags.value)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    private var tags: [String] { VaultFilter.tags(of: model.items) }
+
+    private var sections: [VKRowSection<VaultItem>] {
+        VaultItem.sections(model.items, filter: filter, order: model.loginOrder, search: search)
     }
 
     private var searchPage: some View {
-        let credentials = model.credentials
-        let sections = VaultItem.sections(credentials, filter: filter, search: search)
+        let sections = sections
         let items = sections.flatMap(\.items)
         let current = current(in: items)
         let actions = current.map(actions) ?? []
@@ -157,17 +193,26 @@ struct MainView: View {
         return VStack(spacing: 0) {
             searchHeader(items: items, current: current)
             Group {
-                if let current {
+                if current != nil || !items.isEmpty {
                     HStack(spacing: 0) {
-                        VKSelectableList(rows: VKSelectableRows(sections: sections, selection: current.id, onSelect: select,
+                        VKSelectableList(rows: VKSelectableRows(sections: sections, selection: current?.id, onSelect: select,
                                                                 onOpen: { self.actions(for: $0).first?.perform() }) { item, _ in
                             VaultItemRow(item: item, marksFavorite: marksFavorites)
                         } menu: { item in
                             VKActionMenuItems(actions: self.actions(for: item))
-                        })
+                        }, order: model.loginOrder)
                         .frame(width: VKLayout.listWidth)
                         Divider()
-                        detail(current, isVaultEmpty: credentials.isEmpty)
+                        Group {
+                            if let current {
+                                detail(current, isVaultEmpty: model.items.isEmpty)
+                            } else {
+                                VKMessage(title: "Nothing selected",
+                                          message: model.items.isEmpty ? "Add an item with ⌘N, or choose a tool with ↓."
+                                              : "Choose an item with ↓, or search for one.",
+                                          systemImage: "square.stack")
+                            }
+                        }
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 } else {
@@ -182,6 +227,8 @@ struct MainView: View {
         }
         .overlay(alignment: .bottomTrailing) { actionPanel(title: current?.title ?? "", actions: actions) }
         .focusedOnAppear($searchFocused)
+        // Sync can take away the item whose actions are open.
+        .onChange(of: current == nil) { if current == nil, showsActions { closeActions() } }
         .onChange(of: model.loginCommandRequest) { _, request in
             // Every window sees the request; it is meant for the one in front, and not while a sheet covers it.
             guard let request, controlActiveState == .key, !hasOpenSheet else { return }
@@ -189,29 +236,26 @@ struct MainView: View {
         }
     }
 
-    /// The first match until the user moves, so that Return always has a target. A selected login stays when a change
-    /// takes it out of the list, so that the next key does not work on another one.
     private func current(in items: [VaultItem]) -> VaultItem? {
-        if let selected = items.first(where: { $0.id == selection }) { return selected }
-        if case .login(let id) = selection, let credential = model.credential(id) { return .login(credential) }
-        return items.first
+        VaultItem.current(selection, in: items, saved: model.credential)
     }
 
     private func searchHeader(items: [VaultItem], current: VaultItem?) -> some View {
         VKHeader {
-            TextField("Search logins and tools…", text: Binding(get: { search }, set: {
+            TextField("Search items and tools…", text: Binding(get: { search }, set: {
                 guard $0 != search else { return }
                 search = $0
                 selection = nil
             }))
-            .accessibilityLabel("Search logins and tools")
+            .accessibilityLabel("Search items and tools")
             .textFieldStyle(.plain)
             .font(.title3)
             .focused($searchFocused)
             .onSubmit {
                 // Computed again: the field may keep this closure from before the selection moved.
-                let items = VaultItem.sections(model.credentials, filter: filter, search: search).flatMap(\.items)
-                if let current = self.current(in: items) { self.actions(for: current).first?.perform() }
+                if let current = self.current(in: self.sections.flatMap(\.items)) {
+                    self.actions(for: current).first?.perform()
+                }
             }
             .vkMovesSelection(from: current?.id, in: items.map(\.id)) { selection = $0 }
             .onKeyPress(.escape) {
@@ -228,7 +272,7 @@ struct MainView: View {
                 }
             }
             filterMenu
-            VKIconButton(title: "New login", systemImage: "plus", shortcut: .init("n", modifiers: .command)) { editor = .new }
+            VKIconMenu(title: "New item", systemImage: "plus") { NewItemButtons(model: model, bindsShortcuts: false) }
             VKIconButton(title: "Lock the vault", systemImage: "lock", shortcut: .init("l", modifiers: [.control, .command]),
                          action: model.lockVault)
         }
@@ -243,8 +287,7 @@ struct MainView: View {
         })
         return Menu {
             Picker("Show", selection: chosen) {
-                Label("All Logins", systemImage: "key").tag(VaultFilter.all)
-                Label("Favorites", systemImage: "star").tag(VaultFilter.favorites)
+                ForEach(VaultFilter.fixed, id: \.self) { Label($0.title, systemImage: $0.systemImage).tag($0) }
             }
             .pickerStyle(.inline)
             .labelsHidden()
@@ -254,6 +297,9 @@ struct MainView: View {
                 }
                 .pickerStyle(.inline)
             }
+            Divider()
+            LoginOrderPicker(order: Bindable(model).loginOrder)
+                .pickerStyle(.inline)
         } label: {
             HStack(spacing: VKSpace.xxs) {
                 Text(filter.title)
@@ -266,8 +312,8 @@ struct MainView: View {
         .menuIndicator(.hidden)
         .buttonStyle(VKBarButtonStyle())
         .fixedSize()
-        .help("Choose which logins to show")
-        .accessibilityLabel("Showing \(filter.title)")
+        .help("Choose which items to show and how to sort them")
+        .accessibilityLabel("Showing \(filter.title), sorted by \(model.loginOrder.title)")
     }
 
     private var appMenu: some View {
@@ -279,6 +325,8 @@ struct MainView: View {
             }
             Divider()
             Button("Import…", systemImage: "square.and.arrow.down", action: model.requestImport)
+            Button("Export…", systemImage: "square.and.arrow.up", action: model.requestExport)
+            Button("Save an Encrypted Copy…", systemImage: "lock.doc", action: model.requestEncryptedCopy)
             Button("Settings…", systemImage: "gearshape") { openSettings() }
             Button("Lock Vault", systemImage: "lock", action: model.lockVault)
         } label: {
@@ -296,7 +344,9 @@ struct MainView: View {
         switch item {
         case .login(let credential):
             CredentialDetailView(model: model, id: credential.id, onEdit: { editor = .edit(credential) },
-                                 onToggleFavorite: { toggleFavorite(credential) }, onCopy: confirmCopy)
+                                 onToggleFavorite: { setFavorite(!credential.favorite.value, for: credential.id) },
+                                 onToggleArchive: { make(.setArchived(credential.id, !credential.archived.value)) },
+                                 onCopy: confirmCopy)
                 .id(credential.id)
         case .tool(let tool):
             VStack(spacing: VKSpace.xs) {
@@ -304,7 +354,7 @@ struct MainView: View {
                           message: isVaultEmpty ? "Add your first login with ⌘N, or open this tool. \(tool.summary)"
                               : tool.summary, systemImage: tool.systemImage)
                 if isVaultEmpty {
-                    Button("Import from a CSV File…", action: model.requestImport)
+                    Button("Import a 1Password, KeePass or CSV File…", action: model.requestImport)
                         .buttonStyle(.vkSecondary)
                 }
             }
@@ -317,8 +367,16 @@ struct MainView: View {
             VKMessage(title: "No matches", message: "Nothing in \(filter.title) matches “\(query)”.",
                       systemImage: "magnifyingglass")
         } else {
-            VKMessage(title: "No favorites yet", message: "Press ⇧⌘F on a login to pin it here and in the menu bar.",
-                      systemImage: "star")
+            VKMessage(title: filter.emptyTitle, message: emptyHint, systemImage: filter.systemImage)
+        }
+    }
+
+    private var emptyHint: String {
+        switch filter {
+        case .favorites: "Press ⇧⌘F on an item to pin it here. Favorite logins are in the menu bar too."
+        case .kind(let kind): "Add one with \(kind.newShortcut.keyNames.joined())."
+        case .archive: "Press ⌃⌘A on an item you want to keep but not see in the list."
+        case .all, .tag: "Add one with ⌘N."
         }
     }
 
@@ -375,37 +433,40 @@ struct MainView: View {
         return actions
     }
 
-    /// Nil when the login has nothing for the command to work on.
+    /// Nil when the item has nothing for the command to work on. `credential` may be older than what the vault has: when
+    /// the action runs, it takes the item as it is then, and does nothing if it is gone.
     private func action(_ command: LoginCommand, for credential: Credential) -> VKAction? {
-        var title = command.title, systemImage = command.systemImage
-        let group: Int
-        let perform: @MainActor () -> Void
+        let perform: @MainActor (Credential) -> Void
         switch command {
-        case .copyPassword, .copyUsername, .copyCode:
-            guard let source = command.source(in: credential) else { return nil }
-            (group, perform) = (0, { copy(source.value(), source.name) })
+        case .copyMain, .copyName, .copyCode, .copyExpiry, .copyPIN:
+            guard command.source(in: credential) != nil else { return nil }
+            perform = { if let source = command.source(in: $0) { copy(source.value(), source.name) } }
         case .openWebsite:
-            guard let url = credential.urls.value.lazy.compactMap(openableURL).first else { return nil }
-            (group, perform) = (0, {
+            func url(_ item: Credential) -> URL? { item.urls.value.lazy.compactMap(openableURL).first }
+            guard credential.kind == .login, url(credential) != nil else { return nil }
+            perform = {
+                guard let url = url($0) else { return }
                 model.session.noteActivity()
                 openURL(url)
-            })
-        case .edit:
-            (group, perform) = (1, { editor = .edit(credential) })
-        case .toggleFavorite:
-            if credential.favorite.value {
-                (title, systemImage) = ("Remove from Favorites", "star.slash")
-            } else {
-                title = "Add to Favorites"
             }
-            (group, perform) = (1, { toggleFavorite(credential) })
+        case .edit:
+            perform = { editor = .edit($0) }
+        case .toggleFavorite:
+            perform = { setFavorite(!credential.favorite.value, for: $0.id) }
+        case .toggleArchive:
+            perform = { make(.setArchived($0.id, !credential.archived.value)) }
         case .delete:
-            (group, perform) = (2, { pendingDelete = credential })
-        case .showActions:
+            perform = {
+                // The next item is selected at once. Holding the keys must not delete that one too.
+                if !NSEvent.isHeldKey { make(.delete($0.id)) }
+            }
+        case .putBack, .showActions:
             return nil
         }
-        return VKAction(title: title, systemImage: systemImage, shortcut: command.shortcut, group: group,
-                        isDestructive: command == .delete, perform: perform)
+        return VKAction(title: command.title(for: credential), systemImage: command.systemImage(for: credential),
+                        shortcut: command.shortcut, group: command.group, isDestructive: command == .delete) {
+            if let item = model.credential(credential.id), !item.isInTrash { perform(item) }
+        }
     }
 
     private func run(_ command: LoginCommand, on item: VaultItem?) {
@@ -436,12 +497,12 @@ struct MainView: View {
         showsActions = false
     }
 
-    /// Shows a login that was just saved, whatever the search and filter were.
+    /// Shows an item that was just saved, whatever the search and filter were.
     private func show(_ id: UUID) {
         goBack()
         if let credential = model.credential(id) {
             if !credential.matches(search) { search = "" }
-            if !filter.includes(credential) { filter = .all }
+            filter = filter.showing(credential)
         }
         selection = .login(id)
     }
@@ -455,15 +516,45 @@ struct MainView: View {
         if let name { status.show("Copied \(name)") } else { status.clear() }
     }
 
-    private func toggleFavorite(_ credential: Credential) {
-        selection = .login(credential.id)
-        var draft = CredentialDraft(credential)
-        draft.favorite.toggle()
-        reportingErrors(to: $errorMessage) { try model.session.update(credential.id, to: draft) }
+    private func setFavorite(_ isFavorite: Bool, for id: UUID) {
+        selection = .login(id)
+        reportingErrors(to: $errorMessage) { try model.session.setFavorite(isFavorite, for: id) }
     }
 
-    private func delete(_ credential: Credential) {
-        reportingErrors(to: $errorMessage) { try model.session.delete(credential.id) }
+    /// The status line says what was done and offers to undo it.
+    private func make(_ change: ItemChange) {
+        let items = sections.flatMap(\.items), id = VaultItem.ID.login(change.id)
+        let isCurrent = current(in: items)?.id == id
+        reportingErrors(to: $errorMessage) {
+            try change.make(in: model.session)
+            if case .delete = change {
+                if isCurrent { selection = VaultItem.selection(afterRemoving: id, from: items) }
+            } else {
+                selection = id
+            }
+            status.show(change.message) { undo(change) }
+        }
+    }
+
+    private func undo(_ change: ItemChange) {
+        reportingErrors(to: $errorMessage) {
+            try change.undo(in: model.session)
+            selection = .login(change.id)
+        }
+        focusSearch()
+    }
+}
+
+/// The system's file picker for an import. Any file can be picked: one that cannot be imported is refused with what is
+/// supported.
+private struct ImportPicker: ViewModifier {
+    @Binding var isPresented: Bool
+    let onPick: (Result<URL, any Error>) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .fileImporter(isPresented: $isPresented, allowedContentTypes: [.data, .directory], onCompletion: onPick)
+            .fileDialogMessage("Choose a 1Password .1pux file, a 1Password 7 .1pif file or folder, a KeePass .kdbx file, or a CSV file.")
     }
 }
 #endif

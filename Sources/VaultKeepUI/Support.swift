@@ -1,11 +1,37 @@
+#if os(macOS)
+import AppKit
+#endif
 import Foundation
 import Security
 import SwiftUI
+import UniformTypeIdentifiers
 import VaultCore
 import VaultPlatform
 import VaultSync
 #if os(macOS)
 import VaultBrowser
+#endif
+
+#if os(macOS)
+// MARK: Files
+
+/// The system's save panel, on the front window; nil if the user cancels. Cancelling the task takes it down.
+@MainActor
+func chooseFileToSave(named name: String, of type: UTType) async -> URL? {
+    let panel = NSSavePanel()
+    panel.nameFieldStringValue = name
+    panel.allowedContentTypes = [type]
+    return await withTaskCancellationHandler {
+        let response = if let window = NSApp.keyWindow {
+            await panel.beginSheetModal(for: window)
+        } else {
+            await panel.begin()
+        }
+        return response == .OK ? panel.url : nil
+    } onCancel: {
+        Task { @MainActor in panel.cancel(nil) }
+    }
+}
 #endif
 
 // MARK: Errors
@@ -27,12 +53,67 @@ enum ErrorText {
             }
         }
         #endif
+        #if os(macOS)
+        if let problem = error as? FolderBackup.Problem {
+            return switch problem {
+            case .folderMissing: "VaultKeep cannot find the folder. Connect its disk, or choose the folder again."
+            case .noPermission: "VaultKeep is not allowed to write to the folder."
+            case .diskFull: "The disk of the folder is full."
+            case .nameTaken: "A file that is not VaultKeep’s copy has the name the next copy needs."
+            case .unreadable: "The copy could not be read back and opened."
+            case .noAnswer: "The folder does not answer."
+            case .vaultFile: "The vault file cannot be opened with your open vault, so it was not copied."
+            case .newerVaultFile(let format): ErrorText.message(for: VaultError.unsupportedFormat(format))
+            case .passwordChanged: ErrorText.message(for: VaultError.passwordChanged)
+            case .other(let message): message
+            }
+        }
+        #endif
         switch error {
+        case let error as OnePasswordFileError:
+            let again = "Export it from 1Password again."
+            switch error {
+            case .damagedArchive: return "This file is damaged or not a .1pux file. \(again)"
+            case .noItems: return "No item in this .1pif file can be read. \(again)"
+            case .noDataFile: return "This folder has no data.1pif file in it. Pick the .1pif file or folder 1Password 7 exported."
+            case .encrypted: return "This file is encrypted. VaultKeep imports the .1pux file as 1Password exports it, without a password."
+            case .notAnExport: return "This ZIP file has no 1Password data in it. Pick the .1pux file 1Password exported."
+            case .damagedData: return "The data in this file is damaged. \(again)"
+            case .tooLarge:
+                return "This file is too large. The limit is \(LoginImport.onePasswordDataLimit / 1_048_576) MB of data, not counting attached files."
+            case .fileTooLarge:
+                return "This file is too large. A .1pux file can be at most 4 GB, attached files included."
+            case .tooManyItems:
+                return "This file has too many items. The limit is \(LoginImport.rowLimit.formatted())."
+            }
+        case let error as KeePassFileError:
+            let instead = "save a copy of it with AES-256 or ChaCha20 as its encryption and Argon2 or AES-KDF as its key derivation, or export it as CSV, and import that."
+            switch error {
+            case .damaged: return "This KeePass file is damaged or cut short, or is not a KeePass file."
+            case .wrongKey:
+                return "Wrong password or key file. VaultKeep cannot open a file that also needs a YubiKey or another security key."
+            case .keePass1:
+                return "This is a file of KeePass 1 (.kdb). Open it in KeePass 2 or KeePassXC, save it as a .kdbx file, and import that."
+            case .version(let major, let minor):
+                return "This file has version \(major).\(minor) of the KeePass format. VaultKeep reads 3.1, 4.0 and 4.1. Save it in your KeePass app in one of these, or export it as CSV, and import that."
+            case .twofish: return "This file is encrypted with Twofish, which VaultKeep cannot read. In your KeePass app, \(instead)"
+            case .unknownCipher: return "This file is encrypted in a way VaultKeep cannot read, maybe by a KeePass plugin. In your KeePass app, \(instead)"
+            case .unknownKeyDerivation: return "This file makes its key in a way VaultKeep cannot read, maybe by a KeePass plugin. In your KeePass app, \(instead)"
+            case .unknownProtection: return "The passwords in this file are protected in a way VaultKeep cannot read. Save the file again in your KeePass app, and import that."
+            case .tooCostly: return "Opening this file takes more memory or time than VaultKeep allows. In your KeePass app, lower the key derivation settings, and import that file."
+            case .tooLarge:
+                return "This file is too large. A KeePass file can be at most \(KeePassFile.maxBytes / 1_048_576) MB, and about twice that once it is unpacked."
+            case .tooManyEntries: return "This file has too many entries or groups. The limit is \(LoginImport.rowLimit.formatted()) of each."
+            case .tooDeep: return "The groups in this file are inside each other too many times."
+            case .tooManyParts: return "This file has more than VaultKeep can import: very long text, groups or tags, or very many fields, earlier versions, websites or attached files. In your KeePass app, remove what you do not need from a copy of the file, and import that."
+            case .damagedKeyFile: return "This key file is damaged."
+            case .keyFileTooLarge: return "This key file is too large. The limit is \(KeePassKeyFile.maxBytes / 1_048_576) MB."
+            }
         case let error as ImportError:
-            let supported = "VaultKeep imports the CSV file exported by \(ImportSource.all.map(\.name).formatted(.list(type: .or))), and other CSV files whose first row names the columns."
+            let supported = "VaultKeep imports KeePass’s .kdbx files, 1Password’s .1pux and .1pif files, the CSV file exported by \(ImportSource.all.map(\.name).formatted(.list(type: .or))), and other CSV files whose first row names the columns."
             switch error {
             case .tooLarge, .tooManyRows:
-                return "This file is too large. \(supported) The limit is \(CSVImport.byteLimit / 1_048_576) MB and \(CSVImport.rowLimit.formatted()) rows."
+                return "This file is too large. \(supported) The limit is \(LoginImport.byteLimit / 1_048_576) MB and \(LoginImport.rowLimit.formatted()) rows."
             case .notText: return "This is not a UTF-8 text file. \(supported)"
             case .badQuotes(let row):
                 return "Row \(row) has a quotation mark that is not closed or not doubled, so the file cannot be read reliably."
@@ -57,15 +138,18 @@ enum ErrorText {
             case .unsupportedKDF: return "The vault file is damaged: its key settings are out of range."
             case .unsupportedFormat(let format):
                 return "This vault was written by a newer version of VaultKeep (format \(format)). Update the app."
-            case .unknownRecord: return "That login no longer exists. It may have been deleted on another device."
+            case .unknownRecord: return "That item no longer exists. It may have been deleted on another device."
             }
         case let error as VaultSession.SessionError:
             switch error {
             case .locked: return "The vault is locked. Unlock it first."
             case .noVault: return "There is no vault on this device yet."
+            case .unreachable: return "VaultKeep cannot reach its folder."
             case .vaultExists: return "This device already has a vault."
             case .needsRecovery: return "Your vault file is missing. Open a backup in the VaultKeep window."
             case .fileChanged: return "The vault file changed meanwhile. Open the backup again."
+            case .inVaultFolder: return "Choose a place outside VaultKeep’s own folder."
+            case .notAVaultFile: return VaultError.notAVaultFile
             }
         case let error as BiometricError:
             return message(for: error)
@@ -112,6 +196,7 @@ enum ErrorText {
         case .authenticationFailed, .rejectedByPeer(.authenticationFailed):
             "The devices could not verify each other. Scan the code again."
         case .vaultMismatch, .rejectedByPeer(.vaultMismatch): "This device already holds a different vault."
+        case .unsupportedVersion, .rejectedByPeer(.protocolViolation): SyncCoordinator.differentVersions
         case .rejectedByPeer(let reason): "The other device refused the connection (\(reason.rawValue))."
         case .channelClosed: "The connection closed."
         default: "Sync failed: \(error)"
@@ -242,15 +327,47 @@ struct UnusableSecretLabel: View {
 }
 
 extension Credential {
-    var displayTitle: String {
-        if !title.value.isEmpty { return title.value }
-        if let host = urls.value.lazy.compactMap({ URLMatcher.site($0)?.host }).first { return host }
-        return username.value.isEmpty ? "Untitled" : username.value
-    }
-
     var totp: TOTP? { totpSecret.value.isEmpty ? nil : TOTP(totpSecret.value) }
 
     func titleStarts(with query: SearchQuery) -> Bool { query.begins(displayTitle) }
+}
+
+extension LoginOrder {
+    var title: String {
+        switch self {
+        case .title: "Title"
+        case .dateChanged: "Date Changed"
+        // Imported and restored logins count from then, not from when they were first saved elsewhere.
+        case .dateAdded: "Date Added to VaultKeep"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .title: "textformat"
+        case .dateChanged: "pencil"
+        case .dateAdded: "calendar.badge.plus"
+        }
+    }
+}
+
+extension UserDefaults {
+    /// The order of the list of logins.
+    var loginOrder: LoginOrder {
+        get { string(forKey: "VaultKeepLoginOrder").flatMap(LoginOrder.init) ?? .title }
+        set { set(newValue.rawValue, forKey: "VaultKeepLoginOrder") }
+    }
+}
+
+/// "Sort By" with its choices, for a menu.
+struct LoginOrderPicker: View {
+    @Binding var order: LoginOrder
+
+    var body: some View {
+        Picker("Sort By", selection: $order) {
+            ForEach(LoginOrder.allCases, id: \.self) { Label($0.title, systemImage: $0.systemImage).tag($0) }
+        }
+    }
 }
 
 extension [Credential] {
@@ -275,9 +392,10 @@ extension CredentialDraft {
             if !isSame(edited[keyPath: field], original[keyPath: field]) { result[keyPath: field] = self[keyPath: field] }
         }
         func take<V: Equatable>(_ field: WritableKeyPath<CredentialDraft, V>) { take(field, isSame: ==) }
-        take(\.title); take(\.urls); take(\.notes)
+        take(\.title); take(\.urls) { $0.hasSameBytes(as: $1) }; take(\.notes)
         take(\.username) { $0.hasSameBytes(as: $1) }; take(\.password) { $0.hasSameBytes(as: $1) }
-        take(\.totpSecret); take(\.customFields); take(\.tags); take(\.favorite)
+        take(\.totpSecret); take(\.customFields); take(\.tags); take(\.favorite); take(\.archived)
+        take(\.card.holder); take(\.card.number); take(\.card.expiry); take(\.card.code); take(\.card.pin)
         return result
     }
 }
@@ -340,81 +458,73 @@ struct BiometryUnavailableNote: View {
 
 // MARK: Password strength
 
-/// A rough brute-force estimate: length times the bits of the character classes used.
-struct PasswordStrength {
-    let bits: Double
-
-    init(_ password: String) {
-        var pool = 0
-        let scalars = password.unicodeScalars
-        if scalars.contains(where: { ("a"..."z").contains($0) }) { pool += 26 }
-        if scalars.contains(where: { ("A"..."Z").contains($0) }) { pool += 26 }
-        if scalars.contains(where: { ("0"..."9").contains($0) }) { pool += 10 }
-        if scalars.contains(where: { $0.isASCII && !CharacterSet.alphanumerics.contains($0) }) { pool += 33 }
-        if scalars.contains(where: { !$0.isASCII }) { pool += 100 }
-        // Repeating one character adds nothing; count distinct characters toward length past the first few.
-        let effectiveLength = min(password.count, Set(password).count * 3)
-        bits = pool == 0 ? 0 : Double(effectiveLength) * log2(Double(pool))
-    }
-
+extension PasswordStrength {
     var label: String {
-        switch bits {
-        case ..<40: "Weak"
-        case ..<60: "Fair"
-        case ..<80: "Good"
-        default: "Strong"
+        switch level {
+        case .weak: "Weak"
+        case .fair: "Fair"
+        case .good: "Good"
+        case .strong: "Strong"
         }
     }
 
-    var color: Color {
-        switch bits {
-        case ..<40: .red
-        case ..<60: .orange
-        case ..<80: .yellow
-        default: .green
+    /// What the label rests on. The estimate says nothing about a password that is guessed first.
+    var reason: String {
+        switch guess {
+        case .commonPassword: "common password"
+        case .ownName: "username or site name"
+        case nil: "\(Int(bits)) bits"
         }
     }
 
-    var textColor: Color {
-        switch bits {
-        case ..<40: VKTextColor.danger
-        case ..<60: VKTextColor.warning
-        case ..<80: VKTextColor.caution
-        default: VKTextColor.success
+    fileprivate var color: Color {
+        switch level {
+        case .weak: .red
+        case .fair: .orange
+        case .good: .yellow
+        case .strong: .green
+        }
+    }
+
+    fileprivate var textColor: Color {
+        switch level {
+        case .weak: VKTextColor.danger
+        case .fair: VKTextColor.warning
+        case .good: VKTextColor.caution
+        case .strong: VKTextColor.success
+        }
+    }
+
+    fileprivate var segments: Int {
+        switch level {
+        case .weak: 1
+        case .fair: 2
+        case .good: 3
+        case .strong: 4
         }
     }
 }
 
 struct StrengthMeter: View {
-    let password: String
-
-    private var activeSegments: Int {
-        let bits = PasswordStrength(password).bits
-        switch bits {
-        case ..<40: return 1
-        case ..<60: return 2
-        case ..<80: return 3
-        default: return 4
-        }
-    }
+    /// Of a login where there is one: its username and site are the first guesses for its password.
+    let strength: PasswordStrength
 
     var body: some View {
-        let strength = PasswordStrength(password)
         HStack(spacing: VKSpace.xs) {
             HStack(spacing: VKSpace.xxs) {
                 ForEach(1...4, id: \.self) { index in
                     Capsule()
-                        .fill(index <= activeSegments ? strength.color : VKSurface.subtle)
+                        .fill(index <= strength.segments ? strength.color : VKSurface.subtle)
                         .frame(height: 4)
                 }
             }
-            Text("\(strength.label) · \(Int(strength.bits)) bits")
+            Text("\(strength.label) · \(strength.reason)")
                 .font(.caption.monospacedDigit().weight(.medium))
                 .foregroundStyle(strength.textColor)
                 .fixedSize()
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Password strength: \(strength.label), \(Int(strength.bits)) bits")
+        .accessibilityLabel("Password strength: \(strength.label), \(strength.reason)")
     }
 }
 
@@ -436,18 +546,23 @@ struct SecretText: View {
 struct RevealableField: View {
     let title: String
     @Binding var text: String
+    /// The text as it is written while it can be seen, where that differs: a card number in groups.
+    var shown: Binding<String>?
     let onCopy: (String) -> Bool
     @State private var revealed = false
+
+    /// Within a sentence. A name such as PIN stays as it is.
+    private var name: String { title == title.uppercased() ? title : title.lowercased() }
 
     var body: some View {
         Group {
             if revealed {
-                SecretTextField(title: title, text: $text, onCopy: onCopy)
+                SecretTextField(title: title, text: shown ?? $text, onCopy: onCopy)
             } else {
                 SecureField(title, text: $text).plainTextEntry()
             }
         }
-        .vkField(title) { RevealButton(label: title.lowercased(), isRevealed: $revealed) }
+        .vkField(title) { RevealButton(label: name, isRevealed: $revealed) }
     }
 }
 

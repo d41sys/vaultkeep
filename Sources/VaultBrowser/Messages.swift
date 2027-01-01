@@ -10,19 +10,11 @@ public enum BrowserConfiguration {
     /// Overrides the socket path for the host and the app, in debug builds only.
     public static let socketPathEnvironmentKey = "VAULTKEEP_BROWSER_SOCKET"
 
-    /// The path the app listens on.
-    public static func defaultSocketPath(appGroupID: String = SocketLocation.appGroupID,
-                                         environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
-        SocketLocation.serverPath(socketFileName, override: socketPathEnvironmentKey, appGroupID: appGroupID,
-                                  environment: environment)
-    }
-
-    /// Paths the native host tries, in order. The host has no app group of its own (the signed build embeds it
-    /// unentitled).
-    public static func hostSocketPaths(appGroupID: String = SocketLocation.appGroupID,
-                                       environment: [String: String] = ProcessInfo.processInfo.environment) -> [String] {
-        SocketLocation.clientPaths(socketFileName, override: socketPathEnvironmentKey, appGroupID: appGroupID,
-                                   environment: environment)
+    /// Where the app of this program's own kind listens: the app and the native host both use it.
+    public static func socketPath(appGroup: String? = AppGroup.current(),
+                                  environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
+        SocketLocation.path(socketFileName, override: socketPathEnvironmentKey, appGroup: appGroup,
+                            environment: environment)
     }
 }
 
@@ -34,11 +26,16 @@ public enum BrowserAction: String, Codable, Sendable, CaseIterable {
     case saveLogin = "save-login"
     case generatePassword = "generate-password"
     case copy
+    case addSite = "add-site"
+    /// Brings the open window to the front, if there is one.
+    case showPrompt = "show-prompt"
 }
 
 /// Errors are sent unsigned, so the extension treats them only as a reason to not act.
 public enum BrowserErrorCode: String, Codable, Error, Sendable {
     case appNotRunning = "app-not-running"
+    /// The native host is refused the folder of the app's socket.
+    case folderUnreachable = "folder-unreachable"
     case messageTooLarge = "message-too-large"
     case badRequest = "bad-request"
     case unknownClient = "unknown-client"
@@ -197,8 +194,32 @@ public enum BrowserPayload {
         public var url: String
         public var username: String
         public var password: String
-        public init(url: String, username: String, password: String) {
-            self.url = url; self.username = username; self.password = password
+        /// The extension can remember a `never` answer. Without it the user is not offered that answer.
+        public var offersNever: Bool?
+        public init(url: String, username: String, password: String, offersNever: Bool? = nil) {
+            self.url = url; self.username = username; self.password = password; self.offersNever = offersNever
+        }
+    }
+
+    /// `add-site`. URL of the page whose site the user wants to add to a login of their choosing.
+    public struct AddSite: Codable, Equatable, Sendable {
+        public var url: String
+        public init(url: String) { self.url = url }
+    }
+
+    /// What the new-password fields of a page say about the password, as the page wrote it. Not to be trusted.
+    public struct PageRules: Codable, Equatable, Sendable {
+        /// The longest `passwordRules` taken, in UTF-16 units, as the page counts them.
+        public static let maxTextLength = 1000
+        /// The `passwordrules` attribute.
+        public var passwordRules: String?
+        public var minLength: Int?
+        public var maxLength: Int?
+        /// The page's `passwordrules` was over `maxTextLength` and was left out.
+        public var tooLong: Bool?
+        public init(passwordRules: String? = nil, minLength: Int? = nil, maxLength: Int? = nil, tooLong: Bool? = nil) {
+            self.passwordRules = passwordRules; self.minLength = minLength
+            self.maxLength = maxLength; self.tooLong = tooLong
         }
     }
 
@@ -206,11 +227,14 @@ public enum BrowserPayload {
     /// `url` is the page the password is for, stored with it; nil where there is no web page.
     public struct GeneratePassword: Codable, Equatable, Sendable {
         public var length: Int?
+        /// The page the password is for: it is stored with the site, and a listed site's rules apply.
         public var url: String?
         /// The app puts the password on the clipboard and does not send it back.
         public var copy: Bool?
-        public init(length: Int? = nil, url: String? = nil, copy: Bool? = nil) {
-            self.length = length; self.url = url; self.copy = copy
+        /// Nil when the page states nothing.
+        public var rules: PageRules?
+        public init(length: Int? = nil, url: String? = nil, copy: Bool? = nil, rules: PageRules? = nil) {
+            self.length = length; self.url = url; self.copy = copy; self.rules = rules
         }
     }
 
@@ -254,16 +278,37 @@ public enum BrowserResult {
     }
 
     public struct SaveLogin: Codable, Equatable, Sendable {
-        public enum Outcome: String, Codable, Sendable { case saved, updated, unchanged, declined }
+        public enum Outcome: String, Codable, Sendable { case saved, updated, unchanged, declined, never }
         public var result: Outcome
-        /// The saved or updated credential; nil when declined.
+        /// The saved or updated credential; nil when nothing was saved.
         public var id: UUID?
+    }
+
+    public struct AddSite: Codable, Equatable, Sendable {
+        public enum Outcome: String, Codable, Sendable { case added, declined }
+        /// The chosen login, without its password.
+        public struct Summary: Codable, Equatable, Sendable {
+            public var id: UUID
+            public var title: String
+            public var username: String
+            public var hasTOTP: Bool
+        }
+        public var result: Outcome
+        /// Nil when the user declined: the answer then says nothing about the vault.
+        public var login: Summary?
     }
 
     public struct GeneratedPassword: Codable, Equatable, Sendable {
         /// Nil when the app copied it instead.
         public var password: String?
+        /// The password's length, only when the rules of the page or of the listed site made it another than asked for.
+        public var length: Int?
+        /// Nil for a request without rules. An app that does not read rules never sends it.
+        public var rulesIgnored: Bool?
     }
+
+    /// `show-prompt`.
+    public struct Shown: Codable, Equatable, Sendable {}
 
     /// Empty, except for a one-time code, which the extension shows.
     public struct Copied: Codable, Equatable, Sendable {

@@ -92,6 +92,28 @@ struct VKIconButton: View {
     }
 }
 
+/// A square button that shows only its symbol and opens a menu.
+struct VKIconMenu<Items: View>: View {
+    let title: String
+    let systemImage: String
+    @ViewBuilder let items: Items
+
+    var body: some View {
+        Menu {
+            items
+        } label: {
+            Label(title, systemImage: systemImage)
+                .labelStyle(.iconOnly)
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(VKIconButtonStyle(tint: .secondary))
+        .fixedSize()
+        .help(title)
+        .accessibilityLabel(title)
+    }
+}
+
 private struct VKIconButtonStyle: ButtonStyle {
     let tint: Color
     @Environment(\.isEnabled) private var isEnabled

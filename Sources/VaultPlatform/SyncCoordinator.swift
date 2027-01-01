@@ -61,6 +61,8 @@ public final class SyncCoordinator {
     public private(set) var pairedDevices: [PairedDevice] = []
     public private(set) var peers: [UUID: PeerStatus] = [:]
     public private(set) var pairingStatus = PairingStatus.idle
+    /// A device with another version of VaultKeep tried the code on show. The code stays valid: anyone nearby can send that.
+    public private(set) var hasMetOtherVersion = false
     /// Set when the Keychain could not be read or written.
     public private(set) var storageError: String?
 
@@ -158,6 +160,7 @@ public final class SyncCoordinator {
         guard session.vault != nil else { throw VaultSession.SessionError.locked }
         let invite = PairingInvite(inviter: device)
         activeInvite = invite
+        hasMetOtherVersion = false
         pairingStatus = .hosting(invite)
         transport.setPairingMode(.hosting)
     }
@@ -290,7 +293,9 @@ public final class SyncCoordinator {
         } catch {
             // The device that claimed the invite did not finish: this code is used up, so say so, unless the user
             // withdrew it.
-            if claimed, pairingStatus == .hosting(invite) { failPairing(error) }
+            if pairingStatus == .hosting(invite) {
+                if claimed { failPairing(error) } else if case SyncError.unsupportedVersion = error { hasMetOtherVersion = true }
+            }
             throw error
         }
     }
@@ -391,6 +396,7 @@ public final class SyncCoordinator {
         case .unlocked(let vault): vault.vaultID
         case .locked: throw VaultSession.SessionError.locked
         case .recovery: throw VaultSession.SessionError.vaultExists
+        case .unreachable: throw VaultSession.SessionError.unreachable
         }
     }
 
@@ -411,8 +417,13 @@ public final class SyncCoordinator {
         state.pairedDevices.values.sorted { $0.pairedAt < $1.pairedAt }
     }
 
+    /// An older version answers a newer one only that it broke the protocol.
+    public nonisolated static let differentVersions =
+        "The other device has another version of VaultKeep. Update VaultKeep on both devices."
+
     static func describe(_ error: any Error) -> String {
         switch error {
+        case SyncError.unsupportedVersion, SyncError.rejectedByPeer(.protocolViolation): differentVersions
         case SyncError.inviteExpired: "The pairing code expired. Show a new one."
         case SyncError.authenticationFailed, SyncError.rejectedByPeer(.authenticationFailed):
             "The devices could not verify each other. Scan the code again."

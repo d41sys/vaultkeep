@@ -1,21 +1,21 @@
 # vaultkeep command line reference
 
-For VaultKeep 0.1 on macOS 15 or later. See the [README](README.md#command-line) to install it.
+For VaultKeep 0.2 on macOS 15 or later. See the [README](README.md#command-line) to install it.
 
 `vaultkeep` works in two ways:
 
 - **Through the app.** It asks the running VaultKeep app, which must be unlocked with Command-line access turned on (Settings, Command Line). You approve each terminal session.
-- **From a file.** With `--vault <file>`, it reads a vault or backup file you name, with the master password. It needs no app and never writes. It does not switch to this by itself.
+- **From a file.** With `--vault <file>`, it reads a vault, backup or encrypted copy file you name, with the master password. It needs no app and never writes. It does not switch to this by itself.
 
 ## Commands
 
 | Command | What it does | Through the app | With `--vault` |
 |---|---|---|---|
 | `status` | Says whether the app is reachable and unlocked, and whether this session is approved | yes, no approval | no |
-| `list [<text>]` | Lists logins | yes | yes |
-| `get <login>` | Shows one login or one field | yes | yes |
+| `list [<text>]` | Lists logins, secure notes and cards | yes | yes |
+| `get <item>` | Shows one login, secure note or card, or one field | yes | yes |
 | `totp <login>` | Prints the current one-time code | yes | yes |
-| `copy <login>` | Copies a field to the clipboard | yes | no |
+| `copy <item>` | Copies a field to the clipboard | yes | no |
 | `add` | Saves a new login | yes | no |
 | `edit <login>` | Changes a login | yes | no |
 | `generate` | Prints a new password or passphrase | needs neither | needs neither |
@@ -23,11 +23,17 @@ For VaultKeep 0.1 on macOS 15 or later. See the [README](README.md#command-line)
 
 `vaultkeep --version` prints the version. `vaultkeep --help` and `vaultkeep help <command>` print help. `vaultkeep` without a command is wrong usage.
 
-There is no command that deletes a login, unlocks the vault or changes custom fields.
+There is no command that deletes an item, unlocks the vault or changes custom fields. Secure notes and cards can be read and copied. To add or change one, use the app.
 
-## Naming a login
+What is in Recently Deleted is never listed or found.
 
-`<login>` is the full title, ignoring case, or the login's identifier. Partial titles work only with `list`. If two logins share a title, add `--username <username>`, which ignores case and spaces around the name, or use the identifier. When more than one login matches, the command fails with code 14 and lists the matches, with identifiers, on standard error.
+The command and the app of version 0.1 do not work with those of 0.2: the command says so and exits with 1. After an update, quit VaultKeep and open it again.
+
+## Naming an item
+
+`<login>` or `<item>` is the full title, ignoring case, or the identifier. Partial titles work only with `list`. If two logins share a title, add `--username <username>`, which ignores case and spaces around the name, or use the identifier. When more than one login matches, the command fails with code 14 and lists the matches, with identifiers, on standard error.
+
+With `get` and `copy`, a login goes before a secure note or card of the same title, so a script that reads a login keeps getting that login. Use `--kind note` or `--kind card` for the other one. `copy` and `get --field` always need `--kind` to take a secure note or card by its title: if the login a script means is gone, they fail with code 13 and do not take another secret. An identifier needs no `--kind`. Items in the archive are found only with `--archived`. `totp` and `edit` find only logins that are not in the archive.
 
 ## Output
 
@@ -49,7 +55,7 @@ Vault: unlocked
 Terminal approved: no
 ```
 
-The vault is `unlocked`, `locked` or `none` (no vault yet). A damaged or missing vault file that has to be restored from a backup also shows as `locked`. Commands that need the vault then exit with 11 and say that the vault needs recovery: finish it in VaultKeep, or read a backup with `--vault`.
+The vault is `unlocked`, `locked`, `none` (no vault yet) or `unreachable` (VaultKeep cannot look into its folder, so it does not know). A damaged or missing vault file that has to be restored from a backup also shows as `locked`. Commands that need the vault then exit with 11 and say that the vault needs recovery: finish it in VaultKeep, or read a backup with `--vault`.
 
 ## lock
 
@@ -66,14 +72,18 @@ vaultkeep list
 vaultkeep list example
 vaultkeep list "example ada"
 vaultkeep list --url https://example.com
+vaultkeep list --kind card
+vaultkeep list --archived
 vaultkeep list --json
 ```
 
-Prints one login per line: title, username and first website, separated by tabs. Secret fields are never printed. `<text>` can be several words, in quotes: each must be in the title, username, websites or tags, ignoring case and accents. `--url` lists the logins Chrome would offer on that address. No match prints nothing and succeeds.
+Prints one login per line: title, username and first website, separated by tabs. A secure note or card has a fourth value, `note` or `card`; a card has the last four digits of its number in place of a username. Secret fields are never printed. `<text>` can be several words, in quotes: each must be in the title, username, websites or tags, the text of a secure note, or the name on a card or its last digits, ignoring case and accents. `--url` lists the logins Chrome would offer on that address. No match prints nothing and succeeds.
 
 | Option | Meaning |
 |---|---|
 | `--url <url>` | Only logins for this web address |
+| `--kind <kind>` | Only `login`, `note` or `card` |
+| `--archived` | The items in the archive, instead of those outside it |
 | `--json` | Print JSON |
 
 ## get
@@ -83,18 +93,22 @@ vaultkeep get "Example"
 vaultkeep get "Example" --reveal
 vaultkeep get "Example" --field username
 vaultkeep get "Example" --username ada@example.com --field password
+vaultkeep get "My card" --kind card --field number
+vaultkeep get "Wi-Fi" --kind note --field notes
 ```
 
-Without `--reveal`, the password, the one-time code and its secret, and secret custom fields are shown as `(hidden)`. `--field` prints only the value, secret or not, followed by one newline. A field with several values, such as `urls`, prints one per line.
+Without `--reveal`, the password, the one-time code and its secret, the number, security code and PIN of a card, the text of a secure note and secret custom fields are shown as `(hidden)`. `--field` prints only the value, secret or not, followed by one newline. A field with several values, such as `urls`, prints one per line.
 
 | Option | Meaning |
 |---|---|
 | `--username <username>` | Only the login with this username |
+| `--kind <kind>` | Only a `login`, `note` or `card` |
+| `--archived` | Look in the archive instead |
 | `--field <field>` | Print one field. Not with `--json` |
 | `--reveal` | Show secret fields and the current code |
 | `--json` | Print JSON |
 
-Field names: `title`, `username`, `password`, `urls`, `notes`, `tags`, `totp` (the current code), `totp-secret` and `custom:<name>`. A field without a value fails with code 13, so a script does not continue with an empty password.
+Field names: `title`, `username`, `password`, `urls`, `notes`, `tags`, `totp` (the current code), `totp-secret` and `custom:<name>`. The text of a secure note is `notes`. A card also has `holder` (the name on it), `number`, `expiry`, `code` (the security code) and `pin`. A field without a value fails with code 13, so a script does not continue with an empty password.
 
 ## totp
 
@@ -109,9 +123,10 @@ Prints the code on standard output and the seconds it has left on standard error
 ```sh
 vaultkeep copy "Example"
 vaultkeep copy "Example" --field username
+vaultkeep copy "My card" --kind card
 ```
 
-The app copies the field, the password by default. The value does not pass through the command. It is cleared like a value copied in the app. Options: `--username`, `--field`.
+The app copies the field. Without `--field` that is the password of a login, the number of a card or the text of a secure note. The value does not pass through the command. It is cleared like a value copied in the app. Options: `--username`, `--kind`, `--archived`, `--field`.
 
 ## add
 
@@ -185,20 +200,20 @@ vaultkeep list --vault ~/Library/Application\ Support/VaultKeep/vault.vaultkeep
 printf '%s\n' "$MASTER_PASSWORD" | vaultkeep get "Example" --field username --vault backup.vaultkeep --password-stdin
 ```
 
-`list`, `get` and `totp` take `--vault <file>`. The master password is asked for on the terminal, or read from standard input with `--password-stdin`. It is never taken from an argument or the environment, and never sent to the app. The file and its folder are not changed. Use this over SSH, or to read a backup when the app cannot open the vault. Backups are in `~/Library/Application Support/VaultKeep/Backups`.
+`list`, `get` and `totp` take `--vault <file>`. The master password is asked for on the terminal, or read from standard input with `--password-stdin`. It is never taken from an argument or the environment, and never sent to the app. The file and its folder are not changed. The file can be the vault, a backup or an encrypted copy saved with File, Save an Encrypted Copy. Use this over SSH, or to read a backup when the app cannot open the vault. Backups are in `~/Library/Application Support/VaultKeep/Backups` (a signed build keeps them in `~/Library/Group Containers/<team identifier>.dev.vaultkeep/Vault/Backups`).
 
 ## JSON
 
-`status`, `list`, `get` and `totp` take `--json`. Within 0.1, keys may be added but are not renamed or removed.
+`status`, `list`, `get` and `totp` take `--json`. Since 0.1, keys may be added but are not renamed or removed.
 
 | Command | Keys |
 |---|---|
 | `status` | `vault` (`unlocked`, `locked` or `none`), `grant` (true or false) |
-| `list` | `logins`: array of `id`, `title`, `username`, `urls`, `tags` |
-| `get` | `id`, `title`, `username`, `urls`, `tags`, `notes`, `custom` (array of `name`, `secret`, `value`), `hidden` (names of what was left out). With `--reveal` also `password`, `totp-secret`, `totp` |
+| `list` | `logins`, `notes` and `cards`: arrays of `id`, `kind`, `archived` (true or false), `title`, `username`, `urls`, `tags`. A card whose number is known also has `last-digits` |
+| `get` | `id`, `kind`, `archived`, `title`, `username`, `urls`, `tags`, `notes`, `custom` (array of `name`, `secret`, `value`), `hidden` (names of what was left out). A card also has `holder` and `expiry`. With `--reveal`, a login also has `password`, `totp-secret`, `totp`, and a card `number`, `code`, `pin` |
 | `totp` | `id`, `code`, `remaining` (seconds) |
 
-Secret values are left out unless you use `--reveal`. A secret custom field that has a value then has no `value` key. With `--reveal`, `password`, `totp-secret` and `totp` are always there, and are empty strings if the login has none.
+Secret values are left out unless you use `--reveal`. A secret custom field that has a value then has no `value` key, and a secure note has no `notes` key. With `--reveal`, `password`, `totp-secret` and `totp` are always there, and are empty strings if the login has none. The keys of a card are too.
 
 ```sh
 vaultkeep list --json | jq -r '.logins[].title'
@@ -211,10 +226,10 @@ vaultkeep list --json | jq -r '.logins[].title'
 | 0 | Done |
 | 1 | Failed: not saved, output or clipboard could not be written, the request or answer is too large, the file is missing or unreadable, or the app and the command are different versions |
 | 10 | VaultKeep is not running, or command-line access is off |
-| 11 | The vault is locked or needs recovery, or there is no vault yet |
+| 11 | The vault is locked or needs recovery, there is no vault yet, or its folder cannot be reached |
 | 12 | Refused, the approval timed out, another approval is open, or prompts are paused |
-| 13 | No such login or field, or a one-time-code secret that cannot be used |
-| 14 | The name matches more than one login or field |
+| 13 | No such item or field, or a one-time-code secret that cannot be used |
+| 14 | The name matches more than one item or field |
 | 15 | The login already exists |
 | 16 | Wrong master password, or a damaged or unsupported file (`--vault`) |
 | 64 | Wrong usage, including a one-time-code secret that cannot be used as input, a login left without title, username and password, or too many websites to show |

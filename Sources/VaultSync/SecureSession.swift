@@ -112,7 +112,8 @@ enum Handshake {
         case session = "vaultkeep.session.v1"
     }
 
-    static let version = 1
+    /// 2 since records have a kind, an archive and a trash: a device that knows only 1 would send them back without.
+    static let version = 2
     static let maxMessageSize = 1024
 
     struct Hello: Codable {

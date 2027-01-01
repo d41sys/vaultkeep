@@ -103,6 +103,7 @@
         username: c.username >= 0 ? inputs[c.username] : null,
         passwords: c.passwords.map((i) => inputs[i]),
         newPasswords: c.newPasswords,
+        asksForCurrent: c.asksForCurrent,
         otp: c.otp.map((i) => inputs[i]),
       };
       groups.push(group);
@@ -143,17 +144,21 @@
     el.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
-  function fillLogin(group, { username, password }) {
-    if (group.username && username) setValue(group.username, username);
-    let targets = group.passwords.filter((_, k) => !group.newPasswords[k]);
-    if (!targets.length && group.passwords.length === 1) targets = group.passwords;
-    for (const el of targets) setValue(el, password);
-    if (username && !group.username) lastUsername = username;
-    (targets[0] ?? group.username)?.focus({ preventScroll: true });
+  /** Whether anything was written. */
+  function fillLogin(group, login) {
+    const values = F.loginValues(group, login);
+    for (const [el, value] of values) setValue(el, value);
+    if (login.username && !group.username) lastUsername = login.username;
+    (F.loginPasswords(group)[0] ?? group.username)?.focus({ preventScroll: true });
+    return values.length > 0;
+  }
+
+  function newPasswordFields(group) {
+    return group.passwords.filter((_, k) => group.newPasswords[k]);
   }
 
   function fillNewPassword(group, password) {
-    group.passwords.forEach((el, k) => { if (group.newPasswords[k]) setValue(el, password); });
+    for (const el of newPasswordFields(group)) setValue(el, password);
   }
 
   function fillOTP(group, code) {
@@ -176,6 +181,7 @@
   // MARK: Inline menu
 
   const MESSAGES = {
+    'folder-unreachable': 'macOS refused Chrome’s helper access to VaultKeep’s folder.',
     'app-not-running': 'Open VaultKeep to fill passwords.',
     'locked': 'Unlock VaultKeep to fill passwords.',
     'unknown-client': 'Connect VaultKeep from the toolbar button.',
@@ -381,11 +387,28 @@
     const items = [];
     if (target.kind === 'new-password') {
       items.push(item('Generate strong password', 'Fills the new password fields', async (visible) => {
-        const r = await ask({ type: 'generate' });
+        const rules = F.pageRules(newPasswordFields(target.group).map((el) => ({
+          passwordRules: el.getAttribute('passwordrules'), minLength: el.minLength, maxLength: el.maxLength,
+        })));
+        const r = await ask({ type: 'generate', rules });
         if (!r.ok) return note(failure(r));
         if (!visible()) return;
+        // An older app makes its usual password, which the form may cut short or refuse.
+        // Only a minimum length can be seen to hold without the app.
+        const met = () => Object.keys(rules).join() === 'minLength' && r.result.password.length >= rules.minLength;
+        if (rules && r.result.rulesIgnored === undefined && !met()) {
+          return note('Nothing filled: this VaultKeep app cannot read the form’s password rules. Update VaultKeep. '
+            + 'The unused password is in Generated Passwords.');
+        }
         fillNewPassword(target.group, r.result.password);
-        hide();
+        const said = F.generatedNote(r.result);
+        // Filling moved the focus, which closed the menu.
+        if (!said || !current) return hide();
+        ui.menu.hidden = false;
+        note(said);
+        // It lies over the form, often over its submit button.
+        ui.menu.firstChild.addEventListener('click', hide);
+        place();
       }));
     }
     if (!list.ok) {
@@ -488,20 +511,24 @@
 
   // MARK: Popup fill
 
+  /** The field with the cursor, also when it got it before this script ran or inside a shadow root. */
+  function focusedField() {
+    let el = document.activeElement;
+    for (let root; el && (root = shadowRootOf(el))?.activeElement;) el = root.activeElement;
+    return el;
+  }
+
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (sender.id !== chrome.runtime.id || sender.tab || message?.type !== 'fill-request') return false;
     scan();
-    const focused = current && roles.get(current.el)?.group;
-    const group = focused
-      ?? groups.find((g) => g.passwords.some(isVisible))
-      ?? groups.find((g) => g.username && isVisible(g.username));
+    const group = F.loginGroup(groups, roles.get(focusedField())?.group, isVisible);
     if (!group) {
       sendResponse({ ok: false, error: 'no-fields' });
       return false;
     }
     ask({ type: 'credentials', id: message.id }).then((r) => {
-      if (r.ok) fillLogin(group, r.result);
-      sendResponse(r.ok ? { ok: true } : { ok: false, error: r.error });
+      if (!r.ok) return sendResponse({ ok: false, error: r.error });
+      sendResponse(fillLogin(group, r.result) ? { ok: true } : { ok: false, error: 'no-fields' });
     });
     return true;
   });
