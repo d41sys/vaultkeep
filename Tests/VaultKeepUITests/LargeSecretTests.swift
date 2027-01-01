@@ -50,7 +50,13 @@ import Testing
         #expect(characters("K\u{200C}")[0].spoken == "capital k, followed by zero width non-joiner")
         #expect(characters("©\u{200D}®").map(\.hidden) == ["U+200D"])
         // An accent is seen, and so are the parts of an emoji.
-        #expect(characters("\u{65}\u{301}👨‍👩‍👧❤️1️⃣🇻🇳👍🏽").allSatisfy { $0.hidden == nil })
+        #expect(characters("\u{65}\u{301}👨‍👩‍👧❤️1️⃣🇻🇳👍🏽🏳️‍🌈🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}").allSatisfy { $0.hidden == nil })
+        // An emoji hides what sticks to it as well as a letter does.
+        for (text, shown, hidden) in [("🔑\u{200D}", "🔑", "U+200D"), ("🔑\u{200C}", "🔑", "U+200C"), ("❤️\u{FE0F}", "❤️", "U+FE0F"),
+                                      ("👨‍👩‍👧\u{200D}", "👨‍👩‍👧", "U+200D")] {
+            #expect(characters(text).map(\.shown) == [shown])
+            #expect(characters(text).map(\.hidden) == [hidden])
+        }
     }
 
     @Test func theMainSecretOfAnItem() throws {
