@@ -294,6 +294,17 @@ async function steps() {
     expect(await values(), ['', '', ''], 'the fields');
   });
 
+  await step('A right click fills the clicked field on a page that keeps the click to itself', async () => {
+    await visit(`${mail.url}/odd`);
+    await page.rightClickField('a2');
+    await page.eval('for (const type of ["contextmenu", "pointerdown"]) document.addEventListener(type, (e) => e.stopImmediatePropagation(), true); '
+      + 'addEventListener("contextmenu", (e) => e.stopImmediatePropagation(), true)');
+    await page.rightClickField('a3');
+    await chooseInMenu('password');
+    await until(async () => await page.value('a2') || await page.value('a3'), 'nothing was filled');
+    expect([await page.value('a2'), await page.value('a3')], ['', mail.password], 'the fields');
+  });
+
   await step('A one-time code is filled', async () => {
     await visit(`${mail.url}/code`);
     await page.openMenu('code');
