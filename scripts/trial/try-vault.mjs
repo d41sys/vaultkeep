@@ -157,7 +157,8 @@ await trial.run(async () => {
     await until(async () => (await app.read()).some((e) => e.label.includes('30 days left')), 'the days left are not shown');
     await look('recently-deleted');
     await app.click('Put Back');
-    await app.find('Nothing deleted');
+    // The title and the sentence below it are one element.
+    await until(async () => (await app.read()).some((e) => e.label.startsWith('Nothing deleted')), 'the page is not empty');
     await app.click('Back');
     await search('Old Forum');
     await app.find(forum);
