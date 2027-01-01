@@ -6,7 +6,7 @@ import Testing
 @MainActor
 @Suite struct LoginItemTests {
     /// The system's list. `isBlocked`: the user turned the app off in System Settings.
-    private final class List {
+    @MainActor private final class List {
         var status = SMAppService.Status.notFound
         var isBlocked = false
         var isPlaceTemporary = false
