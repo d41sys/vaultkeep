@@ -14,7 +14,7 @@ import VaultPlatform
     }
 
     @Test(arguments: [MainWindowRequest.newLogin, .newNote, .newCard, .findItems, .paste, .importFile, .exportFile(.csv),
-                     .exportFile(.keePass), .saveCopy])
+                     .exportFile(.keePass), .saveCopy, .manageTags])
     func aRequestWaitsForTheWindowAndIsCarriedOutOnce(_ request: MainWindowRequest) async throws {
         let (_, requests) = try await unlocked()
 

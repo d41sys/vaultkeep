@@ -14,12 +14,14 @@ struct MainView: View {
         /// A new login from a generated password. Unlike after `new`, the page it was chosen on stays.
         case generated(CredentialDraft)
         case edit(Credential)
+        case copy(Credential)
 
         var id: String {
             switch self {
             case .new: "new"
             case .generated: "generated"
             case .edit(let credential): credential.id.uuidString
+            case .copy: "copy"
             }
         }
     }
@@ -31,8 +33,9 @@ struct MainView: View {
     /// Change it with `choose`, unless `choice` stays.
     @State private var selection: VaultItem.ID?
     @State private var choice = ItemChoice()
-    /// One change to several items at a time.
-    @State private var isChangingSeveral = false
+    /// The change to several items that is being saved. The next one waits for it.
+    @State private var change: Task<Void, Never>?
+    @State private var managesTags = false
     @State private var editor: EditorTarget?
     @State private var large: LargeSecret?
     @State private var isPairing = false
@@ -84,6 +87,7 @@ struct MainView: View {
                         // A page it was opened from stays.
                         if tool == nil { show($0) }
                     }
+                    case .copy(let credential): CredentialEditorView(model: model, copying: credential, onSaved: show)
                     }
                 }
                 .privacyCover()
@@ -91,6 +95,10 @@ struct MainView: View {
             .sheet(item: $large, onDismiss: focusSearch) { secret in
                 LargeSecretView(secret: secret, isLocked: model.session.vault == nil)
                     .privacyCover()
+            }
+            .sheet(isPresented: $managesTags, onDismiss: focusSearch) {
+                ManageTagsView(items: model.items, status: status, onActivity: model.session.noteActivity,
+                               onRename: renameTag, onRemove: removeTag)
             }
             .modifier(ImportPicker(isPresented: $isPickingImport, onPick: openImport))
             .sheet(isPresented: isImporting, onDismiss: focusSearch) {
@@ -113,7 +121,7 @@ struct MainView: View {
         }
     }
 
-    private var hasOpenSheet: Bool { editor != nil || large != nil || isPairing || isPickingImport || isImporting.wrappedValue
+    private var hasOpenSheet: Bool { editor != nil || large != nil || managesTags || isPairing || isPickingImport || isImporting.wrappedValue
         || isExporting.wrappedValue || model.copySaver.isChoosing }
 
     private var isImporting: Binding<Bool> {
@@ -170,6 +178,10 @@ struct MainView: View {
             saveEncryptedCopy()
         case .paste:
             open(.paste)
+        case .manageTags:
+            showsActions = false
+            goBack()
+            managesTags = true
         }
     }
 
@@ -310,7 +322,9 @@ struct MainView: View {
     /// ⌘A, before the Edit menu's Select All. Text that is typed and not selected yet comes first, as in any field.
     private var selectAllButton: some View {
         Button("Select All Items") {
-            if let text = NSApp.keyWindow?.firstResponder as? NSTextView, !text.string.isEmpty,
+            if isTagFocused {
+                (NSApp.keyWindow?.firstResponder as? NSTextView)?.selectAll(nil)
+            } else if let text = NSApp.keyWindow?.firstResponder as? NSTextView, !text.string.isEmpty,
                showsActions || text.selectedRange().length < (text.string as NSString).length {
                 text.selectAll(nil)
             } else if !showsActions {
@@ -388,6 +402,9 @@ struct MainView: View {
                     ForEach(tags, id: \.self) { Label($0, systemImage: "tag").tag(VaultFilter.tag($0)) }
                 }
                 .pickerStyle(.inline)
+            }
+            if model.items.contains(where: { !$0.tags.value.isEmpty }) {
+                Button("Manage Tags…", systemImage: "tag.square") { managesTags = true }
             }
             Divider()
             LoginOrderPicker(order: Bindable(model).loginOrder)
@@ -551,6 +568,8 @@ struct MainView: View {
             perform = { if let url = website(of: $0) { openPasswordPage(of: url) } }
         case .edit:
             perform = { editor = .edit($0) }
+        case .duplicate:
+            perform = { editor = .copy($0) }
         case .toggleFavorite:
             perform = { setFavorite(!credential.favorite.value, for: $0.id) }
         case .toggleArchive:
@@ -560,7 +579,7 @@ struct MainView: View {
                 // The next item is selected at once. Holding the keys must not delete that one too.
                 if !NSEvent.isHeldKey { make(.delete($0.id)) }
             }
-        case .putBack, .showActions:
+        case .editTags, .putBack, .showActions:
             return nil
         }
         return VKAction(title: command.title(for: credential), systemImage: command.systemImage(for: credential),
@@ -569,7 +588,7 @@ struct MainView: View {
         }
     }
 
-    private static let tagsTitle = "Add or Remove Tags…"
+    private static let tagsTitle = LoginCommand.editTags.title
 
     /// What can be done with several items at once.
     private func actions(for chosen: [Credential]) -> [VKAction] {
@@ -584,7 +603,8 @@ struct MainView: View {
                      shortcut: LoginCommand.toggleArchive.shortcut) {
                 make(.setArchived(!isArchived), of: chosen)
             },
-            VKAction(title: Self.tagsTitle, systemImage: "tag") { Task { isTagFocused = true } },
+            VKAction(title: Self.tagsTitle, systemImage: LoginCommand.editTags.systemImage,
+                     shortcut: LoginCommand.editTags.shortcut) { Task { isTagFocused = true } },
             VKAction(title: "Delete", systemImage: "trash", shortcut: LoginCommand.delete.shortcut, group: 1,
                      isDestructive: true) {
                 if !NSEvent.isHeldKey { make(.setDeleted(true), of: chosen) }
@@ -600,7 +620,9 @@ struct MainView: View {
             else { return NSSound.beep() }
             if showsActions { closeActions() }
             action.perform()
-        } else if case .login(let credential) = item, let action = action(command, for: credential) {
+            // The tags of one item are in its editor.
+        } else if case .login(let credential) = item,
+                  let action = action(command == .editTags ? .edit : command, for: credential) {
             if showsActions { closeActions() }
             action.perform()
         } else {
@@ -694,9 +716,13 @@ struct MainView: View {
     }
 
     private func undo(_ change: ItemChange) {
-        reportingErrors(to: $errorMessage) {
+        do {
             try change.undo(in: model.session)
             choose(.login(change.id))
+        } catch {
+            errorMessage = ErrorText.message(for: error)
+            // Still to be undone, once what stood in the way is gone.
+            status.show(change.message) { undo(change) }
         }
         focusSearch()
     }
@@ -719,22 +745,57 @@ struct MainView: View {
 
     private func undo(_ made: ItemEdits) {
         save(made.undo) { undone in
-            choice = ItemChoice(undone.ids)
-            if let first = undone.ids.first { selection = .login(first) }
+            // The filter or the search may hide some of them: what is not seen is not chosen either.
+            let visible = Self.logins(in: sections.flatMap(\.items)).filter(Set(undone.ids).contains)
+            choice = ItemChoice(visible)
+            if let first = visible.first { selection = .login(first) }
             focusSearch()
+        } failed: {
+            status.show(made.message) { undo(made) }
+        }
+    }
+
+    // MARK: Tags of the whole vault
+
+    /// The filter goes with the tag it shows.
+    private func renameTag(_ old: String, to new: String) {
+        changeTag(old, .renameTag(old, to: new), filter: (.tag(old), .tag(new)))
+    }
+
+    private func removeTag(_ tag: String) { changeTag(tag, .removeTag(tag), filter: (.tag(tag), .all)) }
+
+    private func changeTag(_ tag: String, _ change: ItemEdits.Change, filter move: (from: VaultFilter, to: VaultFilter)) {
+        let ids = (model.items + model.recentlyDeleted).filter { $0.tags.value.contains(tag) }.map(\.id)
+        let follows = filter == move.from
+        // Before the save, which takes the old tag out of the menu.
+        if follows { filter = move.to }
+        save(ItemEdits(change, of: ids)) { made in
+            status.show(made.message) { undoTag(made, filter: follows ? (move.to, move.from) : nil) }
+        } failed: {
+            if follows { filter = move.from }
+        }
+    }
+
+    private func undoTag(_ made: ItemEdits, filter move: (from: VaultFilter, to: VaultFilter)?) {
+        let follows = move.map { filter == $0.from } ?? false
+        if let move, follows { filter = move.to }
+        save(made.undo) { _ in } failed: {
+            if let move, follows { filter = move.from }
+            status.show(made.message) { undoTag(made, filter: move) }
         }
     }
 
     /// All of `edits` or, with an alert, none.
-    private func save(_ edits: ItemEdits, then: @escaping @MainActor (ItemEdits) -> Void) {
-        guard !isChangingSeveral else { return }
-        isChangingSeveral = true
-        Task {
-            defer { isChangingSeveral = false }
+    private func save(_ edits: ItemEdits, then: @escaping @MainActor (ItemEdits) -> Void,
+                      failed: @escaping @MainActor () -> Void = {}) {
+        let earlier = change
+        change = Task {
+            await earlier?.value
             do {
                 then(try await model.session.make(edits))
             } catch {
                 errorMessage = "Nothing was changed. \(ErrorText.message(for: error))"
+                failed()
             }
         }
     }

@@ -215,6 +215,8 @@ public final class AppModel {
 
     public func requestImport() { windowRequests.make(.importFile) }
 
+    func requestTags() { windowRequests.make(.manageTags) }
+
     public func requestExport(_ format: ItemExporter.Format) { windowRequests.make(.exportFile(format)) }
 
     /// Ignored while the vault is locked.

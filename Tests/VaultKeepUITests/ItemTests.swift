@@ -53,6 +53,32 @@ import VaultPlatform
         #expect(codes("attic").isEmpty && codes("router").isEmpty)
     }
 
+    // MARK: A copy of an item
+
+    @Test func aCopyStartsWithTheValuesButNotTheCodeOfTheFirst() throws {
+        var draft = CredentialDraft(try item("Mail"))
+        draft.password = "pw2"
+        try vault.update(item("Mail").id, to: draft)
+        let mail = try item("Mail"), copy = CredentialDraft(copying: mail)
+        #expect(copy.title == "Mail copy" && copy.username == "linh" && copy.password == "pw2" && copy.tags == ["home"])
+        #expect(copy.urls == ["https://mail.example"] && copy.totpSecret.isEmpty)
+        #expect(CredentialEditorView.leftBehind(by: mail) == "The one-time code and old passwords are not copied.")
+
+        let added = vault.add(copy)
+        #expect(added.passwordHistory.isEmpty && added.id != mail.id)
+        #expect(try item("Mail") == mail)
+    }
+
+    @Test func aCopyOfACardFromTheArchiveIsInUse() throws {
+        let copy = CredentialDraft(copying: try item("Old Card"))
+        #expect(copy.kind == .card && copy.card.number == Self.visa && !copy.archived)
+        #expect(CredentialEditorView.leftBehind(by: try item("Old Card")) == nil)
+    }
+
+    @Test func theTagsListCountsTheArchiveToo() {
+        #expect(TagUse.all(in: vault.items) == [TagUse(tag: "home", count: 2), TagUse(tag: "old", count: 1)])
+    }
+
     // MARK: Filter and search
 
     @Test func eachFilterShowsItsItemsAndOnlyTheArchiveShowsArchivedOnes() {

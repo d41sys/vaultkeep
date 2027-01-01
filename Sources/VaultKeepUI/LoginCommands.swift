@@ -4,8 +4,8 @@ import VaultCore
 
 /// What the menu bar, the action panel and the action bar can do with the item selected in the main window.
 enum LoginCommand: String, CaseIterable {
-    case copyMain, copyName, copyCode, copyExpiry, copyPIN, showLarge, openWebsite, changePassword, edit, toggleFavorite, toggleArchive,
-         putBack, delete, showActions
+    case copyMain, copyName, copyCode, copyExpiry, copyPIN, showLarge, openWebsite, changePassword, edit, duplicate, editTags,
+         toggleFavorite, toggleArchive, putBack, delete, showActions
 
     /// In the menu bar, where one title serves every kind of item.
     var title: String {
@@ -19,6 +19,8 @@ enum LoginCommand: String, CaseIterable {
         case .openWebsite: "Open Website"
         case .changePassword: "Change Password on Website"
         case .edit: "Edit Item…"
+        case .duplicate: "Duplicate Item…"
+        case .editTags: "Add or Remove Tags…"
         case .toggleFavorite: "Add to or Remove from Favorites"
         case .toggleArchive: "Archive or Unarchive"
         case .putBack: "Put Back Deleted Item"
@@ -41,12 +43,13 @@ enum LoginCommand: String, CaseIterable {
         case (.showLarge, _): "Show Password in Large Letters"
         case (.changePassword, _): "Change Password"
         case (.edit, let kind): "Edit \(kind.title)…"
+        case (.duplicate, let kind): "Duplicate \(kind.title)…"
         case (.toggleFavorite, _): item.favorite.value ? "Remove from Favorites" : "Add to Favorites"
         case (.toggleArchive, _): item.archived.value ? "Unarchive" : "Archive"
         case (.putBack, _): "Put Back"
         case (.delete, _) where item.isInTrash: "Delete Now…"
         case (.delete, let kind): "Delete \(kind.title)"
-        case (.copyExpiry, _), (.copyPIN, _), (.openWebsite, _), (.showActions, _): title
+        case (.copyExpiry, _), (.copyPIN, _), (.openWebsite, _), (.editTags, _), (.showActions, _): title
         }
     }
 
@@ -61,6 +64,8 @@ enum LoginCommand: String, CaseIterable {
         case .openWebsite: "globe"
         case .changePassword: "lock.rotation"
         case .edit: "pencil"
+        case .duplicate: "plus.square.on.square"
+        case .editTags: "tag"
         case .toggleFavorite: "star"
         case .toggleArchive: "archivebox"
         case .putBack: "arrow.uturn.backward"
@@ -89,6 +94,8 @@ enum LoginCommand: String, CaseIterable {
         case .openWebsite: .init("o", modifiers: .command)
         case .changePassword: .init("o", modifiers: [.option, .command])
         case .edit: .init("e", modifiers: .command)
+        case .duplicate: .init("d", modifiers: .command)
+        case .editTags: .init("t", modifiers: [.shift, .command])
         case .toggleFavorite: .init("f", modifiers: [.shift, .command])
         case .toggleArchive: .init("a", modifiers: [.control, .command])
         case .delete: .init("x", modifiers: .control)
@@ -100,7 +107,7 @@ enum LoginCommand: String, CaseIterable {
     var group: Int {
         switch self {
         case .copyMain, .copyName, .copyCode, .copyExpiry, .copyPIN, .showLarge, .openWebsite, .changePassword: 0
-        case .edit, .toggleFavorite, .toggleArchive: 1
+        case .edit, .duplicate, .editTags, .toggleFavorite, .toggleArchive: 1
         case .putBack, .delete, .showActions: 2
         }
     }
@@ -113,7 +120,8 @@ enum LoginCommand: String, CaseIterable {
         case .copyCode: .code
         case .copyExpiry: .expiry
         case .copyPIN: .pin
-        case .showLarge, .openWebsite, .changePassword, .edit, .toggleFavorite, .toggleArchive, .putBack, .delete, .showActions: nil
+        case .showLarge, .openWebsite, .changePassword, .edit, .duplicate, .editTags, .toggleFavorite, .toggleArchive, .putBack,
+             .delete, .showActions: nil
         }
     }
 
@@ -176,6 +184,8 @@ public struct LoginCommands: Commands {
                 Button(command.title, systemImage: command.systemImage) { model.request(command) }
                     .keyboardShortcut(command.shortcut)
             }
+            Divider()
+            Button("Manage Tags…", systemImage: "tag.square", action: model.requestTags)
         }
     }
 }

@@ -535,7 +535,10 @@ public final class UnlockedVault {
         }
         if let edits = batch.edits {
             for id in edits.ids {
-                if let item = edited(id, by: edits, stamp: stamp) { store(item) }
+                if let item = edited(id, by: edits, stamp: stamp) {
+                    clock.observe(item.lastModified)
+                    store(item)
+                }
             }
         }
         return batch.added.map { add($0, stamp: stamp) } + others

@@ -209,6 +209,42 @@ await trial.run(async () => {
     await app.find('Search items and tools', { role: 'AXTextField' });
   });
 
+  await step('A copy of a login is a second login', async () => {
+    await search('Old Forum');
+    await app.find(forum);
+    await app.menu('Duplicate Item…');
+    await app.find('New Login');
+    await look('duplicate');
+    // The username has the keyboard.
+    await app.type('2');
+    await app.click('Save Login');
+    await gone('Save Login');
+    await app.find('Old Forum copy, mai2');
+    await app.find(forum);
+    await app.menu('Delete Item');
+    await gone('Old Forum copy, mai2');
+  });
+
+  await step('A tag gets another name everywhere, until that is undone', async () => {
+    await app.menu('Manage Tags…');
+    await app.find('Tags');
+    await app.pick('personal');
+    await look('tags');
+    await app.type('\r');
+    await app.click('Name', { role: 'AXTextField' });
+    await app.menu('Select All');
+    await app.type('work');
+    await app.click('Rename');
+    await app.find('There is a tag “work” already. Every item with “personal” gets it instead.');
+    await look('tags-merge');
+    await app.click('Make One Tag');
+    await gone('personal');
+    await app.click('Undo');
+    await app.find('personal');
+    await app.click('Done');
+    await app.find('Search items and tools', { role: 'AXTextField' });
+  });
+
   await step('An archived login leaves the list until that is undone', async () => {
     await search('Old Forum');
     await app.find(forum);

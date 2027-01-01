@@ -284,6 +284,16 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
         if !isInTrash { restored = stamp }
     }
 
+    /// Changes the tags of an item in Recently Deleted. It stays there, until the same day: a later stamp on the tags alone
+    /// would take it out, and one of today on both would keep it longer.
+    mutating func setTagsInTrash(_ new: [String], node: UUID) {
+        var clock = HybridClock(node: node)
+        clock.observe(trashed.stamp)
+        let stamp = clock.now(wallMillis: 0)
+        tags = .init(value: new, stamp: stamp)
+        trashed.stamp = stamp
+    }
+
     /// Lets go of an item whose time in Recently Deleted is up. Every device makes the same record of it.
     mutating func expire() {
         expired = true

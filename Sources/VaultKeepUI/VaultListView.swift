@@ -36,11 +36,13 @@ struct VaultListView: View {
     private enum EditorTarget: Identifiable {
         case new(ItemKind)
         case edit(Credential)
+        case copy(Credential)
 
         var id: String {
             switch self {
             case .new(let kind): kind.rawValue
             case .edit(let credential): credential.id.uuidString
+            case .copy: "copy"
             }
         }
     }
@@ -103,6 +105,8 @@ struct VaultListView: View {
                     CredentialEditorView(model: model, existing: nil, prefill: CredentialDraft(kind: kind), onSaved: show)
                 case .edit(let credential):
                     CredentialEditorView(model: model, existing: credential, onSaved: show)
+                case .copy(let credential):
+                    CredentialEditorView(model: model, copying: credential, onSaved: show)
                 }
             }
             .privacyCover()
@@ -194,6 +198,7 @@ struct VaultListView: View {
             Button(credential.favorite.value ? "Remove from favorites" : "Add to favorites",
                    systemImage: credential.favorite.value ? "star.slash" : "star") { toggleFavorite(credential) }
             Button("Edit", systemImage: "pencil") { editor = .edit(credential) }
+            Button("Duplicate…", systemImage: "plus.square.on.square") { editor = .copy(credential) }
             Button(credential.archived.value ? "Unarchive" : "Archive",
                    systemImage: credential.archived.value ? "tray.and.arrow.up" : "archivebox") { toggleArchive(credential) }
             Button("Delete", systemImage: "trash", role: .destructive) { make(.delete(credential.id)) }

@@ -3,14 +3,17 @@ import UniformTypeIdentifiers
 import VaultCore
 import VaultPlatform
 
-/// Adds an item (`existing == nil`, starting from `prefill`, which says its kind) or edits one. `onSaved` receives the
-/// saved item's id.
+/// Adds an item (`existing == nil`, starting from `prefill`, which says its kind, or from a copy of `source`) or edits one.
+/// `onSaved` receives the saved item's id.
 struct CredentialEditorView: View {
     let model: AppModel
     let existingID: UUID?
     let onSaved: (UUID) -> Void
     /// What the form opened with; only fields the user changed from this are written on save.
     let original: CredentialDraft
+    /// What a copy leaves behind, or nil for anything but a copy of an item that has such a thing.
+    private let leftBehind: String?
+    private let isCopy: Bool
 
     @Environment(\.dismiss) private var dismiss
     @State private var draft: CredentialDraft
@@ -19,6 +22,8 @@ struct CredentialEditorView: View {
     @State private var showUsernameGenerator = false
     @State private var errorMessage: String?
     @FocusState private var isNumberFocused: Bool
+    /// On the field that makes a copy another item: the username of a login, the title of others.
+    @FocusState private var isCopyFocused: Bool
     #if os(macOS)
     @State private var codeImage: CodeImageImport
     @State private var isChoosingImage = false
@@ -46,10 +51,34 @@ struct CredentialEditorView: View {
         existingID = existing?.id
         self.onSaved = onSaved
         original = existing.map(CredentialDraft.init) ?? prefill
+        isCopy = false
+        leftBehind = nil
         _draft = State(initialValue: original)
         #if os(macOS)
         _codeImage = State(initialValue: CodeImageImport(session: model.session))
         #endif
+    }
+
+    init(model: AppModel, copying source: Credential, onSaved: @escaping (UUID) -> Void) {
+        self.model = model
+        existingID = nil
+        self.onSaved = onSaved
+        original = CredentialDraft(copying: source)
+        isCopy = true
+        leftBehind = Self.leftBehind(by: source)
+        _draft = State(initialValue: original)
+        #if os(macOS)
+        _codeImage = State(initialValue: CodeImageImport(session: model.session))
+        #endif
+    }
+
+    static func leftBehind(by source: Credential) -> String? {
+        switch (source.totpSecret.value.isEmpty, source.passwordHistory.isEmpty) {
+        case (true, true): nil
+        case (false, true): "The one-time code is not copied."
+        case (true, false): "Old passwords are not copied."
+        case (false, false): "The one-time code and old passwords are not copied."
+        }
     }
 
     private var kind: ItemKind { original.kind }
@@ -97,7 +126,8 @@ struct CredentialEditorView: View {
             VKPageScroll {
                 VStack(spacing: VKSpace.sm) {
                     row("Title") {
-                        TextField("Title", text: $draft.title).vkField("Title")
+                        startOfCopy(TextField("Title", text: $draft.title), if: kind != .login).vkField("Title")
+                        if let leftBehind { hint(leftBehind) }
                         if showsNoteTitleHint { hint(Self.noteTitleHint) }
                     }
                     switch kind {
@@ -181,7 +211,7 @@ struct CredentialEditorView: View {
     private var loginRows: some View {
         row("Username") {
             HStack(spacing: VKSpace.xs) {
-                TextField("Username or email", text: $draft.username)
+                startOfCopy(TextField("Username or email", text: $draft.username), if: kind == .login)
                     .textContentType(.username)
                     .plainTextEntry()
                     .vkField("Username or email")
@@ -332,6 +362,18 @@ struct CredentialEditorView: View {
     }
     #endif
 
+    /// Gives `field` the keyboard when the form opens, if the form is a copy and `isFirst`.
+    @ViewBuilder
+    private func startOfCopy(_ field: some View, if isFirst: Bool) -> some View {
+        if isCopy, isFirst {
+            field
+                .focused($isCopyFocused)
+                .focusedOnAppear($isCopyFocused)
+        } else {
+            field
+        }
+    }
+
     // MARK: Cards and notes
 
     private var numberField: some View {
@@ -426,7 +468,7 @@ struct CredentialEditorView: View {
         Section {
             TextField("Title", text: $draft.title)
             HStack {
-                TextField("Username or email", text: $draft.username)
+                startOfCopy(TextField("Username or email", text: $draft.username), if: kind == .login)
                     .textContentType(.username)
                     .plainTextEntry()
                 Button {
@@ -452,6 +494,8 @@ struct CredentialEditorView: View {
             if !draft.password.isEmpty {
                 StrengthMeter(strength: PasswordStrength(draft))
             }
+        } footer: {
+            if let leftBehind { Text(leftBehind).vkFooter() }
         }
 
         Section("Websites") {
@@ -482,7 +526,7 @@ struct CredentialEditorView: View {
 
     private var iosCardSection: some View {
         Section {
-            TextField("Title", text: $draft.title)
+            startOfCopy(TextField("Title", text: $draft.title), if: true)
             TextField("Name on card", text: $draft.card.holder)
                 .autocorrectionDisabled()
             numberField
@@ -500,7 +544,7 @@ struct CredentialEditorView: View {
 
     private var iosNoteSection: some View {
         Section {
-            TextField("Title", text: $draft.title)
+            startOfCopy(TextField("Title", text: $draft.title), if: true)
             TextField("Text", text: $draft.notes, axis: .vertical)
                 .lineLimit(6...)
                 .plainTextEntry()

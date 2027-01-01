@@ -79,6 +79,10 @@ Each can have custom fields, tags and a favorite mark.
 
 **Several items at once.** In the Mac app, hold ⌘ and click items in the list, or hold ⇧ and click or press ↑ and ↓ for a range. ⌘A selects every item the list shows. You can then archive, delete, favorite or tag all of them in one step, and Undo takes that step back for all of them.
 
+**The same again.** Choose Duplicate (⌘D) to start a new item with the values of one you have, for example a second account on the same website. Old passwords and the one-time code are not copied, and nothing is saved until you choose Save.
+
+**Tags of the whole vault.** In the Mac app, choose Manage Tags in the menu beside the search to rename a tag or remove it from every item at once, also from those in the archive and in Recently Deleted. Give it the name of another tag and, after a question, the two become one. Undo takes it back.
+
 **A username of its own.** Click Generate beside the username of a login to get random words with a number, your own address with a tag, such as `ada+k3v9xq@example.com`, or a new name at a domain of yours. No two websites then have the same one, and an unwanted mail shows which of them passed it on. A tag only works if your mail provider supports it. VaultKeep offers the address that most of your logins use.
 
 **Archive.** Put an item there that you no longer use but want to keep. It is not listed with the others, filled in or suggested, until you take it out again.

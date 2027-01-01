@@ -66,6 +66,7 @@ extension ItemEdits {
         case .setDeleted(false): "Put back \(items)"
         case .addTag(let tag): "Added “\(tag)” to \(items)"
         case .removeTag(let tag): "Removed “\(tag)” from \(items)"
+        case .renameTag(let old, let new): "Renamed “\(old)” to “\(new)” in \(items)"
         }
     }
 }
