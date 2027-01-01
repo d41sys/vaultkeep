@@ -355,6 +355,20 @@ const PAGES = { urls: ['https://*/*', 'http://*/*'], types: ['main_frame', 'sub_
 /** Off until the user turns it on. */
 const isSignInOn = async () => (await chrome.storage.local.get('signIn')).signIn === true;
 
+/**
+ * The addresses that Chrome asks about for a while, each in its tab: after Cancel, or after a site refused a login. A page
+ * that loads itself again would bring VaultKeep to the front each time. They outlive this worker, and end with Chrome.
+ */
+const LEFT_TO_CHROME = 'leftToChrome';
+const LEFT_FOR = 5 * 60_000;
+const leftToChrome = async () => {
+  const left = (await chrome.storage.session.get(LEFT_TO_CHROME))[LEFT_TO_CHROME] ?? {};
+  return Object.fromEntries(Object.entries(left).filter(([, until]) => until > Date.now()));
+};
+const leaveToChrome = async (place) => chrome.storage.session.set({
+  [LEFT_TO_CHROME]: { ...await leftToChrome(), [place]: Date.now() + LEFT_FOR },
+});
+
 /** The requests that were answered once. A site that asks again about one has refused the login. */
 const signedIn = new Set();
 
@@ -363,7 +377,12 @@ const signedIn = new Set();
  * Chrome, at once whenever the app cannot help.
  */
 async function signIn({ requestId, url, frameId, tabId, isProxy, documentLifecycle }) {
-  if (isProxy || documentLifecycle === 'prerender' || signedIn.has(requestId)) return {};
+  if (isProxy || documentLifecycle === 'prerender') return {};
+  const place = `${tabId} ${new URL(url).origin}`;
+  if (signedIn.has(requestId)) {
+    await leaveToChrome(place).catch(() => {});
+    return {};
+  }
   signedIn.add(requestId);
   const ended = new AbortController();
   const end = (request) => { if (request.requestId === requestId) ended.abort(); };
@@ -373,10 +392,13 @@ async function signIn({ requestId, url, frameId, tabId, isProxy, documentLifecyc
     if (!await isSignInOn()) return {};
     const tab = await chrome.tabs.get(tabId);
     // Nothing comes to the front for a page that is not there itself.
-    if (!tab.active) return {};
+    if (!tab.active || !(await chrome.windows.get(tab.windowId)).focused) return {};
+    if (place in await leftToChrome()) return {};
     const { login: chosen } = await call('sign-in', { url: frameURL({ tab, frameId, url }) },
       (request) => sendUntil(ended.signal, request));
-    return chosen ? { authCredentials: { username: chosen.username, password: chosen.password } } : {};
+    if (chosen) return { authCredentials: { username: chosen.username, password: chosen.password } };
+    await leaveToChrome(place);
+    return {};
   } catch {
     return {};
   } finally {
@@ -429,7 +451,10 @@ const handlers = {
   },
   /** Whether Chrome's own question for a password comes to VaultKeep first, after turning that on or off as `m.on` says. */
   'sign-in': async (m) => {
-    if (typeof m.on === 'boolean') await chrome.storage.local.set({ signIn: m.on });
+    if (typeof m.on === 'boolean') {
+      await chrome.storage.local.set({ signIn: m.on });
+      await chrome.storage.session.remove(LEFT_TO_CHROME);
+    }
     return { on: await isSignInOn() };
   },
   // From the popup and content scripts. The app stores the password with the page it is for, if that is a web page.

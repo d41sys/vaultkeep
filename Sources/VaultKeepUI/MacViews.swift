@@ -371,7 +371,7 @@ public struct BrowserRequestView: View {
                 .id(add.id)
                 .onDisappear { model.browser.answerAddSite(add.id, login: nil) }
             } else if let provider = model.browser.pendingProvider {
-                ProviderPrompt(url: provider.url) { answer in
+                ProviderPrompt(request: provider.request) { answer in
                     model.browser.answerProvider(provider.id, answer)
                     model.session.noteActivity()
                 }

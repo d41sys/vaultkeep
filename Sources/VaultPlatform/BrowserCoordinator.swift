@@ -40,8 +40,7 @@ public final class BrowserCoordinator: BrowserVaultProvider {
 
     public struct PendingProvider: Identifiable {
         public let id = UUID()
-        /// Origin of the page.
-        public let url: String
+        public let request: BrowserAddSiteRequest
         fileprivate let reply: CheckedContinuation<BrowserProvider?, Never>
     }
 
@@ -115,10 +114,10 @@ public final class BrowserCoordinator: BrowserVaultProvider {
                 self.session.noteActivity()
                 return await withCheckedContinuation { self.pendingCard = .init(request: request, reply: $0) }
             },
-            chooseProvider: { [weak self] url in
+            chooseProvider: { [weak self] request in
                 guard let self else { return nil }
                 self.session.noteActivity()
-                return await withCheckedContinuation { self.pendingProvider = .init(url: url, reply: $0) }
+                return await withCheckedContinuation { self.pendingProvider = .init(request: request, reply: $0) }
             },
             chooseSignIn: { [weak self] request in await self?.ask(request) },
             showPrompt: { [weak self] in self?.askedAgainCount += 1 },

@@ -4,19 +4,19 @@ import Testing
 @testable import VaultCore
 
 @MainActor @Suite struct AddProviderTests {
-    private func harness(_ drafts: [CredentialDraft] = [], answer: BrowserProvider?,
+    private func harness(_ drafts: [CredentialDraft] = [], answer: BrowserProvider?, asked: BrowserAddSiteRequest = .init(url: "https://club.example"),
                          meanwhile: @escaping @MainActor (Harness) -> Void = { _ in }) throws -> Harness {
         let h = try Harness(drafts)
         return h.with(BrowserService(provider: h.provider, clients: h.service.clients, approveAssociation: { _ in false },
-                                     confirmSave: { _ in .decline }, chooseProvider: { url in
-            #expect(url == "https://club.example")
+                                     confirmSave: { _ in .decline }, chooseProvider: { request in
+            #expect(request == asked)
             meanwhile(h)
             return answer
         }, now: { h.now }))
     }
 
-    private func add(_ h: Harness) async throws -> BrowserResult.AddSite {
-        try await h.send(.addProvider, BrowserPayload.AddProvider(url: "https://club.example/login?next=1"), as: BrowserResult.AddSite.self)
+    private func add(_ h: Harness, _ url: String = "https://club.example/login?next=1") async throws -> BrowserResult.AddSite {
+        try await h.send(.addProvider, BrowserPayload.AddProvider(url: url), as: BrowserResult.AddSite.self)
     }
 
     @Test func theAnswerIsSavedAndListedOnThatSiteOnly() async throws {
@@ -33,6 +33,13 @@ import Testing
         await #expect(throws: BrowserErrorCode.notFound) {
             try await h.send(.signIn, BrowserPayload.SignIn(url: "https://club.example/"), as: BrowserResult.SignIn.self)
         }
+    }
+
+    /// As when the site is added to a login: the window says what it only looks like.
+    @Test func theWindowIsToldWhichSavedSiteThePageLooksLike() async throws {
+        let h = try harness([login("Northwind", ["https://northwind.example"])], answer: nil,
+                            asked: .init(url: "https://northwlnd.example", original: "northwind.example"))
+        #expect(try await add(h, "https://northwlnd.example/login").result == .declined)
     }
 
     @Test func cancelAndALockedVaultSaveNothing() async throws {

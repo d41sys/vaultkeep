@@ -960,14 +960,15 @@ test('a card goes only to an https page of the tab\'s own site, and its number i
 });
 
 /** A connected browser on `url`. `challenge` is Chrome asking who signs in; it resolves to what Chrome is told. */
-async function askedByChrome({ on = true, url = 'https://router.example/status', active = true } = {}) {
+async function askedByChrome({ on = true, url = 'https://router.example/status', active = true, focused = true } = {}) {
   const app = fakeApp();
   app.signIn = async () => ({ login: { username: 'ada', password: 'secret' } });
   const chrome = browser(app);
   chrome.tabs = { get: async (id) => {
     if (id < 0) throw new Error('no such tab');
-    return { id, url, active };
+    return { id, url, active, windowId: 7 };
   } };
+  chrome.windows = { get: async () => ({ focused }) };
   const send = await startWorker(chrome);
   await connect(chrome);
   if (on) assert.deepEqual(await send({ type: 'sign-in', on }), { ok: true, result: { on } });
@@ -989,14 +990,15 @@ test('where Chrome would ask for a password, the login chosen in the app signs i
   // The site refused it: now Chrome asks.
   assert.deepEqual(await challenge({ requestId: 'a' }), {});
   assert.equal(asked().length, 1);
-  assert.deepEqual(await challenge({ frameId: 3, url: 'https://router.example/menu' }), signedIn);
+  assert.deepEqual(await challenge({ tabId: 2, frameId: 3, url: 'https://router.example/menu' }), signedIn);
 
-  app.signIn = async () => ({});
-  assert.deepEqual(await challenge(), {});
   for (const error of ['locked', 'not-found', 'busy', 'app-not-running']) {
     app.signIn = async () => ({ error });
-    assert.deepEqual(await challenge(), {}, error);
+    assert.deepEqual(await challenge({ tabId: 3 }), {}, error);
   }
+  // None of those was the user's own answer.
+  app.signIn = async () => ({ login: { username: 'ada', password: 'secret' } });
+  assert.deepEqual(await challenge({ tabId: 3 }), signedIn);
   assert.equal(chrome.webRequest.onErrorOccurred.listeners.length, 0);
 });
 
@@ -1010,7 +1012,46 @@ test('Chrome asks by itself for anything but the page in front and its own frame
   const behind = await askedByChrome({ active: false });
   assert.deepEqual(await behind.challenge(), {});
   assert.deepEqual(behind.asked(), []);
+  const elsewhere = await askedByChrome({ focused: false });
+  assert.deepEqual(await elsewhere.challenge(), {});
+  assert.deepEqual(elsewhere.asked(), []);
 });
+
+for (const [name, leave] of [
+  ['Cancel', async ({ app, challenge }) => {
+    const { signIn } = app;
+    app.signIn = async () => ({});
+    assert.deepEqual(await challenge(), {});
+    app.signIn = signIn;
+  }],
+  ['a login that the site refused', async ({ challenge }) => {
+    const requestId = crypto.randomUUID();
+    assert.deepEqual(await challenge({ requestId }), signedIn);
+    assert.deepEqual(await challenge({ requestId }), {});
+  }],
+]) {
+  test(`after ${name}, a page that loads itself again is left to Chrome for five minutes`, async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+    const worker = await askedByChrome(), { challenge, asked, send } = worker;
+    await leave(worker);
+    const before = asked().length;
+    assert.deepEqual(await challenge(), {});
+    assert.deepEqual(await challenge({ frameId: 3, url: 'https://router.example/menu' }), {});
+    assert.equal(asked().length, before);
+    // In that tab, for that address.
+    assert.deepEqual(await challenge({ tabId: 2 }), signedIn);
+    t.mock.timers.setTime(1_000_000 + 5 * 60_000 - 1);
+    assert.deepEqual(await challenge(), {});
+    t.mock.timers.setTime(1_000_000 + 5 * 60_000);
+    assert.deepEqual(await challenge(), signedIn);
+
+    // Turning it on in the popup asks for it now.
+    await leave(worker);
+    assert.deepEqual(await challenge(), {});
+    await send({ type: 'sign-in', on: true });
+    assert.deepEqual(await challenge(), signedIn);
+  });
+}
 
 test('signing in for Chrome is off until the popup turns it on, and off again after that', async () => {
   const { send, challenge, asked, chrome } = await askedByChrome({ on: false });

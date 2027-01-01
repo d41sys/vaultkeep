@@ -6,7 +6,7 @@ import VaultCore
 /// Asks with what the user signs in to the site of the browser's page, when it is not with a password. Nothing is chosen
 /// for the user, and no button answers to a bare Return.
 struct ProviderPrompt: View {
-    let url: String
+    let request: BrowserAddSiteRequest
     let answer: (BrowserProvider?) -> Void
     @State private var choice: String?
     @State private var other = ""
@@ -25,11 +25,19 @@ struct ProviderPrompt: View {
             } words: {
                 Text("How do you sign in here?")
                     .font(.title3.bold())
-                Text(url)
+                Text(request.url)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
+            }
+
+            if let original = request.original {
+                Label("This is not \(original), where you have a login. Its address only looks like it. Save this only if you trust this site.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(VKTextColor.warning)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             VStack(alignment: .leading, spacing: VKSpace.xs) {
@@ -62,7 +70,7 @@ struct ProviderPrompt: View {
                     .keyboardShortcut(.cancelAction)
                 Button("Save") { answer(BrowserProvider(name: name, account: account)) }
                     .buttonStyle(.vkPrimary)
-                    .keyboardShortcut(.return, modifiers: .command)
+                    .vkShortcut(.return, for: [name, account])
                     .help("Save (⌘↵)")
                     .disabled(name.isEmpty)
             }
@@ -70,6 +78,6 @@ struct ProviderPrompt: View {
         .padding(VKSpace.lg)
     }
 
-    private var host: String { URLMatcher.site(url)?.host ?? url }
+    private var host: String { URLMatcher.site(request.url)?.host ?? request.url }
 }
 #endif

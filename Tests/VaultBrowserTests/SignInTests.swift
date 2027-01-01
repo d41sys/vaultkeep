@@ -37,6 +37,19 @@ import Testing
         #expect(Set(request.logins.map(\.title.value)) == ["Router", "Guest"])
     }
 
+    /// Such an address is another device on another network, and the window warns of that.
+    @Test(arguments: [
+        ("http://192.168.1.1", true), ("https://10.0.0.5:8443", true), ("http://172.16.0.1", true), ("http://172.31.255.1", true),
+        ("http://169.254.7.7", true), ("http://router", true), ("http://nas.local", true), ("http://pi.home.arpa", true),
+        ("http://[fd12:3456::1]", true), ("http://[fe80::1]", true),
+        ("http://172.32.0.1", false), ("http://192.169.1.1", false), ("http://8.8.8.8", false), ("http://127.0.0.1", false),
+        ("http://localhost:8080", false), ("http://[::1]", false), ("http://[2001:db8::1]", false),
+        ("https://router.example", false), ("https://192.168.1.1.example", false), ("https://local.example", false),
+    ])
+    func anAddressOfTheLocalNetworkIsKnown(url: String, isLocal: Bool) {
+        #expect(BrowserSignInRequest(url: url, logins: []).isOnLocalNetwork == isLocal)
+    }
+
     /// The same rules as for any fill: nobody is asked about a page that no login is for.
     @Test(arguments: ["http://bank.test/", "https://bank.test.evil.example/", "https://empty.test/", "https://old.test/"])
     func aPageWithoutALoginIsLeftToTheBrowser(url: String) async throws {

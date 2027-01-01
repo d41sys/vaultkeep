@@ -153,8 +153,11 @@ extension ID shown in `chrome://extensions` (`chrome-extension://jnpmkdcgfenmdid
   and some company pages have no login form; Chrome opens a window of its own instead. With the switch on, VaultKeep asks
   first: it shows the address, warns if the connection is not encrypted, and lists the logins that fit. Choose one, or
   click **Cancel** and Chrome's window opens as before. Chrome's window also comes at once when no login fits, when the app
-  is closed or locked or has another question open, for a proxy, for a tab that is not in front, and when the site refuses
-  the login you chose. Only the page and frames of its own origin get a login, never a picture or a script. This needs
+  is closed or locked or has another question open, for a proxy, for a tab or a Chrome window that is not in front, and
+  when the site refuses the login you chose. After **Cancel** or such a refusal, Chrome alone asks for that address in that
+  tab for five minutes, so a page that reloads itself cannot bring VaultKeep to the front again and again; turn the switch
+  off and on to be asked sooner. Chrome keeps the login you chose until you quit Chrome, also while VaultKeep is locked. An
+  address such as `http://192.168.1.1` is another device on another network, and the app says so. Only the page and frames of its own origin get a login, never a picture or a script. This needs
   the permissions `webRequest`, by which Chrome tells the extension about such a page, and `webRequestAuthProvider`, which
   lets it answer. Chrome gives neither without access to all sites (`host_permissions`), which the extension's buttons in
   login forms need as well, so the warning Chrome shows stays the same. The extension listens to no other request.

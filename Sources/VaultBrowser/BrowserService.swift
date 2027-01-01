@@ -72,7 +72,7 @@ public enum BrowserSaveDecision: Equatable, Sendable {
     case never
 }
 
-/// What the app shows when the user asks to add the page's site to a login.
+/// What the app shows when the user asks to add the page's site to a login, or to note how they sign in there.
 public struct BrowserAddSiteRequest: Equatable, Sendable {
     /// Origin of the page, which is what gets added.
     public var url: String
@@ -115,6 +115,8 @@ public struct BrowserSignInRequest: Sendable {
 
     /// Without that, others on the network can read what is sent there.
     public var isEncrypted: Bool { url.hasPrefix("https:") }
+    /// Whether the address is one that each network gives to a device of its own, such as a router.
+    public var isOnLocalNetwork: Bool { URLMatcher.site(url).map { URLMatcher.isLocal($0.host) } ?? false }
 }
 
 /// App-side handler for extension requests. Authenticates every request (known client, HMAC, timestamp within
@@ -134,7 +136,7 @@ public final class BrowserService {
     private let confirmSave: @MainActor (BrowserSaveRequest) async -> BrowserSaveDecision
     private let chooseLogin: @MainActor (BrowserAddSiteRequest) async -> UUID?
     private let confirmCard: @MainActor (BrowserCardRequest) async -> BrowserCardDecision
-    private let chooseProvider: @MainActor (_ origin: String) async -> BrowserProvider?
+    private let chooseProvider: @MainActor (BrowserAddSiteRequest) async -> BrowserProvider?
     private let chooseSignIn: @MainActor (BrowserSignInRequest) async -> UUID?
     private let showPrompt: @MainActor () -> Void
     private let clientsDidChange: @MainActor ([BrowserClient]) -> Void
@@ -163,7 +165,7 @@ public final class BrowserService {
                 confirmSave: @escaping @MainActor (BrowserSaveRequest) async -> BrowserSaveDecision,
                 chooseLogin: @escaping @MainActor (BrowserAddSiteRequest) async -> UUID? = { _ in nil },
                 confirmCard: @escaping @MainActor (BrowserCardRequest) async -> BrowserCardDecision = { _ in .decline },
-                chooseProvider: @escaping @MainActor (_ origin: String) async -> BrowserProvider? = { _ in nil },
+                chooseProvider: @escaping @MainActor (BrowserAddSiteRequest) async -> BrowserProvider? = { _ in nil },
                 chooseSignIn: @escaping @MainActor (BrowserSignInRequest) async -> UUID? = { _ in nil },
                 showPrompt: @escaping @MainActor () -> Void = {},
                 clientsDidChange: @escaping @MainActor ([BrowserClient]) -> Void = { _ in },
@@ -465,11 +467,11 @@ public final class BrowserService {
 
     private func addProvider(_ p: BrowserPayload.AddProvider, for clientID: String) async throws(BrowserErrorCode) -> BrowserResult.AddSite {
         guard let origin = Self.webOrigin(p.url), let site = URLMatcher.site(origin) else { throw .badRequest }
-        guard provider.vault != nil else { throw .locked }
+        let original = try checkSite(.init(url: origin)).original
         try requireNoPrompt()
         itemPromptPending = true
         defer { itemPromptPending = false }
-        let chosen = await chooseProvider(origin)
+        let chosen = await chooseProvider(BrowserAddSiteRequest(url: origin, original: original))
         try requireClient(clientID)
         // The user may have locked the vault while the window was up.
         guard let vault = provider.vault else { throw .locked }

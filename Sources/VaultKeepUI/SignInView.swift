@@ -60,12 +60,16 @@ struct SignInPrompt: View {
             }
 
             if !request.isEncrypted {
-                Label("The connection is not encrypted. Others on your network can read the password.",
-                      systemImage: "exclamationmark.triangle.fill")
-                    .font(.callout)
-                    .foregroundStyle(VKTextColor.warning)
-                    .fixedSize(horizontal: false, vertical: true)
+                warning("The connection is not encrypted. Others on your network can read the password.")
             }
+            if request.isOnLocalNetwork {
+                warning("On another network, this can be the address of a different device. Sign in only if you are on the network you saved it for.")
+            }
+
+            Text("Chrome stays signed in there until you quit it, also while VaultKeep is locked.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: VKSpace.xs) {
                 Spacer()
@@ -76,12 +80,19 @@ struct SignInPrompt: View {
                 // Not a bare Return: this window comes to the front while the user may be typing elsewhere.
                 Button("Sign in") { answer(chosen?.id) }
                     .buttonStyle(.vkPrimary)
-                    .keyboardShortcut(.return, modifiers: .command)
+                    .vkShortcut(.return, for: chosen?.id)
                     .help("Sign in (⌘↵)")
                     .disabled(chosen == nil)
             }
         }
         .padding(VKSpace.lg)
+    }
+
+    private func warning(_ text: String) -> some View {
+        Label(text, systemImage: "exclamationmark.triangle.fill")
+            .font(.callout)
+            .foregroundStyle(VKTextColor.warning)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var host: String { URLMatcher.site(request.url)?.host ?? request.url }

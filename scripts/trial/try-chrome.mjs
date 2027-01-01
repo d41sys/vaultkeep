@@ -589,6 +589,13 @@ async function steps() {
     await page.close();
     await promptCloses();
 
+    // After Cancel, a page that loads itself again does not bring the app back.
+    await start('https://code.harbor.example');
+    await app.find('Choose a login to sign in with');
+    await answer('Cancel');
+    await page.send('Page.navigate', { url: 'https://code.harbor.example/private?again' });
+    await noPrompt();
+
     // A picture from another site gets nothing.
     site.signIns();
     page = await chrome.start(`${shop.url}/picture`);
