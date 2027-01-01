@@ -103,7 +103,7 @@ struct LoginImportView: View {
             ToolbarItem(placement: .confirmationAction) {
                 let count = preview.importCount(choices: importer.choices)
                 Button(importer.isSaving ? "Importing…" : count == 0 ? "Finish Without Importing"
-                       : count == 1 ? "Import 1 Login" : "Import \(count) Logins") {
+                       : count == 1 ? "Import 1 Item" : "Import \(count) Items") {
                     Task {
                         await importer.importLogins()
                         if let outcome { announce(outcome) }
@@ -175,13 +175,13 @@ struct ImportPreviewList: View {
                 }
             }
             if !preview.completions.isEmpty {
-                Section("Adds to a saved login") {
-                    explanation("Complete adds what the saved login lacks, and changes nothing it has.")
+                Section("Adds to a saved item") {
+                    explanation("Complete adds what the saved item lacks, and changes nothing it has.")
                     matches(preview.completions, all: "All completions")
                 }
             }
             if !preview.conflicts.isEmpty {
-                Section("In conflict with a saved login") {
+                Section("In conflict with a saved item") {
                     explanation("Add as new keeps both. Update takes the file’s values. The old password goes to the history, and other old values become secret fields.")
                     matches(preview.conflicts, all: "All conflicts")
                 }
@@ -190,7 +190,7 @@ struct ImportPreviewList: View {
                 Section("Not imported") {
                     if preview.attachedFiles > 0 {
                         explanation("Save the attached files from 1Password before you leave it."
-                            + (preview.attachments.isEmpty ? "" : " Each login keeps the names of its files."))
+                            + (preview.attachments.isEmpty ? "" : " Each item keeps the names of its files."))
                     }
                     OmissionRows(omitted: omitted, names: preview.names, usernames: preview.usernames,
                                  alike: preview.alikeItems)

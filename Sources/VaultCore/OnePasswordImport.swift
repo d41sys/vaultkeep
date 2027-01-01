@@ -4,6 +4,8 @@ import Foundation
 struct OnePasswordItem {
     struct Field {
         var section = ""
+        /// What 1Password calls the field, whatever the language of its title.
+        var id = ""
         var title: String
         var value: String
         var isSecret = false
@@ -16,8 +18,13 @@ struct OnePasswordItem {
         var time: Double
     }
 
-    /// Nil for a login or a password; otherwise what 1Password calls the item, which becomes a tag.
+    /// Nil for a login or a password; otherwise what 1Password calls the item, which becomes a tag unless it is a `kind`.
     var type: String?
+    var kind: ItemKind { type.flatMap { Self.kinds[$0] } ?? .login }
+    private static let kinds: [String: ItemKind] = ["secure note": .note, "credit card": .card]
+    /// The tag by which version 0.1 told an item of this kind apart.
+    static func tag(of kind: ItemKind) -> String? { kinds.first { $0.value == kind }?.key }
+
     var title = "", username = "", password = "", notes = ""
     var urls: [String] = [], tags: [String] = [], fields: [Field] = [], history: [OldPassword] = []
     var attachments: [String] = []
@@ -28,6 +35,44 @@ struct OnePasswordItem {
     /// The vault's name, if the file has more than one vault.
     var vault: String?
     var favorite = false, archived = false, trashed = false
+}
+
+extension OnePasswordItem {
+    /// Takes out of `fields` what a card has a place for. A second value for a place, and a date that is none, stay.
+    static func takeCard(from fields: inout [Field]) -> CardDetails {
+        func take(_ id: String, _ text: (String) -> String? = { $0 }) -> String {
+            // A value that was no text stands there as JSON.
+            guard let index = fields.firstIndex(where: {
+                $0.id == id && !$0.value.isEmpty && !$0.value.hasPrefix("{") && !$0.value.hasPrefix("[")
+            }),
+                  let value = text(fields[index].value)
+            else { return "" }
+            fields.remove(at: index)
+            return value
+        }
+        var card = CardDetails(holder: take("cardholder"), number: take("ccnum"), expiry: take("expiry", expiry),
+                               code: take("cvv"), pin: take("pin"))
+        if card.expiry.isEmpty, let month = fields.first(where: { $0.id == "expiry_mm" }),
+           let year = fields.first(where: { $0.id == "expiry_yy" }), let date = expiry("\(month.value)/\(year.value)") {
+            card.expiry = date
+            fields.removeAll { $0.id == "expiry_mm" || $0.id == "expiry_yy" }
+        }
+        return card
+    }
+
+    /// `2027-08`, as `addTyped` writes a month, or `8/27` or `8/2027`, as on the card. Nil for what is no month.
+    private static func expiry(_ text: String) -> String? {
+        let month: Int?, year: Substring
+        if let match = text.wholeMatch(of: /(\d{4})-(\d{2})/) {
+            (month, year) = (Int(match.2), match.1)
+        } else if let match = text.wholeMatch(of: /(\d{1,2})\/(\d{4}|\d{2})/) {
+            (month, year) = (Int(match.1), match.2)
+        } else {
+            return nil
+        }
+        guard let month, (1...12).contains(month) else { return nil }
+        return String(format: "%02d/", month) + year
+    }
 }
 
 /// What both formats say the same way. A value that is not as expected is kept as it is, in a secret field.
@@ -206,7 +251,7 @@ extension LoginImport {
     init(onePassword items: [OnePasswordItem?], outsideItems: [Omission] = [], lines: [Int]? = nil) {
         var rows: [ImportPreview.Addition] = [], unreadable: [Int] = [], empty: [Int] = [], otherCodes: [Int] = []
         var names: [Int: String] = [:], attachments: [ImportAttachment] = [], trashed: [Int] = []
-        var unknown = outsideItems
+        var unknown = outsideItems, asLogins: [Int: ImportPreview.Addition] = [:]
         let now = UInt64(Date().timeIntervalSince1970 * 1000)
         for (index, item) in items.enumerated() {
             let number = index + 1
@@ -223,52 +268,21 @@ extension LoginImport {
             // Once, however many fields of the item have the key.
             var told: Set<String> = []
             unknown += item.unknown.filter { told.insert($0).inserted }.map { .init(number, .unknown($0)) }
-            var draft = CredentialDraft(title: item.title, urls: Self.unique(item.urls.addresses),
-                                        username: item.username, password: item.password, notes: item.notes,
-                                        favorite: item.favorite)
-            var madeUpTitle = false
-            if draft.title.isEmpty, let host = draft.urls.lazy.compactMap({ URLMatcher.site($0)?.host }).first {
-                (draft.title, madeUpTitle) = (host, true)
-            }
+            let made = Self.draft(of: item, as: item.kind)
+            var draft = made.draft, madeUpTitle = made.madeUpTitle
             names[number] = draft.title.isEmpty ? "item \(number)" : draft.title
-            var tags = item.tags.flatMap(\.lines) + (item.type.map { [$0] } ?? [])
-            if let vault = item.vault { tags += vault.lines }
-            if item.archived { tags.append("archived") }
-            draft.tags = Self.unique(tags)
-
-            // A title that two fields share does not say which is which.
-            var titles: [String: Int] = [:]
-            for field in item.fields { titles[field.title, default: 0] += 1 }
-            var hasOtherCode = false, more: [String] = []
-            for field in item.fields where !field.value.isEmpty {
-                if field.isOneTimeCode {
-                    if draft.totpSecret.isEmpty, TOTP(field.value) != nil {
-                        draft.totpSecret = field.value
-                        continue
-                    }
-                    hasOtherCode = true
-                }
-                var name = field.title.isEmpty ? "Field" : field.title
-                if titles[field.title, default: 0] > 1, !field.section.isEmpty { name = "\(field.section): \(name)" }
-                guard draft.customFields.count < Self.fieldLimit else {
-                    more.append("\(name): \(field.value)")
-                    continue
-                }
-                draft.add(CustomField(name: name, value: field.value, isSecret: field.isSecret || field.isOneTimeCode))
-            }
-            var joinedFields: (field: CustomField, count: Int)?
-            if !more.isEmpty {
-                let field = CustomField(name: "More fields", value: more.joined(separator: "\n"), isSecret: true)
-                draft.add(field)
-                joinedFields = (field, more.count)
-            }
-            if hasOtherCode { otherCodes.append(number) }
-            if !item.attachments.isEmpty {
-                draft.add(CustomField(name: Self.attachmentsName, value: item.attachments.joined(separator: "\n")))
-                attachments += item.attachments.map { .init(number: number, file: $0) }
-            }
+            if made.hasOtherCode { otherCodes.append(number) }
+            attachments += item.attachments.map { .init(number: number, file: $0) }
             let (history, dropped) = Self.history(of: item, password: draft.password, now: now)
-            if draft == CredentialDraft() {
+            if item.kind != .login, draft != CredentialDraft(archived: item.archived) {
+                let old = Self.draft(of: item, as: .login)
+                asLogins[number] = .init(number: number, draft: old.draft, history: history, madeUpTitle: old.madeUpTitle,
+                                         joinedFields: old.joinedFields)
+                madeUpTitle = draft.become(item.kind)
+                rows.append(.init(number: number, draft: draft, madeUpTitle: madeUpTitle, joinedFields: made.joinedFields))
+                continue
+            }
+            if draft == CredentialDraft(archived: item.archived) {
                 guard !history.isEmpty else {
                     empty.append(number)
                     continue
@@ -276,11 +290,67 @@ extension LoginImport {
                 (draft.title, madeUpTitle) = ("Old passwords", true)
             }
             rows.append(.init(number: number, draft: draft, history: history, droppedOldPasswords: dropped,
-                              madeUpTitle: madeUpTitle, joinedFields: joinedFields))
+                              madeUpTitle: madeUpTitle, joinedFields: made.joinedFields))
         }
         self.init(sourceName: "1Password", isOwnFile: false, rows: rows, unreadable: unreadable, empty: empty,
                   keptColumns: [], leftOut: [], unusableCodes: otherCodes, names: names, trashed: trashed,
                   attachments: attachments, unknown: unknown, isFromOnePassword: true)
+        self.asLogins = asLogins
+    }
+
+    /// The values of `item`. A secure note or card `as` a login is what version 0.1 made of it, for finding it again.
+    private static func draft(of item: OnePasswordItem, as kind: ItemKind)
+        -> (draft: CredentialDraft, madeUpTitle: Bool, joinedFields: (field: CustomField, count: Int)?, hasOtherCode: Bool) {
+        var draft = CredentialDraft(title: item.title, urls: unique(item.urls.addresses), username: item.username,
+                                    password: item.password, notes: item.notes, favorite: item.favorite,
+                                    archived: item.archived)
+        var madeUpTitle = false
+        if draft.title.isEmpty, let host = draft.urls.lazy.compactMap({ URLMatcher.site($0)?.host }).first {
+            (draft.title, madeUpTitle) = (host, true)
+        }
+        var tags = item.tags.flatMap(\.lines)
+        if kind == .login, let type = item.type { tags.append(type) }
+        if let vault = item.vault { tags += vault.lines }
+        if item.archived, kind != item.kind { tags.append("archived") }
+        draft.tags = unique(tags)
+
+        var fields = item.fields
+        if kind == .card { draft.card = OnePasswordItem.takeCard(from: &fields) }
+        // A title that two fields share does not say which is which.
+        var titles: [String: Int] = [:]
+        for field in fields { titles[field.title, default: 0] += 1 }
+        var hasOtherCode = false, more: [String] = []
+        func add(_ name: String, _ value: String, secret: Bool) {
+            if draft.customFields.count < fieldLimit {
+                draft.add(CustomField(name: name, value: value, isSecret: secret))
+            } else {
+                more.append("\(name): \(value)")
+            }
+        }
+        for field in fields where !field.value.isEmpty {
+            if field.isOneTimeCode {
+                if kind == .login, draft.totpSecret.isEmpty, TOTP(field.value) != nil {
+                    draft.totpSecret = field.value
+                    continue
+                }
+                hasOtherCode = true
+            }
+            var name = field.title.isEmpty ? "Field" : field.title
+            if titles[field.title, default: 0] > 1, !field.section.isEmpty { name = "\(field.section): \(name)" }
+            add(name, field.value, secret: field.isSecret || field.isOneTimeCode)
+        }
+        // Only a login shows old passwords.
+        if kind != .login { for old in item.history where !old.password.isEmpty { add("Old password", old.password, secret: true) } }
+        var joinedFields: (field: CustomField, count: Int)?
+        if !more.isEmpty {
+            let field = CustomField(name: "More fields", value: more.joined(separator: "\n"), isSecret: true)
+            draft.add(field)
+            joinedFields = (field, more.count)
+        }
+        if !item.attachments.isEmpty {
+            draft.add(CustomField(name: attachmentsName, value: item.attachments.joined(separator: "\n")))
+        }
+        return (draft, madeUpTitle, joinedFields, hasOtherCode)
     }
 
     /// The old passwords of `item`, newest first, each stamped with when it was set: when the one before it stopped
