@@ -1,6 +1,6 @@
 import Foundation
 
-/// VaultKeep's own CSV file: every field of a login, one login per row. `ImportSource.vaultKeep` reads it back.
+/// VaultKeep's own CSV file: every field of an item, one item per row. `ImportSource.vaultKeep` reads it back.
 public enum CSVExport {
     /// The first six have the names Apple Passwords uses, so that other programs can read them.
     static let columns: [(field: ImportField, name: String)] = [
@@ -9,14 +9,26 @@ public enum CSVExport {
         (.customFields, "Custom Fields"),
     ]
 
+    /// Each is only written if an item has something in it, so a file of logins in use is the one older versions write
+    /// and read.
+    static let itemColumns: [(field: ImportField, name: String)] = [
+        (.kind, "Kind"), (.archived, "Archived"), (.cardHolder, "Name on Card"), (.cardNumber, "Card Number"),
+        (.cardExpiry, "Expiry"), (.cardCode, "Security Code"), (.cardPIN, "PIN"),
+    ]
+
     /// UTF-8, quoted as RFC 4180 has it. Values are written as they are, also a leading `=`.
-    public static func data(_ logins: [Credential]) throws -> Data {
+    public static func data(_ items: [Credential]) throws -> Data {
         let json = JSONEncoder()
         json.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         var file = Data()
+        let columns = try columns + itemColumns.filter { column in
+            try items.contains { item in
+                try column.field == .kind ? item.kind != .login : !value(column.field, of: item, json).isEmpty
+            }
+        }
         append(columns.map(\.name), to: &file)
-        for login in logins {
-            append(try columns.map { try value($0.field, of: login, json) }, to: &file)
+        for item in items {
+            append(try columns.map { try value($0.field, of: item, json) }, to: &file)
         }
         return file
     }
@@ -35,6 +47,10 @@ public enum CSVExport {
         case .customFields:
             login.customFields.value.isEmpty ? ""
                 : String(decoding: try json.encode(login.customFields.value), as: UTF8.self)
+        case .kind: login.kind.rawValue
+        case .archived: login.archived.value ? "1" : ""
+        case .cardHolder, .cardNumber, .cardExpiry, .cardCode, .cardPIN:
+            field.ofCard.flatMap { login.card?.details[keyPath: $0] } ?? ""
         }
     }
 

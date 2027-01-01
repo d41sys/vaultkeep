@@ -38,8 +38,8 @@ import Testing
     private func login(_ line: String) throws -> Credential {
         let vault = try vault()
         vault.apply(try preview([line]).batch(choices: [:]))
-        #expect(vault.credentials.count == 1)
-        return try #require(vault.credentials.first)
+        #expect(vault.items.count == 1)
+        return try #require(vault.items.first)
     }
 
     private func omitted(_ lines: [String]) throws -> [Omission] { try preview(lines).notImported(choices: [:]) }
@@ -116,7 +116,7 @@ import Testing
     }
 
     @Test(arguments: [
-        ("wallet.financial.CreditCard", "credit card"), ("securenotes.SecureNote", "secure note"),
+        ("wallet.financial.BankAccountUS", "bank account"),
         ("identities.Identity", "identity"), ("wallet.computer.Router", "wireless router"),
         ("wallet.government.SsnUS", "social security number"), ("something.New", "something.New"),
     ])
@@ -125,6 +125,12 @@ import Testing
 
         #expect(login.tags.value == [tag])
         #expect(login.username.value.isEmpty && login.password.value.isEmpty)
+    }
+
+    @Test func aSecureNoteIsASecureNote() throws {
+        let note = try login(item("securenotes.SecureNote", title: "Nhà", secure: #""notesPlain":"n""#))
+
+        #expect(note.kind == .note && note.title.value == "Nhà" && note.notes.value == "n" && note.tags.value.isEmpty)
     }
 
     /// A card holds its values in the sections and a second time beside them.
@@ -139,10 +145,18 @@ import Testing
             + #""ccnum":"4111111111111111","cvv":"999","expiry_mm":"11","expiry_yy":"2019","bank":"Northwind","#
             + #""reg_code":"R-1","count":3,"note":"""#))
 
+        #expect(login.card?.details == CardDetails(number: "4111111111111111", expiry: "11/2019", code: "032"))
         #expect(login.customFields.value == [
-            secret("number", "4111111111111111"), secret("verification number", "032"), plain("expiry date", "2019-11"),
             secret("bank", "Northwind"), secret("count", "3"), secret("cvv", "999"), secret("reg_code", "R-1"),
         ])
+    }
+
+    @Test func aCardIsReadFromTheValuesBesideTheSectionsAlone() throws {
+        let card = try login(item("wallet.financial.CreditCard", secure: #""cardholder":"BOB","ccnum":"4111111111111111","#
+            + #""cvv":"032","pin":"9","expiry_mm":"8","expiry_yy":"2027""#))
+
+        #expect(card.card?.details == CardDetails(holder: "BOB", number: "4111111111111111", expiry: "08/2027", code: "032", pin: "9"))
+        #expect(card.customFields.value.isEmpty)
     }
 
     @Test func aUsernameBesideTheSectionsIsNotLost() throws {
