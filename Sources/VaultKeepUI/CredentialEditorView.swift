@@ -16,6 +16,7 @@ struct CredentialEditorView: View {
     @State private var draft: CredentialDraft
     @State private var newTag = ""
     @State private var showGenerator = false
+    @State private var showUsernameGenerator = false
     @State private var errorMessage: String?
     @FocusState private var isNumberFocused: Bool
     #if os(macOS)
@@ -133,6 +134,12 @@ struct CredentialEditorView: View {
             PasswordGeneratorView(model: model) { draft.password = $0 }
                 .privacyCover()
         }
+        .sheet(isPresented: $showUsernameGenerator) {
+            UsernameGeneratorView(model: model, username: draft.username, website: draft.urls.first { !$0.isEmpty }) {
+                draft.username = $0
+            }
+            .privacyCover()
+        }
         .onChange(of: draft) { model.session.noteActivity() }
         .onChange(of: newTag) { model.session.noteActivity() }
         .onChange(of: draft.totpSecret) {
@@ -173,10 +180,15 @@ struct CredentialEditorView: View {
     @ViewBuilder
     private var loginRows: some View {
         row("Username") {
-            TextField("Username or email", text: $draft.username)
-                .textContentType(.username)
-                .plainTextEntry()
-                .vkField("Username or email")
+            HStack(spacing: VKSpace.xs) {
+                TextField("Username or email", text: $draft.username)
+                    .textContentType(.username)
+                    .plainTextEntry()
+                    .vkField("Username or email")
+                Button("Generate…") { showUsernameGenerator = true }
+                    .buttonStyle(.vkSecondary)
+                    .accessibilityLabel("Generate a username")
+            }
         }
         row("Password") {
             HStack(spacing: VKSpace.xs) {
@@ -397,6 +409,12 @@ struct CredentialEditorView: View {
                 PasswordGeneratorView(model: model) { draft.password = $0 }
                     .privacyCover()
             }
+            .sheet(isPresented: $showUsernameGenerator) {
+                UsernameGeneratorView(model: model, username: draft.username, website: draft.urls.first { !$0.isEmpty }) {
+                    draft.username = $0
+                }
+                .privacyCover()
+            }
             .onChange(of: draft) { model.session.noteActivity() }
             .onChange(of: newTag) { model.session.noteActivity() }
             .errorAlert($errorMessage)
@@ -407,9 +425,19 @@ struct CredentialEditorView: View {
     private var iosLoginSections: some View {
         Section {
             TextField("Title", text: $draft.title)
-            TextField("Username or email", text: $draft.username)
-                .textContentType(.username)
-                .plainTextEntry()
+            HStack {
+                TextField("Username or email", text: $draft.username)
+                    .textContentType(.username)
+                    .plainTextEntry()
+                Button {
+                    showUsernameGenerator = true
+                } label: {
+                    Image(systemName: "wand.and.stars")
+                }
+                .buttonStyle(.borderless)
+                .help("Generate a username")
+                .accessibilityLabel("Generate a username")
+            }
             HStack {
                 RevealableField(title: "Password", text: $draft.password) { model.copy($0) }
                 Button {

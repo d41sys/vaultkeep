@@ -161,6 +161,13 @@ enum ErrorText {
             #else
             return "Sync is off. Turn it on in Devices first."
             #endif
+        case let error as UsernameGenerator.Failure:
+            switch error {
+            case .invalidAddress: return "This is not an email address, such as name@example.com."
+            case .invalidDomain: return "This is not a domain, such as example.com."
+            case .publicProvider(let domain):
+                return "Everyone can have an address at \(domain), so this one may belong to someone else. Use a domain of your own."
+            }
         case let error as PasswordGenerator.Failure:
             switch error {
             case .invalidLength: return "Choose a length of at least 1."

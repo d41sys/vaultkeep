@@ -238,6 +238,28 @@ await trial.run(async () => {
     await app.unlock();
   });
 
+  await step('A username is generated, and Cancel leaves it as it was', async () => {
+    const generated = async () => (await app.read()).flatMap((e) => [e.label, e.value]).find((text) => /^[a-z]+\d{4}$/.test(text));
+    const username = async () => (await app.find('Username or email', { role: 'AXTextField' })).value;
+    await app.menu('New Login');
+    await app.click('Title', { role: 'AXTextField' });
+    await app.type('Newsletter');
+    await app.click('Generate a username');
+    const first = await until(generated, 'no username was made');
+    await app.click('Regenerate');
+    const second = await until(async () => { const text = await generated(); return text !== first && text; }, 'the username stayed the same');
+    await look('generate-username');
+    await app.click('Use Username');
+    await until(async () => await username() === second, 'the username was not taken');
+    await app.click('Generate a username');
+    await until(generated, 'no username was made the second time');
+    await app.click('Cancel');
+    await gone('Use Username');
+    expect(await username(), second, 'the username');
+    await app.click('Save Login');
+    await gone('Save Login');
+  });
+
   await step('An encrypted copy is saved', async () => {
     await app.picks(files);
     await app.menu('Save an Encrypted Copy…');
