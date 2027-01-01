@@ -120,6 +120,19 @@ async function promptCloses() {
   await until(async () => !(await app.read()).some((e) => e.window === 'Browser Request'), 'the app\'s prompt did not close');
 }
 
+/**
+ * Chooses an item of VaultKeep's menu in Chrome's right-click menu, which cannot be used here. Like the shortcut, it would
+ * let the extension see the page, which the toolbar button does as well.
+ */
+async function chooseInMenu(menuItemId) {
+  await (await chrome.popup()).close();
+  await chrome.worker(`chrome.tabs.query({ active: true }).then((tabs) => {
+    const tab = tabs.find((t) => t.url);
+    if (!tab) throw new Error('the page is not visible to the extension');
+    chrome.contextMenus.onClicked.dispatch({ menuItemId: '${menuItemId}', editable: true, frameId: 0, pageUrl: tab.url }, tab);
+  })`);
+}
+
 const badge = () => chrome.worker('chrome.action.getBadgeText({})');
 
 async function steps() {
@@ -219,6 +232,29 @@ async function steps() {
     })`);
     await until(() => page.value('password'), 'nothing was filled');
     expect([await page.value('username'), await page.value('password')], [mail.username, mail.password], 'the filled fields');
+  });
+
+  await step('A right click fills that field and no other, also one without a name or hint', async () => {
+    const values = () => Promise.all(['a1', 'a2', 'a3'].map((name) => page.value(name)));
+    await visit(`${mail.url}/odd`);
+    await page.rightClickField('a2');
+    await chooseInMenu('username');
+    await until(() => page.value('a2'), 'nothing was filled');
+    await page.rightClickField('a3');
+    await chooseInMenu('password');
+    await until(() => page.value('a3'), 'nothing was filled');
+    expect(await values(), ['', mail.username, mail.password], 'the fields');
+    // This one shows its text.
+    await page.rightClickField('a1');
+    await chooseInMenu('password');
+    await page.pick('Do not fill');
+    expect(await values(), ['', mail.username, mail.password], 'the fields');
+    await page.rightClickField('a1');
+    await chooseInMenu('password');
+    await look('visible-field');
+    await page.pick('Fill it anyway');
+    await until(() => page.value('a1'), 'nothing was filled');
+    expect(await values(), [mail.password, mail.username, mail.password], 'the fields');
   });
 
   await step('A one-time code is filled', async () => {

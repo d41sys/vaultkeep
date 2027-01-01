@@ -69,6 +69,7 @@ function browser(app, local = area(), session = area()) {
   return {
     storage: { local, session },
     commands: { onCommand: { addListener(listener) { this.press = listener; } } },
+    contextMenus: { onClicked: { addListener(listener) { this.click = listener; } } },
     action: {
       badge: '',
       opened: [],
@@ -463,7 +464,7 @@ async function onShop({ saved = [alice], approve = true } = {}) {
     query: async () => [{ id: page.active, url: page.url }],
     sendMessage: async (tabId, message, { frameId }) => {
       if (!page.form) return { ok: false, error: 'no-fields' };
-      page.filled.push({ tabId, frameId, id: message.id });
+      page.filled.push({ tabId, frameId, id: message.id, ...(message.kind && { kind: message.kind }) });
       return { ok: true };
     },
   };
@@ -471,7 +472,9 @@ async function onShop({ saved = [alice], approve = true } = {}) {
   if (approve) await connect(chrome);
   // Chrome ignores what the listener returns; here it says when the key press has been dealt with.
   const press = () => chrome.commands.onCommand.press(Object.keys(manifest.commands)[0], { id: 1, windowId: 9, url: page.url });
-  return { app, chrome, page, send, press };
+  const choose = (menuItemId, frame = { frameId: 0 }) => chrome.contextMenus.onClicked.click(
+    { menuItemId, pageUrl: page.url, editable: true, ...frame }, { id: 1, windowId: 9, url: page.url });
+  return { app, chrome, page, send, press, choose };
 }
 
 test('the shortcut fills the only login into the top frame, without opening the popup', async () => {
@@ -526,13 +529,78 @@ test('no message from a page or content script presses the shortcut', async () =
   const { app, chrome, page } = await onShop();
   const asked = app.seen.length;
   const sender = { id: 'ext', tab: { id: 1, url: page.url }, frameId: 0, url: page.url };
-  for (const type of [...Object.keys(manifest.commands), 'command', 'popup-fill']) {
+  for (const type of [...Object.keys(manifest.commands), 'command', 'popup-fill', 'field-request', 'password']) {
     assert.equal(chrome.listener({ type, command: 'fill-login', tabId: 1, id: 'id-1' }, sender, () => {}), false, type);
   }
   await settle();
   assert.equal(app.seen.length, asked);
   assert.deepEqual(page.filled, []);
   assert.deepEqual(chrome.action.opened, []);
+});
+
+const bob = { ...alice, id: 'id-2', username: 'bob', hasTOTP: false };
+
+test('a right click fills the site\'s only login, or a new password, into the field of that frame', async () => {
+  const { chrome, page, choose } = await onShop({ saved: [{ ...alice, hasTOTP: true }] });
+  const inside = { frameId: 4, frameUrl: 'https://shop.example/inner' };
+  await choose('username');
+  await choose('password', inside);
+  await choose('code');
+  await choose('new-password', inside);
+  assert.deepEqual(page.filled, [
+    { tabId: 1, frameId: 0, id: 'id-1', kind: 'username' }, { tabId: 1, frameId: 4, id: 'id-1', kind: 'password' },
+    { tabId: 1, frameId: 0, id: 'id-1', kind: 'code' }, { tabId: 1, frameId: 4, id: undefined, kind: 'new-password' },
+  ]);
+  assert.deepEqual(chrome.action.opened, []);
+});
+
+test('with several logins the popup asks which one goes into the right-clicked field', async () => {
+  const { chrome, page, send, choose } = await onShop({ saved: [alice, bob] });
+  await choose('password', { frameId: 4, frameUrl: 'https://shop.example/inner' });
+  assert.deepEqual([page.filled, chrome.action.opened], [[], [{ windowId: 9 }]]);
+  const { field, logins } = (await send({ type: 'popup-list', tabId: 1 })).result;
+  assert.deepEqual(logins.map((l) => l.username), ['alice', 'bob']);
+  await send({ type: 'popup-fill', tabId: 1, id: 'id-2', field });
+  assert.deepEqual(page.filled, [{ tabId: 1, frameId: 4, id: 'id-2', kind: 'password' }]);
+  // The next popup is an ordinary one.
+  assert.equal((await send({ type: 'popup-list', tabId: 1 })).result.field, undefined);
+});
+
+test('a right click for a code looks only at the logins that have one', async () => {
+  const one = await onShop({ saved: [{ ...alice, hasTOTP: true }, bob] });
+  await one.choose('code');
+  assert.deepEqual(one.page.filled, [{ tabId: 1, frameId: 0, id: 'id-1', kind: 'code' }]);
+  const none = await onShop({ saved: [bob] });
+  await none.choose('code');
+  assert.deepEqual([none.page.filled, none.chrome.action.opened.length], [[], 1]);
+  assert.equal((await none.send({ type: 'popup-list', tabId: 1 })).result.notice, 'no-code');
+});
+
+test('a right click in a frame of another site is refused before the app is asked', async () => {
+  for (const kind of ['password', 'new-password']) {
+    const { app, page, send, choose } = await onShop();
+    const asked = app.seen.length;
+    await choose(kind, { frameId: 4, frameUrl: 'https://ads.example/' });
+    assert.deepEqual([page.filled, app.seen.length], [[], asked]);
+    assert.equal((await send({ type: 'popup-list', tabId: 1 })).result.notice, 'cross-origin-frame');
+  }
+});
+
+test('a right click fills nothing without a login, with a locked vault or on a tab that moved on', async () => {
+  const empty = await onShop({ saved: [] });
+  await empty.choose('password');
+  assert.deepEqual([empty.page.filled, empty.chrome.action.opened.length], [[], 1]);
+  const locked = await onShop();
+  locked.app.state = 'locked';
+  await locked.choose('password');
+  assert.deepEqual([locked.page.filled, locked.chrome.action.opened.length], [[], 1]);
+  const moved = await onShop();
+  moved.app.logins = async () => {
+    moved.page.url = 'https://shop.example/other';
+    return [alice];
+  };
+  await moved.choose('password');
+  assert.deepEqual([moved.page.filled, moved.chrome.action.opened], [[], []]);
 });
 
 /** A connected browser whose user picks "Never for this site" at every prompt. `never` lists what was stored. */

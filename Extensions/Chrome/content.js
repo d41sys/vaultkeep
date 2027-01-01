@@ -222,6 +222,7 @@
     'host-not-installed': 'Click Connect Chrome in VaultKeep’s Settings, Browser.',
     'not-found': 'That login is no longer available.',
     'save-failed': 'VaultKeep could not save the password, so none was generated.',
+    'no-password': 'This login has no password.',
   };
 
   const CARD_MESSAGES = {
@@ -389,11 +390,23 @@
     if (supportsPopover && ui.host.isConnected && ui.host.matches(':popover-open')) ui.host.hidePopover();
   }
 
-  function note(text) {
+  function noteItem(text) {
     const li = document.createElement('li');
     li.className = 'note';
     li.textContent = text;
-    ui.menu.replaceChildren(li);
+    return li;
+  }
+
+  function note(text) {
+    ui.menu.replaceChildren(noteItem(text));
+  }
+
+  /** `note` for something that stays until it is clicked away: it lies over the form, often over its submit button. */
+  function stayingNote(text) {
+    ui.menu.hidden = false;
+    note(text);
+    ui.menu.firstChild.addEventListener('click', hide);
+    place();
   }
 
   function item(title, subtitle, onPick) {
@@ -422,6 +435,26 @@
     return messages[response.error] ?? 'VaultKeep is unavailable right now.';
   }
 
+  /** Has the app make a password for `fields`: { password, said }, or only what to say if there is none to fill. */
+  async function newPassword(fields) {
+    const rules = F.pageRules(fields.map((el) => ({
+      passwordRules: el.getAttribute('passwordrules'), minLength: el.minLength, maxLength: el.maxLength,
+    })));
+    const r = await ask({ type: 'generate', rules });
+    if (!r.ok) return { said: failure(r) };
+    const { password, rulesIgnored } = r.result;
+    // An older app makes its usual password, which the form may cut short or refuse.
+    // Only a minimum length can be seen to hold without the app.
+    const met = () => Object.keys(rules).join() === 'minLength' && password.length >= rules.minLength;
+    if (rules && rulesIgnored === undefined && !met()) {
+      return {
+        said: 'Nothing filled: this VaultKeep app cannot read the form’s password rules. Update VaultKeep. '
+          + 'The unused password is in Generated Passwords.',
+      };
+    }
+    return { password, said: F.generatedNote(r.result) };
+  }
+
   async function openMenu() {
     const target = current;
     ui.menu.hidden = false;
@@ -431,28 +464,12 @@
     const items = [];
     if (target.kind === 'new-password') {
       items.push(item('Generate strong password', 'Fills the new password fields', async (visible) => {
-        const rules = F.pageRules(newPasswordFields(target.group).map((el) => ({
-          passwordRules: el.getAttribute('passwordrules'), minLength: el.minLength, maxLength: el.maxLength,
-        })));
-        const r = await ask({ type: 'generate', rules });
-        if (!r.ok) return note(failure(r));
+        const { password, said } = await newPassword(newPasswordFields(target.group));
+        if (!password) return note(said);
         if (!visible()) return;
-        // An older app makes its usual password, which the form may cut short or refuse.
-        // Only a minimum length can be seen to hold without the app.
-        const met = () => Object.keys(rules).join() === 'minLength' && r.result.password.length >= rules.minLength;
-        if (rules && r.result.rulesIgnored === undefined && !met()) {
-          return note('Nothing filled: this VaultKeep app cannot read the form’s password rules. Update VaultKeep. '
-            + 'The unused password is in Generated Passwords.');
-        }
-        fillNewPassword(target.group, r.result.password);
-        const said = F.generatedNote(r.result);
+        fillNewPassword(target.group, password);
         // Filling moved the focus, which closed the menu.
-        if (!said || !current) return hide();
-        ui.menu.hidden = false;
-        note(said);
-        // It lies over the form, often over its submit button.
-        ui.menu.firstChild.addEventListener('click', hide);
-        place();
+        if (said && current) stayingNote(said); else hide();
       }));
     }
     if (!list.ok) {
@@ -517,6 +534,8 @@
 
   document.addEventListener('focusin', (e) => {
     const el = eventTarget(e);
+    // Back from the toolbar popup, which took the focus: what we say at this field stays.
+    if (current?.el === el && current.kind === 'picked' && !ui.menu.hidden) return;
     const role = roles.get(el);
     if (role) show(el, role);
   }, true);
@@ -572,7 +591,7 @@
     if (group) capture(group, e);
   }
 
-  // MARK: Popup fill
+  // MARK: Popup and right-click fill
 
   /** The field with the cursor, also when it got it before this script ran or inside a shadow root. */
   function focusedField() {
@@ -581,8 +600,81 @@
     return el;
   }
 
+  const PICKABLE_TYPES = new Set([...FILLABLE_TYPES, 'search', 'url', 'textarea']);
+
+  /** Whether `el` shows dots for what is typed. */
+  function isMasked(el) {
+    return el.type === 'password' || !['', 'none', undefined].includes(getComputedStyle(el).webkitTextSecurity);
+  }
+
+  /** Opens our menu at a field, which need not be one we recognise, so without the icon. */
+  function openAt(el) {
+    promote();
+    current = { el, kind: 'picked' };
+    ui.icon.hidden = true;
+    ui.menu.hidden = false;
+    place();
+  }
+
+  /**
+   * Fills the field that was right-clicked: Chrome gives it the focus. No other field changes, unless each digit of a
+   * code has a box of its own.
+   */
+  async function fillPicked(el, kind, id, visible = () => true) {
+    let value;
+    let said;
+    if (kind === 'new-password') {
+      ({ password: value, said } = await newPassword([el]));
+      if (!value) {
+        openAt(el);
+        stayingNote(said);
+        return { ok: true };
+      }
+    } else {
+      const r = await ask(kind === 'code' ? { type: 'totp', id } : { type: 'credentials', id });
+      if (!r.ok) return r;
+      value = kind === 'code' ? r.result.code : r.result[kind];
+      if (!value) return { ok: false, error: `no-${kind}` };
+    }
+    if (!el.isConnected || !visible()) return { ok: false, error: 'no-field' };
+    const role = roles.get(el);
+    if (kind === 'code' && role?.kind === 'otp' && el.maxLength === 1) fillOTP(role.group, value);
+    else setValue(el, value);
+    if (kind === 'username') lastUsername = value;
+    hide();
+    if (said) {
+      openAt(el);
+      stayingNote(said);
+    }
+    return { ok: true };
+  }
+
+  async function fieldRequest({ kind, id }) {
+    scan();
+    const el = focusedField();
+    if (!el || !PICKABLE_TYPES.has(el.type) || el.disabled || el.readOnly) return { ok: false, error: 'no-field' };
+    if (kind === 'username' || kind === 'code' || isMasked(el)) return fillPicked(el, kind, id);
+    openAt(el);
+    ui.menu.replaceChildren(
+      noteItem('This field shows what is in it. Anyone who sees your screen could read the password.'),
+      item('Fill it anyway', undefined, async (visible) => {
+        const r = await fillPicked(el, kind, id, visible);
+        if (!r.ok) note(failure(r));
+      }),
+      item('Do not fill', undefined, hide),
+    );
+    place();
+    menuShownAt = performance.now();
+    return { ok: true };
+  }
+
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-    if (sender.id !== chrome.runtime.id || sender.tab || message?.type !== 'fill-request') return false;
+    if (sender.id !== chrome.runtime.id || sender.tab) return false;
+    if (message?.type === 'field-request') {
+      fieldRequest(message).then(sendResponse);
+      return true;
+    }
+    if (message?.type !== 'fill-request') return false;
     scan();
     const group = F.loginGroup(groups, roles.get(focusedField())?.group, isVisible);
     if (!group) {

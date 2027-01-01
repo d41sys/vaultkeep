@@ -235,48 +235,65 @@ async function login(url, id) {
   return found;
 }
 
-/** Asks the tab's top frame to fill `id`; the content script fetches the secret for its own origin. */
-async function fillTab(tabId, id) {
-  const message = { type: 'fill-request', id };
+/** Asks the content script of one frame to fill something; it fetches the secret for its own origin. */
+async function tellFrame(tabId, frameId, message) {
   let response;
   try {
-    response = await chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
+    response = await chrome.tabs.sendMessage(tabId, message, { frameId });
   } catch {
     // Page loaded before the extension was installed or reloaded: inject and retry once.
     await chrome.scripting.executeScript({
-      target: { tabId, frameIds: [0] }, files: ['lib/forms.js', 'lib/cards.js', 'lib/ui-guard.js', 'lib/save-offer.js', 'content.js'],
+      target: { tabId, frameIds: [frameId] }, files: ['lib/forms.js', 'lib/cards.js', 'lib/ui-guard.js', 'lib/save-offer.js', 'content.js'],
     });
-    response = await chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
+    response = await chrome.tabs.sendMessage(tabId, message, { frameId });
   }
   if (!response?.ok) throw new VaultKeepError(response?.error ?? 'internal-error');
   return {};
 }
 
-/** The page the shortcut found no login form on, until the popup has said so. */
-let formless;
+const fillTab = (tabId, id) => tellFrame(tabId, 0, { type: 'fill-request', id });
+
+/** Fills `id` into the field that was right-clicked and no other. */
+const fillField = (tabId, { frameId, kind }, id) => tellFrame(tabId, frameId, { type: 'field-request', kind, id });
+
+/**
+ * What the popup is opened with, until it has read it: `notice`, a reason to show, and `field`, the right-clicked field
+ * ({ frameId, url, kind }) that the chosen login goes into. Both are for the page at `url` of the tab.
+ */
+let opening;
+
+async function openPopup(tab, url, why) {
+  opening = { ...why, tabId: tab.id, url };
+  try {
+    await chrome.action.openPopup({ windowId: tab.windowId });
+  } catch {
+    // A window without a toolbar has no place for it.
+    opening = undefined;
+  }
+}
+
+/** Whether the user still has the page in front that the key or the menu was used on. */
+async function isInFront(tab, url) {
+  const [active] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
+  return active?.id === tab.id && active.url === url;
+}
 
 /** Fills the page's only login. Anything else is for the popup to show, or to settle with a choice. */
 async function fillByShortcut(tab) {
   let url;
+  let notice;
   try {
     url = await tabURL(tab.id);
     const found = await logins(url);
     if (found.length === 1) {
       // The answer is for the page the key was pressed on: a tab that has moved on, or gone behind, is left alone.
-      const [active] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
-      if (active?.id !== tab.id || active.url !== url) return;
-      await fillTab(tab.id, found[0].id);
+      if (await isInFront(tab, url)) await fillTab(tab.id, found[0].id);
       return;
     }
   } catch (error) {
-    if (error.code === 'no-fields') formless = { tabId: tab.id, url };
+    if (error.code === 'no-fields') notice = error.code;
   }
-  try {
-    await chrome.action.openPopup({ windowId: tab.windowId });
-  } catch {
-    // A window without a toolbar has no place for it.
-    formless = undefined;
-  }
+  await openPopup(tab, url, { notice });
 }
 
 // Only Chrome raises a command, from a key the user pressed: no message reaches this.
@@ -284,19 +301,56 @@ chrome.commands.onCommand.addListener((command, tab) => {
   if (command === 'fill-login' && tab) return fillByShortcut(tab);
 });
 
+const MENU = {
+  username: 'Fill Username', password: 'Fill Password', code: 'Fill One-Time Code', 'new-password': 'Generate Password',
+};
+
+// Chrome keeps the menu, under the extension's name, until the next install or update.
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.removeAll(() => {
+    for (const [id, title] of Object.entries(MENU)) {
+      chrome.contextMenus.create({ id, title, contexts: ['editable'], documentUrlPatterns: ['https://*/*', 'http://*/*'] });
+    }
+  });
+});
+
+/** Fills the right-clicked field from the site's only login. With several, the popup asks which. */
+async function fillByMenu(kind, { frameId, frameUrl, pageUrl }, tab) {
+  const top = tab.url ?? pageUrl;
+  try {
+    const url = frameURL({ tab: { url: top }, frameId, url: frameId === 0 ? top : frameUrl });
+    const field = { frameId, url, kind };
+    if (kind === 'new-password') return await fillField(tab.id, field);
+    const found = await logins(url);
+    const fitting = kind === 'code' ? found.filter((l) => l.hasTOTP) : found;
+    if (fitting.length !== 1) {
+      await openPopup(tab, top, fitting.length ? { field } : { notice: found.length ? 'no-code' : undefined });
+    } else if (await isInFront(tab, top)) {
+      await fillField(tab.id, field, fitting[0].id);
+    }
+  } catch (error) {
+    await openPopup(tab, top, { notice: error instanceof VaultKeepError ? error.code : 'internal-error' });
+  }
+}
+
+// Only Chrome raises this, from a menu item the user chose: no message reaches it.
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (Object.hasOwn(MENU, info.menuItemId) && tab) return fillByMenu(info.menuItemId, { frameId: 0, ...info }, tab);
+});
+
 const handlers = {
   // From the popup.
   'status': () => status(),
   'popup-list': async (m) => {
     const url = await tabURL(m.tabId);
-    const notice = formless?.tabId === m.tabId && formless.url === url ? 'no-fields' : undefined;
-    formless = undefined;
-    const found = (await logins(url)).map(summary);
-    return { url, logins: found, notice };
+    const { notice, field } = opening?.tabId === m.tabId && opening.url === url ? opening : {};
+    opening = undefined;
+    const found = (await logins(field?.url ?? url)).map(summary);
+    return { url, logins: field?.kind === 'code' ? found.filter((l) => l.hasTOTP) : found, notice, field };
   },
   // The app writes the clipboard, so the copy is cleared later and stays on this Mac.
   'popup-copy': async (m) => call('copy', { id: m.id, field: m.field, url: await tabURL(m.tabId) }),
-  'popup-fill': (m) => fillTab(m.tabId, m.id),
+  'popup-fill': (m) => (m.field ? fillField(m.tabId, m.field, m.id) : fillTab(m.tabId, m.id)),
   'add-site': async (m) => addSite(await tabURL(m.tabId)),
   'add-site-answer': async (m) => addSiteAnswer(await tabURL(m.tabId)),
   'unsaved-list': () => unsaved.list(),
