@@ -418,7 +418,7 @@ public struct GeneratedPassword: Codable, Hashable, Identifiable, Sendable {
     public let site: String
     public let stamp: Stamp
     /// True for one from the app's own generator, else absent, as in files from before there was one.
-    public let madeInApp: Bool?
+    public var madeInApp: Bool?
 
     public var date: Date { stamp.date }
 
