@@ -68,18 +68,11 @@ struct FilledLogin {
             list.append(.totp)
         }
         if !draft.notes.holdsNotes(row.notes) { list.append(.notes) }
-        if row.kind == .card { list += ImportField.ofCard.filter { !holds($0, of: row.card) } }
+        if row.kind == .card { list += ImportField.ofCard.filter { !draft.card.holds($0, of: row.card) } }
         if !areFieldsHeld(row.customFields) { list.append(.customFields) }
         if !row.tags.allSatisfy(tags.contains) { list.append(.tags) }
         if row.favorite, !draft.favorite { list.append(.favorite) }
         return list
-    }
-
-    /// Whether this has the value that `card` has for `field`, if that has one. A number is the same however it is spaced.
-    private func holds(_ field: ImportField, of card: CardDetails) -> Bool {
-        guard let path = field.ofCard, !card[keyPath: path].isEmpty else { return true }
-        let (mine, new) = (draft.card[keyPath: path], card[keyPath: path])
-        return new.hasSameBytes(as: mine) || field == .cardNumber && CardNumber(new) == CardNumber(mine)
     }
 
     func hasAny(of urls: [String]) -> Bool { urls.contains(where: self.urls.contains) }
@@ -98,7 +91,7 @@ struct FilledLogin {
               row.password.isEmpty || draft.password.isEmpty || row.password.hasSameBytes(as: draft.password),
               !row.isOtherCode(than: draft.totpSecret) || draft.holdsSetAside(row.totpSecret),
               draft.notes.isEmpty || draft.notes.holdsNotes(row.notes),
-              row.kind != .card || ImportField.ofCard.allSatisfy({ $0.ofCard.map { draft.card[keyPath: $0].isEmpty } == true || holds($0, of: row.card) })
+              row.kind != .card || ImportField.ofCard.allSatisfy({ $0.ofCard.map { draft.card[keyPath: $0].isEmpty } == true || draft.card.holds($0, of: row.card) })
         else { return false }
         // The title counts where it is what tells the row apart.
         if row.isKnownByTitle, !row.title.isEmpty, !draft.title.isEmpty, !hasMadeUpTitle, row.title != draft.title {
@@ -141,9 +134,9 @@ struct FilledLogin {
                 draft.notes = draft.notes.isEmpty ? new.notes : draft.notes + "\n\n" + new.notes
             }
         }
-        for field in ImportField.ofCard where new.kind == .card && !holds(field, of: new.card) {
+        for field in ImportField.ofCard where new.kind == .card && !draft.card.holds(field, of: new.card) {
             guard let path = field.ofCard else { continue }
-            if replacing { setAside("Previous \(Self.names[field] ?? "")", draft.card[keyPath: path]) }
+            if replacing { setAside("Previous \(CardDetails.names[field] ?? "")", draft.card[keyPath: path]) }
             draft.card[keyPath: path] = new.card[keyPath: path]
         }
         // All of a row's addresses are looked at as one: its https one does not bar its http one.
@@ -190,11 +183,6 @@ struct FilledLogin {
     }
 
     private func holds(_ field: CustomField) -> Bool { fields[field.value]?.contains { $0.isSame(as: field) } == true }
-
-    private static let names: [ImportField: String] = [
-        .cardHolder: "name on the card", .cardNumber: "card number", .cardExpiry: "expiry date",
-        .cardCode: "security code", .cardPIN: "PIN",
-    ]
 
     private mutating func setAside(_ name: String, _ value: String) {
         if !value.isEmpty { add(CustomField(name: name, value: value, isSecret: true)) }
@@ -258,5 +246,35 @@ extension CredentialDraft {
             if let clean = try? cleaned() { self = clean }
         }
         return isUntitled
+    }
+}
+
+extension CardDetails {
+    /// Whether this has the value that `other` has for `field`, if that has one. A number is the same however it is spaced.
+    func holds(_ field: ImportField, of other: CardDetails) -> Bool {
+        guard let path = field.ofCard, !other[keyPath: path].isEmpty else { return true }
+        return other[keyPath: path].hasSameBytes(as: self[keyPath: path])
+            || field == .cardNumber && CardNumber(other.number) == CardNumber(number)
+    }
+
+    /// What the values are called in the name of the field that keeps an earlier one.
+    static let names: [ImportField: String] = [
+        .cardHolder: "name on the card", .cardNumber: "card number", .cardExpiry: "expiry date",
+        .cardCode: "security code", .cardPIN: "PIN",
+    ]
+
+    /// The expiry date of `text` as a card has it: of `2027-08`, which other programs write, or of `8/27` or `8/2027`.
+    /// Nil for what is no month.
+    public static func expiry(_ text: String) -> String? {
+        let month: Int?, year: Substring
+        if let match = text.wholeMatch(of: /(\d{4})-(\d{2})/) {
+            (month, year) = (Int(match.2), match.1)
+        } else if let match = text.wholeMatch(of: /(\d{1,2})\/(\d{4}|\d{2})/) {
+            (month, year) = (Int(match.1), match.2)
+        } else {
+            return nil
+        }
+        guard let month, (1...12).contains(month) else { return nil }
+        return String(format: "%02d/", month) + year
     }
 }

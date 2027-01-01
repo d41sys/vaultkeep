@@ -50,28 +50,14 @@ extension OnePasswordItem {
             fields.remove(at: index)
             return value
         }
-        var card = CardDetails(holder: take("cardholder"), number: take("ccnum"), expiry: take("expiry", expiry),
+        var card = CardDetails(holder: take("cardholder"), number: take("ccnum"), expiry: take("expiry", CardDetails.expiry),
                                code: take("cvv"), pin: take("pin"))
         if card.expiry.isEmpty, let month = fields.first(where: { $0.id == "expiry_mm" }),
-           let year = fields.first(where: { $0.id == "expiry_yy" }), let date = expiry("\(month.value)/\(year.value)") {
+           let year = fields.first(where: { $0.id == "expiry_yy" }), let date = CardDetails.expiry("\(month.value)/\(year.value)") {
             card.expiry = date
             fields.removeAll { $0.id == "expiry_mm" || $0.id == "expiry_yy" }
         }
         return card
-    }
-
-    /// `2027-08`, as `addTyped` writes a month, or `8/27` or `8/2027`, as on the card. Nil for what is no month.
-    private static func expiry(_ text: String) -> String? {
-        let month: Int?, year: Substring
-        if let match = text.wholeMatch(of: /(\d{4})-(\d{2})/) {
-            (month, year) = (Int(match.2), match.1)
-        } else if let match = text.wholeMatch(of: /(\d{1,2})\/(\d{4}|\d{2})/) {
-            (month, year) = (Int(match.1), match.2)
-        } else {
-            return nil
-        }
-        guard let month, (1...12).contains(month) else { return nil }
-        return String(format: "%02d/", month) + year
     }
 }
 

@@ -54,7 +54,7 @@ extension CredentialDraft {
 
     /// `existing` with this draft's non-empty values written over it; websites, tags, fields and notes are added.
     /// A saved one-time-code secret is never replaced, as no history is kept of it: another one is added as a secret
-    /// field.
+    /// field. A value of a card that is replaced is kept in one.
     public func applied(to existing: Credential) -> CredentialDraft {
         var d = CredentialDraft(existing)
         if d.title.isEmpty { d.title = title }
@@ -66,6 +66,14 @@ extension CredentialDraft {
         d.tags += tags.filter { !d.tags.contains($0) }
         if favorite { d.favorite = true }
         for field in customFields { d.add(field) }
+        if kind == .card {
+            for field in ImportField.ofCard where !d.card.holds(field, of: card) {
+                guard let path = field.ofCard else { continue }
+                let old = d.card[keyPath: path]
+                if !old.isEmpty { d.add(CustomField(name: "Previous \(CardDetails.names[field] ?? "")", value: old, isSecret: true)) }
+                d.card[keyPath: path] = card[keyPath: path]
+            }
+        }
         if isOtherCode(than: existing.totpSecret.value), !CredentialDraft(existing).holdsSetAside(totpSecret) { d.add(secretAsField) }
         if !d.notes.holdsNotes(notes) { d.notes = d.notes.isEmpty ? notes : d.notes + "\n\n" + notes }
         return d

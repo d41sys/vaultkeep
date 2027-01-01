@@ -61,11 +61,12 @@ public enum CredentialExchangeImport {
 
     /// One draft per item, from its title, scope URLs, tags and favourite flag. The first login, TOTP and
     /// generated password fill the main fields; further basic-auth credentials become their own drafts, and
-    /// everything else (cards, identity documents, Wi-Fi, notes, extra TOTPs...) becomes custom fields or notes.
+    /// everything else (identity documents, Wi-Fi, notes, extra TOTPs...) becomes custom fields or notes. An item that is
+    /// a card or a note, and nothing else but fields of the user's own, is a card or a secure note.
     /// Items that end up with no content (e.g. passkey only) produce no draft.
     public static func map(_ item: ASImportableItem, into mapping: inout Mapping) {
         var base = CredentialDraft(title: item.title, urls: item.scope?.urls.map(\.absoluteString) ?? [],
-                                   tags: item.tags, favorite: item.favorite)
+                                   tags: item.tags, favorite: item.favorite, kind: kind(of: item))
         var extraLogins: [CredentialDraft] = []
         var notes: [String] = []
 
@@ -108,7 +109,17 @@ public enum CredentialExchangeImport {
                 }
             case .note(let note):
                 if !note.content.value.isEmpty { notes.append(note.content.value) }
-            case .creditCard(let card):
+            case .creditCard(var card):
+                if base.kind == .card, base.card.isEmpty {
+                    func take(_ field: inout ASImportableEditableField?, _ read: (String) -> String? = { $0 }) -> String {
+                        guard let value = field.flatMap({ read($0.value) }) else { return "" }
+                        field = nil
+                        return value
+                    }
+                    base.card = CardDetails(holder: take(&card.fullName), number: take(&card.number),
+                                            expiry: take(&card.expiryDate, CardDetails.expiry),
+                                            code: take(&card.verificationNumber), pin: take(&card.pin))
+                }
                 add([("Card number", card.number), ("Cardholder", card.fullName), ("Card type", card.cardType),
                      ("Security code", card.verificationNumber), ("Card PIN", card.pin),
                      ("Expiry date", card.expiryDate), ("Valid from", card.validFrom)])
@@ -155,9 +166,22 @@ public enum CredentialExchangeImport {
 
         if let subtitle = item.subtitle, !subtitle.isEmpty { notes.insert(subtitle, at: 0) }
         base.notes = notes.joined(separator: "\n\n")
-        let hasContent = !base.isEmpty || !base.notes.isEmpty || !base.customFields.isEmpty
+        let hasContent = !base.isEmpty || !base.card.isEmpty || !base.notes.isEmpty || !base.customFields.isEmpty
         if hasContent { mapping.drafts.append(base) }
         mapping.drafts += extraLogins
+    }
+
+    private static func kind(of item: ASImportableItem) -> ItemKind {
+        var hasCard = false, hasNote = false
+        for credential in item.credentials {
+            switch credential {
+            case .creditCard: hasCard = true
+            case .note: hasNote = true
+            case .customFields: break
+            default: return .login
+            }
+        }
+        return hasCard ? .card : hasNote ? .note : .login
     }
 
     /// `otpauth://totp/<issuer>:<label>?secret=...` carrying every parameter, which `TOTP(_:)` parses.

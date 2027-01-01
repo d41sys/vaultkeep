@@ -62,7 +62,12 @@ struct DraftCard: View {
         let t = item.draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !t.isEmpty { return t }
         if let host = item.draft.urls.lazy.compactMap({ URLMatcher.site($0)?.host }).first { return host }
-        return item.draft.username.isEmpty ? "Login" : item.draft.username
+        if !item.draft.username.isEmpty { return item.draft.username }
+        return switch item.draft.kind {
+        case .login: "Login"
+        case .card: "Card"
+        case .note: "Secure note"
+        }
     }
 
     var body: some View {
@@ -132,13 +137,28 @@ struct DraftCard: View {
                     .font(.headline)
                     .vkField("Title")
             }
-            TextField("Username or email", text: $item.draft.username)
-                .plainTextEntry()
-                .vkField("Username or email")
-            RevealableField(title: "Password", text: $item.draft.password) { model.copy($0) }
-            URLListEditor(urls: $item.draft.urls)
-            SecretTextField(title: "One-time code secret", text: $item.draft.totpSecret) { model.copy($0) }
-                .vkField("One-time code secret")
+            switch item.draft.kind {
+            case .login:
+                TextField("Username or email", text: $item.draft.username)
+                    .plainTextEntry()
+                    .vkField("Username or email")
+                RevealableField(title: "Password", text: $item.draft.password) { model.copy($0) }
+                URLListEditor(urls: $item.draft.urls)
+                SecretTextField(title: "One-time code secret", text: $item.draft.totpSecret) { model.copy($0) }
+                    .vkField("One-time code secret")
+            case .card:
+                TextField("Name on card", text: $item.draft.card.holder)
+                    .plainTextEntry()
+                    .vkField("Name on card")
+                RevealableField(title: "Number", text: $item.draft.card.number) { model.copy($0) }
+                TextField("MM/YY", text: $item.draft.card.expiry)
+                    .plainTextEntry()
+                    .vkField("Expiry date")
+                RevealableField(title: "Security code", text: $item.draft.card.code) { model.copy($0) }
+                RevealableField(title: "PIN", text: $item.draft.card.pin) { model.copy($0) }
+            case .note:
+                EmptyView()
+            }
             if !item.draft.totpSecret.isEmpty, TOTP(item.draft.totpSecret) == nil {
                 UnusableSecretLabel()
                     .font(.callout)
@@ -181,7 +201,7 @@ struct DraftCard: View {
                 Label {
                     VStack(alignment: .leading, spacing: VKSpace.xxs) {
                         Text(duplicates.count == 1 ? "Already in your vault"
-                             : "\(duplicates.count) similar logins in your vault")
+                             : "\(duplicates.count) similar items in your vault")
                             .fontWeight(.medium)
                             .foregroundStyle(VKTextColor.warning)
                         if duplicates.count == 1 {
@@ -291,7 +311,7 @@ struct SaveAllNewButton: View {
     var body: some View {
         let pending = newItems
         if pending.count > 1 {
-            Button(isSaving ? "Saving…" : "Save all \(pending.count) new logins") {
+            Button(isSaving ? "Saving…" : "Save all \(pending.count) new items") {
                 isSaving = true
                 // All of them or none: a second try then adds no login twice.
                 let open = items.filter { $0.outcome == nil }
