@@ -36,6 +36,7 @@ A CSV export is not encrypted. It holds every password, one-time-code secret, se
 - **Malware running as your user.** It can do what you can do: imitate the app, read what you type and what a terminal shows, read the clipboard, or replace the app.
 - **A changed or older vault file.** Someone who can write the file can remove logins or put back an earlier version, and VaultKeep does not notice.
 - **An unlocked, unattended Mac.** Anyone there can read what is in your vault in the app. Lock the screen, which also locks VaultKeep.
+- **Programs that record the screen.** VaultKeep asks macOS to leave its windows out of screenshots, recordings and shared screens, unless you turn that off in Settings. It guards against showing a password by accident, not against malware. Apple does not promise that it works: on macOS 26 and 27 it did in our tests, while on macOS 15 a running screen share could show the window after you changed what you share. It does nothing against a camera, and does not cover the windows that macOS shows for AutoFill.
 - **The clipboard.** While a copied password is on it, other programs can read it. VaultKeep clears it after 90 seconds, when it locks and when it quits, and keeps it off your other devices. Programs that record clipboard history may ignore the marks that ask them not to.
 - **A forgotten master password.** There is no recovery.
 

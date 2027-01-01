@@ -2,7 +2,7 @@
 
 A password manager that keeps your logins, secure notes and cards in an encrypted file on your Mac. It has no account and no server. It is free and open source under the MIT license.
 
-VaultKeep 0.1 is a preview. It has not had an independent security audit. Read [SECURITY.md](SECURITY.md) for what it protects against and what it does not, and keep another copy of your passwords while you try it.
+VaultKeep 0.2 is a preview. It has not had an independent security audit. Read [SECURITY.md](SECURITY.md) for what it protects against and what it does not, and keep another copy of your passwords while you try it.
 
 ## What works
 
@@ -63,6 +63,8 @@ The app is `.build/dist/VaultKeep.app`, with the command line tool and the Chrom
 Create a vault and choose a master password of at least 8 characters. A few unrelated words work well. Nobody can recover it: if you forget it, the vault cannot be opened.
 
 VaultKeep locks after 5 minutes without use, which you can change in Settings, and when your Mac sleeps or the screen locks. Closing the window does not lock it. A copied password is cleared from the clipboard after 90 seconds, when VaultKeep locks and when it quits.
+
+Screenshots and shared screens leave VaultKeep out, so that a password is not shown by accident in a call. To take a picture of the app, turn this off in Settings. On macOS 15 a screen share can sometimes show it anyway; see [SECURITY.md](SECURITY.md#what-vaultkeep-does-not-protect-against).
 
 ## What you can save
 
