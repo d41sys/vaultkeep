@@ -49,7 +49,7 @@ final class TemporaryVaultFolder {
 
 /// App settings of its own, in memory. The real ones cannot stand in for a restarted app here: after many quick changes
 /// macOS now and then goes on giving a process the value it replaced, while a new process reads the right one.
-final class TemporaryDefaults: UserDefaults, @unchecked Sendable {
+class TemporaryDefaults: UserDefaults, @unchecked Sendable {
     private let lock = NSLock()
     private var values: [String: Any] = [:]
 
@@ -62,6 +62,11 @@ final class TemporaryDefaults: UserDefaults, @unchecked Sendable {
     override func integer(forKey key: String) -> Int { object(forKey: key) as? Int ?? 0 }
     override func set(_ value: Bool, forKey key: String) { set(value as Any?, forKey: key) }
     override func set(_ value: Int, forKey key: String) { set(value as Any?, forKey: key) }
+}
+
+/// Gives the values it had at the start, whatever is set since, as macOS can do to a running process.
+final class StaleDefaults: TemporaryDefaults, @unchecked Sendable {
+    override func set(_ value: Any?, forKey key: String) {}
 }
 
 /// Stands in for the Keychain and the Touch ID prompt, with a user who always confirms.

@@ -129,6 +129,22 @@ extension TemporaryVaultFolder {
         #expect(restarted.vault?.credentials.count == 2)
     }
 
+    /// Recovery must not wait for a restart when the settings still give this process their old values.
+    @Test func damageIsKnownAtOnceAlsoWhenTheSettingsAreSlow() async throws {
+        try folder.saveExampleVaultWithBackup()
+        try folder.damage(.aChangedLogin)
+        let session = VaultSession(store: folder.store, biometrics: InMemoryBiometricKeys(),
+                                   defaults: StaleDefaults(),
+                                   publishesAutoFillIdentities: false, observesSystemEvents: false)
+
+        await #expect(throws: VaultError.damaged) {
+            try await session.unlock(password: TemporaryVaultFolder.password)
+        }
+
+        #expect(session.recovery == .damaged)
+        try await expectNoNewVault(session)
+    }
+
     @Test func aWrongPasswordChangesNothing() async throws {
         try folder.saveExampleVaultWithBackup()
         let file = try folder.store.load()
