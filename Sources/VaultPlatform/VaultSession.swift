@@ -106,7 +106,11 @@ public final class VaultSession {
     /// Whether the vault file could not be opened and there are backups: the lock screen then offers to open one.
     public private(set) var offersBackup = false
     /// The digest of the file the right password or the open vault last showed to be damaged, so that it is still known
-    /// once the vault is locked or the app restarted.
+    /// once the vault is locked or the app restarted. Read from `defaults` only at the start: macOS now and then goes on
+    /// giving a process the value it replaced.
+    @ObservationIgnored private var damagedFile: Data? {
+        didSet { defaults.set(damagedFile, forKey: Self.damagedFileKey) }
+    }
     private static let damagedFileKey = "VaultKeepDamagedFile"
     /// A backup opened with no vault open, to look at until the user confirms replacing the vault file with it.
     public internal(set) var openedBackup: OpenedBackup?
@@ -157,7 +161,9 @@ public final class VaultSession {
         self.defaults = defaults
         self.autoLockInterval = autoLockInterval
         self.publishesAutoFillIdentities = publishesAutoFillIdentities
-        state = Self.closedState(store: store, defaults: defaults)
+        let damagedFile = defaults.data(forKey: Self.damagedFileKey)
+        self.damagedFile = damagedFile
+        state = Self.closedState(store: store, damagedFile: damagedFile)
         keptDamagedCopy = defaults.string(forKey: Self.keptDamagedCopyKey)
         lostChanges = defaults.data(forKey: Self.lostChangesKey)
             .flatMap { try? JSONDecoder().decode(LostChanges.self, from: $0) }
@@ -304,7 +310,7 @@ public final class VaultSession {
         let failure = failedSave
         failedSave = nil
         // Not simply locked: the file may be one that could not be put right.
-        state = Self.closedState(store: store, defaults: defaults)
+        state = Self.closedState(store: store, damagedFile: damagedFile)
         return failure
     }
 
@@ -618,7 +624,7 @@ public final class VaultSession {
     /// started.
     public func reloadFromDisk() throws {
         guard case .unlocked(let vault) = state else {
-            switch (state, Self.closedState(store: store, defaults: defaults)) {
+            switch (state, Self.closedState(store: store, damagedFile: damagedFile)) {
             case (.noVault, .noVault), (.locked, .locked), (.unreachable, .unreachable): break
             case (.recovery(let shown), .recovery(let problem)) where shown == problem: break
             case (_, let now):
@@ -657,7 +663,7 @@ public final class VaultSession {
     }
 
     /// What the session shows while no vault is in memory.
-    private static func closedState(store: VaultStore, defaults: UserDefaults) -> State {
+    private static func closedState(store: VaultStore, damagedFile: Data?) -> State {
         guard store.isReachable else { return .unreachable }
         guard store.exists else {
             // Backups that cannot be listed may well be there.
@@ -665,7 +671,7 @@ public final class VaultSession {
         }
         // A file that cannot be read now is not known to be damaged: unlocking says what is wrong with it.
         guard let data = try? store.load() else { return .locked }
-        if defaults.data(forKey: damagedFileKey) == digest(data) { return .recovery(.damaged) }
+        if damagedFile == digest(data) { return .recovery(.damaged) }
         do {
             _ = try UnlockedVault.vaultID(in: data)
         } catch VaultError.damaged {
@@ -676,7 +682,7 @@ public final class VaultSession {
 
     /// Creating and joining write a new vault file, which must never happen where a vault is or was.
     func expectNoVaultToReplace() throws(SessionError) {
-        switch Self.closedState(store: store, defaults: defaults) {
+        switch Self.closedState(store: store, damagedFile: damagedFile) {
         case .noVault: return
         case .unreachable: throw .unreachable
         case .locked, .unlocked, .recovery: throw .vaultExists
@@ -690,7 +696,7 @@ public final class VaultSession {
     }
 
     private func rememberDamaged(_ data: Data) {
-        defaults.set(Self.digest(data), forKey: Self.damagedFileKey)
+        damagedFile = Self.digest(data)
     }
 
     nonisolated static func digest(_ data: Data) -> Data { Data(SHA256.hash(data: data)) }
