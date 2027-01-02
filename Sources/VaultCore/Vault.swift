@@ -562,7 +562,13 @@ public final class UnlockedVault {
             let id = entry.login.id
             clock.observe(entry.login.lastModified)
             if let own = records[id] {
-                records[id] = own.merged(with: entry.login)
+                let merged = own.merged(with: entry.login)
+                if merged != own, entry.sequence <= told {
+                    store(merged)
+                    unsaved = true
+                    continue
+                }
+                records[id] = merged
             } else if entry.sequence <= told {
                 // A peer may have been told a number as high already: it gets a new one, which has to be saved.
                 store(entry.login)
