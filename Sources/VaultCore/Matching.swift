@@ -35,6 +35,23 @@ public enum URLMatcher {
     /// looked at again and again.
     private static func isTooLong(_ host: String) -> Bool { host.unicodeScalars.count > 253 }
 
+    /// Whether `host` names whatever device has it on the network this Mac is in, and another one elsewhere: an address
+    /// for private networks, or a name that the Internet does not give out. This Mac itself is not meant.
+    public static func isLocal(_ host: String) -> Bool {
+        let numbers = host.split(separator: ".", omittingEmptySubsequences: false).map { UInt8($0) }
+        if numbers.count == 4, let a = numbers[0], let b = numbers[1], numbers[2] != nil, numbers[3] != nil {
+            return a == 10 || (a == 172 && 16...31 ~= b) || (a == 192 && b == 168) || (a == 169 && b == 254)
+        }
+        if host.contains(":") {
+            // fc00::/7 and fe80::/10
+            let start = host.trimmingCharacters(in: ["[", "]"]).prefix { $0 != ":" }
+            guard let first = UInt16(start, radix: 16) else { return false }
+            return first & 0xfe00 == 0xfc00 || first & 0xffc0 == 0xfe80
+        }
+        guard let last = host.split(separator: ".").last else { return false }
+        return last == host ? host != "localhost" : ["local", "lan", "home", "internal"].contains(last) || host.hasSuffix(".home.arpa")
+    }
+
     /// Names under which a country's sites are registered, as in "co.uk".
     static let secondLevelNames: Set<Substring> = ["co", "com", "net", "org", "gov", "edu", "ac"]
 

@@ -8,6 +8,7 @@ function element() {
     children: [], textContent: '', hidden: false,
     append(...nodes) { this.children.push(...nodes); },
     replaceChildren(...nodes) { this.children = nodes; },
+    focus() {},
     addEventListener(type, listener) { listeners[type] = listener; },
     setAttribute() {},
     click() { return listeners.click?.(); },

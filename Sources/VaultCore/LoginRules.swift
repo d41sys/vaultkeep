@@ -380,6 +380,7 @@ extension Credential {
     /// digits of a card.
     var searchedTexts: [String] {
         var texts = [title.value, username.value] + urls.value + tags.value
+        if let signInProvider { texts.append(signInProvider) }
         if kind == .note { texts.append(notes.value) }
         if let card { texts += [card.holder.value, CardNumber(card.number.value).lastDigits] }
         return texts

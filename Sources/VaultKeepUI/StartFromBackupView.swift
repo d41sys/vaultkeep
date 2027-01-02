@@ -17,7 +17,10 @@ struct StartFromBackupView: View {
     var body: some View {
         let opened = model.session.openedFile
         VStack(spacing: 0) {
-            VKPageHeader(title: "Start from a Backup", onBack: opened == nil ? onBack : model.session.closeBackup) {}
+            // Looked up when it runs: Escape keeps the action it had for the step before.
+            VKPageHeader(title: "Start from a Backup", onBack: {
+                if model.session.openedFile == nil { onBack() } else { model.session.closeBackup() }
+            }) {}
                 .disabled(isOpening)
             VKPageScroll {
                 Group {
