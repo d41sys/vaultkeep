@@ -14,7 +14,7 @@ struct SignInPrompt: View {
 
     var body: some View {
         let only = request.logins.count == 1 ? request.logins.first : nil
-        let results = request.logins.matching(SearchQuery(query))
+        let results = request.logins.matching(ItemSearch(query))
         let chosen = only ?? results.first { $0.id == selection }
         VStack(alignment: .leading, spacing: VKSpace.md) {
             VKTitleRow(pictureSize: MonogramAvatar.Size.medium.dimension) {
