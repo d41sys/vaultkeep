@@ -242,7 +242,7 @@ private struct FieldTemplateRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: VKSpace.xxs) {
-            TextField("Name", text: $template.name)
+            TextField("Name", text: $template.name, prompt: Text("Name"))
                 .labelsHidden()
                 .vkField("Name of the template") {
                     VKIconButton(title: "Remove template", systemImage: "minus.circle", action: onRemove)

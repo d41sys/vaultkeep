@@ -718,6 +718,8 @@ struct CustomFieldsEditor: View {
     let model: AppModel
     let status: VKStatus
     @FocusState private var focused: Part?
+    /// How often a field was removed. Each makes the rows new, so that a shown secret does not pass its place to the next.
+    @State private var removals = 0
 
     private enum Part: Hashable {
         case name(Int), value(Int)
@@ -736,7 +738,9 @@ struct CustomFieldsEditor: View {
                         .focused($focused, equals: .name(index))
                         .vkField("Name") {
                             VKIconButton(title: "Remove field", systemImage: "minus.circle") {
-                                if draft.customFields.indices.contains(index) { draft.customFields.remove(at: index) }
+                                guard draft.customFields.indices.contains(index) else { return }
+                                draft.customFields.remove(at: index)
+                                removals += 1
                             }
                         }
                     Toggle("Secret", isOn: field.isSecret)
@@ -752,6 +756,7 @@ struct CustomFieldsEditor: View {
                         .vkField(spokenTitle)
                 }
             }
+            .id([removals, index])
         }
         #if os(macOS)
         HStack(spacing: VKSpace.xs) { buttons }

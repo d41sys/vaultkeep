@@ -192,7 +192,8 @@ struct ImportPreviewList: View {
             }
             Section {
                 LabeledContent("To add", value: preview.added.count, format: .number)
-                if !preview.added.isEmpty {
+                // Of a file with only logins, the number says it all.
+                if !preview.addedKinds.keys.allSatisfy({ $0 == .login }) {
                     note("\(kinds(preview.addedKinds)).")
                 }
                 if !preview.completions.isEmpty {

@@ -162,7 +162,7 @@ struct KeepSearchView: View {
             Form {
                 Section {
                     VStack(alignment: .leading, spacing: VKSpace.xxs) {
-                        TextField("Name", text: $name)
+                        TextField("Name", text: $name, prompt: Text("Name"))
                             .labelsHidden()
                             .focused($isNameFocused)
                             .vkField("Name of the search")
@@ -284,13 +284,13 @@ private struct KeptSearchRow: View {
     let onRemove: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: VKSpace.sm) {
-            TextField("Name", text: $search.name)
+        VStack(alignment: .leading, spacing: VKSpace.xxs) {
+            TextField("Name", text: $search.name, prompt: Text("Name"))
                 .labelsHidden()
                 .vkField("Name of the search") {
                     VKIconButton(title: "Remove search", systemImage: "minus.circle", action: onRemove)
                 }
-            TextField("Words", text: $search.text)
+            TextField("Words", text: $search.text, prompt: Text("Words to look for"))
                 .labelsHidden()
                 .plainTextEntry()
                 .vkField("Words of the search")
