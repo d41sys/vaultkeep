@@ -21,6 +21,7 @@ const MESSAGES = {
   'copy-failed': 'VaultKeep could not put it on the clipboard. Copy it in the app.',
   'not-found': 'That login is no longer saved for this site.',
   'storage-failed': 'Chrome could not change this setting. Saving is still off for this site.',
+  'sign-in-failed': 'Chrome could not change this setting.',
   'page-changed': 'Nothing was changed: the tab shows another site now. Open this window again.',
 };
 
@@ -93,6 +94,9 @@ async function showCode(login, b) {
   setTimeout(() => { b.textContent = 'Code'; }, remaining * 1000);
 }
 
+/** "Sign in with Google (ada@example.com)", for a login that has no password of its own. */
+const signsInWith = ({ provider, username }) => `Sign in with ${provider}${username ? ` (${username})` : ''}`;
+
 function render() {
   const words = searchWords($('search').value);
   const shown = logins.filter((l) => matches(words, [l.title, l.username]));
@@ -103,20 +107,21 @@ function render() {
     title.textContent = login.title;
     const user = document.createElement('div');
     user.className = 'user';
-    user.textContent = login.username;
-    user.title = login.username;
+    user.textContent = user.title = login.provider ? signsInWith(login) : login.username;
     const actions = document.createElement('div');
     actions.className = 'actions';
+    // Nothing to press for a provider: the page has that button.
+    const hasPassword = !login.provider;
     actions.append(
-      button(field ? `Fill ${field.kind}` : 'Fill', async () => {
+      ...(hasPassword || field?.kind === 'code' ? [button(field ? `Fill ${field.kind}` : 'Fill', async () => {
         await ask({ type: 'popup-fill', tabId, id: login.id, field });
         window.close();
-      }),
+      })] : []),
       ...(login.username ? [button('Copy username', () => copy(login, 'username', 'Username'))] : []),
-      button('Copy password', () => copy(login, 'password', 'Password')),
+      ...(hasPassword ? [button('Copy password', () => copy(login, 'password', 'Password'))] : []),
     );
     if (login.hasTOTP) actions.append(button('Code', (b) => showCode(login, b)));
-    li.append(title, user, actions);
+    li.append(title, user, ...(actions.children.length ? [actions] : []));
     return li;
   });
   $('logins').replaceChildren(...items);
@@ -171,8 +176,8 @@ async function showNever() {
 }
 
 const ADD_ANSWERS = {
-  'pending': 'Choose the login in VaultKeep.',
-  'declined': 'This site was not added to a login.',
+  'pending': 'Answer in VaultKeep.',
+  'declined': 'Nothing was saved for this site.',
   'locked': 'Not added: VaultKeep is locked.',
   'busy': 'Not added: another VaultKeep window is open. Answer it first.',
   'not-found': 'Not added: that login is no longer in VaultKeep.',
@@ -190,7 +195,7 @@ function sayAdded(text) {
   $('added').hidden = false;
 }
 
-/** Shows what became of "Add this site to a login", which may have been asked in an earlier popup. */
+/** Shows what became of "Add this site to a login" or "I sign in here with…", which may have been asked in an earlier popup. */
 async function showAdded() {
   let answer;
   try {
@@ -201,6 +206,7 @@ async function showAdded() {
   if (!answer) return;
   const { result, login } = answer;
   if (result !== 'added') return sayAdded(ADD_ANSWERS[result] ?? 'Not added: VaultKeep could not do that. Try again.');
+  if (login.provider) return sayAdded(`Saved. On this site VaultKeep now says: ${signsInWith(login)}.`);
   const who = login.username ? ` (${login.username})` : '';
   sayAdded(`Added this site to “${login.title}”${who}. Chrome can fill it here now.`);
 }
@@ -213,11 +219,11 @@ async function list() {
   $('search').hidden = false;
   render();
   // Offered where there is nothing to fill; otherwise it is in the menu.
-  $('add').hidden = logins.length > 0;
+  $('add').hidden = $('add-provider').hidden = logins.length > 0;
   $('more').hidden = !logins.length;
-  // Not waited for: the popup is there as fast as without this. An app from before it does not know the question.
   $('lookalike').hidden = $('trusted').hidden = true;
-  if (!logins.length) warnOfLookalike().catch(() => {});
+  // An app from before this does not know the question.
+  if (!logins.length) await warnOfLookalike().catch(() => {});
   return result;
 }
 
@@ -242,19 +248,20 @@ function showTrusted() {
   $('trusted').hidden = false;
 }
 
-async function addSite() {
+async function addSite(type) {
+  const buttons = ['add', 'add-item', 'add-provider'].map($);
   $('menu').hidePopover?.();
-  $('add').disabled = $('add-item').disabled = true;
+  for (const b of buttons) b.disabled = true;
   sayAdded(ADD_ANSWERS.pending);
   try {
-    await ask({ type: 'add-site', tabId });
+    await ask({ type, tabId });
     await showAdded();
     await list();
   } catch (e) {
     $('added').hidden = true;
     say(e.message);
   }
-  $('add').disabled = $('add-item').disabled = false;
+  for (const b of buttons) b.disabled = false;
 }
 
 async function load() {
@@ -269,9 +276,8 @@ async function load() {
     if (status.state === 'locked') return say('locked');
     // Only now: before this the app could not generate anything.
     $('footer').hidden = false;
-    await showShortcut();
+    await Promise.all([showShortcut(), showSignIn()]);
     const result = await list();
-    $('search').focus();
     if (result.notice ?? field) say(result.notice ?? 'choose-login');
   } catch (e) {
     say(e.message);
@@ -287,6 +293,24 @@ async function showShortcut() {
     : 'No shortcut is set for filling. To set one, open chrome://extensions/shortcuts.';
   $('shortcut').hidden = false;
 }
+
+/** Chrome's setting, not the app's: without an answer there is no switch, and the popup works as ever. */
+async function showSignIn() {
+  const setting = await ask({ type: 'sign-in' }).catch(() => undefined);
+  if (!setting) return;
+  $('sign-in-on').checked = setting.on === true;
+  $('sign-in').hidden = false;
+}
+
+$('sign-in-on').addEventListener('change', async () => {
+  const wanted = $('sign-in-on').checked;
+  try {
+    await ask({ type: 'sign-in', on: wanted });
+  } catch {
+    $('sign-in-on').checked = !wanted;
+    say('sign-in-failed');
+  }
+});
 
 // Approving happens in the app, which takes the focus and would close this popup: a small window of its own stays.
 $('connect').addEventListener('click', async () => {
@@ -322,8 +346,9 @@ $('warn-again').addEventListener('click', async () => {
 });
 
 $('search').addEventListener('input', render);
-$('add').addEventListener('click', addSite);
-$('add-item').addEventListener('click', addSite);
+$('add').addEventListener('click', () => addSite('add-site'));
+$('add-item').addEventListener('click', () => addSite('add-site'));
+$('add-provider').addEventListener('click', () => addSite('add-provider'));
 
 // It answers in its own place: the message below may still say that VaultKeep is locked.
 $('never-off').addEventListener('click', async () => {
@@ -393,5 +418,8 @@ $('choices').addEventListener('change', () => {
 // Return in a number field would load the popup again.
 $('choices').addEventListener('submit', (e) => e.preventDefault());
 
-showUnsaved().catch((e) => say(e.message));
-load();
+// All parts at once: one that came later would push the others away from under a click, which could then fill a login.
+Promise.all([showUnsaved().catch((e) => say(e.message)), load()]).finally(() => {
+  $('parts').hidden = false;
+  if (!$('search').hidden) $('search').focus();
+});

@@ -72,12 +72,24 @@ public enum BrowserSaveDecision: Equatable, Sendable {
     case never
 }
 
-/// What the app shows when the user asks to add the page's site to a login.
+/// What the app shows when the user asks to add the page's site to a login, or to note how they sign in there.
 public struct BrowserAddSiteRequest: Equatable, Sendable {
     /// Origin of the page, which is what gets added.
     public var url: String
     /// The saved domain that the page's only looks like.
     public var original: String?
+}
+
+/// How the user says they sign in to a site, when it is not with a password.
+public struct BrowserProvider: Equatable, Sendable {
+    /// "Google".
+    public var name: String
+    /// The address or name of the account there; may be empty.
+    public var account: String
+
+    public init(name: String, account: String) {
+        self.name = name; self.account = account
+    }
 }
 
 /// What the app shows before a page gets a card.
@@ -92,6 +104,19 @@ public struct BrowserCardRequest: Sendable {
 public enum BrowserCardDecision: Equatable, Sendable {
     case fill(includingCode: Bool)
     case decline
+}
+
+/// What the app shows when the browser itself would ask for a username and password.
+public struct BrowserSignInRequest: Sendable {
+    /// Origin of the page.
+    public var url: String
+    /// The logins that may be filled there, the closest first. Never empty.
+    public var logins: [Credential]
+
+    /// Without that, others on the network can read what is sent there.
+    public var isEncrypted: Bool { url.hasPrefix("https:") }
+    /// Whether the address is one that each network gives to a device of its own, such as a router.
+    public var isOnLocalNetwork: Bool { URLMatcher.site(url).map { URLMatcher.isLocal($0.host) } ?? false }
 }
 
 /// App-side handler for extension requests. Authenticates every request (known client, HMAC, timestamp within
@@ -111,13 +136,15 @@ public final class BrowserService {
     private let confirmSave: @MainActor (BrowserSaveRequest) async -> BrowserSaveDecision
     private let chooseLogin: @MainActor (BrowserAddSiteRequest) async -> UUID?
     private let confirmCard: @MainActor (BrowserCardRequest) async -> BrowserCardDecision
+    private let chooseProvider: @MainActor (BrowserAddSiteRequest) async -> BrowserProvider?
+    private let chooseSignIn: @MainActor (BrowserSignInRequest) async -> UUID?
     private let showPrompt: @MainActor () -> Void
     private let clientsDidChange: @MainActor ([BrowserClient]) -> Void
     private let now: () -> Date
     /// clientID -> nonce -> request timestamp, kept until the timestamp is too old to pass the freshness check.
     private var seenNonces: [String: [String: Int64]] = [:]
     private var associationPending = false
-    /// A save prompt, the window that adds a site or the one that asks about a card is open.
+    /// A save prompt, a window that adds a site or a provider, or one that asks about a card or a sign-in is open.
     private var itemPromptPending = false
 
     /// - Parameters:
@@ -127,6 +154,9 @@ public final class BrowserService {
     ///   - confirmSave: asks the user whether to save or update a submitted login.
     ///   - chooseLogin: asks the user which login gets the page's site; nil if they choose none.
     ///   - confirmCard: asks the user whether the page may have a card, each time.
+    ///   - chooseProvider: asks the user with what they sign in to the page's site; nil if they do not say.
+    ///   - chooseSignIn: asks the user which login the browser signs in with; nil if none. Its task is cancelled when the
+    ///     browser stops waiting.
     ///   - showPrompt: brings the open window to the front, for someone who asks again.
     ///   - clientsDidChange: persist the list (Keychain); called after an approval or revocation.
     public init(provider: any BrowserVaultProvider,
@@ -135,12 +165,16 @@ public final class BrowserService {
                 confirmSave: @escaping @MainActor (BrowserSaveRequest) async -> BrowserSaveDecision,
                 chooseLogin: @escaping @MainActor (BrowserAddSiteRequest) async -> UUID? = { _ in nil },
                 confirmCard: @escaping @MainActor (BrowserCardRequest) async -> BrowserCardDecision = { _ in .decline },
+                chooseProvider: @escaping @MainActor (BrowserAddSiteRequest) async -> BrowserProvider? = { _ in nil },
+                chooseSignIn: @escaping @MainActor (BrowserSignInRequest) async -> UUID? = { _ in nil },
                 showPrompt: @escaping @MainActor () -> Void = {},
                 clientsDidChange: @escaping @MainActor ([BrowserClient]) -> Void = { _ in },
                 now: @escaping () -> Date = Date.init) {
         self.provider = provider; self.clients = clients
         self.approveAssociation = approveAssociation; self.confirmSave = confirmSave
-        self.chooseLogin = chooseLogin; self.confirmCard = confirmCard; self.showPrompt = showPrompt; self.clientsDidChange = clientsDidChange; self.now = now
+        self.chooseLogin = chooseLogin; self.confirmCard = confirmCard; self.chooseSignIn = chooseSignIn
+        self.chooseProvider = chooseProvider
+        self.showPrompt = showPrompt; self.clientsDidChange = clientsDidChange; self.now = now
     }
 
     public func revoke(clientID: String) {
@@ -212,6 +246,9 @@ public final class BrowserService {
             case .addSite:
                 return .success(try await addSite(try decode(BrowserPayload.AddSite.self, request.payload), for: request.clientID),
                                 nonce: request.nonce, key: key)
+            case .addProvider:
+                return .success(try await addProvider(try decode(BrowserPayload.AddProvider.self, request.payload), for: request.clientID),
+                                nonce: request.nonce, key: key)
             case .checkSite:
                 return .success(try checkSite(try decode(BrowserPayload.CheckSite.self, request.payload)),
                                 nonce: request.nonce, key: key)
@@ -219,6 +256,9 @@ public final class BrowserService {
                 return .success(try cards(try decode(BrowserPayload.Cards.self, request.payload)), nonce: request.nonce, key: key)
             case .fillCard:
                 return .success(try await fillCard(try decode(BrowserPayload.FillCard.self, request.payload), for: request.clientID),
+                                nonce: request.nonce, key: key)
+            case .signIn:
+                return .success(try await signIn(try decode(BrowserPayload.SignIn.self, request.payload), for: request.clientID),
                                 nonce: request.nonce, key: key)
             case .showPrompt:
                 if hasPrompt { showPrompt() }
@@ -255,7 +295,7 @@ public final class BrowserService {
         guard let vault = provider.vault else { throw .locked }
         return .init(logins: vault.credentials(matching: p.url).map {
             .init(id: $0.id, title: $0.title.value, username: $0.username.value, password: $0.password.value,
-                  hasTOTP: TOTP($0.totpSecret.value) != nil)
+                  hasTOTP: TOTP($0.totpSecret.value) != nil, provider: $0.signInProvider)
         })
     }
 
@@ -417,8 +457,28 @@ public final class BrowserService {
         if vault.hasUnsavedChanges {
             do { try provider.vaultDidChange() } catch { throw .saveFailed }
         }
-        return .init(result: .added, login: .init(id: id, title: existing.title.value, username: existing.username.value,
-                                                  hasTOTP: TOTP(existing.totpSecret.value) != nil))
+        return Self.added(existing)
+    }
+
+    private static func added(_ login: Credential) -> BrowserResult.AddSite {
+        .init(result: .added, login: .init(id: login.id, title: login.title.value, username: login.username.value,
+                                           hasTOTP: TOTP(login.totpSecret.value) != nil, provider: login.signInProvider))
+    }
+
+    private func addProvider(_ p: BrowserPayload.AddProvider, for clientID: String) async throws(BrowserErrorCode) -> BrowserResult.AddSite {
+        guard let origin = Self.webOrigin(p.url), let site = URLMatcher.site(origin) else { throw .badRequest }
+        let original = try checkSite(.init(url: origin)).original
+        try requireNoPrompt()
+        itemPromptPending = true
+        defer { itemPromptPending = false }
+        let chosen = await chooseProvider(BrowserAddSiteRequest(url: origin, original: original))
+        try requireClient(clientID)
+        // The user may have locked the vault while the window was up.
+        guard let vault = provider.vault else { throw .locked }
+        guard let chosen else { return .init(result: .declined, login: nil) }
+        let login = vault.add(CredentialDraft(host: site.host, origin: origin, signsInWith: chosen.name, account: chosen.account))
+        do { try provider.vaultDidChange() } catch { throw .saveFailed }
+        return Self.added(login)
     }
 
     private func cards(_ p: BrowserPayload.Cards) throws(BrowserErrorCode) -> BrowserResult.Cards {
@@ -453,6 +513,27 @@ public final class BrowserService {
         }
         if offersCode, includingCode, !details.code.isEmpty { card.code = details.code }
         return .init(card: card)
+    }
+
+    /// For the browser's own question. A page causes that one, not the user, so it waits for no other window and brings
+    /// none forward.
+    private func signIn(_ p: BrowserPayload.SignIn, for clientID: String) async throws(BrowserErrorCode) -> BrowserResult.SignIn {
+        guard let origin = Self.webOrigin(p.url) else { throw .badRequest }
+        guard let vault = provider.vault else { throw .locked }
+        let logins = vault.credentials(matching: p.url).filter {
+            $0.signInProvider == nil && !($0.username.value.isEmpty && $0.password.value.isEmpty)
+        }
+        guard !logins.isEmpty else { throw .notFound }
+        guard !hasPrompt else { throw .busy }
+        itemPromptPending = true
+        defer { itemPromptPending = false }
+        let chosen = await chooseSignIn(.init(url: origin, logins: logins))
+        try requireClient(clientID)
+        guard provider.vault != nil else { throw .locked }
+        guard let chosen, !Task.isCancelled else { return .init(login: nil) }
+        // The user may have changed the login while the window was up.
+        let login = try fillable(chosen, on: p.url)
+        return .init(login: .init(username: login.username.value, password: login.password.value))
     }
 
     /// The number of a card in use. Nil for any other item, and for a card without a number, which has nothing to fill.
