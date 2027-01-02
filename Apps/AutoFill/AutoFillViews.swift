@@ -492,6 +492,12 @@ struct SavePasswordView: View {
         // Another username can take the chosen one off the list.
         let target = existing.all.first { $0.id == updateTarget } ?? existing.only
         Form {
+            if let error = model.saveError {
+                Section {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                }
+            }
             Section {
                 TextField("Title", text: $draft.title)
                 TextField("Username", text: $draft.username)
@@ -518,7 +524,7 @@ struct SavePasswordView: View {
                         }
                     }
                     Button("Update Password") { onSave(draft, target?.id) }
-                        .disabled(draft.password.isEmpty || target == nil)
+                        .disabled(draft.password.isEmpty || target == nil || model.saveError != nil)
                 } footer: {
                     if let target {
                         Text("Updates the password of “\(target.displayTitle)”"
@@ -528,7 +534,7 @@ struct SavePasswordView: View {
             }
             Section {
                 Button(existing.all.isEmpty ? "Save Login" : "Save as New Login") { onSave(draft, nil) }
-                    .disabled(draft.password.isEmpty)
+                    .disabled(draft.password.isEmpty || model.saveError != nil)
             }
         }
     }
