@@ -18,8 +18,9 @@
     }
   }
 
-  // Never operate inside cross-origin iframes (the background checks again) or on non-web pages.
-  if (!sameOriginAsTop() || !['https:', 'http:'].includes(location.protocol)) return;
+  // Never operate inside cross-origin iframes (the background checks again) or on non-web pages. A sandboxed page is not
+  // of the site in its address, and its origin says so.
+  if (self.origin === 'null' || !sameOriginAsTop() || !['https:', 'http:'].includes(location.protocol)) return;
 
   const FILLABLE_TYPES = new Set(['', 'text', 'email', 'tel', 'number', 'password']);
   /** Fields that only a card goes into. */
@@ -123,6 +124,7 @@
         passwords: c.passwords.map((i) => inputs[i]),
         newPasswords: c.newPasswords,
         asksForCurrent: c.asksForCurrent,
+        isGuess: c.isGuess,
         otp: c.otp.map((i) => inputs[i]),
       };
       groups.push(group);
@@ -150,7 +152,7 @@
     root.addEventListener('pointerdown', onRightPress, true);
     root.addEventListener('contextmenu', onRightClick, true);
     new MutationObserver(scheduleScan).observe(root, {
-      childList: true, subtree: true, attributes: true, attributeFilter: ['type', 'autocomplete', 'style', 'class', 'hidden'],
+      childList: true, subtree: true, attributes: true, attributeFilter: ['type', 'autocomplete', 'style', 'class', 'hidden', 'open'],
     });
   }
 
@@ -169,7 +171,7 @@
   function fillLogin(group, login) {
     const values = F.loginValues(group, login);
     for (const [el, value] of values) setValue(el, value);
-    if (login.username && !group.username) lastUsername = login.username;
+    usernames.signedIn(login.username);
     (F.loginPasswords(group)[0] ?? group.username)?.focus({ preventScroll: true });
     return values.length > 0;
   }
@@ -288,7 +290,7 @@
 
   /** The field the icon belongs to, with its role. */
   let current = null;
-  let lastUsername = '';
+  const usernames = F.usernameMemory();
   /** performance.now() when the icon / the menu items last appeared or moved. */
   let iconShownAt = 0;
   let menuShownAt = 0;
@@ -307,13 +309,30 @@
   }
 
   document.addEventListener('toggle', (e) => {
-    if (e.newState === 'open' && eventTarget(e) !== ui.host) topLayerEpoch++;
+    const opened = eventTarget(e);
+    if (e.newState !== 'open' || opened === ui.host) return;
+    topLayerEpoch++;
+    // A dialog gives its first field the cursor before its fields count as visible, and before this event.
+    const el = focusedField();
+    if (!el || opened.localName !== 'dialog' || layerOf(el) !== opened) return;
+    scan();
+    const role = roles.get(el);
+    if (role) show(el, role);
   }, true);
   document.addEventListener('fullscreenchange', () => { topLayerEpoch++; }, true);
 
-  /** Moves the host to the top of the top layer and records what else is there. */
-  function promote() {
-    if (!ui.host.isConnected) document.documentElement.append(ui.host);
+  /** The open modal dialog that `el` is in, else the document: outside such a dialog nothing takes clicks, not even a popover. */
+  function layerOf(el) {
+    for (let node = el; node; node = node.assignedSlot ?? node.parentNode ?? node.host) {
+      if (node.localName === 'dialog' && node.matches(':modal')) return node;
+    }
+    return document.documentElement;
+  }
+
+  /** Moves the host to the top of the top layer, for a control at the field `el`, and records what else is there. */
+  function promote(el) {
+    const layer = layerOf(el);
+    if (ui.host.parentNode !== layer) layer.append(ui.host);
     if (!supportsPopover) return;
     if (ui.host.matches(':popover-open')) ui.host.hidePopover();
     ui.host.showPopover();
@@ -323,7 +342,12 @@
 
   function uiState(control, containers) {
     const styles = [];
-    for (let el = control; el; el = el.parentElement ?? el.getRootNode().host ?? null) styles.push(getComputedStyle(el));
+    for (let el = control; el; el = el.parentElement ?? el.getRootNode().host ?? null) {
+      styles.push(getComputedStyle(el));
+      // The top layer is drawn apart from what the host is in: a dialog's transform or opacity does not reach it.
+      if (el === ui.host) break;
+    }
+    styles.push(getComputedStyle(document.documentElement));
     const inTopLayer = supportsPopover && ui.host.isConnected && ui.host.matches(':popover-open');
     const topLayerChanged = topLayerEpoch !== topLayerEpochAtShow
       || [...topLayerElements()].some((el) => !topLayerSnapshot.has(el));
@@ -381,7 +405,7 @@
   }
 
   function show(el, role) {
-    promote();
+    promote(el);
     current = { el, ...role };
     ui.icon.hidden = false;
     ui.menu.hidden = true;
@@ -510,7 +534,7 @@
     if (!items.length) {
       return note({ otp: 'No one-time codes saved for this site.', card: 'No saved cards.' }[target.kind] ?? 'No saved logins for this site.');
     }
-    promote();
+    promote(target.el);
     ui.menu.replaceChildren(...items);
     menuShownAt = performance.now();
   }
@@ -573,10 +597,12 @@
   const SUBMIT_TEXT = /log.?in|sign.?in|sign.?up|register|continue|next|submit|save|create|change|update|join|anmelden|connexion|entrar|iniciar/i;
 
   async function capture(group, event) {
-    if (group.username?.value) lastUsername = group.username.value;
-    const password = F.submittedPassword(group.passwords.map((el, k) => ({ value: el.value, isNew: group.newPasswords[k] })));
+    usernames.typed(group.username?.value);
+    const typed = group.passwords.map((el, k) => ({ value: el.value, isNew: group.newPasswords[k] }));
+    const password = F.submittedPassword(typed, group.isGuess);
     if (!password) return;
-    const username = group.username?.value || lastUsername;
+    const username = group.username?.value || usernames.of(group);
+    usernames.signedIn(username);
     const key = offers.offer(event, group.owner, username, password);
     if (key === null) return;
     offers.answered(key, await ask({ type: 'save', username, password }));
@@ -643,7 +669,7 @@
 
   /** Opens our menu at a field, which need not be one we recognise, so without the icon. */
   function openAt(el) {
-    promote();
+    promote(el);
     current = { el, kind: 'picked' };
     ui.icon.hidden = true;
     ui.menu.hidden = false;
@@ -657,6 +683,7 @@
   async function fillPicked(el, kind, id, mayFill) {
     let value;
     let said;
+    let username;
     if (kind === 'new-password') {
       ({ password: value, said } = await newPassword([el]));
       if (!value) {
@@ -668,13 +695,14 @@
       const r = await ask(kind === 'code' ? { type: 'totp', id } : { type: 'credentials', id });
       if (!r.ok) return r;
       value = kind === 'code' ? r.result.code : r.result[kind];
+      username = r.result.username;
       if (!value) return { ok: false, error: 'empty' };
     }
     if (!takesText(el) || !mayFill()) return { ok: false, error: 'no-field' };
     const role = roles.get(el);
     if (kind === 'code' && role?.kind === 'otp' && el.maxLength === 1) fillOTP(role.group, value);
     else setValue(el, value);
-    if (kind === 'username') lastUsername = value;
+    usernames.signedIn(username);
     hide();
     if (said) {
       openAt(el);

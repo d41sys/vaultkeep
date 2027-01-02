@@ -1,6 +1,6 @@
 import AppKit
 import Testing
-import VaultPlatform
+@testable import VaultPlatform
 
 /// Copies go to a pasteboard of the test's own, so the tests never touch what the developer has copied.
 @MainActor
@@ -50,6 +50,21 @@ import VaultPlatform
     }
 
     // MARK: Locking and quitting
+
+    @Test func leavingTheAppLocksAndKeepsWhatWasCopiedToPasteIt() async throws {
+        try folder.saveExampleVault()
+        // Deaf to the system: the quit another test stages would lock this one while it unlocks.
+        let session = folder.session(clipboard: ClipboardService(pasteboard: pasteboard))
+        try await session.unlock(password: TemporaryVaultFolder.password)
+        session.clipboard.copy("secret")
+
+        session.lockInBackground()
+
+        #expect(session.vault == nil)
+        #expect(copied == "secret")
+        session.lock()
+        #expect(copied == nil)
+    }
 
     @Test func lockingClearsACopiedSecret() {
         let session = session()

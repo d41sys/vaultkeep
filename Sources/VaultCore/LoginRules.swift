@@ -153,11 +153,15 @@ extension CredentialDraft {
         customFields.filter { $0.isSecret && $0.isNamed(Self.setAsideName) }.map(\.value)
     }
 
-    /// Whether this draft holds anything else than `other`. Unlike `!=` it sees a username, password or website in
-    /// another Unicode spelling.
+    /// Whether this draft holds anything else than `other`. Unlike `!=` it sees a text in another Unicode spelling.
     public func differs(from other: CredentialDraft) -> Bool {
-        self != other || !username.hasSameBytes(as: other.username) || !password.hasSameBytes(as: other.password)
-            || !urls.hasSameBytes(as: other.urls)
+        self != other || !zip(texts, other.texts).allSatisfy { $0.hasSameBytes(as: $1) }
+    }
+
+    /// As many as another draft that is `==` has.
+    private var texts: [String] {
+        [title, username, password, notes, totpSecret, card.holder, card.number, card.expiry, card.code, card.pin]
+            + urls + tags + customFields.flatMap { [$0.name, $0.value] }
     }
 
     /// Adds the field unless the login has it, also under a numbered name. If another field has its name, it gets a
@@ -232,6 +236,15 @@ struct ExactText: Hashable {
     func hash(into hasher: inout Hasher) {
         var text = text
         text.withUTF8 { hasher.combine(bytes: UnsafeRawBufferPointer($0)) }
+    }
+}
+
+extension [CustomField] {
+    /// Whether both are the same fields in the same order, byte for byte.
+    public func hasSameBytes(as other: [CustomField]) -> Bool {
+        elementsEqual(other) {
+            $0.isSecret == $1.isSecret && $0.name.hasSameBytes(as: $1.name) && $0.value.hasSameBytes(as: $1.value)
+        }
     }
 }
 

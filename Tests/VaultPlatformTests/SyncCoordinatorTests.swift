@@ -10,14 +10,19 @@ import VaultSync
 /// Stands in for the local network: records whether this device is visible on it. Like the real one, it closes the
 /// connections it drops.
 private final class FakeNetwork: SyncTransport {
-    let connections: AsyncStream<MultipeerTransport.Connection>
-    private let continuation: AsyncStream<MultipeerTransport.Connection>.Continuation
+    let events: AsyncStream<MultipeerTransport.Event>
+    private let continuation: AsyncStream<MultipeerTransport.Event>.Continuation
     private let running = Mutex(false)
     private let channels = Mutex<[MemoryChannel]>([])
+    private let rounds = Mutex(0)
 
-    init() { (connections, continuation) = AsyncStream.makeStream() }
+    init() { (events, continuation) = AsyncStream.makeStream() }
 
     var isRunning: Bool { running.withLock { $0 } }
+    /// How often the coordinator had the discovered devices invited.
+    var invitationRounds: Int { rounds.withLock { $0 } }
+
+    func report(_ event: MultipeerTransport.Event) { continuation.yield(event) }
 
     /// Connects the coordinator under test to `device`, which holds the other end of the returned channel.
     /// `onStep` runs after each message the coordinator sends or receives, before it goes on.
@@ -25,7 +30,7 @@ private final class FakeNetwork: SyncTransport {
                  onStep: @escaping @Sendable (MemoryChannel.Step) async -> Void = { _ in }) -> MemoryChannel {
         let (near, far) = MemoryChannel.pair(onStep: onStep)
         channels.withLock { $0.append(near) }
-        continuation.yield(.init(peerDeviceID: device.id, purpose: purpose, channel: near))
+        continuation.yield(.connected(.init(peerDeviceID: device.id, purpose: purpose, channel: near)))
         return far
     }
 
@@ -36,7 +41,7 @@ private final class FakeNetwork: SyncTransport {
     }
     func setPairedDevices(_ ids: Set<UUID>) {}
     func setPairingMode(_ mode: MultipeerTransport.PairingMode) {}
-    func connectDiscoveredPeers() {}
+    func connectDiscoveredPeers() { rounds.withLock { $0 += 1 } }
     func disconnect(_ connection: MultipeerTransport.Connection) { (connection.channel as? MemoryChannel)?.close() }
 }
 
@@ -478,15 +483,8 @@ private struct BreakingChannel: SyncChannel {
         let peerVault = UnlockedVault.join(pairing.identity)
         var peerState = SyncState()
         peerState.add(pairing.device)
-        /// One sync of a device that, unlike `runPeer`, asks only for what is new to it.
         func syncPeer(over channel: MemoryChannel) async throws {
-            let before = sync.peers[peer.id]?.lastSync
-            let secure = peer.id.uuidString < pairing.device.id.uuidString
-                ? try await SecureSession.initiate(over: channel, as: peer.id, to: pairing.device)
-                : try await SecureSession.accept(over: channel, as: peer.id,
-                                                 pairedDevices: [pairing.device.id: pairing.device])
-            peerState.record(try await SyncEngine.sync(peerVault, over: secure, state: peerState) {})
-            await settle { sync.peers[peer.id]?.lastSync != before }
+            peerState = try await self.syncPeer(peer, peerVault, peerState, with: pairing.device, and: sync, over: channel)
         }
 
         try await syncPeer(over: first)
@@ -559,6 +557,241 @@ private struct BreakingChannel: SyncChannel {
         #expect(session.vault?.credentials.map(\.title.value) == ["Example", "From peer"])
     }
 
+    // MARK: Devices that share an id
+
+    @Test func anIdMovesToNoOtherHardware() {
+        let first = DeviceInfo.id(in: settings, hardware: "first Mac")
+        #expect(DeviceInfo.id(in: settings, hardware: "first Mac") == first)
+        #expect(DeviceInfo.id(in: settings, hardware: nil) == first, "nothing says that it is another device")
+
+        // The settings are on another Mac now.
+        let second = DeviceInfo.id(in: settings, hardware: "second Mac")
+
+        #expect(second != first)
+        #expect(DeviceInfo.id(in: settings, hardware: "second Mac") == second)
+    }
+
+    @Test func anIdFromBeforeTheHardwareWasNotedStays() {
+        let id = UUID()
+        DeviceInfo.store(id, in: settings)
+
+        #expect(DeviceInfo.id(in: settings, hardware: "this Mac") == id)
+        #expect(DeviceInfo.id(in: settings, hardware: "another Mac") != id)
+    }
+
+    @Test func aCodeFromADeviceWithTheSameIdPairsNothingAndHasTheNextLaunchMakeANewId() throws {
+        let id = DeviceInfo.id(in: settings, hardware: "this Mac")
+        let sync = SyncCoordinator(session: folder.session(), device: DeviceInfo(id: id, name: "Test Mac"),
+                                   keychainAccessGroup: nil, defaults: settings, transport: network,
+                                   storeDeviceID: { [settings] in DeviceInfo.store($0, in: settings) })
+
+        try sync.join(scannedText: PairingInvite(inviter: DeviceInfo(id: id, name: "Other Mac")).encoded)
+
+        guard case .failed = sync.pairingStatus else { Issue.record("no message"); return }
+        #expect(sync.pairedDevices.isEmpty)
+        #expect(!network.isRunning)
+        #expect(DeviceInfo.id(in: settings, hardware: "this Mac") != id)
+    }
+
+    /// As an older version does, which does not compare the ids itself.
+    @Test func aDeviceWithTheSameIdThatEntersTheCodeIsRefusedWithAMessage() async throws {
+        try folder.saveExampleVault()
+        let session = folder.session()
+        try await session.unlock(password: TemporaryVaultFolder.password)
+        let sync = coordinator(session)
+        sync.isEnabled = true
+        try sync.beginHosting()
+        guard case .hosting(let invite) = sync.pairingStatus else { Issue.record("no code"); return }
+        let twin = DeviceInfo(id: sync.device.id, name: "Other Mac")
+
+        await #expect(throws: SyncError.rejectedByPeer(.unexpectedDevice)) {
+            try await Pairing.join(invite, as: twin, currentVaultID: nil, over: network.connect(twin, for: .hostPairing))
+        }
+        await settle { sync.pairingStatus != .hosting(invite) }
+
+        guard case .failed = sync.pairingStatus else { Issue.record("no message"); return }
+        #expect(sync.pairedDevices.isEmpty)
+    }
+
+    // MARK: Joining again
+
+    /// What the other devices know of this one, and it of them, is from the vault that it lost.
+    @Test func afterJoiningAgainThroughOneDeviceAnotherStillSyncsEverything() async throws {
+        let session = folder.session()
+        let sync = coordinator(session)
+        let first = DeviceInfo(id: UUID(), name: "First Mac"), second = DeviceInfo(id: UUID(), name: "Second Mac")
+        let firstVault = try UnlockedVault.create(password: TemporaryVaultFolder.password, kdf: TemporaryVaultFolder.kdf)
+        let secondVault = UnlockedVault.join(firstVault.identity)
+        firstVault.add(CredentialDraft(title: "Only on the first"))
+
+        let (paired, toFirst) = try await joinVault(of: first, firstVault, with: sync)
+        var firstState = SyncState()
+        firstState.add(paired)
+        firstState = try await syncPeer(first, firstVault, firstState, with: paired, and: sync, over: toFirst)
+        for i in 0..<3 { try session.add(CredentialDraft(title: "Before \(i)")) }
+        firstState = try await syncPeer(first, firstVault, firstState, with: paired, and: sync, over: connectForSync(first))
+        #expect(firstVault.credentials.count == 4)
+
+        session.lock()
+        try FileManager.default.removeItem(at: folder.store.directory)
+        try session.reloadFromDisk()
+        for i in 0..<10 { secondVault.add(CredentialDraft(title: "Second \(i)")) }
+        let (pairedAgain, toSecond) = try await joinVault(of: second, secondVault, with: sync)
+        var secondState = SyncState()
+        secondState.add(pairedAgain)
+        _ = try await syncPeer(second, secondVault, secondState, with: pairedAgain, and: sync, over: toSecond)
+        #expect(session.vault?.credentials.count == 10)
+
+        _ = try await syncPeer(first, firstVault, firstState, with: paired, and: sync, over: connectForSync(first))
+
+        #expect(session.vault?.credentials.count == 14)
+        #expect(firstVault.credentials.count == 14)
+    }
+
+    // MARK: Connections that fail or stay silent
+
+    @Test func aDeviceThatDeclinedAnInvitationIsInvitedAgain() async throws {
+        let sync = coordinator()
+        sync.reconnectDelay = .zero
+        let inviter = DeviceInfo(id: UUID(), name: "Other Mac")
+        try sync.join(scannedText: PairingInvite(inviter: inviter).encoded)
+        let before = network.invitationRounds
+
+        network.report(.invitationFailed(inviter.id))
+        await settle { network.invitationRounds > before }
+
+        #expect(network.invitationRounds == before + 1)
+    }
+
+    @Test func aDeviceThatDeclinesAgainAndAgainIsNotInvitedMoreOften() async throws {
+        let sync = coordinator()
+        sync.reconnectDelay = .milliseconds(100)
+        let inviter = DeviceInfo(id: UUID(), name: "Other Mac")
+        try sync.join(scannedText: PairingInvite(inviter: inviter).encoded)
+        let before = network.invitationRounds
+
+        for _ in 1...4 { network.report(.invitationFailed(inviter.id)) }
+        await settle { network.invitationRounds > before }
+        // The longest of the waits is eight times the first, so any others would have come by now.
+        try await Task.sleep(for: .seconds(2))
+
+        #expect(network.invitationRounds == before + 1)
+    }
+
+    @Test func aSilentConnectionNeitherEndsAWorkingOneNorStaysOpen() async throws {
+        try folder.saveExampleVault()
+        let session = folder.session()
+        try await session.unlock(password: TemporaryVaultFolder.password)
+        let sync = coordinator(session)
+        sync.isEnabled = true
+        try sync.beginHosting()
+        guard case .hosting(let invite) = sync.pairingStatus else { Issue.record("no code"); return }
+        let peer = DeviceInfo(id: UUID(), name: "Other Mac")
+        let channel = network.connect(peer, for: .hostPairing)
+        let pairing = try await Pairing.join(invite, as: peer, currentVaultID: nil, over: channel)
+        let peerVault = UnlockedVault.join(pairing.identity)
+        let secure = try await secureSession(peer, with: pairing.device, over: channel)
+        var state = SyncState()
+        state.add(pairing.device)
+        state.record(try await SyncEngine.sync(peerVault, over: secure, state: state) {})
+
+        // Anyone can say that they are the peer.
+        sync.handshakeLimit = .milliseconds(1)
+        let silent = connectForSync(peer)
+        await #expect(throws: SyncError.channelClosed) { while true { _ = try await silent.receive() } }
+
+        peerVault.add(CredentialDraft(title: "From peer"))
+        sync.vaultDidChange()
+        _ = try await SyncEngine.sync(peerVault, over: secure, state: state) {}
+        #expect(session.vault?.credentials.map(\.title.value) == ["Example", "From peer"])
+    }
+
+    @Test func aConnectionThatProvesWhoItIsReplacesTheOneBefore() async throws {
+        let sync = coordinator()
+        let peer = DeviceInfo(id: UUID(), name: "Other Mac")
+        let vault = try UnlockedVault.create(password: "other password", kdf: TemporaryVaultFolder.kdf)
+        let (paired, old) = try await joinVault(of: peer, vault, with: sync)
+        _ = try await secureSession(peer, with: paired, over: old)
+        await settle { sync.peers[peer.id]?.isConnected == true }
+
+        _ = try await secureSession(peer, with: paired, over: connectForSync(peer))
+
+        await #expect(throws: SyncError.channelClosed) { while true { _ = try await old.receive() } }
+    }
+
+    @Test func aSilentDeviceDoesNotEndTheAttemptToJoin() async throws {
+        let sync = coordinator()
+        let inviter = DeviceInfo(id: UUID(), name: "Other Mac")
+        let invite = PairingInvite(inviter: inviter)
+        let identity = try UnlockedVault.create(password: "other password", kdf: TemporaryVaultFolder.kdf).identity
+        try sync.join(scannedText: invite.encoded)
+
+        let limit = sync.handshakeLimit
+        sync.handshakeLimit = .milliseconds(1)
+        let silent = network.connect(inviter, for: .joinPairing)
+        await #expect(throws: SyncError.channelClosed) { while true { _ = try await silent.receive() } }
+        #expect(sync.pairingStatus == .joining(inviterName: "Other Mac"))
+
+        sync.handshakeLimit = limit
+        _ = try await Pairing.host(invite, identity: identity, over: network.connect(inviter, for: .joinPairing))
+        await settle { sync.pairingStatus == .paired(deviceName: "Other Mac") }
+        #expect(sync.pairingStatus == .paired(deviceName: "Other Mac"))
+    }
+
+    @Test func aDeviceThatMayNotUseTheLocalNetworkSaysSoUntilItTriesAgain() async {
+        let sync = coordinator()
+        sync.isEnabled = true
+
+        network.report(.searchFailed)
+        await settle { sync.cannotSearch }
+        #expect(sync.cannotSearch)
+
+        sync.start()
+        #expect(!sync.cannotSearch)
+    }
+
+    @Test func joiningWithoutTheLocalNetworkFailsAtOnce() async throws {
+        let sync = coordinator()
+        try sync.join(scannedText: PairingInvite(inviter: DeviceInfo(id: UUID(), name: "Other Mac")).encoded)
+
+        network.report(.searchFailed)
+        await settle { sync.pairingStatus == .failed(SyncCoordinator.searchFailed) }
+
+        #expect(sync.pairingStatus == .failed(SyncCoordinator.searchFailed))
+    }
+
+    // MARK: The other device
+
+    /// Shows a code on `peer`, which the coordinator joins. Returns this device as `peer` knows it, and the connection,
+    /// on which the sync follows.
+    private func joinVault(of peer: DeviceInfo, _ vault: UnlockedVault,
+                           with sync: SyncCoordinator) async throws -> (PairedDevice, MemoryChannel) {
+        let invite = PairingInvite(inviter: peer)
+        try sync.join(scannedText: invite.encoded)
+        let channel = network.connect(peer, for: .joinPairing)
+        let paired = try await Pairing.host(invite, identity: vault.identity, over: channel)
+        await settle { sync.pairingStatus == .paired(deviceName: peer.name) }
+        return (paired, channel)
+    }
+
+    /// One sync of a device that, unlike `runPeer`, asks only for what is new to it. Returns what it knows afterwards.
+    private func syncPeer(_ peer: DeviceInfo, _ vault: UnlockedVault, _ state: SyncState, with device: PairedDevice,
+                          and sync: SyncCoordinator, over channel: MemoryChannel) async throws -> SyncState {
+        let before = sync.peers[peer.id]?.lastSync
+        let secure = try await secureSession(peer, with: device, over: channel)
+        var state = state
+        state.record(try await SyncEngine.sync(vault, over: secure, state: state) {})
+        await settle { sync.peers[peer.id]?.lastSync != before }
+        return state
+    }
+
+    private func secureSession(_ peer: DeviceInfo, with device: PairedDevice,
+                               over channel: any SyncChannel) async throws -> SecureSession {
+        peer.id.uuidString < device.id.uuidString
+            ? try await SecureSession.initiate(over: channel, as: peer.id, to: device)
+            : try await SecureSession.accept(over: channel, as: peer.id, pairedDevices: [device.id: device])
+    }
+
     /// The coordinator works out by itself which side starts the session, so the value here does not matter.
     private func connectForSync(_ peer: DeviceInfo) -> MemoryChannel {
         network.connect(peer, for: .sync(initiates: true))
@@ -567,9 +800,7 @@ private struct BreakingChannel: SyncChannel {
     /// One sync on the other device, which keeps nothing on disk and asks for everything each time.
     private func runPeer(_ peer: DeviceInfo, _ vault: UnlockedVault, pairedWith device: PairedDevice,
                          over channel: any SyncChannel) async throws {
-        let secure = peer.id.uuidString < device.id.uuidString
-            ? try await SecureSession.initiate(over: channel, as: peer.id, to: device)
-            : try await SecureSession.accept(over: channel, as: peer.id, pairedDevices: [device.id: device])
+        let secure = try await secureSession(peer, with: device, over: channel)
         var state = SyncState()
         state.add(device)
         _ = try await SyncEngine.sync(vault, over: secure, state: state) {}

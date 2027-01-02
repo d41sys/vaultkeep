@@ -27,6 +27,11 @@ const pages = {
   // Says with labels alone what its fields are for.
   '/pay-lists': form(['<p><label>Card number <input name="number"></label></p>', list('month', months), list('year', years),
     '<p><label>Security code <input name="cvc" type="password"></label></p>'], 'Pay'),
+  // Everything outside an open modal dialog takes no clicks. This one is centred the way many sites do it.
+  '/dialog': `<button onclick="document.querySelector('dialog').showModal()">Open</button>
+    <dialog style="top: 50%; left: 50%; margin: 0; transform: translate(-50%, -50%)">${
+      form([field('username', 'text', 'username'), field('password', 'password', 'current-password')], 'Sign in')}${
+      form([field('holder', 'text', 'cc-name'), field('number', 'text', 'cc-number'), field('expiry', 'text', 'cc-exp')], 'Pay')}</dialog>`,
   // Submits by itself, as no user asked it to.
   '/self-submitting': `${form([field('username', 'text', 'username'), field('password', 'password', 'current-password')], 'Sign in')}
     <script>setTimeout(() => {

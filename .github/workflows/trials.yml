@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        trial: [cli, chrome, vault]
+        trial: [cli, chrome, vault, kill]
     runs-on: xcode-27
     timeout-minutes: 30
     env:

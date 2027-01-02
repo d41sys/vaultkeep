@@ -357,11 +357,14 @@ public struct BrowserRequestView: View {
                 .id(association.id)
                 .onDisappear { model.browser.answerAssociation(association.id, allow: false) }
             } else if let save = model.browser.pendingSave {
-                SavePrompt(request: save.request, onCopy: { model.copy($0) }) { decision in
-                    model.browser.answerSave(decision)
+                SavePrompt(request: save.request, onCopy: { model.copy($0) },
+                           onActivity: { model.session.noteActivity() }) { decision in
+                    model.browser.answerSave(save.id, decision)
                     model.session.noteActivity()
                 }
-                .id(save.id)
+                .id(save.window)
+                // "Not now", never an answer that lasts.
+                .onDisappear { model.browser.answerSave(save.id, .decline) }
             } else if let add = model.browser.pendingAddSite {
                 AddSitePrompt(request: add.request, logins: model.credentials,
                               onActivity: { model.session.noteActivity() }) { login in
@@ -404,9 +407,6 @@ public struct BrowserRequestView: View {
                   && model.browser.pendingAddSite == nil && model.browser.pendingProvider == nil && model.browser.pendingCard == nil
                   && model.browser.pendingSignIn == nil, initial: true) { _, idle in
             if idle { dismissWindow(id: MacWindowID.browserRequest) }
-        }
-        .onDisappear {
-            model.browser.closeSavePrompt()
         }
     }
 }
@@ -467,23 +467,25 @@ struct AssociationPrompt: View {
 }
 
 struct SavePrompt: View {
+    /// Another one while the prompt is open is the same login, submitted again.
     let request: BrowserSaveRequest
     let onCopy: (String) -> Bool
+    let onActivity: () -> Void
     let answer: (BrowserSaveDecision) -> Void
-    @State private var draft: CredentialDraft
-    @State private var updateTarget: UUID?
+    @State private var form: BrowserSaveForm
     @State private var errorMessage: String?
 
-    init(request: BrowserSaveRequest, onCopy: @escaping (String) -> Bool,
+    init(request: BrowserSaveRequest, onCopy: @escaping (String) -> Bool, onActivity: @escaping () -> Void,
          answer: @escaping (BrowserSaveDecision) -> Void) {
         self.request = request
         self.onCopy = onCopy
+        self.onActivity = onActivity
         self.answer = answer
-        _draft = State(initialValue: request.draft)
-        _updateTarget = State(initialValue: request.preselected)
+        _form = State(initialValue: BrowserSaveForm(request))
     }
 
     var body: some View {
+        let draft = form.draft
         VStack(alignment: .leading, spacing: VKSpace.md) {
             VKTitleRow(pictureSize: MonogramAvatar.Size.medium.dimension) {
                 MonogramAvatar(title: draft.title.isEmpty ? request.url : draft.title,
@@ -500,25 +502,33 @@ struct SavePrompt: View {
             }
 
             VStack(alignment: .leading, spacing: VKSpace.xs) {
-                TextField("Title", text: $draft.title)
+                TextField("Title", text: $form.draft.title)
                     .vkField("Title")
-                TextField("Username", text: $draft.username)
+                TextField("Username", text: $form.draft.username)
                     .autocorrectionDisabled()
                     .vkField("Username")
-                RevealableField(title: "Password", text: $draft.password, onCopy: onCopy)
+                RevealableField(title: "Password", text: $form.draft.password, onCopy: onCopy)
             }
 
-            if !request.duplicates.isEmpty {
+            if form.hasNewerPassword {
+                VKNotice(title: "The page has submitted another password",
+                         message: "The field above still holds the one you typed.",
+                         actionTitle: "Use the Page's Password", isCompact: true) { form.useNewerPassword() }
+            }
+
+            if !form.request.duplicates.isEmpty {
                 VStack(alignment: .leading, spacing: VKSpace.inset) {
-                    Picker("Or update", selection: $updateTarget) {
-                        if request.preselected == nil {
+                    Picker("Or update", selection: $form.updateTarget) {
+                        if form.request.preselected == nil {
                             Text("Choose a login").tag(UUID?.none)
                         }
-                        ForEach(request.duplicates) { credential in
-                            Text(credential.choiceLabel).tag(UUID?.some(credential.id))
+                        ForEach(form.request.duplicates) { credential in
+                            Text(label(credential)).tag(UUID?.some(credential.id))
                         }
                     }
-                    Text("The submitted username and password replace the selected login's; its old password stays in its history.")
+                    Text(draft.username.isEmpty
+                         ? "The submitted password replaces the selected login's; its old password stays in its history."
+                         : "The submitted username and password replace the selected login's; its old password stays in its history.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -538,7 +548,18 @@ struct SavePrompt: View {
             }
         }
         .padding(VKSpace.lg)
+        .onChange(of: request.id) { form.take(request) }
+        .onChange(of: form.draft, onActivity)
+        .onChange(of: form.updateTarget, onActivity)
         .errorAlert($errorMessage)
+    }
+
+    /// With the address of a login of another host or port, which can have the same title and username.
+    private func label(_ credential: Credential) -> String {
+        guard credential.belongs(to: form.request.url) != .exact,
+              let place = credential.urls.value.lazy.compactMap({ URLMatcher.site($0)?.place }).first
+        else { return credential.choiceLabel }
+        return "\(credential.choiceLabel) · \(place)"
     }
 
     @ViewBuilder private func refusals(fillsWidth: Bool) -> some View {
@@ -554,13 +575,15 @@ struct SavePrompt: View {
 
     @ViewBuilder private func saves(fillsWidth: Bool) -> some View {
         Group {
-            if let updateTarget, !request.duplicates.isEmpty {
-                Button("Update") { answer(.update(updateTarget, username: draft.username, password: draft.password)) }
+            if let updateTarget = form.updateTarget, !form.request.duplicates.isEmpty {
+                Button("Update") {
+                    answer(.update(updateTarget, username: form.draft.username, password: form.draft.password))
+                }
             }
             // No default button: a page decides when this window appears, and a Return already on its way must
             // not save anything.
             Button("Save as new") {
-                reportingErrors(to: $errorMessage) { answer(.save(try draft.cleaned())) }
+                reportingErrors(to: $errorMessage) { answer(.save(try form.draft.cleaned())) }
             }
         }
         .buttonStyle(.vk(isPrimary: false, fillsWidth: fillsWidth))

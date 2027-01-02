@@ -26,7 +26,7 @@ import AppKit
 /// Auto-lock: the vault locks once `autoLockInterval` passes without `noteActivity()`, measured on the
 /// continuous clock (time asleep counts), and immediately on system sleep, screen lock, session switch, or (iOS)
 /// entering the background and protected data becoming unavailable. Locking drops the decrypted vault and clears
-/// any secret this session left on the pasteboard.
+/// any secret this session left on the pasteboard, except when it is for entering the background.
 @MainActor
 @Observable
 public final class VaultSession {
@@ -264,7 +264,7 @@ public final class VaultSession {
     }
 
     /// Run at a lock that drops an open vault, once it has been saved for the last time and while it is still open.
-    func onDiscard(_ handler: @escaping () -> Void) {
+    public func onDiscard(_ handler: @escaping () -> Void) {
         discardHandlers.append(handler)
     }
 
@@ -273,6 +273,12 @@ public final class VaultSession {
     /// still running end locked.
     public func lock() {
         if let failure = endSession() { noteLostChanges(since: failure.savedUntil) }
+    }
+
+    /// The lock of an app that leaves the screen. What was copied stays for its time: leaving is how one gets to where it
+    /// is pasted.
+    func lockInBackground() {
+        if let failure = endSession(clearsClipboard: false) { noteLostChanges(since: failure.savedUntil) }
     }
 
     /// Adds to what was lost before and not dismissed yet.
@@ -297,11 +303,11 @@ public final class VaultSession {
     }
 
     /// Returns what could not be saved.
-    private func endSession(saving: Bool = true) -> FailedSave? {
+    private func endSession(saving: Bool = true, clearsClipboard: Bool = true) -> FailedSave? {
         lockCount += 1
         autoLockTask?.cancel()
         autoLockTask = nil
-        clipboard.clearIfUnchanged()
+        if clearsClipboard { clipboard.clearIfUnchanged() }
         closeBackup()
         lockHandlers.forEach { $0() }
         guard case .unlocked = state else { return nil }
@@ -381,7 +387,7 @@ public final class VaultSession {
     }
 
     fileprivate func systemWillSuspendOrSleep() { lock() }
-    fileprivate func appDidEnterBackground() { if locksOnBackground { lock() } }
+    fileprivate func appDidEnterBackground() { if locksOnBackground { lockInBackground() } }
     fileprivate func appDidBecomeActive() { lockIfIdle() }
     fileprivate func appWillTerminate() { clipboard.clearIfUnchanged() }
 

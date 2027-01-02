@@ -97,7 +97,8 @@ public struct CommandLogin: Codable, Equatable, Sendable {
         if let digits = credential.card.map({ CardNumber($0.number.value).lastDigits }), !digits.isEmpty { lastDigits = digits }
         title = credential.title.value
         username = credential.username.value
-        urls = credential.urls.value
+        // A password can stand in an address.
+        urls = credential.urls.value.map(\.hidingUserInfo)
         tags = credential.tags.value
     }
 }

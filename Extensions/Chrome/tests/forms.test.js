@@ -13,7 +13,7 @@ test('plain login form: email then password', () => {
     field({ type: 'checkbox', name: 'remember' }),
   ]);
   assert.deepEqual(c, {
-    username: 1, passwords: [2], otp: [], newPasswords: [false], isNewPassword: false, asksForCurrent: false,
+    username: 1, passwords: [2], otp: [], newPasswords: [false], isNewPassword: false, asksForCurrent: false, isGuess: true,
   });
 });
 
@@ -87,6 +87,35 @@ test('submitted password picks the new one on change and sign-up forms', () => {
   assert.equal(forms.submittedPassword([{ value: 'pw', isNew: false }]), 'pw');
   assert.equal(forms.submittedPassword([{ value: 'old', isNew: false }, { value: 'new', isNew: true }, { value: 'new', isNew: true }]), 'new');
   assert.equal(forms.submittedPassword([{ value: 'a', isNew: false }, { value: 'b', isNew: false }]), 'b');
+});
+
+test('a form that changes a password offers the new one and leaves the current one alone', () => {
+  const rows = [
+    [[{ label: 'Password' }, { label: 'New password' }], [false, true]],
+    [[{ name: 'password' }, { name: 'password2', autocomplete: 'new-password' }], [false, true]],
+    [[{ label: 'Mật khẩu hiện tại' }, { label: 'Mật khẩu mới' }], [false, true]],
+    [[{ label: 'Contraseña actual' }, { label: 'Nueva contraseña' }, { label: 'Confirmar nueva contraseña' }], [false, true, true]],
+    [[{ label: 'Senha atual' }, { label: 'Nova senha' }, { label: 'Confirmar nova senha' }], [false, true, true]],
+    [[{ label: 'A' }, { label: 'B' }, { label: 'Confirm' }], [false, true, true]],
+  ];
+  for (const [fields, flags] of rows) {
+    const { newPasswords } = forms.classify(fields.map((props) => field({ type: 'password', ...props })));
+    const said = JSON.stringify(fields);
+    assert.deepEqual(newPasswords, flags, said);
+    const typed = newPasswords.map((isNew, k) => ({ value: k ? 'new' : 'old', isNew }));
+    assert.equal(forms.submittedPassword(typed), 'new', said);
+  }
+});
+
+test('a second field that says nothing, such as a PIN, is not offered as the password', () => {
+  for (const first of [{ label: 'Password' }, { label: 'Password', autocomplete: 'new-password' }]) {
+    for (const second of [{ label: 'PIN' }, { label: 'Security question' }]) {
+      const fields = [first, second].map((props) => field({ type: 'password', ...props }));
+      const { newPasswords, isGuess } = forms.classify(fields);
+      const typed = newPasswords.map((isNew, k) => ({ value: k ? 'other' : 'password', isNew }));
+      assert.equal(forms.submittedPassword(typed, isGuess), 'password', JSON.stringify([first, second]));
+    }
+  }
 });
 
 test('a field that was a password field stays one when the page shows its text', () => {
