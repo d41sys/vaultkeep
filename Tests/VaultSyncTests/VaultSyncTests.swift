@@ -165,9 +165,7 @@ private actor Device {
 
     func sync(with peer: UUID, over channel: any SyncChannel, batchSize: Int = SyncEngine.defaultBatchSize,
               beforeSave: (VaultStore) throws -> Void = { _ in }) async throws -> SyncSummary {
-        let session = info.id.uuidString < peer.uuidString
-            ? try await SecureSession.initiate(over: channel, as: info.id, to: state.pairedDevices[peer]!)
-            : try await SecureSession.accept(over: channel, as: info.id, pairedDevices: state.pairedDevices)
+        let session = try await openSession(with: peer, over: channel)
         let vault = vault!
         let summary = try await SyncEngine.sync(vault, over: session, state: state, batchSize: batchSize) {
             guard let store = disk?.store else { return }
@@ -176,6 +174,44 @@ private actor Device {
         }
         state.record(summary)
         return summary
+    }
+
+    private func openSession(with peer: UUID, over channel: any SyncChannel) async throws -> SecureSession {
+        info.id.uuidString < peer.uuidString
+            ? try await SecureSession.initiate(over: channel, as: info.id, to: state.pairedDevices[peer]!)
+            : try await SecureSession.accept(over: channel, as: info.id, pairedDevices: state.pairedDevices)
+    }
+
+    /// One sync as version 0.2 runs it, which knows only two kinds of message. Returns the titles it got.
+    func syncAsVersion02(with peer: UUID, over channel: any SyncChannel) async throws -> [String] {
+        let session = try await openSession(with: peer, over: channel)
+        let hello = #"{"hello":{"device":"\#(info.id)","vault":"\#(vault!.vaultID)","pulled":0}}"#
+        try await session.send(Data([0]) + Data(hello.utf8))
+        _ = try await session.receive()
+        try await session.send(SyncEngine.encode(.end(records: 0, passwordKey: vault!.passwordKey, sequence: 0)))
+        var received: [Credential] = []
+        while true {
+            let message = try await session.receive()
+            if message.first == 1 {
+                received += try JSONDecoder().decode([Credential].self, from: message.dropFirst())
+                continue
+            }
+            guard message.first == 0,
+                  case .end(received.count, _, _) = try JSONDecoder().decode(SyncEngine.Control.self, from: message.dropFirst())
+            else { throw SyncError.malformedMessage }
+            try await session.send(SyncEngine.encode(.ack(sequence: 0)))
+            _ = try await session.receive()
+            return received.map(\.title.value)
+        }
+    }
+
+    /// Says hello once `ready` has run, then sends nothing more and waits.
+    func greetAndWait(with peer: UUID, over channel: any SyncChannel, ready: @Sendable () -> Void) async throws {
+        let session = try await openSession(with: peer, over: channel)
+        _ = try await session.receive()
+        ready()
+        try await session.send(SyncEngine.encode(.hello(device: info.id, vault: vault!.vaultID, pulled: 0, takesParts: true)))
+        while true { _ = try await session.receive() }
     }
 }
 
@@ -468,6 +504,68 @@ private func sync(_ a: Device, _ b: Device, batchSize: Int = SyncEngine.defaultB
         #expect(await converged(phone, mac))
     }
 
+    @Test(.timeLimit(.minutes(1))) func anItemOfAnySizeArrivesWithTheRest() async throws {
+        let mac = try Device("Mac"), phone = try Device("iPhone", password: nil)
+        try await pair(host: mac, joiner: phone)
+        // Both have one, so that neither side can finish first.
+        for device in [mac, phone] {
+            let large = await device.add("large on \(device.info.name)")
+            try await device.edit(large) { $0.notes = String(repeating: "0123456789abcdef", count: 2 << 16) }
+            await device.add("small on \(device.info.name)")
+        }
+
+        let (onMac, onPhone) = try await sync(mac, phone)
+
+        #expect(onMac.recordsReceived == 2 && onPhone.recordsReceived == 2)
+        #expect(onMac.recordsHeldBack == 0 && onPhone.recordsHeldBack == 0)
+        #expect(await converged(mac, phone))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aVersionThatCannotTakeALargeItemGetsTheRest() async throws {
+        let mac = try Device("Mac"), phone = try Device("iPhone", password: nil)
+        try await pair(host: mac, joiner: phone)
+        let large = await mac.add("large")
+        try await mac.edit(large) { $0.notes = String(repeating: "0123456789abcdef", count: 2 << 16) }
+        await mac.add("small")
+
+        let (onMac, onPhone) = await run({ try await mac.sync(with: phone.info.id, over: $0) },
+                                         { try await phone.syncAsVersion02(with: mac.info.id, over: $0) })
+
+        #expect(try onPhone.get() == ["small"])
+        let summary = try onMac.get()
+        #expect(summary.recordsSent == 1 && summary.recordsHeldBack == 1 && !summary.peerTakesLargeRecords)
+    }
+
+    /// Nothing else tells that version's successor that something was left out.
+    @Test func whatAnOlderVersionStoredKeepsThePairingsButPullsEverythingAgain() async throws {
+        let mac = try Device("Mac"), phone = try Device("iPhone", password: nil)
+        await mac.add("x")
+        try await pair(host: mac, joiner: phone)
+        try await sync(mac, phone)
+        let state = await phone.state
+        var stored = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(state)) as? [String: Any])
+        stored = stored.filter { ["pairedDevices", "watermarks"].contains($0.key) }
+
+        let read = try JSONDecoder().decode(SyncState.self, from: JSONSerialization.data(withJSONObject: stored))
+
+        #expect(read.pairedDevices == state.pairedDevices)
+        #expect(state.watermark(for: mac.info.id) > 0 && read.watermark(for: mac.info.id) == 0)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aSendThatFailsEndsTheSyncWhileThePeerWaits() async throws {
+        let mac = try Device("Mac"), phone = try Device("iPhone", password: nil)
+        await mac.add("x")
+        try await pair(host: mac, joiner: phone)
+        let isBroken = Flag()
+
+        let (onMac, _) = await run({
+            let channel = BreakingChannel(base: $0, beforeSend: { if isBroken.isSet { throw SyncError.channelClosed } })
+            return try await mac.sync(with: phone.info.id, over: channel)
+        }, { try await phone.greetAndWait(with: mac.info.id, over: $0) { isBroken.set() } })
+
+        #expect(failure(onMac) == .channelClosed)
+    }
+
     @Test func differentVaultsAbortOnBothSides() async throws {
         let mac = try Device("Mac"), other = try Device("Other")
         let key = randomBytes(32)
@@ -658,6 +756,12 @@ private func sync(_ a: Device, _ b: Device, batchSize: Int = SyncEngine.defaultB
         #expect(await second.passwordKey == nil, "the refused device must not have received the vault identity")
         #expect(await mac.state.pairedDevices.count == 1)
     }
+}
+
+private final class Flag: Sendable {
+    private let value = Mutex(false)
+    var isSet: Bool { value.withLock { $0 } }
+    func set() { value.withLock { $0 = true } }
 }
 
 private actor Once {

@@ -98,6 +98,11 @@ public enum Pairing {
             try await session.send(encode(.refuse(.protocolViolation)))
             throw SyncError.malformedMessage
         }
+        // Which side starts a sync goes by the ids, so neither would.
+        guard session.peerDeviceID != invite.deviceID else {
+            try await session.send(encode(.refuse(.unexpectedDevice)))
+            throw SyncError.sameDevice
+        }
         if let vaultID, vaultID != identity.vaultID {
             try await session.send(encode(.refuse(.vaultMismatch)))
             throw SyncError.vaultMismatch

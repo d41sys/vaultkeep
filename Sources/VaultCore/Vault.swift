@@ -123,13 +123,15 @@ public final class UnlockedVault {
                              records: [:], recordSequence: [:], sequence: 0, hasUnsavedChanges: true)
     }
 
-    /// An empty replica of a paired device's vault, with this device's own clock node. Records arrive by sync.
-    public static func join(_ identity: VaultIdentity) -> UnlockedVault {
+    /// An empty replica of a paired device's vault, with this device's own clock node. Records arrive by sync. They are
+    /// numbered from the current time: this device may have held the vault before, and its other peers know the numbers
+    /// it had then.
+    public static func join(_ identity: VaultIdentity, now: Date = Date()) -> UnlockedVault {
         var clock = HybridClock()
         clock.observe(identity.passwordKey.stamp)
         return UnlockedVault(vaultID: identity.vaultID, key: SymmetricKey(data: identity.vaultKey),
-                             passwordKey: identity.passwordKey, clock: clock,
-                             records: [:], recordSequence: [:], sequence: 0, hasUnsavedChanges: true)
+                             passwordKey: identity.passwordKey, clock: clock, records: [:], recordSequence: [:],
+                             sequence: UInt64(max(now.timeIntervalSince1970, 0) * 1000), hasUnsavedChanges: true)
     }
 
     public var identity: VaultIdentity {

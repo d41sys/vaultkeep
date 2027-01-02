@@ -4,7 +4,7 @@ import MultipeerConnectivity
 
 /// The network under `SyncCoordinator`. `MultipeerTransport` is the real one; tests use a stand-in.
 public protocol SyncTransport: Sendable {
-    var connections: AsyncStream<MultipeerTransport.Connection> { get }
+    var events: AsyncStream<MultipeerTransport.Event> { get }
     func start()
     func stop()
     func setPairedDevices(_ ids: Set<UUID>)
@@ -61,8 +61,17 @@ public final class MultipeerTransport: NSObject, SyncTransport, @unchecked Senda
         }
     }
 
-    /// Connected peers, in connection order. Finishes when the transport is deallocated.
-    public let connections: AsyncStream<Connection>
+    public enum Event: Sendable {
+        case connected(Connection)
+        /// The device declined an invitation or did not answer it. `connectDiscoveredPeers` invites it again if it is
+        /// still nearby.
+        case invitationFailed(UUID)
+        /// The system did not let this device look for others or show itself. The transport has stopped.
+        case searchFailed
+    }
+
+    /// What happens on the network, in order. Finishes when the transport is deallocated.
+    public let events: AsyncStream<Event>
 
     private struct InvitationContext: Codable {
         var device: UUID
@@ -85,7 +94,7 @@ public final class MultipeerTransport: NSObject, SyncTransport, @unchecked Senda
 
     private let device: DeviceInfo
     private let localPeer: MCPeerID
-    private let continuation: AsyncStream<Connection>.Continuation
+    private let continuation: AsyncStream<Event>.Continuation
     // All mutable state below is guarded by `lock`. MultipeerConnectivity calls are made outside it,
     // because MC may call delegate methods (which take the lock) from within them.
     private let lock = NSLock()
@@ -101,7 +110,7 @@ public final class MultipeerTransport: NSObject, SyncTransport, @unchecked Senda
         self.pairedDeviceIDs = pairedDeviceIDs
         // The display name is broadcast in the clear; the device id avoids leaking the user's device name.
         localPeer = MCPeerID(displayName: device.id.uuidString)
-        (connections, continuation) = AsyncStream.makeStream()
+        (events, continuation) = AsyncStream.makeStream()
         super.init()
     }
 
@@ -177,6 +186,13 @@ public final class MultipeerTransport: NSObject, SyncTransport, @unchecked Senda
         }
     }
 
+    /// Stops, so that `start` tries again.
+    private func searchFailed(_ isCurrent: (Running) -> Bool) {
+        guard lock.withLock({ running.map(isCurrent) ?? false }) else { return }
+        stop()
+        continuation.yield(.searchFailed)
+    }
+
     private static func close(_ link: Link) {
         link.session.disconnect()
         link.channel?.mailbox.close()
@@ -229,6 +245,10 @@ extension MultipeerTransport: MCNearbyServiceBrowserDelegate {
     public func browser(_ browser: MCNearbyServiceBrowser, lostPeer peerID: MCPeerID) {
         lock.withLock { _ = discovered.removeValue(forKey: peerID) }
     }
+
+    public func browser(_ browser: MCNearbyServiceBrowser, didNotStartBrowsingForPeers error: any Error) {
+        searchFailed { $0.browser === browser }
+    }
 }
 
 extension MultipeerTransport: MCNearbyServiceAdvertiserDelegate {
@@ -241,6 +261,10 @@ extension MultipeerTransport: MCNearbyServiceAdvertiserDelegate {
             return makeLink(to: peerID, device: decoded.device, purpose: purpose)
         }
         invitationHandler(session != nil, session)
+    }
+
+    public func advertiser(_ advertiser: MCNearbyServiceAdvertiser, didNotStartAdvertisingPeer error: any Error) {
+        searchFailed { $0.advertiser === advertiser }
     }
 }
 
@@ -255,7 +279,7 @@ extension MultipeerTransport: MCSessionDelegate {
                 links[peerID]?.channel = channel
                 return (Connection(peerDeviceID: link.device, purpose: link.purpose, channel: channel), false)
             }
-            if let connection { continuation.yield(connection) }
+            if let connection { continuation.yield(.connected(connection)) }
             // `stop` or `disconnect` dropped this link while the devices were still connecting.
             if isDropped { session.disconnect() }
         case .notConnected:
@@ -265,7 +289,12 @@ extension MultipeerTransport: MCSessionDelegate {
                 guard links[peerID]?.session === session else { return nil }
                 return links.removeValue(forKey: peerID)
             }
-            ended?.channel?.mailbox.close()
+            guard let ended else { return }
+            if let channel = ended.channel {
+                channel.mailbox.close()
+            } else {
+                continuation.yield(.invitationFailed(ended.device))
+            }
         case .connecting:
             break
         @unknown default:

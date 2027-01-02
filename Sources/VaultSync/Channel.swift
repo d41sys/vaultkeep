@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Synchronization
 
@@ -21,11 +22,15 @@ public enum SyncError: Error, Equatable, Sendable {
     /// The peer is not a paired device (session) or not the device the invite names (pairing).
     case unknownDevice(UUID)
     case unexpectedDevice(UUID)
+    /// The joining device has the id of the device whose code it entered, as one that was set up from it can have.
+    case sameDevice
     /// The two devices hold different vaults.
     case vaultMismatch
     /// The peer aborted the exchange and said why.
     case rejectedByPeer(RejectReason)
     case channelClosed
+    /// The peer did not finish pairing or the handshake in time.
+    case timedOut
 }
 
 /// Why a device aborted a handshake or exchange; sent to the peer so both sides fail instead of one waiting forever.
@@ -33,12 +38,36 @@ public enum RejectReason: String, Codable, Sendable {
     case authenticationFailed, unknownDevice, unexpectedDevice, inviteExpired, vaultMismatch, protocolViolation
 }
 
-/// A device's long-term identity, generated once per install.
+/// A device's long-term identity, generated once per install and device.
 public struct DeviceInfo: Codable, Hashable, Sendable {
     public var id: UUID
     public var name: String
 
     public init(id: UUID, name: String) { self.id = id; self.name = name }
+}
+
+extension DeviceInfo {
+    private static let idKey = "VaultKeepDeviceID"
+    private static let hardwareKey = "VaultKeepDeviceHardware"
+
+    /// The id in `defaults`, or a new one if there is none or it was made on other hardware: a migration or a backup
+    /// takes the settings along, and two devices with one id cannot sync. `hardware` names this device and no other; it
+    /// is stored only as a hash. Without it, or for an id from before the hash was kept, the id stays.
+    public static func id(in defaults: UserDefaults, hardware: String?) -> UUID {
+        let hash = hardware.map { Data(SHA256.hash(data: Data("vaultkeep.device|\($0)".utf8))).base64EncodedString() }
+        let storedHash = defaults.string(forKey: hardwareKey)
+        let hasMoved = hash != nil && storedHash != nil && hash != storedHash
+        if let hash, hash != storedHash { defaults.set(hash, forKey: hardwareKey) }
+        if !hasMoved, let id = defaults.string(forKey: idKey).flatMap(UUID.init(uuidString:)) { return id }
+        let id = UUID()
+        store(id, in: defaults)
+        return id
+    }
+
+    /// Nil has the next launch make a new id.
+    public static func store(_ id: UUID?, in defaults: UserDefaults) {
+        if let id { defaults.set(id.uuidString, forKey: idKey) } else { defaults.removeObject(forKey: idKey) }
+    }
 }
 
 /// Single-consumer FIFO of received messages, the receiving half of a channel.
