@@ -23,11 +23,13 @@ public enum MacWindowSize {
 /// import sheet and both listen to the menu bar.
 @MainActor
 public func showMainWindow(_ openWindow: OpenWindowAction) {
-    guard NSApp.isHidden else { return showUnhiddenMainWindow(openWindow) }
-    NSApp.unhideWithoutActivation()
+    // A hidden window looks like a closed one until the app is shown again, and an app that is still starting may yet
+    // open its own. Both take a moment.
+    var mustWait: Bool { NSApp.isHidden || !NSRunningApplication.current.isFinishedLaunching }
+    guard mustWait else { return showUnhiddenMainWindow(openWindow) }
+    if NSApp.isHidden { NSApp.unhideWithoutActivation() }
     Task {
-        // A hidden window looks like a closed one until the app is shown again, which takes a moment.
-        for _ in 0..<50 where NSApp.isHidden { try? await Task.sleep(for: .milliseconds(20)) }
+        for _ in 0..<50 where mustWait { try? await Task.sleep(for: .milliseconds(20)) }
         showUnhiddenMainWindow(openWindow)
     }
 }
@@ -68,7 +70,10 @@ struct MainWindowRequestPresenter: ViewModifier {
     @Environment(\.openWindow) private var openWindow
 
     func body(content: Content) -> some View {
-        content.onChange(of: model.windowRequests.count) { showMainWindow(openWindow) }
+        // `initial`: an action of Shortcuts can start the app and ask before this view is there.
+        content.onChange(of: model.windowRequests.count, initial: true) {
+            if model.windowRequests.takeWindow() { showMainWindow(openWindow) }
+        }
     }
 }
 

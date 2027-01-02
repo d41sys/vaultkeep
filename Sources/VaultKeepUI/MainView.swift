@@ -198,6 +198,13 @@ struct MainView: View {
         case .findItems:
             goBack()
             focusSearch()
+        case .search(let words):
+            goBack()
+            // Or the filter would leave out some of what the words find.
+            filter = .all
+            search = words
+            choose(nil)
+            focusSearch()
         case .importFile:
             showsActions = false
             isPickingImport = true

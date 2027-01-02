@@ -15,7 +15,7 @@ import VaultPlatform
     }
 
     @Test(arguments: [MainWindowRequest.newLogin, .newNote, .newCard, .newWithFields(.passport), .findItems, .paste, .importFile,
-                     .exportFile(.csv), .exportFile(.keePass), .saveCopy, .manageTags])
+                     .exportFile(.csv), .exportFile(.keePass), .saveCopy, .manageTags, .search("bank")])
     func aRequestWaitsForTheWindowAndIsCarriedOutOnce(_ request: MainWindowRequest) async throws {
         let (_, requests) = try await unlocked()
 
@@ -43,6 +43,21 @@ import VaultPlatform
         session.lock()
         try await session.unlock(password: TemporaryVaultFolder.password)
 
+        #expect(requests.take() == nil)
+    }
+
+    /// To unlock the vault there. It is not a request that the window would carry out afterwards.
+    @Test func theWindowAloneCanBeAskedForWhileTheVaultIsLocked() async throws {
+        let (session, requests) = try await unlocked()
+        session.lock()
+        #expect(!requests.takeWindow())
+
+        requests.showWindow()
+
+        #expect(requests.count == 1)
+        #expect(requests.takeWindow())
+        #expect(!requests.takeWindow())
+        try await session.unlock(password: TemporaryVaultFolder.password)
         #expect(requests.take() == nil)
     }
 

@@ -68,6 +68,16 @@ The VaultKeep item in Chrome's right-click menu needs the permission `contextMen
 
 A card belongs to no site, so nothing in the vault says which page may have it. That is why VaultKeep asks you each time, in its own window, and shows the address of the page there. Before you answer, the extension gets only the titles and the last four digits of your cards, and the page itself gets nothing. The number, name and expiry date go out after you click Fill card, the security code only if you ticked its box, and the PIN never. Cards are filled on `https` pages only, and not in a frame from another origin. A name in other letters than a to z is shown in its technical form, which starts with `xn--`, because some of them look the same. Read the address before you click: a page that looks like a shop can be anyone's, and what you fill there is theirs.
 
+## Shortcuts
+
+VaultKeep has four actions in the Shortcuts app of macOS: lock, generate a password, open the quick search and show an item. Any program running as you can start a shortcut, and Shortcuts passes on what an action returns. So no action returns or says a password, username or title, and Show an Item does not say whether it found one. VaultKeep gives nothing of the vault to Siri or Spotlight.
+
+- A generated password goes to the clipboard, as everything you copy does, and is cleared the same way. Until then a later step of the shortcut can read it there, as any program can.
+- The words you put in Show an Item are saved in your shortcut by Shortcuts, which may sync it to your other devices.
+- No action unlocks the vault or asks before it runs. So another program can lock VaultKeep, and while it is unlocked, replace what is on the clipboard with a new password and, by making many, push older ones out of Generated Passwords, which keeps 50.
+
+The switch "Allow actions in Shortcuts" in Settings, General, turns all four off, locking too.
+
 ## The network
 
 Three things can make VaultKeep use the network, and none starts by itself:

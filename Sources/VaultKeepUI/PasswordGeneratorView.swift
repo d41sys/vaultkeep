@@ -11,6 +11,8 @@ struct PasswordChoices: Equatable, Codable {
         var id: Self { self }
     }
 
+    static let characterCounts = 8...64
+    static let wordCounts = 3...12
     static let pinLengths = 4...12
 
     var kind = Kind.characters
@@ -132,13 +134,14 @@ struct PasswordGeneratorForm: View {
                 .pickerStyle(.segmented)
                 switch choices.kind {
                 case .characters:
+                    let lengths = Double(PasswordChoices.characterCounts.lowerBound)...Double(PasswordChoices.characterCounts.upperBound)
                     LabeledContent("Length: \(Int(choices.length))") {
                         // Rounded here: with a step the Mac draws a mark for each of the 57 lengths.
                         Slider(value: Binding(get: { choices.length }, set: { choices.length = $0.rounded() }),
-                               in: 8...64)
+                               in: lengths)
                             // Without a step VoiceOver would move it by six characters at a time.
                             .accessibilityRepresentation {
-                                Slider(value: $choices.length, in: 8...64, step: 1) { Text("Length") }
+                                Slider(value: $choices.length, in: lengths, step: 1) { Text("Length") }
                             }
                     }
                     .monospacedDigit()
@@ -148,7 +151,7 @@ struct PasswordGeneratorForm: View {
                     Toggle("Symbols (!@#…)", isOn: $choices.symbols)
                     Toggle("Avoid look-alikes (I l 1 O 0)", isOn: $choices.excludeAmbiguous)
                 case .passphrase:
-                    Stepper("Words: \(choices.words)", value: $choices.words, in: 3...12)
+                    Stepper("Words: \(choices.words)", value: $choices.words, in: PasswordChoices.wordCounts)
                     TextField("Separator", text: $choices.separator)
                     Toggle("Capitalize words", isOn: $choices.capitalize)
                     Toggle("Include a digit", isOn: $choices.includeDigit)

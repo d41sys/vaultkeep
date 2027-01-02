@@ -80,6 +80,7 @@ public final class AppModel {
     /// What the menu bar asked of the main window.
     let windowRequests: MainWindowRequests
     let quickSearch: QuickSearchPanel
+    public let shortcutActions: ShortcutActions
     let recentItems: RecentItems
     private(set) var loginCommandRequest: LoginCommandRequest?
     private let captureShield: CaptureShield
@@ -187,6 +188,8 @@ public final class AppModel {
         fileSearch = FileSearch(session: session)
         windowRequests = MainWindowRequests(session: session)
         quickSearch = QuickSearchPanel(defaults: defaults)
+        shortcutActions = ShortcutActions(session: session, defaults: defaults, windowRequests: windowRequests,
+                                          quickSearch: quickSearch)
         folderBackup = FolderBackup(session: session, deviceID: device.id, defaults: defaults)
         backupChecker = BackupChecker(session: session, folder: folderBackup)
         passwordChecker = PasswordChecker(session: session)

@@ -1,9 +1,11 @@
 import Observation
 import VaultCore
 
-/// A menu command that the main window carries out.
+/// A menu command, or an action of Shortcuts, that the main window carries out.
 public enum MainWindowRequest: Equatable, Sendable {
     case newLogin, newNote, newCard, newWithFields(FieldTemplate), findItems, paste, importFile, importCodes, exportFile(ItemExporter.Format), saveCopy, emergencySheet, manageTags
+    /// Puts the words in the search field.
+    case search(String)
 }
 
 /// Holds a menu command until the main window takes it, because that window may have to be opened first. The last
@@ -17,9 +19,10 @@ public final class MainWindowRequests {
         let lockCount: Int
     }
 
-    /// How many requests were accepted, so that the same one twice is told apart.
+    /// How often the window was asked for, so that the same request twice is told apart.
     public private(set) var count = 0
     private var pending: Pending?
+    @ObservationIgnored private var isWindowWanted = false
 
     @ObservationIgnored private let session: VaultSession
 
@@ -31,7 +34,20 @@ public final class MainWindowRequests {
     public func make(_ request: MainWindowRequest) {
         guard session.vault != nil else { return }
         pending = Pending(request: request, lockCount: session.lockCount)
+        showWindow()
+    }
+
+    /// Asks for the window alone, also while the vault is locked: that is where it is unlocked.
+    public func showWindow() {
+        isWindowWanted = true
         count &+= 1
+    }
+
+    /// Whether the window was asked for since the last call. What opens it may only come to life after that, when an
+    /// action of Shortcuts has started the app.
+    public func takeWindow() -> Bool {
+        defer { isWindowWanted = false }
+        return isWindowWanted
     }
 
     /// The request that waits, if any and if the vault was not locked since it was made.

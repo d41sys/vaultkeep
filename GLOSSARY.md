@@ -55,7 +55,7 @@ Whether the running app currently holds the decrypted **Vault**. Closing a windo
 _Avoid_: Signed in, open
 
 **Generated Password**:
-A password made for a web page and stored in the **Vault** before the page gets it, with the site and the date. It is not a **Login**. The newest 50 are kept, and they do not sync.
+A password made for a web page and stored in the **Vault** before the page gets it, with the site and the date, or one copied from the generator's window or by an **Action**, without a site. It is not a **Login**. The newest 50 are kept, and they do not sync.
 _Avoid_: Password history (that is the earlier passwords of one **Login**)
 
 **Backup**:
@@ -103,6 +103,10 @@ _Avoid_: Shell, tty, CLI client
 **Grant**:
 The user's approval for one **Terminal Session** to read **Items**, and write **Logins**, through the running app. It ends on idle, on age, on lock, on revocation, when command-line access is turned off and when the app quits. Approval of a single command is not a Grant.
 _Avoid_: Token, pairing, login session
+
+**Action**:
+One of the four things the Shortcuts app can have VaultKeep do: lock, generate a password, open the quick search, show an item. It passes nothing of the **Vault** on.
+_Avoid_: Intent, command, shortcut (that is what the user makes with it)
 
 ### Command line
 

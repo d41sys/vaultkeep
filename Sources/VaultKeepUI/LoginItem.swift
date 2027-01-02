@@ -55,25 +55,24 @@ public final class LoginItem {
     }
 }
 
-struct LoginItemSection: View {
+/// The rows for it in a section of the settings.
+struct LoginItemRows: View {
     let item: LoginItem
     @Binding var errorMessage: String?
 
     var body: some View {
-        Section {
-            Toggle(isOn: Binding(get: { item.isOn }, set: { turn($0) })) {
-                Text("Open at login")
-                Text("Only the menu bar icon appears, and the vault stays locked until you unlock it.")
-            }
-            if item.needsApproval {
-                LabeledContent("VaultKeep is turned off in System Settings, under Login Items.") {
-                    Button("Open Login Items…", action: SMAppService.openSystemSettingsLoginItems)
-                }
-            }
+        Toggle(isOn: Binding(get: { item.isOn }, set: { turn($0) })) {
+            Text("Open at login")
+            Text("Only the menu bar icon appears, and the vault stays locked until you unlock it.")
         }
         .onAppear(perform: item.refresh)
         // Back from System Settings.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in item.refresh() }
+        if item.needsApproval {
+            LabeledContent("VaultKeep is turned off in System Settings, under Login Items.") {
+                Button("Open Login Items…", action: SMAppService.openSystemSettingsLoginItems)
+            }
+        }
     }
 
     private func turn(_ on: Bool) {

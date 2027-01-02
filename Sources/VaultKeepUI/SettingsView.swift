@@ -42,7 +42,11 @@ public struct SettingsView: View {
             Tab("General", systemImage: "gearshape", value: SettingsTab.general) {
                 Form {
                     security
-                    LoginItemSection(item: loginItem, errorMessage: $errorMessage)
+                    // One section: the tab is nearly as tall as a small screen.
+                    Section {
+                        LoginItemRows(item: loginItem, errorMessage: $errorMessage)
+                        ShortcutActionsToggle(actions: model.shortcutActions)
+                    }
                     QuickSearchKeysSection(panel: model.quickSearch, recent: model.recentItems)
                     autoFill
                 }

@@ -10,7 +10,7 @@ public final class QuickSearchPanel {
     private(set) var hotKey: HotKey?
     /// Why the chosen keys do nothing now, for example because another app was faster after a restart.
     private(set) var problem: HotKey.Problem?
-    /// Counts the presses: what opens windows lives in a view.
+    /// Counts the presses, and the actions of Shortcuts that open it: what opens windows lives in a view.
     private(set) var pressCount = 0
 
     /// The prompt for Touch ID takes the keyboard, which is no click elsewhere.
@@ -59,6 +59,11 @@ public final class QuickSearchPanel {
         hotKey = new
         problem = nil
         defaults.set(new.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.key)
+    }
+
+    /// For an action of Shortcuts. Unlike the keys, it leaves a window that is open as it is.
+    func open() {
+        if window == nil { pressCount += 1 }
     }
 
     /// Opens the window with `view`, or closes it if it is open.

@@ -1,3 +1,4 @@
+import AppIntents
 import AppKit
 import SwiftUI
 import VaultKeepUI
@@ -21,6 +22,9 @@ struct VaultKeepMacApp: App {
         // window.
         model.activate()
         model.browser.checkRegistration()
+        // Here, so that it is ready for an action of Shortcuts that started the app.
+        let actions = model.shortcutActions
+        AppDependencyManager.shared.add(dependency: actions)
         _model = State(initialValue: model)
         appDelegate.model = model
     }

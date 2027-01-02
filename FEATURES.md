@@ -122,7 +122,8 @@ Priority: **P0** first release · **P1** next · **P2** later · **Skip** does n
 | Feature | Seen in | Priority |
 |---|---|---|
 | Mac menu-bar quick search | Apple, 1Password | P0 |
-| Siri / Shortcuts / Spotlight via App Intents, behind biometry | few | P1 |
+| Actions in the Shortcuts app: lock, generate a password, open the quick search, show an item. None gives out anything from the vault | few | P1 |
+| Siri and Spotlight, without items from the vault in them | few | P1 |
 | Control Center controls (generate password, open vault) | none | P1 |
 | Apple Watch: TOTP and logins | Strongbox, Keeper, Secrets | P2 |
 | SSH agent with per-use approval and Git signing | Strongbox, KeePassXC, 1Password, Bitwarden | P2 |
