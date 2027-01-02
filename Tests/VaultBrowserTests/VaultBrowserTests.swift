@@ -285,7 +285,8 @@ final class ConnectAttempt {
         let id = h.provider.vault!.credentials[0].id
         var used: [UUID] = []
         let listening = h.with(BrowserService(provider: h.provider, clients: h.service.clients, approveAssociation: { _ in false },
-                                              confirmSave: { _ in .decline }, onUse: { used.append($0) }, now: { [now = h.now] in now }))
+                                              confirmSave: { _ in .decline }, chooseSignIn: { $0.logins.first?.id },
+                                              onUse: { used.append($0) }, now: { [now = h.now] in now }))
         _ = try await listening.send(.getLogins, BrowserPayload.Logins(url: "https://github.com"), as: BrowserResult.Logins.self)
         #expect(used.isEmpty)
         let elsewhere = try listening.request(.usedLogin, BrowserPayload.UsedLogin(id: id, url: "https://gitlab.com"))
@@ -297,6 +298,8 @@ final class ConnectAttempt {
         #expect(used == [id])
         _ = try await listening.send(.getTOTP, BrowserPayload.TOTP(id: id, url: page), as: BrowserResult.TOTP.self)
         #expect(used == [id, id])
+        _ = try await listening.send(.signIn, BrowserPayload.SignIn(url: page), as: BrowserResult.SignIn.self)
+        #expect(used == [id, id, id])
     }
 
     @Test func getTOTPRequiresTheCredentialToMatchTheURL() async throws {

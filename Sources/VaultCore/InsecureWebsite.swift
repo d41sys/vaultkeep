@@ -31,23 +31,12 @@ public struct InsecureWebsite: Sendable, Hashable {
         return "https://\(rest)"
     }
 
-    /// Names and addresses that only a network of one's own has. No certificate is given out for them.
+    /// A device on a network of one's own, this Mac, or a name for tests. No certificate is given out for them.
     private static func isAtHome(_ host: String) -> Bool {
+        if URLMatcher.isLocal(host) || host.trimmingCharacters(in: ["[", "]"]) == "::1" { return true }
         let labels = host.split(separator: ".")
-        if host.contains(":") {
-            // IPv6: this Mac, a link, or a private network.
-            let address = host.trimmingCharacters(in: ["[", "]"])
-            return address == "::1" || ["fe8", "fe9", "fea", "feb", "fc", "fd"].contains(where: address.hasPrefix)
-        }
-        let bytes = labels.compactMap { UInt8($0) }
-        if labels.count == 4, bytes.count == 4 {
-            return switch (bytes[0], bytes[1]) {
-            case (10, _), (127, _), (192, 168), (172, 16...31), (169, 254): true
-            default: false
-            }
-        }
-        return labels.count < 2 || ["local", "localhost", "test", "lan", "home", "internal"].contains(labels.last ?? "")
-            || host.hasSuffix(".home.arpa")
+        if labels.count == 4, labels.allSatisfy({ UInt8($0) != nil }) { return labels[0] == "127" }
+        return ["localhost", "test"].contains(labels.last ?? "")
     }
 }
 

@@ -18,6 +18,10 @@ _Avoid_: Entry, record
 One saved account: title, websites, username, password, one-time-code secret, notes and custom fields.
 _Avoid_: Entry, record, credential (in user-facing text)
 
+**Sign-in Provider**:
+The service whose account signs the user in to a website in place of a password, such as Google. A **Login** without a password names it in the custom field "Signs in with", and is then shown as a reminder and never filled.
+_Avoid_: SSO, social login, identity provider
+
 **Secure Note**:
 A text saved under a title, with custom fields.
 _Avoid_: Document, memo
