@@ -8,6 +8,10 @@ struct VKRowSection<Item: Identifiable> {
     let items: [Item]
 }
 
+/// What a row, a title or a line is called in the list. To scroll to an item, use `.item`: a lazy list does not know
+/// what is inside rows that it has not made yet.
+enum VKRowID<ItemID: Hashable>: Hashable { case header(Int), item(ItemID) }
+
 /// Rows with one highlight that slides to the row under the pointer, or else to the selected one. The view that owns
 /// the text field moves the selection, because the field keeps the keyboard.
 struct VKSelectableRows<Item: Identifiable, Row: View, Menu: View>: View {
@@ -30,9 +34,8 @@ struct VKSelectableRows<Item: Identifiable, Row: View, Menu: View>: View {
     /// What stands below one another. One `ForEach` has all of it: with one for each section, a lazy stack goes on
     /// showing a row that moved to another section as it was before, with the highlight on it.
     private struct Entry: Identifiable {
-        enum ID: Hashable { case header(Int), item(Item.ID) }
         enum Content { case title(String, isFirst: Bool), line, item(Item, index: Int, of: [Item]) }
-        let id: ID
+        let id: VKRowID<Item.ID>
         let content: Content
     }
 
@@ -128,7 +131,6 @@ struct VKSelectableRows<Item: Identifiable, Row: View, Menu: View>: View {
         .contextMenu { menu(item) }
         .anchorPreference(key: HighlightBounds.self, value: .bounds) { isHighlighted ? $0 : nil }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .id(item.id)
     }
 }
 
@@ -164,23 +166,31 @@ struct VKSelectableList<Item: Identifiable, Row: View, Menu: View>: View {
             }
             // Margins, not padding: a row scrolled into view keeps its distance from the edges too.
             .contentMargins(.vertical, VKSpace.inset, for: .scrollContent)
-            .onChange(of: rows.selection) { showSelection(proxy) }
+            .onChange(of: rows.selection) { proxy.show(rows.selection, in: rows.sections) }
             // Once the rows are laid out in the new order. A row that a save or a sync moves does not scroll the list:
             // the user may be reading elsewhere in it.
-            .onChange(of: order) { Task { showSelection(proxy) } }
+            .onChange(of: order) { Task { proxy.show(rows.selection, in: rows.sections) } }
             // A list opens at its top. Scrolling there before it is laid out hides the first rows on macOS 26.
-            .onAppear { if !isFirstSelected { showSelection(proxy) } }
+            .onAppear { if !rows.sections.startsWith(rows.selection) { proxy.show(rows.selection, in: rows.sections) } }
         }
     }
+}
 
-    private var isFirstSelected: Bool { rows.selection == rows.sections.first?.items.first?.id }
-
-    private func showSelection(_ proxy: ScrollViewProxy) {
-        if isFirstSelected {
-            proxy.scrollTo(Edge.top, anchor: .top)
-        } else if let selection = rows.selection {
-            proxy.scrollTo(selection)
+extension ScrollViewProxy {
+    /// Brings the selected row of `VKSelectableRows` into view. With the first one, all that stands above it comes too:
+    /// the view that scrolls calls that `Edge.top`.
+    func show<Item>(_ selection: Item.ID?, in sections: [VKRowSection<Item>]) {
+        if sections.startsWith(selection) {
+            scrollTo(Edge.top, anchor: .top)
+        } else if let selection {
+            scrollTo(VKRowID.item(selection))
         }
+    }
+}
+
+private extension Array {
+    func startsWith<Item>(_ selection: Item.ID?) -> Bool where Element == VKRowSection<Item> {
+        selection == first?.items.first?.id
     }
 }
 

@@ -5,15 +5,18 @@ import Testing
 @testable import VaultBrowser
 @testable import VaultCore
 @testable import VaultKeepUI
+import VaultPlatform
 
 /// The row that looks chosen, and that VoiceOver calls selected, is the login that the button and the key work on. A lazy
 /// stack of SwiftUI by itself goes on showing a row as it was once the row stands under another title.
 @MainActor @Suite struct HighlightTests {
-    private let logins = [("Cloud Kitchen", "mai.tran@example.com"), ("Harbor Code", "maitran"), ("Northwind Mail", "mai.tran@example.com"),
-                          ("Old Forum", "mai")].map { title, username in
+    private static func login(_ title: String, _ username: String = "") -> Credential {
         Credential(id: UUID(), draft: CredentialDraft(title: title, username: username, password: "p"),
                    stamp: Stamp(millis: 0, counter: 0, node: UUID()))
     }
+
+    private let logins = [login("Cloud Kitchen", "mai.tran@example.com"), login("Harbor Code", "maitran"),
+                          login("Northwind Mail", "mai.tran@example.com"), login("Old Forum", "mai")]
 
     private func id(_ title: String) throws -> UUID {
         let login = logins.first { $0.title.value == title }
@@ -63,7 +66,8 @@ import Testing
         var logins: [Credential] = []
         var search = ""
         var selection: VaultItem.ID?
-        var sections: [VKRowSection<VaultItem>] { VaultItem.sections(logins, filter: .all, order: .title, search: search) }
+        var order = LoginOrder.title
+        var sections: [VKRowSection<VaultItem>] { VaultItem.sections(logins, filter: .all, order: order, search: search) }
         /// What Return and the other keys work on.
         var current: VaultItem? { VaultItem.current(selection, in: sections.flatMap(\.items)) { _ in nil } }
     }
@@ -74,7 +78,7 @@ import Testing
         var body: some View {
             VKSelectableList(rows: VKSelectableRows(sections: items.sections, selection: items.current?.id, onSelect: { _ in }) { item, _ in
                 VaultItemRow(item: item, marksFavorite: false)
-            } menu: { _ in EmptyView() })
+            } menu: { _ in EmptyView() }, order: items.order)
         }
     }
 
@@ -105,6 +109,58 @@ import Testing
         marksOnly(try #require(first).title)
         items.selection = .login(try id("Old Forum"))
         marksOnly("Old Forum")
+    }
+
+    /// The keys work on the selected item, so it must be on screen, however far down it is.
+    @Test func aSelectedItemFarDownIsBroughtIntoView() {
+        let items = Items()
+        items.logins = (1000..<3000).map { Self.login("Item \($0)") }
+        for (place, login) in items.logins.enumerated() { items.logins[place].title.stamp.millis = UInt64(login.title.value.suffix(4))! }
+        let window = HiddenWindow(ItemList(items: items))
+        func select(_ place: Int) {
+            items.selection = .login(items.logins[place].id)
+            window.settle()
+            #expect(window.chosenRows() == ["Item \(1000 + place)"])
+        }
+        select(1900)
+        select(3)
+        select(1000)
+        // The newest first: the same item is somewhere else now.
+        items.selection = .login(items.logins[1900].id)
+        window.settle()
+        items.order = .dateChanged
+        window.settle()
+        #expect(window.chosenRows() == ["Item 2900"])
+        select(0)
+        select(1999)
+    }
+
+    @Observable final class Selection {
+        var finding: PasswordFinding.ID?
+    }
+
+    private struct Findings: View {
+        let checker: PasswordChecker
+        let findings: PasswordCheck
+        let selection: Selection
+
+        var body: some View {
+            PasswordFindingsPage(checker: checker, findings: findings, sections: PasswordFinding.sections(findings),
+                                 selection: selection.finding, onShow: { _ in }, action: { _, _ in nil })
+        }
+    }
+
+    @Test func aFindingFarDownIsBroughtIntoView() {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "HighlightTests-\(UUID().uuidString)")
+        let session = VaultSession(store: VaultStore(directory: folder), publishesAutoFillIdentities: false, observesSystemEvents: false)
+        let logins = (1000..<1600).map { Self.login("Item \($0)") }
+        let selection = Selection()
+        let window = HiddenWindow(Findings(checker: PasswordChecker(session: session), findings: PasswordCheck(logins), selection: selection))
+        for (problem, place) in [(PasswordFinding.Problem.weak, 550), (.reused, 2), (.reused, 500), (.weak, 1)] {
+            selection.finding = PasswordFinding.ID(problem: problem, login: logins[place].id)
+            window.settle()
+            #expect(window.chosenRows() == ["Item \(1000 + place)"])
+        }
     }
 }
 
@@ -194,18 +250,19 @@ import Testing
         let isSelected: Bool
     }
 
-    /// SwiftUI's elements have the methods of `NSAccessibilityProtocol` without declaring it.
-    private func rows(in parent: NSObject) -> [Row] {
+    /// The rows that are on screen. SwiftUI's elements have the methods of `NSAccessibilityProtocol` without declaring it.
+    private func rows(in parent: NSObject, of list: CGRect? = nil) -> [Row] {
         func value(_ key: String, _ getter: String? = nil) -> Any? {
             parent.responds(to: Selector(getter ?? key)) ? parent.value(forKey: key) : nil
         }
-        let titles = ["Cloud Kitchen", "Harbor Code", "Northwind Mail", "Old Forum"]
-        if value("accessibilityRole") as? String == NSAccessibility.Role.button.rawValue,
-           let label = value("accessibilityLabel") as? String, let title = titles.first(where: label.hasPrefix) {
-            return [Row(title: title, frame: (value("accessibilityFrame") as? NSValue)?.rectValue ?? .zero,
+        let role = value("accessibilityRole") as? String
+        let list = role == NSAccessibility.Role.scrollArea.rawValue ? value("accessibilityFrame") as? CGRect : list
+        if let list, role == NSAccessibility.Role.button.rawValue, let label = value("accessibilityLabel") as? String,
+           let frame = value("accessibilityFrame") as? CGRect, list.contains(CGPoint(x: frame.midX, y: frame.midY)) {
+            return [Row(title: String(label.prefix { $0 != "," }), frame: frame,
                         isSelected: value("accessibilitySelected", "isAccessibilitySelected") as? Bool ?? false)]
         }
-        return (value("accessibilityChildren") as? [NSObject] ?? []).flatMap(rows)
+        return (value("accessibilityChildren") as? [NSObject] ?? []).flatMap { rows(in: $0, of: list) }
     }
 }
 #endif
