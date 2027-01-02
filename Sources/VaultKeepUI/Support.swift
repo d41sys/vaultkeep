@@ -143,6 +143,8 @@ enum ErrorText {
             case .unknownColumns, .noHeader:
                 return "This file does not start with a row of column names, such as “title,website,username,password”, with its values separated by commas. \(supported)"
             }
+        case let error as KeptSearchProblem:
+            return error.message
         case let error as DraftError:
             switch error {
             case .empty: return "Enter at least a title, a username or a password."

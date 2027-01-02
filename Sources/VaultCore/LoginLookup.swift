@@ -369,10 +369,17 @@ extension Credential {
 }
 
 extension UnlockedVault {
-    /// What a request that only reads is answered with.
-    public func answer(_ request: CommandRequest) throws(CommandError) -> CommandResponse {
+    /// What a request that only reads is answered with. `keptSearches` are those that `list` can name.
+    public func answer(_ request: CommandRequest, keptSearches: [KeptSearch] = []) throws(CommandError) -> CommandResponse {
         switch request {
-        case .list(let query, let url, let kind, let archived):
+        case .list(let query, let url, let kind, let inArchive, let name):
+            var kept: ItemSearch?
+            if let name {
+                guard let search = keptSearches.named(name) else { throw .noSuchSearch(keptSearches.map(\.name)) }
+                kept = ItemSearch(search.text)
+            }
+            // As its page in the app: words that ask for what is archived find nothing else.
+            let archived = inArchive || kept?.looksInArchive == true
             var found: [Credential]
             if let url, !archived {
                 found = credentials(matching: url)
@@ -382,6 +389,7 @@ extension UnlockedVault {
             }
             if let kind { found = found.filter { $0.kind == kind } }
             if let search = query.map({ ItemSearch($0) }) { found = found.filter { $0.matches(search) } }
+            if let kept { found = found.filter { $0.matches(kept) } }
             return .logins(found.map(CommandLogin.init))
         case .get(let name, let reveal):
             return .login(try item(name).details(reveal: reveal))

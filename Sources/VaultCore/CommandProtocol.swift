@@ -7,7 +7,7 @@ public enum CommandProtocol {
     /// 2 added secure notes, cards and the archive. An app that knows only 1 would leave out what it was asked to filter
     /// by, and answer with other logins than were meant. 3 added new secure notes and cards: an app that knows only 2
     /// would save them as logins. It also added archiving, deleting, custom fields and the
-    /// password check.
+    /// password check, and kept searches, whose names an app that knows only 2 would pass over.
     public static let version = 3
     /// The tool's socket, next to the browser's.
     public static let socketFileName = "cli.sock"
@@ -45,7 +45,8 @@ public enum CommandRequest: Codable, Equatable, Sendable {
     case lock
     /// Items that `Credential.matches` finds for `query`, and logins that are saved for `url`: those Chrome would offer
     /// there, unless they are in the archive. A missing one does not filter. Either the archive or what is outside it.
-    case list(query: String?, url: String?, kind: ItemKind? = nil, archived: Bool = false)
+    /// `search` is the name of a kept search, which only the app knows.
+    case list(query: String?, url: String?, kind: ItemKind? = nil, archived: Bool = false, search: String? = nil)
     case get(LoginName, reveal: Bool)
     case field(LoginName, LoginField)
     /// One value of each, all or none.
@@ -196,6 +197,8 @@ public enum CommandError: Error, Codable, Equatable, Sendable {
     case noSuchItem
     /// No login has this title, but a secure note or card does, and one value was asked for without a kind.
     case needsKind
+    /// No kept search has the name that was given. These are the names there are, which only an approved caller is told.
+    case noSuchSearch([String])
     case severalLogins([CommandLogin])
     /// The item has no such field, or nothing in it.
     case noValue

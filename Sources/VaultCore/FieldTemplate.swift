@@ -2,7 +2,7 @@ import Foundation
 
 /// The names of the fields a kind of thing needs, such as a passport, and which of them are secret. It has no place for
 /// a value.
-public struct FieldTemplate: Codable, Equatable, Identifiable, Sendable {
+public struct FieldTemplate: Codable, Equatable, Identifiable, Sendable, UserNamed {
     public struct Field: Codable, Equatable, Sendable {
         public let name: String
         public let isSecret: Bool
@@ -35,7 +35,12 @@ public struct FieldTemplate: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-/// How the names of two fields or templates are compared: without regard to case and the space around them.
+/// What the user gives a name of its own, such as a template or a kept search.
+public protocol UserNamed {
+    var name: String { get }
+}
+
+/// How the names of two fields, templates or kept searches are compared: without regard to case and the space around them.
 private struct FieldName: Hashable {
     private let text: String
 
@@ -91,21 +96,23 @@ extension FieldTemplate {
     ])
 }
 
-extension [FieldTemplate] {
+extension Array where Element: UserNamed {
     /// The one with this name, whatever its case.
-    public func named(_ name: String) -> FieldTemplate? {
+    public func named(_ name: String) -> Element? {
         FieldName(name).flatMap { name in first { FieldName($0.name) == name } }
-    }
-
-    /// Adds `template`, in place of one with the same name.
-    public mutating func keep(_ template: FieldTemplate) {
-        if let old = named(template.name), let index = firstIndex(of: old) { self[index] = template } else { append(template) }
     }
 
     /// Whether each has a name that no other has.
     public var haveOwnNames: Bool {
         var seen = Set<FieldName>()
-        return allSatisfy { template in FieldName(template.name).map { seen.insert($0).inserted } ?? false }
+        return allSatisfy { element in FieldName(element.name).map { seen.insert($0).inserted } ?? false }
+    }
+}
+
+extension [FieldTemplate] {
+    /// Adds `template`, in place of one with the same name.
+    public mutating func keep(_ template: FieldTemplate) {
+        if let old = named(template.name), let index = firstIndex(of: old) { self[index] = template } else { append(template) }
     }
 }
 

@@ -92,7 +92,7 @@ enum VaultItem: Identifiable {
     static func sections(_ credentials: [Credential], filter: VaultFilter, order: LoginOrder,
                          search: String) -> [VKRowSection<VaultItem>] {
         let query = ItemSearch(search)
-        let logins = credentials.filter(filter.includes).ordered(by: order).matching(query)
+        let logins = filter.shown(of: credentials).ordered(by: order).matching(query)
         let tools = filter == .all ? VaultTool.allCases.filter { query.matches(name: $0.title) } : []
         var sections: [VKRowSection<VaultItem>] = []
         func add(_ title: String, _ items: [VaultItem]) {

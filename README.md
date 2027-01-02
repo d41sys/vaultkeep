@@ -89,6 +89,8 @@ Each can have custom fields, tags and a favorite mark.
 
 **Search.** Words find items by title, username, website and tag, whatever the case and accents. To be more exact, type a name and a colon: `tag:work`, `site:github`, `user:ada`, `title:bank`, `kind:card`, `is:favorite`, `is:expiring`, `has:code` or `has:note`. A minus in front leaves items out, as in `tag:work -site:github`, and quotes keep words together. The ? beside the search lists these. They also work in the menu bar window and in `vaultkeep list`, but not in the Chrome popup.
 
+**Kept searches.** To use a search again, choose Keep This Search beside it and give it a name. It is then in the menu beside the search, with the number of items it finds now, and `vaultkeep list --search "Work, no code"` lists the same items. If a filter was chosen, its words are kept too. Archived items are found only if the words say `is:archived`. Choose Edit Kept Searches to change or remove them. You can keep 20. They stay on this device, encrypted with the key of your vault: they are not synced, exported or in a backup.
+
 **What you used last.** The quick search in the menu bar lists the five logins you copied or filled last before you type, then your favorites. The list stays on this Mac, encrypted with the key of your vault, and is not synced or exported. Clear empties it, and a switch in Settings, General, turns it off.
 
 **Quick search from any app.** In Settings, General, set a shortcut, such as ⌥ and the space bar. It opens a small search over the app you are in: type a few letters, press Return, and the password is copied and the window gone, with the keyboard back where you were. Escape, the same keys again or a click elsewhere close it too. VaultKeep needs no permission for this, and it must be running.
@@ -97,7 +99,7 @@ Each can have custom fields, tags and a favorite mark.
 
 **The same again.** Choose Duplicate (⌘D) to start a new item with the values of one you have, for example a second account on the same website. Old passwords and the one-time code are not copied, and nothing is saved until you choose Save.
 
-**Tags of the whole vault.** In the Mac app, choose Manage Tags in the menu beside the search to rename a tag or remove it from every item at once, also from those in the archive and in Recently Deleted. Give it the name of another tag and, after a question, the two become one. Undo takes it back.
+**Tags of the whole vault.** In the Mac app, choose Manage Tags in the menu beside the search to rename a tag or remove it from every item at once, also from those in the archive and in Recently Deleted. Give it the name of another tag and, after a question, the two become one. Kept searches that name the tag follow a new name. Undo takes it back.
 
 **A username of its own.** Click Generate beside the username of a login to get random words with a number, your own address with a tag, such as `ada+k3v9xq@example.com`, or a new name at a domain of yours. No two websites then have the same one, and an unwanted mail shows which of them passed it on. A tag only works if your mail provider supports it. VaultKeep offers the address that most of your logins use.
 

@@ -89,6 +89,10 @@ enum AppConnection {
         case .needsKind:
             fail("No login matches, but a secure note or card does. Name it by its identifier, or "
                  + "with --kind note or --kind card where the command takes that.", code: 13)
+        case .noSuchSearch(let names) where names.isEmpty:
+            fail("No kept search has that name: none is kept in VaultKeep.", code: 13)
+        case .noSuchSearch(let names):
+            fail("No kept search has that name. Name one of these:", names: names, code: 13)
         case .noValue:
             fail("There is no such field, or it is empty.", code: 13)
         case .copyFailed:
@@ -140,8 +144,9 @@ enum AppConnection {
         }
     }
 
-    static func fail(_ message: String, candidates: [CommandLogin] = [], code: Int32) -> ExitCode {
+    static func fail(_ message: String, names: [String] = [], candidates: [CommandLogin] = [], code: Int32) -> ExitCode {
         try? Output.write(message, to: .standardError)
+        for name in names { try? Output.write(name, to: .standardError) }
         for login in candidates {
             try? Output.write([login.id.uuidString, login.title, login.lastDigits ?? login.username] + login.marks,
                               to: .standardError)

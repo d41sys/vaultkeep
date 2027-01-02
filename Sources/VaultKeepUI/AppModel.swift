@@ -62,6 +62,7 @@ public final class AppModel {
     public let session: VaultSession
     public let sync: SyncCoordinator
     public let theme: VKThemeStore
+    let keptSearches: KeptSearches
     #if os(macOS)
     public let browser: BrowserCoordinator
     public let commands: CommandCoordinator
@@ -162,6 +163,8 @@ public final class AppModel {
         let sync = SyncCoordinator(session: session, device: device,
                                    keychainAccessGroup: configuration.keychainAccessGroup, defaults: defaults)
         self.sync = sync
+        let keptSearches = KeptSearches(session: session, defaults: defaults)
+        self.keptSearches = keptSearches
         #if os(macOS)
         let recentItems = RecentItems(session: session, defaults: defaults)
         self.recentItems = recentItems
@@ -190,7 +193,7 @@ public final class AppModel {
         codeLinks = CodeLinkRequests(session: session)
         commands = CommandCoordinator(session: session, socketPath: SocketLocation.path(
             CommandProtocol.socketFileName, override: CommandProtocol.socketPathEnvironmentKey,
-            appGroup: configuration.appGroup), defaults: defaults)
+            appGroup: configuration.appGroup), defaults: defaults, keptSearches: { keptSearches.all })
         let hides = defaults.object(forKey: Self.hidesFromCapturesKey) as? Bool ?? true
         hidesFromCaptures = hides
         captureShield = CaptureShield(isOn: hides)

@@ -49,6 +49,7 @@ struct VaultListView: View {
 
     @State private var search = ""
     @State private var filter = VaultFilter.all
+    @State private var kept = KeptSearchState()
     @State private var selection: UUID?
     @State private var editor: EditorTarget?
     @State private var large: LargeSecret?
@@ -59,7 +60,7 @@ struct VaultListView: View {
 
     private var filtered: [Credential] {
         let query = ItemSearch(search)
-        return model.items.filter { filter.includes($0) && $0.matches(query) }.ordered(by: model.loginOrder)
+        return filter.shown(of: model.items).filter { $0.matches(query) }.ordered(by: model.loginOrder)
     }
 
     var body: some View {
@@ -93,6 +94,7 @@ struct VaultListView: View {
             if case .tag(let tag) = filter, !tags.contains(tag) { filter = .all }
         }
         .onChange(of: filter) { model.session.noteActivity() }
+        .modifier(KeptSearchSheets(model: model, filter: $filter, state: $kept, status: status))
         .onChange(of: large?.id) { model.session.noteActivity() }
         .sheet(item: $large) { secret in
             LargeSecretView(secret: secret, isLocked: model.session.vault == nil)
@@ -147,7 +149,7 @@ struct VaultListView: View {
                 }
             } else if items.isEmpty {
                 if search.allSatisfy(\.isWhitespace) {
-                    ContentUnavailableView(filter.emptyTitle, systemImage: filter.systemImage)
+                    ContentUnavailableView(filter.emptyTitle(for: model.items), systemImage: filter.systemImage)
                 } else {
                     ContentUnavailableView.search(text: search)
                 }
@@ -234,6 +236,13 @@ struct VaultListView: View {
                         ForEach(allTags, id: \.self) { Label($0, systemImage: "tag").tag(VaultFilter.tag($0)) }
                     }
                     .pickerStyle(.inline)
+                }
+                Section {
+                    KeptSearchMenuItems(model: model, filter: Binding(get: { filter }, set: {
+                        filter = $0
+                        search = ""
+                    }), state: $kept, words: ItemSearch(search).isEmpty || filtered.isEmpty ? nil
+                        : filter.words(with: search.trimmingCharacters(in: .whitespacesAndNewlines)))
                 }
                 LoginOrderPicker(order: Bindable(model).loginOrder)
                     .pickerStyle(.inline)

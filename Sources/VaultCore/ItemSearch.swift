@@ -42,6 +42,8 @@ public struct ItemSearch: Sendable {
     private struct Term: Sendable {
         let condition: Condition
         let isLeftOut: Bool
+        /// The value as it was typed, for showing.
+        var typed = ""
     }
 
     private let terms: [Term]
@@ -58,7 +60,7 @@ public struct ItemSearch: Sendable {
                 // Still being typed.
                 if value.isEmpty { continue }
                 if let condition = Condition(field, value) {
-                    terms.append(Term(condition: condition, isLeftOut: part.isLeftOut))
+                    terms.append(Term(condition: condition, isLeftOut: part.isLeftOut, typed: part.value))
                     continue
                 }
             }
@@ -75,6 +77,19 @@ public struct ItemSearch: Sendable {
     }
 
     public var isEmpty: Bool { terms.isEmpty && words.isEmpty }
+
+    /// Whether only archived items can be found.
+    public var looksInArchive: Bool {
+        terms.contains { if case .isArchived = $0.condition { !$0.isLeftOut } else { false } }
+    }
+
+    /// The first tag asked for that none of `items` has, which is why nothing is found.
+    public func missingTag(in items: [Credential]) -> String? {
+        terms.first { term in
+            guard case .text(.tag, _) = term.condition, !term.isLeftOut else { return false }
+            return !items.contains { matches($0, term.condition) }
+        }?.typed
+    }
 
     /// Whether what has only this name is found. Terms speak of items.
     public func matches(name: String) -> Bool { terms.isEmpty && words.matches(name) }
@@ -104,6 +119,41 @@ public struct ItemSearch: Sendable {
         }
     }
 
+    // MARK: Writing
+
+    /// `text` with the tag `new` in every `tag:` term that has the whole of `old` as its value, whatever the case and
+    /// accents. All else stays byte for byte: `tag:` also finds parts of a tag, and those terms still do.
+    public static func renamingTag(_ old: String, to new: String, in text: String) -> String {
+        let name = SearchQuery.folded(spaced(old))
+        guard !name.isEmpty else { return text }
+        var renamed = "", rest = text.startIndex
+        for part in parts(of: text) where part.field == .tag && SearchQuery.folded(part.value) == name {
+            // Quotes stay: words may follow the last one without a space.
+            guard let value = value(ofTag: new, isQuoted: part.isQuoted) else { return text }
+            renamed += text[rest..<part.source.lowerBound]
+            renamed += value
+            rest = part.source.upperBound
+        }
+        return renamed + text[rest...]
+    }
+
+    /// The term that finds `tag`, or nil if its name cannot be written in one.
+    public static func term(forTag tag: String) -> String? { value(ofTag: tag, isQuoted: false).map { "tag:" + $0 } }
+
+    /// `words` and `more` as one search.
+    public static func joining(_ words: String, _ more: String) -> String {
+        if words.isEmpty || more.isEmpty { return words + more }
+        // An open quote would take in what follows.
+        return words + (parts(of: words).last?.isOpen == true ? "\" " : " ") + more
+    }
+
+    /// In quotes if it has to be. Nil for a name that would be read as something else, such as one with a space and a quote.
+    private static func value(ofTag tag: String, isQuoted: Bool) -> String? {
+        let value = isQuoted || tag.contains(where: isSpace) ? "\"\(tag)\"" : tag
+        let parts = parts(of: "tag:" + value)
+        return parts.count == 1 && parts[0].field == .tag && parts[0].value == spaced(tag) ? value : nil
+    }
+
     // MARK: Reading
 
     private static func isSpace(_ character: Character) -> Bool { character.unicodeScalars.allSatisfy(\.properties.isWhitespace) }
@@ -116,6 +166,10 @@ public struct ItemSearch: Sendable {
         var value: String
         var isLeftOut = false
         var isQuoted = false
+        /// The end quote is missing.
+        var isOpen = false
+        /// Where the value is in the text, with its quotes.
+        var source: Range<String.Index>
     }
 
     private static func parts(of text: String) -> [Part] {
@@ -123,7 +177,7 @@ public struct ItemSearch: Sendable {
         var rest = text[...]
         while let start = rest.firstIndex(where: { !isSpace($0) }) {
             rest = rest[start...]
-            var part = Part(value: "")
+            var part = Part(value: "", source: rest.startIndex..<rest.startIndex)
             // A minus alone is a word.
             if rest.first == "-", let next = rest.dropFirst().first, !isSpace(next) {
                 part.isLeftOut = true
@@ -134,11 +188,13 @@ public struct ItemSearch: Sendable {
                 part.field = field
                 rest = rest[rest.index(after: colon)...]
             }
+            let valueStart = rest.startIndex
             // The end quote may still be missing. A quote inside a word is a part of it, as in 27".
             if rest.first == "\"", let next = rest.dropFirst().first, next != "\"" {
                 rest = rest.dropFirst()
                 let end = rest.firstIndex(of: "\"") ?? rest.endIndex
                 part.isQuoted = true
+                part.isOpen = end == rest.endIndex
                 part.value = spaced(rest[..<end])
                 rest = rest[end...].dropFirst()
             } else {
@@ -146,6 +202,7 @@ public struct ItemSearch: Sendable {
                 part.value = String(rest[..<end])
                 rest = rest[end...]
             }
+            part.source = valueStart..<rest.startIndex
             parts.append(part)
         }
         return parts

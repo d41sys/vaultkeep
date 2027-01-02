@@ -26,7 +26,7 @@ public struct ApprovalRequest: Equatable, Sendable {
         self.action = action
     }
 
-    static func listing(query: String?, url: String?, kind: ItemKind?, archived: Bool) -> String {
+    static func listing(query: String?, url: String?, kind: ItemKind?, archived: Bool, search: String?) -> String {
         let items = switch kind ?? (url == nil ? nil : .login) {
         case .login?: "logins"
         case .note?: "secure notes"
@@ -34,6 +34,7 @@ public struct ApprovalRequest: Equatable, Sendable {
         case nil: "items"
         }
         var action = archived ? "List the \(items) in your archive" : "List your \(items)"
+        if let search { action += " from the kept search \(quoted(search))" }
         if let query { action += " matching \(quoted(query))" }
         if let url { action += " for the website \(quoted(url))" }
         return action
@@ -281,6 +282,7 @@ public final class CommandService {
     /// Returns once the time has come, or when its task is cancelled.
     @ObservationIgnored private let sleep: @MainActor (ContinuousClock.Instant) async -> Void
     @ObservationIgnored private let codesElsewhere: @MainActor () -> Set<UUID>
+    @ObservationIgnored private let keptSearches: @MainActor () -> [KeptSearch]
     @ObservationIgnored private let configure: @Sendable (URLSessionConfiguration) -> Void
     @ObservationIgnored private var prompt: Prompt?
     /// Counts `endAllGrants()`, so that a request can tell that one happened while it waited.
@@ -300,6 +302,7 @@ public final class CommandService {
                     try? await Task.sleep(until: $0, clock: .continuous)
                 },
                 codesElsewhere: @escaping @MainActor () -> Set<UUID> = { [] },
+                keptSearches: @escaping @MainActor () -> [KeptSearch] = { [] },
                 configure: @escaping @Sendable (URLSessionConfiguration) -> Void = { _ in }) {
         self.session = session
         self.identify = identify
@@ -307,6 +310,7 @@ public final class CommandService {
         self.now = now
         self.sleep = sleep
         self.codesElsewhere = codesElsewhere
+        self.keptSearches = keptSearches
         self.configure = configure
         session.onLock { [weak self] in self?.endAllGrants() }
     }
@@ -517,9 +521,11 @@ public final class CommandService {
                 return .status(status(for: peer))
             case .lock:
                 return lock()
-            case .list(let query, let url, let kind, let archived):
-                try await authorize(ApprovalRequest.listing(query: query, url: url, kind: kind, archived: archived), from: peer)
-                return try read(request)
+            case .list(let query, let url, let kind, let archived, let search):
+                // Before the name is looked up: whether there is such a search is for who may read the vault.
+                try await authorize(ApprovalRequest.listing(query: query, url: url, kind: kind, archived: archived,
+                                                            search: search), from: peer)
+                return try read(request, keptSearches: search == nil ? [] : keptSearches())
             case .get(let name, let reveal):
                 try await authorize(ApprovalRequest.showing(titled(name), reveal: reveal), from: peer)
                 return try read(request)
@@ -577,9 +583,9 @@ public final class CommandService {
                          kind: item.kind)
     }
 
-    private func read(_ request: CommandRequest) throws(CommandError) -> CommandResponse {
+    private func read(_ request: CommandRequest, keptSearches: [KeptSearch] = []) throws(CommandError) -> CommandResponse {
         guard let vault = session.vault else { throw .vaultLocked }
-        return try vault.answer(request)
+        return try vault.answer(request, keptSearches: keptSearches)
     }
 
     /// Not user activity, unlike a copy button: a script must not keep the vault open this way.

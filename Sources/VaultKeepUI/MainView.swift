@@ -36,6 +36,7 @@ struct MainView: View {
     /// The change to several items that is being saved. The next one waits for it.
     @State private var change: Task<Void, Never>?
     @State private var managesTags = false
+    @State private var kept = KeptSearchState()
     @State private var editor: EditorTarget?
     @State private var large: LargeSecret?
     @State private var wifi: WiFiItem?
@@ -83,6 +84,7 @@ struct MainView: View {
                 ManageTagsView(items: model.items, status: status, onActivity: model.session.noteActivity,
                                onRename: renameTag, onRemove: removeTag)
             }
+            .modifier(KeptSearchSheets(model: model, filter: $filter, state: $kept, status: status, onDismiss: focusSearch))
             .modifier(ImportPicker(isPresented: $isPickingImport, onPick: openImport))
             .sheet(isPresented: isImporting, onDismiss: focusSearch) {
                 LoginImportView(importer: model.loginImport, session: model.session)
@@ -138,7 +140,7 @@ struct MainView: View {
         }
     }
 
-    private var hasOpenSheet: Bool { editor != nil || large != nil || wifi != nil || managesTags || isPairing || isPickingImport || isImporting.wrappedValue
+    private var hasOpenSheet: Bool { editor != nil || large != nil || wifi != nil || managesTags || kept.isOpen || isPairing || isPickingImport || isImporting.wrappedValue
         || isExporting.wrappedValue || model.codeTransfer.isOpen || model.emergencySheet.isOpen
         || model.copySaver.isChoosing }
 
@@ -441,17 +443,30 @@ struct MainView: View {
                     editor?.setSelectedRange(NSRange(location: editor?.string.utf16.count ?? 0, length: 0))
                 }
             }
-            filterMenu
+            let words = wordsToKeep(items)
+            if let words {
+                VKIconButton(title: "Keep This Search…", systemImage: "bookmark") {
+                    kept.startKeeping(words, beside: model.keptSearches.all)
+                }
+            }
+            filterMenu(words: words)
             VKIconMenu(title: "New item", systemImage: "plus") { NewItemButtons(model: model, bindsShortcuts: false) }
             VKIconButton(title: "Lock the vault", systemImage: "lock", shortcut: .init("l", modifiers: [.control, .command]),
                          action: model.lockVault)
         }
     }
 
-    private var filterMenu: some View {
+    /// The search as it can be kept: something is typed, and it finds an item.
+    private func wordsToKeep(_ items: [VaultItem]) -> String? {
+        ItemSearch(query).isEmpty || Self.logins(in: items).isEmpty ? nil : filter.words(with: query)
+    }
+
+    private func filterMenu(words: String?) -> some View {
         let tags = tags
         let chosen = Binding(get: { filter }, set: {
             filter = $0
+            // It has words of its own.
+            if case .kept = $0 { search = "" }
             // Not `choose`: what the new list shows too stays chosen.
             selection = nil
             model.session.noteActivity()
@@ -471,6 +486,8 @@ struct MainView: View {
             if model.items.contains(where: { !$0.tags.value.isEmpty }) {
                 Button("Manage Tags…", systemImage: "tag.square") { managesTags = true }
             }
+            Divider()
+            KeptSearchMenuItems(model: model, filter: chosen, state: $kept, words: words)
             Divider()
             LoginOrderPicker(order: Bindable(model).loginOrder)
                 .pickerStyle(.inline)
@@ -545,7 +562,7 @@ struct MainView: View {
             VKMessage(title: "No matches", message: "Nothing in \(filter.title) matches “\(query)”.",
                       systemImage: "magnifyingglass")
         } else {
-            VKMessage(title: filter.emptyTitle, message: emptyHint, systemImage: filter.systemImage)
+            VKMessage(title: filter.emptyTitle(for: model.items), message: emptyHint, systemImage: filter.systemImage)
         }
     }
 
@@ -555,6 +572,7 @@ struct MainView: View {
         case .kind(let kind): "Add one with \(kind.newShortcut.keyNames.joined())."
         case .archive: "Press ⌃⌘A on an item you want to keep but not see in the list."
         case .all, .tag: "Add one with ⌘N."
+        case .kept(let search): "It looks for “\(search.text)”. To change that, choose Edit Kept Searches in the menu beside the search."
         }
     }
 
@@ -843,7 +861,7 @@ struct MainView: View {
 
     // MARK: Tags of the whole vault
 
-    /// The filter goes with the tag it shows.
+    /// The filter goes with the tag it shows, and so do the words of the kept searches.
     private func renameTag(_ old: String, to new: String) {
         changeTag(old, .renameTag(old, to: new), filter: (.tag(old), .tag(new)))
     }
@@ -856,18 +874,25 @@ struct MainView: View {
         // Before the save, which takes the old tag out of the menu.
         if follows { filter = move.to }
         save(ItemEdits(change, of: ids)) { made in
-            status.show(made.message) { undoTag(made, filter: follows ? (move.to, move.from) : nil) }
+            var renamed: KeptSearches.TagRename?
+            if case .renameTag(let old, let new) = change, !made.ids.isEmpty {
+                reportingErrors(to: $errorMessage) { renamed = try model.keptSearches.renameTag(old, to: new) }
+            }
+            status.show(made.message) { undoTag(made, renamed, filter: follows ? (move.to, move.from) : nil) }
         } failed: {
             if follows { filter = move.from }
         }
     }
 
-    private func undoTag(_ made: ItemEdits, filter move: (from: VaultFilter, to: VaultFilter)?) {
+    private func undoTag(_ made: ItemEdits, _ renamed: KeptSearches.TagRename?,
+                         filter move: (from: VaultFilter, to: VaultFilter)?) {
         let follows = move.map { filter == $0.from } ?? false
         if let move, follows { filter = move.to }
-        save(made.undo) { _ in } failed: {
+        save(made.undo) { _ in
+            if let renamed { reportingErrors(to: $errorMessage) { try model.keptSearches.undo(renamed) } }
+        } failed: {
             if let move, follows { filter = move.from }
-            status.show(made.message) { undoTag(made, filter: move) }
+            status.show(made.message) { undoTag(made, renamed, filter: move) }
         }
     }
 

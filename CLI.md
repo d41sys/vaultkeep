@@ -87,6 +87,7 @@ vaultkeep list "tag:work -site:github"
 vaultkeep list --url https://example.com
 vaultkeep list --kind card
 vaultkeep list --archived
+vaultkeep list --search "Work, no code"
 vaultkeep list --json
 ```
 
@@ -97,6 +98,7 @@ Prints one login per line: title, username and first website, separated by tabs.
 | `--url <url>` | Only logins for this web address |
 | `--kind <kind>` | Only `login`, `note` or `card` |
 | `--archived` | The items in the archive, instead of those outside it |
+| `--search <name>` | What a search kept in the app finds, ignoring the case of its name. Text and the other options narrow it. It looks in the archive if its words say `is:archived`. The approval window names it. If no kept search has the name, the command fails with code 13 and, once approved, lists the names on standard error. Not with `--vault`, because kept searches are in the app and not in the file |
 | `--json` | Print JSON |
 
 ## get
@@ -479,7 +481,7 @@ AWS asks for each command, and your approval of the terminal holds for them as f
 | 10 | VaultKeep is not running, or command-line access is off |
 | 11 | The vault is locked or needs recovery, there is no vault yet, or its folder cannot be reached |
 | 12 | Refused, the approval timed out, another approval is open, or prompts are paused |
-| 13 | No such item or field, or a one-time-code secret that cannot be used |
+| 13 | No such item, field or kept search, or a one-time-code secret that cannot be used |
 | 14 | The name matches more than one item or field |
 | 15 | The login already exists |
 | 16 | Wrong master password, or a damaged or unsupported file (`--vault`) |
