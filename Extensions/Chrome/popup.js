@@ -221,9 +221,9 @@ async function list() {
   // Offered where there is nothing to fill; otherwise it is in the menu.
   $('add').hidden = $('add-provider').hidden = logins.length > 0;
   $('more').hidden = !logins.length;
-  // Not waited for: the popup is there as fast as without this. An app from before it does not know the question.
   $('lookalike').hidden = $('trusted').hidden = true;
-  if (!logins.length) warnOfLookalike().catch(() => {});
+  // An app from before this does not know the question.
+  if (!logins.length) await warnOfLookalike().catch(() => {});
   return result;
 }
 
@@ -276,15 +276,12 @@ async function load() {
     if (status.state === 'locked') return say('locked');
     // Only now: before this the app could not generate anything.
     $('footer').hidden = false;
-    await showShortcut();
+    await Promise.all([showShortcut(), showSignIn()]);
     const result = await list();
-    $('search').focus();
     if (result.notice ?? field) say(result.notice ?? 'choose-login');
   } catch (e) {
     say(e.message);
   }
-  // Last, also without a list: what comes above the switch would push it away from under a click.
-  if (!$('footer').hidden) await showSignIn();
 }
 
 /** The key that fills, as the user has it set in Chrome. */
@@ -421,5 +418,8 @@ $('choices').addEventListener('change', () => {
 // Return in a number field would load the popup again.
 $('choices').addEventListener('submit', (e) => e.preventDefault());
 
-showUnsaved().catch((e) => say(e.message));
-load();
+// All parts at once: one that came later would push the others away from under a click, which could then fill a login.
+Promise.all([showUnsaved().catch((e) => say(e.message)), load()]).finally(() => {
+  $('parts').hidden = false;
+  if (!$('search').hidden) $('search').focus();
+});

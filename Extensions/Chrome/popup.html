@@ -15,55 +15,57 @@
   <div id="menu" popover>
     <button id="add-item">Add this site to a login…</button>
   </div>
-  <section id="unsaved" aria-labelledby="unsaved-title" hidden>
-    <h2 id="unsaved-title">Not saved</h2>
-    <ul id="unsaved-list"></ul>
-    <p class="reason">To save a login, submit its form again.</p>
-  </section>
-  <section id="never" hidden>
-    <p id="never-text" role="status"></p>
-    <button id="never-off">Ask to save again</button>
-  </section>
-  <section id="added" hidden>
-    <p id="added-text" role="status"></p>
-  </section>
-  <p id="message" hidden></p>
-  <button id="connect" class="primary" hidden>Connect to VaultKeep</button>
-  <input id="search" type="search" placeholder="Search logins for this site" autocomplete="off" hidden>
-  <ul id="logins"></ul>
-  <section id="lookalike" role="alert" hidden>
-    <h2 id="lookalike-title"></h2>
-    <p>The address only looks like it. Do not type or paste that password here.</p>
-    <button id="trust">This is a site I trust</button>
-  </section>
-  <section id="trusted" hidden>
-    <p id="trusted-text" role="status"></p>
-    <button id="warn-again">Warn again</button>
-  </section>
-  <button id="add" class="primary" hidden>Add this site to a login</button>
-  <button id="add-provider" hidden>I sign in here with…</button>
-  <footer id="footer" hidden>
-    <div id="generator">
-      <button id="generate">Generate password</button>
-      <button id="choose" aria-expanded="false" aria-controls="choices" aria-label="Choose what new passwords are like" title="Choose what new passwords are like"></button>
-    </div>
-    <span id="toast" role="status"></span>
-  </footer>
-  <form id="choices" aria-label="New passwords" hidden>
-    <div id="kinds" role="radiogroup" aria-label="Made of">
-      <label><input id="kind-characters" type="radio" name="kind">Characters</label>
-      <label><input id="kind-words" type="radio" name="kind">Words</label>
-    </div>
-    <div id="characters">
-      <label>Length<input id="length" type="number" min="8" max="128" required></label>
-      <label>Symbols<input id="symbols" type="checkbox"></label>
-      <label>Avoid look-alikes (I l 1 O 0)<input id="no-look-alikes" type="checkbox"></label>
-    </div>
-    <div id="of-words">
-      <label>Words<input id="words" type="number" min="3" max="12" required></label>
-    </div>
-  </form>
-  <label id="sign-in" hidden>Sign in where Chrome itself asks for a password<input id="sign-in-on" name="sign-in" type="checkbox"></label>
-  <p id="shortcut" hidden></p>
+  <main id="parts" hidden>
+    <section id="unsaved" aria-labelledby="unsaved-title" hidden>
+      <h2 id="unsaved-title">Not saved</h2>
+      <ul id="unsaved-list"></ul>
+      <p class="reason">To save a login, submit its form again.</p>
+    </section>
+    <section id="never" hidden>
+      <p id="never-text" role="status"></p>
+      <button id="never-off">Ask to save again</button>
+    </section>
+    <section id="added" hidden>
+      <p id="added-text" role="status"></p>
+    </section>
+    <p id="message" hidden></p>
+    <button id="connect" class="primary" hidden>Connect to VaultKeep</button>
+    <input id="search" type="search" placeholder="Search logins for this site" autocomplete="off" hidden>
+    <ul id="logins"></ul>
+    <section id="lookalike" role="alert" hidden>
+      <h2 id="lookalike-title"></h2>
+      <p>The address only looks like it. Do not type or paste that password here.</p>
+      <button id="trust">This is a site I trust</button>
+    </section>
+    <section id="trusted" hidden>
+      <p id="trusted-text" role="status"></p>
+      <button id="warn-again">Warn again</button>
+    </section>
+    <button id="add" class="primary" hidden>Add this site to a login</button>
+    <button id="add-provider" hidden>I sign in here with…</button>
+    <footer id="footer" hidden>
+      <div id="generator">
+        <button id="generate">Generate password</button>
+        <button id="choose" aria-expanded="false" aria-controls="choices" aria-label="Choose what new passwords are like" title="Choose what new passwords are like"></button>
+      </div>
+      <span id="toast" role="status"></span>
+    </footer>
+    <form id="choices" aria-label="New passwords" hidden>
+      <div id="kinds" role="radiogroup" aria-label="Made of">
+        <label><input id="kind-characters" type="radio" name="kind">Characters</label>
+        <label><input id="kind-words" type="radio" name="kind">Words</label>
+      </div>
+      <div id="characters">
+        <label>Length<input id="length" type="number" min="8" max="128" required></label>
+        <label>Symbols<input id="symbols" type="checkbox"></label>
+        <label>Avoid look-alikes (I l 1 O 0)<input id="no-look-alikes" type="checkbox"></label>
+      </div>
+      <div id="of-words">
+        <label>Words<input id="words" type="number" min="3" max="12" required></label>
+      </div>
+    </form>
+    <label id="sign-in" hidden>Sign in where Chrome itself asks for a password<input id="sign-in-on" name="sign-in" type="checkbox"></label>
+    <p id="shortcut" hidden></p>
+  </main>
 </body>
 </html>

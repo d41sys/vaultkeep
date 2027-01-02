@@ -2,7 +2,8 @@
 @media (prefers-color-scheme: dark) { :root { --muted: #a1a1a6; --ring: #7aa5ff; --line: #3a3a3c; --fill: #ffffff14; --hover: #ffffff26; --chosen: #636366; --warning: #ff9f0a3d; } }
 [hidden] { display: none !important; }
 /* The gap between the parts is the gap to the edge, whichever of them are there. */
-body { display: flex; flex-direction: column; gap: 12px; width: 340px; margin: 0; padding: 12px; font: 13px -apple-system, system-ui, sans-serif; }
+body, #parts { display: flex; flex-direction: column; gap: 12px; }
+body { width: 340px; margin: 0; padding: 12px; font: 13px -apple-system, system-ui, sans-serif; }
 header { display: flex; align-items: center; gap: 8px; }
 #site { margin-left: auto; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #message { color: var(--muted); margin: 0; }
