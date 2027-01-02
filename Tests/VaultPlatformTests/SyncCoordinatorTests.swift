@@ -108,7 +108,7 @@ private struct BreakingChannel: SyncChannel {
 
     private func coordinator(_ session: VaultSession? = nil) -> SyncCoordinator {
         SyncCoordinator(session: session ?? folder.session(), device: DeviceInfo(id: UUID(), name: "Test Mac"),
-                        keychainAccessGroup: nil, defaults: settings.defaults, transport: network)
+                        keychainAccessGroup: nil, defaults: settings, transport: network)
     }
 
     @Test func aNewUsersMacStaysOffTheNetwork() {
