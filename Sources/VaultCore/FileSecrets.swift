@@ -61,7 +61,7 @@ public struct PasswordPatterns: Sendable {
 /// What a file holds that should not lie around in plain text. Only kinds and numbers, never a value.
 public struct FileSecrets: Equatable, Sendable {
     public enum Export: Equatable, Sendable {
-        case onePassword, bitwarden, protonPass, keePass
+        case onePassword, bitwarden, protonPass, dashlane, keePass
         /// A table with a column of passwords, and the app it is from, if VaultKeep knows.
         case table(app: String?, rows: Int)
     }
@@ -96,8 +96,10 @@ public struct FileSecrets: Equatable, Sendable {
             return
         }
         if name.hasSuffix(".zip") {
-            guard LoginImport.isProtonPassArchive(data) else { return nil }
-            self.init(export: .protonPass)
+            guard let export: Export = LoginImport.isProtonPassArchive(data) ? .protonPass
+                : LoginImport.isDashlaneArchive(data) ? .dashlane : nil
+            else { return nil }
+            self.init(export: export)
             return
         }
         guard let text = Self.text(data) else { return nil }
@@ -132,8 +134,11 @@ public struct FileSecrets: Equatable, Sendable {
         let end = text.prefix(4096).firstIndex { $0 == 0x0A || $0 == 0x0D } ?? text.prefix(4096).endIndex
         let first = String(decoding: text[..<end], as: UTF8.self)
         guard name.hasSuffix(".csv") || first.localizedCaseInsensitiveContains("password"), first.contains(where: { ",;\t".contains($0) }),
-              let table = try? CSVTable(text), table.namesAreKnown,
-              let column = ColumnAssignment(suggestedFor: table.columns).uses.firstIndex(of: .field(.password))
+              let table = try? CSVTable(text)
+        else { return nil }
+        // Any table can have the two or three columns of Dashlane's secure notes.
+        if let file = DashlaneFile(columns: table.columns), file != .secureNotes { return .dashlane }
+        guard table.namesAreKnown, let column = ColumnAssignment(suggestedFor: table.columns).uses.firstIndex(of: .field(.password))
         else { return nil }
         let rows = table.records.count { $0.cells.indices.contains(column) && !$0.cells[column].isEmpty }
         return rows > 0 ? .table(app: table.source?.name, rows: rows) : nil

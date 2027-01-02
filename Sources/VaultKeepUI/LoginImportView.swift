@@ -192,6 +192,9 @@ struct ImportPreviewList: View {
             }
             Section {
                 LabeledContent("To add", value: preview.added.count, format: .number)
+                if !preview.added.isEmpty {
+                    note("\(kinds(preview.addedKinds)).")
+                }
                 if !preview.completions.isEmpty {
                     LabeledContent("To complete", value: preview.completions.count, format: .number)
                 }
@@ -383,6 +386,10 @@ private struct MissingNotice: View {
         } else if itemSource == .protonPass {
             ImportNotice(text: "Vaults that others share with you are not in this file. Copy what you need from them before you leave Proton Pass.",
                          systemImage: "person.2", color: .orange)
+        } else if itemSource == .dashlane {
+            passkeys("Dashlane")
+            ImportNotice(text: "Attached files, and logins that others share with you only to fill in, are not in this file either. Save what you need before you leave Dashlane.",
+                         systemImage: "paperclip", color: .orange)
         } else if sourceName == ImportSource.apple.name {
             passkeys(ImportSource.apple.name)
         } else if sourceName == ImportSource.lastPass.name {
@@ -646,6 +653,14 @@ private struct OmissionID: Hashable { let index: Int }
 
 private extension Int {
     var omissionID: OmissionID { OmissionID(index: self) }
+}
+
+/// "1 login, 3 secure notes and 2 cards".
+private func kinds(_ counts: [ItemKind: Int]) -> String {
+    ItemKind.allCases.compactMap { kind in
+        counts[kind].map { "\($0.formatted()) \($0 == 1 ? kind.name : kind.pluralTitle.lowercased())" }
+    }
+    .formatted(.list(type: .and))
 }
 
 /// "row 3", "rows 3, 5–9 and 12".

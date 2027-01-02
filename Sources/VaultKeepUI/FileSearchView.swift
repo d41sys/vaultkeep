@@ -185,6 +185,7 @@ extension FileSecrets {
         case .onePassword: return "1Password export"
         case .bitwarden: return "Bitwarden export"
         case .protonPass: return "Proton Pass export"
+        case .dashlane: return "Dashlane export"
         case .keePass: return "KeePass export"
         case .table(let app, let rows):
             return "\(app.map { "\($0) export" } ?? "Table"), \(count(rows, "password", "passwords"))"

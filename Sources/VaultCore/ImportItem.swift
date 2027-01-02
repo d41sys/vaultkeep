@@ -2,7 +2,7 @@ import Foundation
 
 /// The other password manager that a file with items is from, as against one with columns.
 public enum ItemSource: Sendable {
-    case onePassword, keePass, bitwarden, protonPass
+    case onePassword, keePass, bitwarden, protonPass, dashlane
 
     public var name: String {
         switch self {
@@ -10,11 +10,12 @@ public enum ItemSource: Sendable {
         case .keePass: "KeePass"
         case .bitwarden: "Bitwarden"
         case .protonPass: "Proton Pass"
+        case .dashlane: "Dashlane"
         }
     }
 }
 
-/// One item of a 1Password, Bitwarden or Proton Pass export or one entry of a KeePass file, as the reader of the format hands it on.
+/// One item of a 1Password, Bitwarden, Proton Pass or Dashlane export or one entry of a KeePass file, as the reader of the format hands it on.
 struct ImportItem {
     struct Field {
         var section = ""
@@ -86,25 +87,26 @@ extension LoginImport {
     /// How many custom fields a login gets from files; adding one looks at all before it.
     public static let fieldLimit = 1000
 
-    /// A nil item is one that could not be read; with `lines`, the line each item stands on, it is told by that.
+    /// A nil item is one that could not be read; with `places`, where each item stands in the file, it is told by that, and so is
+    /// one without a title.
     /// `check` is called often, and throws to end the work.
-    init(items: [ImportItem?], from source: ItemSource, outsideItems: [Omission] = [], lines: [Int]? = nil,
+    init(items: [ImportItem?], from source: ItemSource, outsideItems: [Omission] = [], places: [String]? = nil,
          check: () throws -> Void) rethrows {
         var rows: [ImportPreview.Addition] = [], unreadable: [Int] = [], empty: [Int] = [], otherCodes: [Int] = []
         var names: [Int: String] = [:], attachments: [ImportAttachment] = [], trashed: [Int] = []
         var unknown = outsideItems, asLogins: [Int: ImportPreview.Addition] = [:]
         let now = UInt64(Date().timeIntervalSince1970 * 1000)
         for (index, item) in items.enumerated() {
-            let number = index + 1
+            let number = index + 1, place = places?[index] ?? "item \(number)"
             try check()
             guard let item else {
                 unreadable.append(number)
-                names[number] = lines.map { "Line \($0[index])" } ?? "item \(number)"
+                names[number] = place
                 continue
             }
             guard !item.trashed else {
                 trashed.append(number)
-                names[number] = item.title.isEmpty ? "item \(number)" : item.title
+                names[number] = item.title.isEmpty ? place : item.title
                 continue
             }
             // Once, however many fields of the item have the key.
@@ -113,7 +115,7 @@ extension LoginImport {
             unknown += item.omitted.map { .init(number, $0) }
             let made = try Self.draft(of: item, as: item.kind, check: check)
             var draft = made.draft, madeUpTitle = made.madeUpTitle
-            names[number] = draft.title.isEmpty ? "item \(number)" : draft.title
+            names[number] = draft.title.isEmpty ? place : draft.title
             if made.hasOtherCode { otherCodes.append(number) }
             attachments += item.attachments.map { .init(number: number, file: $0) }
             let (history, dropped) = try Self.history(of: item, password: draft.password, now: now, check: check)

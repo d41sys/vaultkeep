@@ -11,7 +11,7 @@ VaultKeep 0.2 is a preview. It has not had an independent security audit. Read [
 | Mac app, macOS 15 or later | Supported |
 | Chrome extension, loaded unpacked, Chrome 127 or later | Supported. Other Chromium browsers are not tested |
 | Secure notes, cards, an archive and Recently Deleted | Supported. See [What you can save](#what-you-can-save) |
-| CSV, 1Password (`.1pux`, `.1pif`), Bitwarden (`.json`), Proton Pass (`.zip`) and KeePass (`.kdbx`) import in the Mac app | Supported. See [Import your logins](#import-your-logins) |
+| CSV, 1Password (`.1pux`, `.1pif`), Bitwarden (`.json`), Proton Pass (`.zip`), Dashlane (`.zip`) and KeePass (`.kdbx`) import in the Mac app | Supported. See [Import your logins](#import-your-logins) |
 | CSV and KeePass (`.kdbx`) export in the Mac app | Supported. See [Export your logins](#export-your-logins) |
 | Encrypted copy, and starting from it on a new Mac | Supported. See [Move to a new Mac](#move-to-a-new-mac) |
 | Password Check: exposed, reused and weak passwords, in the Mac app | Supported. See [Check your passwords](#check-your-passwords) |
@@ -166,7 +166,7 @@ To see every code at once, type One-Time Codes in the search of the Mac app and 
 
 ## Import your logins
 
-VaultKeep imports the `.1pux` file of 1Password 8, the `.1pif` file of 1Password 7, the `.json` file of Bitwarden, the `.zip` file of Proton Pass, the `.kdbx` file of KeePass apps and CSV files. A CSV file is UTF-8 text with commas between the values. It recognises its own export and those of Chrome, Apple Passwords, Safari, Firefox and LastPass by their column names, not by their file names.
+VaultKeep imports the `.1pux` file of 1Password 8, the `.1pif` file of 1Password 7, the `.json` file of Bitwarden, the `.zip` files of Proton Pass and Dashlane, the `.kdbx` file of KeePass apps and CSV files. A CSV file is UTF-8 text with commas between the values. It recognises its own export and those of Chrome, Apple Passwords, Safari, Firefox and LastPass by their column names, not by their file names.
 
 | File from | State |
 |---|---|
@@ -174,6 +174,7 @@ VaultKeep imports the `.1pux` file of 1Password 8, the `.1pif` file of 1Password
 | 1Password 7, `.1pif` file or folder | 1Password does not describe it; read as open-source converters show it. Not yet confirmed with a real export |
 | Bitwarden, `.json` ([how to export](https://bitwarden.com/help/export-your-data/)) | Read as [Bitwarden describes it](https://bitwarden.com/help/condition-bitwarden-import/). Not yet confirmed with a real export |
 | Proton Pass, `.zip` ([how to export](https://proton.me/support/pass-export)) | Proton does not describe what is in it; read as [Proton's open-source apps](https://github.com/ProtonMail/WebClients) write it. Not yet confirmed with a real export |
+| Dashlane, `.zip` ([how to export](https://support.dashlane.com/hc/en-us/articles/32905278138002-Export-your-Dashlane-data-to-a-CSV)) | Dashlane does not describe its columns; read as [Buddy describes them](https://pwbuddy.com/export-formats/dashlane) and as open-source importers read them. Not yet confirmed with a real export |
 | KeePass, KeePassXC and other KeePass apps, `.kdbx` | Versions 3.1, 4.0 and 4.1. Tested with files saved by KeePassXC 2.8, not with other apps. A file that VaultKeep exported gives back every item as it was |
 | VaultKeep ([Export your logins](#export-your-logins)) | Recognised. Every field is read back, with secure notes, cards and what is in the archive |
 | Chrome ([how to export](https://support.google.com/chrome/answer/95606)) | Recognised. Confirmed with an export from Chrome 159 on a Mac |
@@ -204,7 +205,7 @@ Completing and updating never clear anything. An update takes the file's values:
 
 Secure notes are compared by title and text, and cards by number, or by title if one has no number. A note whose text has changed is a conflict, and two notes of one title are both kept. What is saved stays where it is, in use or in the archive, wherever the file has it.
 
-A CSV file can be at most 20 MB and 20,000 rows. A `.1pux` or Proton Pass `.zip` file can be at most 4 GB, with at most 200 MB of data besides attached files, and 20,000 items. A `.1pif` file or a Bitwarden `.json` file can be at most 200 MB and 20,000 items. A `.kdbx` file can be at most 256 MB, 512 MB once unpacked, with 20,000 entries and 20,000 groups.
+A CSV file can be at most 20 MB and 20,000 rows. A `.1pux` or Proton Pass `.zip` file can be at most 4 GB, with at most 200 MB of data besides attached files, and 20,000 items. In a Dashlane `.zip` file, each CSV file can be at most 20 MB, and all together 20,000 rows. A `.1pif` file or a Bitwarden `.json` file can be at most 200 MB and 20,000 items. A `.kdbx` file can be at most 256 MB, 512 MB once unpacked, with 20,000 entries and 20,000 groups.
 
 ### From 1Password
 
@@ -230,6 +231,15 @@ Choose ZIP without encryption as the file format: VaultKeep cannot open the encr
 - **Websites:** how Proton Pass matches a website is not imported. One that it never fills on, or that is a pattern, becomes a custom field, so VaultKeep does not fill there.
 - **Not imported:** passkeys, attached files, items in the trash, the descriptions of vaults, and links to Android apps. VaultKeep lists the logins with a passkey and names each attached file. Vaults that others share with you are not in the file at all.
 - **Passkeys:** on each site where you use one, create a new passkey elsewhere or set a password before you leave Proton Pass.
+
+### From Dashlane
+
+In Dashlane on the web, open Settings, choose Export data and then Export to CSV, and pick the ZIP file it saves: there is nothing to unpack and no column to assign. VaultKeep cannot open the encrypted `.dash` file and says so. Each CSV file in the ZIP file can be imported alone too, for example where Safari has unpacked it or the Mac app saved a folder.
+
+- **Imported:** logins with website, username, password, note and one-time code; a second and third username become custom fields. Secure notes become secure notes, and cards become cards; the country and bank of a card are kept as custom fields. Bank accounts, IDs and personal info, such as addresses and phone numbers, become secure notes with a secret custom field for each value, tagged with their type. Categories become tags.
+- **Columns VaultKeep does not know** are named before the import, and their values are kept as secret custom fields.
+- **Not imported:** other files in the ZIP file, such as Wi-Fi networks. VaultKeep names each one.
+- **Not in the file at all:** passkeys, attached files, and logins that others share with you only to fill in. Save the files from Dashlane before you leave it. On each site where you use a passkey, create a new one elsewhere or set a password.
 
 ### From KeePass
 
@@ -265,7 +275,7 @@ A password that is in none of the lists can still be known to someone. The check
 
 Open Passwords in Files from the search and choose a folder, such as Downloads. VaultKeep looks only in that folder and lists the files that hold passwords in plain text:
 
-- exports of 1Password, Bitwarden, Proton Pass, KeePass, Chrome and other tables with a column of passwords
+- exports of 1Password, Bitwarden, Proton Pass, Dashlane, KeePass, Chrome and other tables with a column of passwords
 - files with a password that is in your vault, if it has 8 characters or more and is not one of the most common ones
 - `.env` files with values for names such as `TOKEN` or `SECRET`; [`vaultkeep import-env`](CLI.md#import-env) moves those into the vault
 

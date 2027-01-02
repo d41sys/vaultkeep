@@ -113,7 +113,8 @@ public struct LoginImport: Sendable {
     /// The numbers of the rows whose only values are in columns that are left out, or that have no values at all.
     let empty: [Int]
     /// The columns whose values are kept in secret custom fields, and those that are not imported.
-    let keptColumns: [String], leftOut: [String]
+    var keptColumns: [String]
+    let leftOut: [String]
     /// The numbers of the rows with a one-time-code value that is kept in a secret custom field, not as the code.
     let unusableCodes: [Int]
     /// What each item is called, by its number. Empty where rows are told apart by their numbers.
@@ -254,6 +255,8 @@ public struct ImportPreview: Sendable {
     /// The numbers of the rows that have nothing to import.
     public let empty: [Int]
     public fileprivate(set) var added: [Addition] = []
+    /// How many of `added` are of each kind.
+    public fileprivate(set) var addedKinds: [ItemKind: Int] = [:]
     /// The rows that add to a saved login.
     public fileprivate(set) var completions: [Match] = []
     public fileprivate(set) var conflicts: [Match] = []
@@ -488,6 +491,7 @@ extension LoginImport {
             }
             guard let existing = try closest(check: check) else {
                 preview.added.append(row)
+                preview.addedKinds[row.draft.kind, default: 0] += 1
                 continue
             }
             let isBlocked = try blocks(existing, check: check)

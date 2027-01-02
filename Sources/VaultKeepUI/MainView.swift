@@ -921,7 +921,7 @@ private struct ImportPicker: ViewModifier {
     func body(content: Content) -> some View {
         content
             .fileImporter(isPresented: $isPresented, allowedContentTypes: [.data, .directory], onCompletion: onPick)
-            .fileDialogMessage("Choose a 1Password .1pux file, a 1Password 7 .1pif file or folder, a Bitwarden .json file, a Proton Pass .zip file, a KeePass .kdbx file, or a CSV file.")
+            .fileDialogMessage("Choose a 1Password .1pux file, a 1Password 7 .1pif file or folder, a Bitwarden .json file, a Proton Pass or Dashlane .zip file, a KeePass .kdbx file, or a CSV file.")
     }
 }
 #endif
