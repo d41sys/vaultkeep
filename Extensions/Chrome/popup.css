@@ -4,7 +4,8 @@
 /* The gap between the parts is the gap to the edge, whichever of them are there. */
 body, #parts { display: flex; flex-direction: column; gap: 12px; }
 body { width: 340px; margin: 0; padding: 12px; font: 13px -apple-system, system-ui, sans-serif; }
-header { display: flex; align-items: center; gap: 8px; }
+/* As high as its button from the start, so that nothing below moves when that appears. */
+header { display: flex; align-items: center; gap: 8px; min-height: 24px; }
 #site { margin-left: auto; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #message, #waiting { color: var(--muted); margin: 0; }
 /* Always there, so that a screen reader says what comes into it, but without a gap of its own. */

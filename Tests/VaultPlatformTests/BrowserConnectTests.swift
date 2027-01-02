@@ -203,11 +203,14 @@ final class Dialog: AuthenticationContext, Sendable {
         let saved = app.session.vault!.credentials.count
 
         let closed = try await app.save()
-        app.browser.closeSavePrompt()
+        let earlier = try #require(app.browser.pendingSave?.id)
+        app.browser.answerSave(earlier, .decline)
         #expect(try await app.outcome(of: closed) == .declined)
 
         let never = try await app.save()
-        app.browser.answerSave(.never)
+        // A window that closes late answers nothing.
+        app.browser.answerSave(earlier, .decline)
+        app.browser.answerSave(try #require(app.browser.pendingSave?.id), .never)
         #expect(try await app.outcome(of: never) == .never)
         #expect(app.session.vault!.credentials.count == saved)
         #expect(app.browser.pendingSave == nil)
@@ -235,6 +238,19 @@ final class Dialog: AuthenticationContext, Sendable {
         let reopened = app.folder.session()
         try await reopened.unlock(password: TemporaryVaultFolder.password)
         #expect(reopened.vault?[id]?.fills(on: "https://shop.example/login") == true)
+    }
+
+    /// Reported as locked, not as the user's no: the browser then lists the login as not saved.
+    @Test func lockingClosesTheSavePromptAndSaysSo() async throws {
+        let app = try await App()
+        let response = try await app.connect()
+        await app.approve()
+        _ = await response.value
+
+        let save = try await app.save()
+        app.session.lock()
+        try #require(app.browser.pendingSave == nil)
+        #expect(await save.response.value.error == .locked)
     }
 
     /// The window lists the logins, so it does not stay up over a locked vault.
@@ -318,7 +334,7 @@ final class Dialog: AuthenticationContext, Sendable {
         before = .now
         let save = try await app.save()
         #expect(app.session.lastActivity >= before)
-        app.browser.answerSave(.decline)
+        app.browser.answerSave(try #require(app.browser.pendingSave?.id), .decline)
         _ = await save.response.value
 
         before = .now
@@ -341,7 +357,7 @@ final class Dialog: AuthenticationContext, Sendable {
                                               payload: BrowserPayload.Associate(key: key.base64EncodedString(), name: "Other"))
         #expect(await app.browser.service!.handle(other).error == .busy)
         #expect(app.browser.askedAgainCount == 0)
-        app.browser.answerSave(.decline)
+        app.browser.answerSave(try #require(app.browser.pendingSave?.id), .decline)
         _ = await save.response.value
     }
 

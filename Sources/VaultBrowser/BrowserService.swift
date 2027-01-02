@@ -41,23 +41,49 @@ public struct BrowserAssociationRequest: Equatable, Sendable {
 }
 
 /// What the app shows before a login submitted in the browser is written to the vault.
-public struct BrowserSaveRequest: Sendable {
+public struct BrowserSaveRequest: Identifiable, Sendable {
+    public let id = UUID()
     /// URL of the page the login was submitted on.
     public var url: String
     /// Proposed new credential: title is the site, one URL (the page's origin), username and password.
     public var draft: CredentialDraft
-    /// Existing logins this one would duplicate; offer to update one of them instead.
+    /// Existing logins this one may be a change to; offer to update one of them instead.
     public var duplicates: [Credential]
     /// Whether the browser can keep a `never` answer.
     public var offersNever = false
 
-    /// The login the prompt may offer to update without being asked: the only one it would duplicate, saved for
-    /// the page's own host. Any other choice is the user's to make.
-    public var preselected: UUID? {
-        guard duplicates.count == 1, let host = URLMatcher.site(url)?.host,
-              duplicates[0].urls.value.contains(where: { URLMatcher.site($0)?.host == host })
-        else { return nil }
-        return duplicates[0].id
+    /// The login the prompt may offer to update without being asked.
+    public var preselected: UUID? { duplicates.onlyLogin(for: draft, on: url)?.id }
+}
+
+/// What a save prompt holds: the submitted login, with what the user has changed in it.
+public struct BrowserSaveForm: Sendable {
+    public private(set) var request: BrowserSaveRequest
+    public var draft: CredentialDraft
+    public var updateTarget: UUID?
+    private var keepsTyped = false
+
+    public init(_ request: BrowserSaveRequest) {
+        self.request = request
+        draft = request.draft
+        updateTarget = request.preselected
+    }
+
+    /// The browser submitted the same login again. Its password takes the place of the older one, but not of one that
+    /// the user typed here.
+    public mutating func take(_ newer: BrowserSaveRequest) {
+        keepsTyped = !draft.password.hasSameBytes(as: request.draft.password)
+        request = newer
+        if !keepsTyped { useNewerPassword() }
+        if !newer.duplicates.contains(where: { $0.id == updateTarget }) { updateTarget = newer.preselected }
+    }
+
+    /// Whether the field holds what the user typed and the page has submitted another password since.
+    public var hasNewerPassword: Bool { keepsTyped && !draft.password.hasSameBytes(as: request.draft.password) }
+
+    public mutating func useNewerPassword() {
+        draft.password = request.draft.password
+        keepsTyped = false
     }
 }
 
@@ -65,9 +91,13 @@ public enum BrowserSaveDecision: Equatable, Sendable {
     /// Add a new credential, possibly edited by the user.
     case save(CredentialDraft)
     /// Put this username and password (the submitted ones, possibly corrected by the user) and the page's site
-    /// into this existing credential.
+    /// into this existing credential. An empty username leaves the credential's own.
     case update(UUID, username: String, password: String)
     case decline
+    /// The vault locked before the user answered.
+    case locked
+    /// The same login was submitted again, and the prompt now asks about that.
+    case superseded
     /// The browser is to stop asking on this site. Nothing is saved.
     case never
 }
@@ -144,14 +174,25 @@ public final class BrowserService {
     /// clientID -> nonce -> request timestamp, kept until the timestamp is too old to pass the freshness check.
     private var seenNonces: [String: [String: Int64]] = [:]
     private var associationPending = false
-    /// A save prompt, a window that adds a site or a provider, or one that asks about a card or a sign-in is open.
+    /// A window that adds a site or a provider, or one that asks about a card or a sign-in is open.
     private var itemPromptPending = false
+    private struct OpenSave {
+        let id = UUID()
+        let clientID: String, origin: String, username: String
+
+        func isSameLogin(as other: OpenSave) -> Bool {
+            clientID == other.clientID && origin == other.origin && username.hasSameBytes(as: other.username)
+        }
+    }
+    /// The save that the open save prompt asks about.
+    private var openSave: OpenSave?
 
     /// - Parameters:
     ///   - clients: previously approved clients, as last passed to `clientsDidChange`.
     ///   - approveAssociation: asks the user whether to trust a new extension install. Its task is cancelled when
     ///     the browser stops waiting.
-    ///   - confirmSave: asks the user whether to save or update a submitted login.
+    ///   - confirmSave: asks the user whether to save or update a submitted login. Called again while the prompt is open
+    ///     if the same login is submitted again: the prompt then asks about that, and the first call ends as `superseded`.
     ///   - chooseLogin: asks the user which login gets the page's site; nil if they choose none.
     ///   - confirmCard: asks the user whether the page may have a card, each time.
     ///   - chooseProvider: asks the user with what they sign in to the page's site; nil if they do not say.
@@ -386,9 +427,14 @@ public final class BrowserService {
         }
         guard let vault = provider.vault else { throw .locked }
         let draft = CredentialDraft(title: site.host, urls: [origin], username: p.username, password: p.password)
-        let duplicates = vault.duplicates(of: draft)
-        // One in the archive is not offered on the page: saving it again takes it out.
-        if let same = duplicates.first(where: { $0.isLoginInUse && $0.password.value.hasSameBytes(as: p.password) }) {
+        let duplicates = vault.logins(changedBy: draft, on: p.url)
+        let asked = OpenSave(clientID: clientID, origin: origin, username: p.username)
+        // An open prompt with an older password of this login must not stay as the answer to this one.
+        let isNewer = openSave?.isSameLogin(as: asked) == true
+        // One in the archive is not offered on the page, nor is one of another site: saving it again changes that.
+        if !isNewer, let same = duplicates.first(where: {
+            $0.isLoginInUse && $0.password.value.hasSameBytes(as: p.password) && $0.belongs(to: p.url) != nil
+        }) {
             // An earlier save may have failed and left this login only in memory.
             if vault.hasUnsavedChanges {
                 do { try provider.vaultDidChange() } catch { throw .unsavedChanges }
@@ -396,28 +442,32 @@ public final class BrowserService {
             return .init(result: .unchanged, id: same.id)
         }
         // A connect prompt hides this one, and closing that window would decline a save nobody saw.
-        try requireNoPrompt()
-        itemPromptPending = true
-        defer { itemPromptPending = false }
+        if !isNewer { try requireNoPrompt() }
+        openSave = asked
+        defer { if openSave?.id == asked.id { openSave = nil } }
         let decision = await confirmSave(BrowserSaveRequest(url: p.url, draft: draft, duplicates: duplicates,
                                                            offersNever: p.offersNever == true))
         // An answer whatever happened meanwhile: the browser would list the login as not saved after any error.
         if decision == .decline { return .init(result: .declined, id: nil) }
+        // The browser lists this one as not saved until the newer one is answered.
+        if decision == .superseded { throw .busy }
         try requireClient(clientID)
         // About the site, not the vault, which may have locked meanwhile.
         if decision == .never { return .init(result: .never, id: nil) }
+        if decision == .locked { throw .locked }
         // The user may have locked the vault while the prompt was up.
         guard let vault = provider.vault else { throw .locked }
         let result: BrowserResult.SaveLogin
         switch decision {
-        case .never, .decline:
+        case .never, .decline, .locked, .superseded:
             return .init(result: .declined, id: nil)
         case .save(let edited):
             result = .init(result: .saved, id: vault.add(edited).id)
         case let .update(id, username, password):
             guard let existing = vault[id] else { throw .notFound }
             var updated = CredentialDraft(existing)
-            updated.username = username
+            // A form that only changes a password does not say whose it is.
+            if !username.isEmpty { updated.username = username }
             updated.password = password
             updated.archived = false
             updated.remember(origin)
@@ -554,7 +604,7 @@ public final class BrowserService {
         return c.port.map { "https://\(host):\($0)" } ?? "https://\(host)"
     }
 
-    private var hasPrompt: Bool { associationPending || itemPromptPending }
+    private var hasPrompt: Bool { associationPending || itemPromptPending || openSave != nil }
 
     /// One window at a time. An approved browser that asks while one is open gets to see it.
     private func requireNoPrompt() throws(BrowserErrorCode) {
