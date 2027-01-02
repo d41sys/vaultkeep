@@ -14,6 +14,8 @@ struct CredentialEditorView: View {
     /// What a copy leaves behind, or nil for anything but a copy of an item that has such a thing.
     private let leftBehind: String?
     private let isCopy: Bool
+    /// The fields of the saved item, or of the one that is copied.
+    private let savedFields: [CustomField]
 
     @Environment(\.dismiss) private var dismiss
     @State private var draft: CredentialDraft
@@ -21,6 +23,7 @@ struct CredentialEditorView: View {
     @State private var showGenerator = false
     @State private var showUsernameGenerator = false
     @State private var errorMessage: String?
+    @State private var status = VKStatus()
     @FocusState private var isNumberFocused: Bool
     /// On the field that makes a copy another item: the username of a login, the title of others.
     @FocusState private var isCopyFocused: Bool
@@ -52,6 +55,7 @@ struct CredentialEditorView: View {
         self.onSaved = onSaved
         original = existing.map(CredentialDraft.init) ?? prefill
         isCopy = false
+        savedFields = existing?.customFields.value ?? []
         leftBehind = nil
         _draft = State(initialValue: original)
         #if os(macOS)
@@ -65,6 +69,7 @@ struct CredentialEditorView: View {
         self.onSaved = onSaved
         original = .copy(of: source)
         isCopy = true
+        savedFields = source.customFields.value
         leftBehind = Self.leftBehind(by: source)
         _draft = State(initialValue: original)
         #if os(macOS)
@@ -82,6 +87,9 @@ struct CredentialEditorView: View {
     }
 
     private var kind: ItemKind { original.kind }
+
+    /// A note that the form opened with fields and no text, such as a passport. Its fields come first.
+    private var isAboutFields: Bool { kind == .note && original.notes.isEmpty && !original.customFields.isEmpty }
 
     private var screenTitle: String { "\(existingID == nil ? "New" : "Edit") \(kind.title)" }
 
@@ -133,14 +141,11 @@ struct CredentialEditorView: View {
                     switch kind {
                     case .login: loginRows
                     case .card: cardRows
-                    case .note:
-                        row("Text") {
-                            notesField("Text", minHeight: VKLayout.noteMinHeight)
-                        }
+                    case .note: if isAboutFields { customFieldsRow } else { noteTextRow }
                     }
                     Divider()
                     row("Tags") { TagEditor(tags: $draft.tags, newTag: $newTag) }
-                    row("Custom fields") { CustomFieldsEditor(fields: $draft.customFields) { model.copy($0) } }
+                    if isAboutFields { noteTextRow } else { customFieldsRow }
                     if kind != .note {
                         row("Notes") {
                             notesField("Notes", minHeight: VKLayout.notesMinHeight)
@@ -155,8 +160,10 @@ struct CredentialEditorView: View {
                          isEnabled: !codeImage.isPending, perform: save),
                 VKAction(title: "Cancel", systemImage: "xmark", shortcut: .cancelAction, perform: { dismiss() }),
             ]) {
-                VKBarTitle(title: screenTitle,
-                           systemImage: existingID == nil ? "plus.circle.fill" : "pencil.circle.fill")
+                VKStatusSwitcher(status: status) {
+                    VKBarTitle(title: screenTitle,
+                               systemImage: existingID == nil ? "plus.circle.fill" : "pencil.circle.fill")
+                }
             }
         }
         .frame(width: VKLayout.editorWidth, height: VKLayout.editorHeight)
@@ -205,6 +212,16 @@ struct CredentialEditorView: View {
             }
         }
         .errorAlert($errorMessage)
+    }
+
+    private var customFieldsRow: some View {
+        row("Custom fields") { CustomFieldsEditor(draft: $draft, model: model, status: status) }
+    }
+
+    private var noteTextRow: some View {
+        row("Text") {
+            notesField("Text", minHeight: isAboutFields ? VKLayout.notesMinHeight : VKLayout.noteMinHeight)
+        }
     }
 
     @ViewBuilder
@@ -412,16 +429,16 @@ struct CredentialEditorView: View {
                 switch kind {
                 case .login: iosLoginSections
                 case .card: iosCardSection
-                case .note: iosNoteSection
+                case .note:
+                    iosNoteSection
+                    if isAboutFields { iosCustomFieldsSection }
                 }
 
                 Section("Tags") {
                     TagEditor(tags: $draft.tags, newTag: $newTag)
                 }
 
-                Section("Custom fields") {
-                    CustomFieldsEditor(fields: $draft.customFields) { model.copy($0) }
-                }
+                if !isAboutFields { iosCustomFieldsSection }
 
                 if kind != .note {
                     Section("Notes") {
@@ -459,6 +476,9 @@ struct CredentialEditorView: View {
             }
             .onChange(of: draft) { model.session.noteActivity() }
             .onChange(of: newTag) { model.session.noteActivity() }
+            #if os(iOS)
+            .vkStatusBanner(status)
+            #endif
             .errorAlert($errorMessage)
         }
     }
@@ -542,11 +562,17 @@ struct CredentialEditorView: View {
         }
     }
 
+    private var iosCustomFieldsSection: some View {
+        Section("Custom fields") {
+            CustomFieldsEditor(draft: $draft, model: model, status: status)
+        }
+    }
+
     private var iosNoteSection: some View {
         Section {
             startOfCopy(TextField("Title", text: $draft.title), if: true)
             TextField("Text", text: $draft.notes, axis: .vertical)
-                .lineLimit(6...)
+                .lineLimit((isAboutFields ? 2 : 6)...)
                 .plainTextEntry()
                 .writingToolsBehavior(.disabled)
         } footer: {
@@ -561,10 +587,12 @@ struct CredentialEditorView: View {
         // A tag typed without Return is meant too.
         draft.tags.addTag(newTag)
         newTag = ""
+        // The form keeps them, for a save that fails.
+        let filled = draft.withoutEmptyFields(saved: savedFields)
         reportingErrors(to: $errorMessage) {
             let cleaned: CredentialDraft
             do {
-                cleaned = try draft.cleaned(savedSecret: existingID == nil ? "" : original.totpSecret)
+                cleaned = try filled.cleaned(savedSecret: existingID == nil ? "" : original.totpSecret)
             } catch DraftError.empty {
                 errorMessage = kind.emptyDraftMessage
                 return
@@ -574,7 +602,7 @@ struct CredentialEditorView: View {
                 // The record may have changed by sync, AutoFill or the browser while the form was open:
                 // apply only this form's edits on top of the live values.
                 guard let live = model.credential(existingID) else { throw VaultError.unknownRecord(existingID) }
-                var merged = cleaned.rebased(edited: draft, original: original, onto: CredentialDraft(live))
+                var merged = cleaned.rebased(edited: filled, original: original, onto: CredentialDraft(live))
                 #if os(macOS)
                 let isAgreed = agreed?.secret == draft.totpSecret
                 // Also where it reads as the code the form opened with, which is otherwise no change.

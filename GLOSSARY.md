@@ -38,6 +38,10 @@ _Avoid_: Trash, bin
 A field of an **Item** whose value grants access: the password, the one-time-code secret, the number, security code and PIN of a **Card**, and every custom field marked secret.
 _Avoid_: Sensitive field, hidden field
 
+**Template**:
+The names of the custom fields that a passport, a server or the like needs, and which of them are **Secret Fields**. It never holds a value. Some are built in; the user's own are in the settings of one device, outside the **Vault**, and do not sync. An **Item** made with one is an ordinary **Login** or **Secure Note**.
+_Avoid_: Item type, category, form
+
 **Master Password**:
 The password that opens the **Vault**. Only the Mac or iPhone app, and the CLI in **Direct Mode**, ever ask for it.
 _Avoid_: Passphrase, PIN

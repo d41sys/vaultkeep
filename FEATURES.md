@@ -45,6 +45,7 @@ Priority: **P0** first release · **P1** next · **P2** later · **Skip** does n
 | A password or other secret in large, numbered characters | 1Password | P1 |
 | Headings, lists, links and code in notes, from a small part of Markdown | 1Password, Dashlane, Secrets, Strongbox | P2 |
 | Identities, bank accounts | Dashlane, Secrets, Strongbox | P2 |
+| Ready-made fields for passports, bank accounts, licences, servers and databases, and own templates | 1Password, Dashlane | P2 |
 | Wi-Fi item shown as a QR code | Dashlane, Apple | P1 |
 | Expiry dates, reminder at unlock | KeePassXC | P1 |
 | File attachments | most paid tiers | P2 |

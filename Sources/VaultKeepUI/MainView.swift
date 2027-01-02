@@ -10,7 +10,7 @@ struct MainView: View {
     let model: AppModel
 
     private enum EditorTarget: Identifiable {
-        case new(ItemKind)
+        case new(CredentialDraft)
         /// A new login from a generated password. Unlike after `new`, the page it was chosen on stays.
         case generated(CredentialDraft)
         case edit(Credential)
@@ -60,8 +60,7 @@ struct MainView: View {
             .sheet(item: $editor, onDismiss: focusSearch) { target in
                 Group {
                     switch target {
-                    case .new(let kind):
-                        CredentialEditorView(model: model, existing: nil, prefill: CredentialDraft(kind: kind), onSaved: show)
+                    case .new(let draft): CredentialEditorView(model: model, existing: nil, prefill: draft, onSaved: show)
                     case .generated(let draft): CredentialEditorView(model: model, existing: nil, prefill: draft) { _ in }
                     case .edit(let credential): CredentialEditorView(model: model, existing: credential) {
                         // A page it was opened from stays.
@@ -190,9 +189,10 @@ struct MainView: View {
     private func carryOutMenuRequest() {
         guard let request = model.windowRequests.take(), !hasOpenSheet else { return }
         switch request {
-        case .newLogin: startNew(.login)
-        case .newNote: startNew(.note)
-        case .newCard: startNew(.card)
+        case .newLogin: startNew(CredentialDraft(kind: .login))
+        case .newNote: startNew(CredentialDraft(kind: .note))
+        case .newCard: startNew(CredentialDraft(kind: .card))
+        case .newWithFields(let template): startNew(CredentialDraft(template))
         case .findItems:
             goBack()
             focusSearch()
@@ -223,9 +223,9 @@ struct MainView: View {
         }
     }
 
-    private func startNew(_ kind: ItemKind) {
+    private func startNew(_ draft: CredentialDraft) {
         showsActions = false
-        editor = .new(kind)
+        editor = .new(draft)
     }
 
     private func saveEncryptedCopy() {

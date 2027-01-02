@@ -1,8 +1,9 @@
 import Observation
+import VaultCore
 
 /// A menu command that the main window carries out.
 public enum MainWindowRequest: Equatable, Sendable {
-    case newLogin, newNote, newCard, findItems, paste, importFile, importCodes, exportFile(ItemExporter.Format), saveCopy, emergencySheet, manageTags
+    case newLogin, newNote, newCard, newWithFields(FieldTemplate), findItems, paste, importFile, importCodes, exportFile(ItemExporter.Format), saveCopy, emergencySheet, manageTags
 }
 
 /// Holds a menu command until the main window takes it, because that window may have to be opened first. The last
