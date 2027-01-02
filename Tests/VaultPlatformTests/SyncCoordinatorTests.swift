@@ -105,6 +105,35 @@ private struct BreakingChannel: SyncChannel {
 
 // MARK: Turning sync on and off
 
+/// The waits between attempts, each held until `end()` or until it is cancelled.
+@MainActor
+private final class HeldWaits {
+    private(set) var asked = 0
+    private var waiting: [Int: CheckedContinuation<Void, any Error>] = [:]
+    var held: Int { waiting.count }
+
+    func next() async throws {
+        asked += 1
+        let number = asked
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                } else {
+                    waiting[number] = continuation
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in self.waiting.removeValue(forKey: number)?.resume(throwing: CancellationError()) }
+        }
+    }
+
+    func end() {
+        for continuation in waiting.values { continuation.resume() }
+        waiting = [:]
+    }
+}
+
 @MainActor
 @Suite(.timeLimit(.minutes(1))) struct SyncSwitchTests {
     let folder = TemporaryVaultFolder()
@@ -339,7 +368,7 @@ private struct BreakingChannel: SyncChannel {
     @Test func waitingForADeviceEndsWhenItsCodeExpires() async throws {
         let sync = coordinator()
         // Codes last 5 minutes; this one has a moment left.
-        let invite = PairingInvite(inviter: DeviceInfo(id: UUID(), name: "Other Mac"), now: Date(timeIntervalSinceNow: -299.7))
+        let invite = PairingInvite(inviter: DeviceInfo(id: UUID(), name: "Other Mac"), now: Date(timeIntervalSinceNow: -298))
         try sync.join(scannedText: invite.encoded)
         #expect(network.isRunning)
 
@@ -705,15 +734,17 @@ private struct BreakingChannel: SyncChannel {
 
     @Test func aDeviceThatDeclinesAgainAndAgainIsNotInvitedMoreOften() async throws {
         let sync = coordinator()
-        sync.reconnectDelay = .milliseconds(100)
+        let waits = HeldWaits()
+        sync.wait = { _ in try await waits.next() }
         let inviter = DeviceInfo(id: UUID(), name: "Other Mac")
         try sync.join(scannedText: PairingInvite(inviter: inviter).encoded)
         let before = network.invitationRounds
 
         for _ in 1...4 { network.report(.invitationFailed(inviter.id)) }
+        await settle { waits.asked == 4 && waits.held == 1 }
+        #expect(waits.asked == 4 && waits.held == 1)
+        waits.end()
         await settle { network.invitationRounds > before }
-        // The longest of the waits is eight times the first, so any others would have come by now.
-        try await Task.sleep(for: .seconds(2))
 
         #expect(network.invitationRounds == before + 1)
     }

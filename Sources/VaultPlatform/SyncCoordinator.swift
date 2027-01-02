@@ -86,6 +86,8 @@ public final class SyncCoordinator {
     @ObservationIgnored public var resyncInterval: Duration = .seconds(15)
     /// How long to wait before reconnecting after a connection closed, so a peer that keeps failing is not hammered.
     @ObservationIgnored public var reconnectDelay: Duration = .seconds(2)
+    /// Waits that long. A test holds the wait instead, so that nothing goes by the clock.
+    @ObservationIgnored public var wait: @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     /// How long a peer has for the handshake, and for pairing. Both go on without the user.
     @ObservationIgnored public var handshakeLimit: Duration = .seconds(15)
     private static let enabledKey = "VaultKeepSyncEnabled"
@@ -282,8 +284,8 @@ public final class SyncCoordinator {
     /// In a task of its own: the one of a dropped connection is cancelled and would not wait.
     @discardableResult
     private func reconnect(after delay: Duration) -> Task<Void, Never> {
-        Task { [weak self] in
-            guard (try? await Task.sleep(for: delay)) != nil else { return }
+        Task { [weak self, wait] in
+            guard (try? await wait(delay)) != nil else { return }
             self?.transport.connectDiscoveredPeers()
         }
     }
