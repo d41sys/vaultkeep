@@ -145,6 +145,13 @@ private final class EnvFile {
         #expect(result.output == Data(count: 3_000_000) + Data("<hidden by VaultKeep>\n".utf8))
     }
 
+    @Test func outputThatCannotBeWrittenIsNoSuccess() async throws {
+        let app = try await appWithSampleLogins()
+        let result = try await app.vaultkeep(["run", "--hide", "--env", "FIRST=Bank", "--", "/bin/echo", "hi"], standardOutput: .unwritable)
+        #expect(result.exitCode == 1)
+        #expect(result.errorText.contains("cut short"))
+    }
+
     @Test func aShortValueIsNamedAndNotHidden() async throws {
         let app = try await appWithSampleLogins()
         let result = try await run(app, ["--hide", "--env", "FIRST:username=Bank", "--env", "SECOND=Bank"] + show)

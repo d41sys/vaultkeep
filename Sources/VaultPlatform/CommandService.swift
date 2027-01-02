@@ -66,6 +66,13 @@ public struct ApprovalRequest: Equatable, Sendable {
             .formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))
     }
 
+    static func givingLogin(for urls: [String], username: String?) throws(CommandError) -> String {
+        "Give a command the username and the password or token of your login for \(try websites(urls))"
+            + (username.map { " with the username \(quoted($0))" } ?? "")
+    }
+
+    static func givingAccessKey(in name: LoginName) -> String { "Give a command the AWS access key in \(naming(name))" }
+
     static func copying(_ field: LoginField?, of name: LoginName) -> String {
         "Copy the \(words(field ?? .main(of: name.kind ?? .login), of: name.kind)) of \(naming(name)) to the clipboard"
     }
@@ -535,6 +542,12 @@ public final class CommandService {
             case .values(let values):
                 let named = values.map { NamedValue(titled($0.item, forValue: true), $0.field) }
                 try await authorize(ApprovalRequest.giving(named), from: peer)
+                return try read(request)
+            case .loginSecret(let urls, let username):
+                try await authorize(ApprovalRequest.givingLogin(for: urls, username: username), from: peer)
+                return try read(request)
+            case .accessKey(let name):
+                try await authorize(ApprovalRequest.givingAccessKey(in: titled(name)), from: peer)
                 return try read(request)
             case .totp(let name):
                 try await authorize(ApprovalRequest.reading(.totp, of: titled(name, onlyLogins: true)), from: peer)

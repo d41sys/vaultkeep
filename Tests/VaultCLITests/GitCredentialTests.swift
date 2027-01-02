@@ -29,6 +29,16 @@ import VaultCore
         #expect(try await ask(app, "protocol=https", "host=forge.test:8443").text == "username=bob\npassword=p=a ss\n")
         // One approval, in words that say what is given.
         #expect(app.asked.count == 1)
+        #expect(app.asked.first?.action == "Give a command the username and the password or token of your login for “https://github.com”")
+    }
+
+    /// A git client opened from the Dock has no approval that lasts.
+    @Test func oneQuestionFromTheDockIsOneApproval() async throws {
+        let app = try await app(github, second)
+        app.caller = RunningApp.terminal(1)
+        #expect(try await ask(app, "protocol=https", "host=github.com", "username=ada").text == "username=ada\npassword=token-secret\n")
+        #expect(app.asked.count == 1)
+        #expect(app.asked.first?.action.hasSuffix("with the username “ada”") == true)
     }
 
     @Test(arguments: [

@@ -30,6 +30,8 @@ import VaultCore
     ])
     func aRegistryGetsTheLoginOfItsWebsite(server: String, username: String, secret: String) async throws {
         let app = try await app(hub, forge)
+        // As from the Dock, where no approval lasts.
+        app.caller = RunningApp.terminal(1)
         let result = try await ask(app, "get", server)
         #expect(result.exitCode == 0)
         #expect(try JSONDecoder().decode(Answer.self, from: result.output)

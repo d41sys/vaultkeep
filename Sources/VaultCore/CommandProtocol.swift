@@ -51,6 +51,11 @@ public enum CommandRequest: Codable, Equatable, Sendable {
     case field(LoginName, LoginField)
     /// One value of each, all or none.
     case values([NamedValue])
+    /// What git or Docker signs in with on one of these websites. One request, so that the user is asked once and told that
+    /// a secret is given.
+    case loginSecret(urls: [String], username: String?)
+    /// The identifier and the secret of an access key for Amazon Web Services.
+    case accessKey(LoginName)
     case totp(LoginName)
     /// The app puts the field on the clipboard and does not send it back. Without a field it is the one that matters most
     /// in an item of its kind.
@@ -98,6 +103,9 @@ public enum CommandResponse: Codable, Equatable, Sendable {
     case eachValue([String])
     /// The first of them that there is no value or no item for, and why.
     case valueFailed(Int, CommandError)
+    /// Every login that fits. The secret only if that is one.
+    case loginSecret([CommandLogin], String?)
+    case accessKey(id: String, secret: String)
     case code(LoginCode)
     /// The value is on the clipboard.
     case copied
@@ -146,7 +154,8 @@ public struct CommandLogin: Codable, Equatable, Sendable {
         if let digits = credential.card.map({ CardNumber($0.number.value).lastDigits }), !digits.isEmpty { lastDigits = digits }
         title = credential.title.value
         username = credential.username.value
-        urls = credential.urls.value
+        // A password can stand in an address.
+        urls = credential.urls.value.map(\.hidingUserInfo)
         tags = credential.tags.value
     }
 }

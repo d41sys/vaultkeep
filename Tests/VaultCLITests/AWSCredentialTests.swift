@@ -36,6 +36,21 @@ import VaultCore
         #expect(app.asked.count == 1)
     }
 
+    @Test func oneQuestionFromTheDockIsOneApproval() async throws {
+        let app = try await app(CredentialDraft(title: "Plain", username: "AKIAPLAIN", password: secret))
+        app.caller = RunningApp.terminal(1)
+        #expect(try await app.vaultkeep("aws-credential", "Plain").exitCode == 0)
+        #expect(app.asked.map(\.action) == ["Give a command the AWS access key in the login “Plain”"])
+    }
+
+    @Test func twoFieldsForOnePartGiveNothing() async throws {
+        let app = try await app(CredentialDraft(title: "Two", username: "AKIA", password: secret, customFields: [
+            CustomField(name: "access key id", value: "AKIA1"), CustomField(name: "AWS_ACCESS_KEY_ID", value: "AKIA2"),
+        ]))
+        let result = try await app.vaultkeep("aws-credential", "Two")
+        #expect(result.exitCode == 14 && result.output.isEmpty)
+    }
+
     @Test func aMissingPartIsNamedAndNothingIsPrinted() async throws {
         let app = try await app(CredentialDraft(title: "No id", password: secret), CredentialDraft(title: "No secret", username: "AKIA"))
         for (title, part) in [("No id", "no access key id"), ("No secret", "no secret access key")] {

@@ -85,7 +85,8 @@ struct Check: ParsableCommand {
         for found in report.cards ?? [] { try line("cards", found.login, "\(found.reason == .ranOut ? "ran out" : "runs out") \(found.expiry)") }
         // Apart from the findings, so that a pipe gets only those.
         let logins = "\(report.checked) \(report.checked == 1 ? "login" : "logins") with a password"
-        try Output.write(report.isClean ? "Nothing found in \(logins)." : "Checked \(logins).", to: .standardError)
+        // Without standard error there is nobody to tell.
+        try? Output.write(report.isClean ? "Nothing found in \(logins)." : "Checked \(logins).", to: .standardError)
     }
 }
 

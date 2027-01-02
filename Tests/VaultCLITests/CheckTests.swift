@@ -90,6 +90,20 @@ private let flawed = [
         #expect(try await app.vaultkeep("check", "--json").exitCode == 0)
     }
 
+    /// An import can bring one in. `list` prints addresses too.
+    @Test(arguments: [["check"], ["check", "--json"], ["list"], ["list", "--json"]])
+    func aPasswordInAnAddressIsNotPrinted(command: [String]) async throws {
+        let app = try await app(with: [CredentialDraft(title: "Mail", urls: ["http://ann:in-the-address@mail.example/x"], password: strong)])
+        let result = try await app.vaultkeep(command)
+        #expect(result.text.contains("…@mail.example/x") && !result.text.contains("in-the-address"))
+    }
+
+    @Test func theExitCodeIsTheSameWithNobodyToTell() async throws {
+        let app = try await app(with: flawed), program = try builtExecutable().path(percentEncoded: false)
+        let result = try await vaultkeep(["-c", "exec '\(program)' check 2>&-"], socket: app.socket, program: URL(filePath: "/bin/sh"))
+        #expect(result.exitCode == 17 && lines(result).count == 5)
+    }
+
     @Test func onlySomeGroupsCountForTheExitCode() async throws {
         let app = try await app(with: flawed)
         let some = try await app.vaultkeep("check", "--only", "websites, codes")

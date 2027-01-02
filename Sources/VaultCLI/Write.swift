@@ -79,7 +79,7 @@ struct CardOptions: ParsableArguments {
         }
     }
 
-    private var date: String? { expiry.flatMap { CardDetails.expiry($0.filter { !$0.isWhitespace }) } }
+    private var date: String? { expiry.flatMap(CardDetails.expiry) }
 
     /// The values that were asked for. With `asks` and nothing on standard input, the secret ones are typed.
     func read(asks: Bool) throws -> CardChanges {

@@ -176,7 +176,7 @@ All values are read before the command starts, and you approve them once. If one
 - A value in another form is not found, such as Base64, in capitals, or with other line breaks. Values under 4 characters are not looked for; `vaultkeep` names their variables on standard error.
 - The command does not see a terminal as its output. It may leave out colors, and some programs then print in larger pieces. For one that draws on the whole screen, do not use `--hide`.
 - Text at the very end of the output that could be the start of a value is shown with what follows it.
-- `vaultkeep` waits until everything that the command started has closed its output. Ctrl-C, other signals and the exit code pass through.
+- `vaultkeep` waits until everything that the command started has closed its output. Ctrl-C, other signals and the exit code pass through. In a terminal, `kill -INT` and `kill -QUIT` sent to `vaultkeep` alone do not reach the command, because those come from the keyboard, which reaches both; use `kill -TERM`. If the output cannot be written, for example on a full disk, `vaultkeep` says so and does not end with code 0.
 
 ## inject
 

@@ -24,25 +24,32 @@ enum FilteredCommand {
         let output = try Relay(to: STDOUT_FILENO, hiding: values), errors = try Relay(to: STDERR_FILENO, hiding: values)
         let child = Child()
         // No signal is looked at before there is a process to send it to.
-        let problem = child.queue.sync {
+        let startProblem = child.queue.sync {
             child.listen(for: signals)
             return child.start(command, output: output.input, errors: errors.input, resetting: ignored + signals)
         }
         output.start()
         errors.start()
-        if problem != 0 {
-            output.wait()
-            errors.wait()
-            throw Run.cannotStart(command[0], problem)
+        if startProblem != 0 {
+            _ = output.wait()
+            _ = errors.wait()
+            throw Run.cannotStart(command[0], startProblem)
         }
         let status = child.wait()
         // Something it left behind may still write. Ctrl-C has to end that, and us.
         for number in signals { signal(number, SIG_DFL) }
-        output.wait()
-        errors.wait()
+        // One after the other, and both: each of them carries what the command still had to say.
+        let problems = [output.wait(), errors.wait()]
+        let problem = problems.first { $0 != 0 }
+        if let problem {
+            try? Output.write("The output of the command is cut short: \(String(cString: strerror(problem))).", to: .standardError)
+        }
 
         let ending = status & 0x7f
-        guard ending != 0 else { return ExitCode((status >> 8) & 0xff) }
+        guard ending != 0 else {
+            let code = (status >> 8) & 0xff
+            return ExitCode(code == 0 && problem != nil ? 1 : code)
+        }
         // So that a shell sees what it would have seen, without a second crash report.
         var none = rlimit()
         setrlimit(RLIMIT_CORE, &none)
@@ -133,6 +140,8 @@ private final class Relay: @unchecked Sendable {
     private let target: Int32
     /// Only touched on the thread of `start`.
     private var filter: SecretFilter
+    /// The error number of a write that failed. Set before `ended`.
+    private var problem: Int32 = 0
     private let ended = DispatchSemaphore(value: 0)
 
     init(to target: Int32, hiding values: [String]) throws {
@@ -153,7 +162,12 @@ private final class Relay: @unchecked Sendable {
         }.start()
     }
 
-    func wait() { ended.wait() }
+    /// Gives back the error number with which our output could not be written, or 0. A reader that left is none: the
+    /// command is told that by its own pipe, or had nothing more to say.
+    func wait() -> Int32 {
+        ended.wait()
+        return problem
+    }
 
     private func relay() {
         var buffer = [UInt8](repeating: 0, count: 65_536)
@@ -166,14 +180,23 @@ private final class Relay: @unchecked Sendable {
         _ = write(filter.finish())
     }
 
-    /// False if nobody reads any more.
+    /// False if nothing more can be written.
     private func write(_ bytes: [UInt8]) -> Bool {
         var written = 0
         return bytes.withUnsafeBytes { bytes in
             while written < bytes.count {
                 let count = Darwin.write(target, bytes.baseAddress! + written, bytes.count - written)
-                if count < 0, errno == EINTR { continue }
-                guard count > 0 else { return false }
+                if count < 0 {
+                    if errno == EINTR { continue }
+                    // Our end can be one that does not wait, when another program has it too.
+                    if errno == EAGAIN {
+                        var ready = pollfd(fd: target, events: Int16(POLLOUT), revents: 0)
+                        poll(&ready, 1, -1)
+                        continue
+                    }
+                    if errno != EPIPE { problem = errno }
+                    return false
+                }
                 written += count
             }
             return true

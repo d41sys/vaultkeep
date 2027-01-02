@@ -4,8 +4,6 @@ import VaultCore
 
 /// The one login of a website, for another program that asks for it: git or Docker.
 enum WebsiteLogin {
-    static let token = "token"
-
     /// The https address of `host`, which another program names. Nil if it is no host.
     static func address(of host: some StringProtocol) -> String? {
         guard !host.isEmpty,
@@ -15,28 +13,10 @@ enum WebsiteLogin {
         return "https://\(host)"
     }
 
-    /// Every login that fits one of `addresses`, by the rules for filling in Chrome.
-    static func all(for addresses: [String]) throws -> [CommandLogin] {
-        var found: [CommandLogin] = []
-        for address in addresses {
-            guard case .logins(let logins) = try AppConnection.send(.list(query: nil, url: address, kind: .login))
-            else { throw AppConnection.unexpectedAnswer() }
-            found += logins.filter { login in !found.contains { $0.id == login.id } }
-        }
-        return found
-    }
-
-    /// The custom field "token" of `login`, or its password if it has none.
-    static func secret(of login: CommandLogin) throws -> String {
-        // By its identifier, so that another of the same title cannot come in between.
-        let name = LoginName(login.id.uuidString)
-        guard case .login(let details) = try AppConnection.send(.get(name, reveal: false))
+    /// Every login that fits one of `addresses`, and has `username` if one is given. With the secret if that is one login.
+    static func find(for addresses: [String], username: String? = nil) throws -> (logins: [CommandLogin], secret: String?) {
+        guard case .loginSecret(let logins, let secret) = try AppConnection.send(.loginSecret(urls: addresses, username: username))
         else { throw AppConnection.unexpectedAnswer() }
-        let field = details.custom.contains { $0.name == token } ? LoginField.custom(token) : .password
-        switch try AppConnection.send(.values([NamedValue(name, field)])) {
-        case .eachValue(let values) where values.count == 1: return values[0]
-        case .valueFailed(_, let error): throw AppConnection.fail(error)
-        default: throw AppConnection.unexpectedAnswer()
-        }
+        return (logins, secret)
     }
 }

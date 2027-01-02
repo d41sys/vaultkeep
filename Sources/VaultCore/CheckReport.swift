@@ -36,7 +36,7 @@ public struct CheckReport: Codable, Equatable, Sendable {
 
     public struct Website: Codable, Equatable, Sendable {
         public var login: CommandLogin
-        /// As it is saved, with http.
+        /// As it is saved, with http, but without a password that stands in it.
         public var address: String
     }
 
@@ -72,7 +72,7 @@ public struct CheckReport: Codable, Equatable, Sendable {
         if counts != nil { breached = check.exposed.map { .init(login: .init($0.login), times: $0.count) } }
         reused = check.reused.map { $0.map(CommandLogin.init) }
         weak = check.weak.map { .init(login: .init($0.login), reason: .init($0.strength.guess)) }
-        websites = check.insecure.map { .init(login: .init($0.login), address: $0.website.address) }
+        websites = check.insecure.map { .init(login: .init($0.login), address: $0.website.address.hidingUserInfo) }
         codes = check.withoutCode.map { .init(login: .init($0.login), site: $0.site.domain) }
         cards = items.compactMap { item in
             guard let expiry = item.expiryToWarnOf(on: today), let reason = expiry.warning(on: today) else { return nil }

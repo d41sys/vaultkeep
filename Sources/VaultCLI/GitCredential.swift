@@ -41,14 +41,12 @@ struct GitCredential: ParsableCommand {
     func run() throws {
         // Others that git may have one day are to be passed over in silence.
         guard operation == "get", let question = GitQuestion(try SecretInput.standardInput("question from git")) else { return }
-        let all = try WebsiteLogin.all(for: [question.url])
-        let logins = question.username.isEmpty ? all : all.filter { $0.username == question.username }
+        let (logins, secret) = try WebsiteLogin.find(for: [question.url], username: question.username.isEmpty ? nil : question.username)
         guard let login = logins.first else { return }
-        guard logins.count == 1 else {
+        guard logins.count == 1, let secret else {
             throw AppConnection.fail("More than one login fits \(question.url). Put the username in the address, as in "
                                      + "https://<username>@example.com. They are:", candidates: logins, code: 14)
         }
-        let secret = try WebsiteLogin.secret(of: login)
         // A line of its own in a value would be another answer, such as another host.
         guard [secret, login.username].allSatisfy({ !$0.utf8.contains { $0 == 0 || $0 == 10 || $0 == 13 } }) else {
             throw AppConnection.fail("The username or password of “\(login.title)” has more than one line, which git cannot take.", code: 13)

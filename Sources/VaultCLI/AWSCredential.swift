@@ -32,33 +32,17 @@ struct AWSCredential: ParsableCommand {
             throw ValidationError("This prints a secret for the AWS command line, and not on a terminal. Put it in ~/.aws/config: "
                                   + "credential_process = vaultkeep aws-credential \"\(target.login)\"")
         }
-        guard case .login(let details) = try AppConnection.send(.get(target.name, reveal: false))
-        else { throw AppConnection.unexpectedAnswer() }
-        let wanted = [
-            ("access key id", try field("access key id", in: details) ?? .username, "username"),
-            ("secret access key", try field("secret access key", in: details) ?? .password, "password"),
-        ]
-        // By its identifier, so that another of the same title cannot come in between.
-        let name = LoginName(details.id.uuidString)
-        switch try AppConnection.send(.values(wanted.map { NamedValue(name, $0.1) })) {
-        case .eachValue(let values) where values.count == 2:
-            try Output.json(Answer(AccessKeyId: values[0], SecretAccessKey: values[1]))
-        case .valueFailed(let index, .noValue) where wanted.indices.contains(index):
-            throw AppConnection.fail("The login “\(details.title)” has no \(wanted[index].0): neither a custom field of that name nor "
-                                     + "a \(wanted[index].2).", code: 13)
+        let parts = [("access key id", "username"), ("secret access key", "password")]
+        switch try AppConnection.send(.accessKey(target.name)) {
+        case .accessKey(let id, let secret):
+            try Output.json(Answer(AccessKeyId: id, SecretAccessKey: secret))
+        case .valueFailed(let index, .noValue) where parts.indices.contains(index):
+            throw AppConnection.fail("The login “\(target.login)” has no \(parts[index].0): neither a custom field of that name nor "
+                                     + "a \(parts[index].1).", code: 13)
+        case .valueFailed(let index, .severalFields) where parts.indices.contains(index):
+            throw AppConnection.fail("The login “\(target.login)” has more than one field for the \(parts[index].0).", code: 14)
         case .valueFailed(_, let error): throw AppConnection.fail(error)
         default: throw AppConnection.unexpectedAnswer()
         }
-    }
-
-    /// The custom field called `name`, also as AWS_ACCESS_KEY_ID and the like. Nil if there is none.
-    private func field(_ name: String, in details: LoginDetails) throws -> LoginField? {
-        func plain(_ text: String) -> String { text.lowercased().filter { $0.isLetter || $0.isNumber } }
-        let wanted = plain(name)
-        let found = details.custom.filter { [wanted, "aws" + wanted].contains(plain($0.name)) }
-        guard found.count < 2 else {
-            throw AppConnection.fail("The login “\(details.title)” has more than one field for the \(name).", code: 14)
-        }
-        return found.first.map { .custom($0.name) }
     }
 }

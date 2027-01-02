@@ -42,15 +42,15 @@ struct DockerCredential: ParsableCommand {
     private func get(_ server: String) throws {
         let addresses = Self.addresses(of: server.trimmingCharacters(in: .whitespaces))
         guard !addresses.isEmpty else { throw Self.notFound("This is not the address of a registry with https.") }
-        let logins = try WebsiteLogin.all(for: addresses)
+        let (logins, secret) = try WebsiteLogin.find(for: addresses)
         guard let login = logins.first else { throw Self.notFound("No login in VaultKeep fits \(addresses[0]).") }
-        guard logins.count == 1 else {
+        guard logins.count == 1, let secret else {
             throw Self.notFound("More than one login in VaultKeep fits \(addresses[0]), so none was given: "
                                 + logins.map(\.username).joined(separator: ", "))
         }
         // Without one Docker would quietly go on as if there were no login.
         guard !login.username.isEmpty else { throw Self.refuse("The login “\(login.title)” has no username, which Docker needs.") }
-        try Output.json(Answer(ServerURL: server, Username: login.username, Secret: try WebsiteLogin.secret(of: login)))
+        try Output.json(Answer(ServerURL: server, Username: login.username, Secret: secret))
     }
 
     /// The websites whose login is for the registry at `server`, which Docker names with or without https:// and a path.
