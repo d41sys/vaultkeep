@@ -663,6 +663,20 @@ private struct BreakingChannel: SyncChannel {
         #expect(network.invitationRounds == before + 1)
     }
 
+    @Test func aDeviceThatDeclinesAgainAndAgainIsNotInvitedMoreOften() async throws {
+        let sync = coordinator()
+        sync.reconnectDelay = .milliseconds(100)
+        let inviter = DeviceInfo(id: UUID(), name: "Other Mac")
+        try sync.join(scannedText: PairingInvite(inviter: inviter).encoded)
+        let before = network.invitationRounds
+
+        for _ in 1...4 { network.report(.invitationFailed(inviter.id)) }
+        // The longest of the waits is eight times the first.
+        try await Task.sleep(for: .seconds(2))
+
+        #expect(network.invitationRounds == before + 1)
+    }
+
     @Test func aSilentConnectionNeitherEndsAWorkingOneNorStaysOpen() async throws {
         try folder.saveExampleVault()
         let session = folder.session()

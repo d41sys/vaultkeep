@@ -103,6 +103,8 @@ public final class SyncCoordinator {
     @ObservationIgnored private var links: [UUID: Link] = [:]
     /// How many invitations in a row each peer did not accept.
     @ObservationIgnored private var failedInvitations: [UUID: Int] = [:]
+    /// The wait before each of them is invited again: one for a peer, however often it did not accept.
+    @ObservationIgnored private var invitationRetries: [UUID: Task<Void, Never>] = [:]
     /// Peers whose version cannot take an item this device has.
     @ObservationIgnored private var peersWithoutLargeItems: Set<UUID> = []
     @ObservationIgnored private let storeDeviceID: (UUID?) -> Void
@@ -157,6 +159,8 @@ public final class SyncCoordinator {
 
     public func stop() {
         cannotSearch = false
+        for retry in invitationRetries.values { retry.cancel() }
+        invitationRetries = [:]
         for link in links.values { link.task.cancel() }
         transport.stop()
     }
@@ -242,6 +246,7 @@ public final class SyncCoordinator {
 
     private func accept(_ connection: MultipeerTransport.Connection) {
         failedInvitations[connection.peerDeviceID] = nil
+        invitationRetries.removeValue(forKey: connection.peerDeviceID)?.cancel()
         let token = UUID()
         let task = Task { [weak self] in
             guard let self else { return }
@@ -263,13 +268,15 @@ public final class SyncCoordinator {
         guard state.pairedDevices[peer] != nil || joinInvite?.invite.deviceID == peer else { return }
         let failures = failedInvitations[peer, default: 0]
         failedInvitations[peer] = failures + 1
-        reconnect(after: reconnectDelay * (1 << min(failures, 5)))
+        invitationRetries[peer]?.cancel()
+        invitationRetries[peer] = reconnect(after: reconnectDelay * (1 << min(failures, 5)))
     }
 
     /// In a task of its own: the one of a dropped connection is cancelled and would not wait.
-    private func reconnect(after delay: Duration) {
+    @discardableResult
+    private func reconnect(after delay: Duration) -> Task<Void, Never> {
         Task { [weak self] in
-            try? await Task.sleep(for: delay)
+            guard (try? await Task.sleep(for: delay)) != nil else { return }
             self?.transport.connectDiscoveredPeers()
         }
     }

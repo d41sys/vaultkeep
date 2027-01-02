@@ -572,6 +572,28 @@ final class ConnectAttempt {
         #expect(saved.map(\.username.value) == ["alice"] && saved.map(\.password.value) == ["new"])
     }
 
+    @Test func savesWithoutAUsernameDoNotTakeEachOthersPlace() async throws {
+        var asked = 0
+        var reply: CheckedContinuation<BrowserSaveDecision, Never>?
+        let h = try Harness { _ in
+            asked += 1
+            return asked > 1 ? .decline : await withCheckedContinuation { reply = $0 }
+        }
+        func save(_ password: String) -> Task<BrowserResult.SaveLogin, any Error> {
+            Task {
+                try await h.send(.saveLogin, BrowserPayload.SaveLogin(url: "https://a.com", username: "", password: password),
+                                 as: BrowserResult.SaveLogin.self)
+            }
+        }
+        let first = save("one")
+        while reply == nil { await Task.yield() }
+
+        await #expect(throws: BrowserErrorCode.busy) { try await save("two").value }
+
+        reply?.resume(returning: .decline)
+        #expect(try await first.value.result == .declined && asked == 1)
+    }
+
     /// The prompt must not answer a corrected password with the mistyped one, nor drop what the user typed in it.
     @Test func aNewerSaveOfTheSameLoginTakesThePlaceOfTheOlder() async throws {
         var asked: [BrowserSaveRequest] = []

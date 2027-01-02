@@ -180,8 +180,9 @@ public final class BrowserService {
         let id = UUID()
         let clientID: String, origin: String, username: String
 
+        /// Two forms without a username can be of two accounts.
         func isSameLogin(as other: OpenSave) -> Bool {
-            clientID == other.clientID && origin == other.origin && username.hasSameBytes(as: other.username)
+            !username.allSatisfy(\.isWhitespace) && clientID == other.clientID && origin == other.origin && username.hasSameBytes(as: other.username)
         }
     }
     /// The save that the open save prompt asks about.

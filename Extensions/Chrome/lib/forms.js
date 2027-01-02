@@ -90,7 +90,8 @@
    * Classifies the fields of one form (in document order). Hidden fields are ignored.
    * Returns indices into `fields`: { username: number (-1 if none), passwords: number[], otp: number[] }, plus
    * `newPasswords`, one flag per entry of `passwords`, `isNewPassword` if any is set, and `asksForCurrent` if the page
-   * calls one of them the current password.
+   * calls one of them the current password. `isGuess` if no password field says whether it is the current or a new one,
+   * so that the flags go by the order alone.
    * Without a password field, a field that looks like a username on its own counts (username-first sign-in pages).
    * Pairs that say nothing are (new, confirm), and such triples (current, new, confirm).
    */
@@ -114,6 +115,7 @@
     return {
       username, passwords, otp, newPasswords, isNewPassword: newPasswords.some(Boolean),
       asksForCurrent: passwords.some((i) => isCurrentPasswordField(fields[i])),
+      isGuess: !passwords.some((i) => isCurrentPasswordField(fields[i]) || isNewPasswordField(fields[i])),
     };
   }
 
@@ -125,8 +127,9 @@
     if (passwords.some(isCurrentPasswordField)) return passwords.map((d) => !isCurrentPasswordField(d));
     const hinted = passwords.map(isNewPasswordField);
     if (hinted.some(Boolean)) {
-      // "Password" + "Confirm password" on a sign-up form are both new; "Password" + "New password" are not.
-      if (passwords.length === 2) return [hinted[0] || isConfirmation(passwords[1]), true];
+      // "Password" + "Confirm password" on a sign-up form are both new; "Password" + "New password" are not, and a
+      // second field that says nothing, such as "PIN", is not new because the first one is.
+      if (passwords.length === 2) return [hinted[0] || isConfirmation(passwords[1]), hinted[1]];
       // Of (current, new, confirm), only the last says what it is.
       if (passwords.length === 3 && !hinted[0] && !hinted[1]) return [false, true, true];
       return hinted;
@@ -137,11 +140,15 @@
   /**
    * The password to offer for saving when a form is submitted, from its password fields in order
    * ([{ value, isNew }]); null if there is none. The new password comes last, in (current, new), in (new, confirm) and
-   * in (current, new, confirm), also where the first field is taken for a new one.
+   * in (current, new, confirm), also where the first field is taken for a new one. With `isGuess`, no field says which
+   * it is: then the first of two is taken, as it may be "Password" beside "PIN" or a security question.
    */
-  function submittedPassword(fields) {
+  function submittedPassword(fields, isGuess = false) {
     const filled = fields.filter((f) => f.value);
-    return (filled.findLast((f) => f.isNew) ?? filled.at(-1))?.value ?? null;
+    const picked = isGuess
+      ? filled.find((f) => f.isNew) ?? filled[1] ?? filled[0]
+      : filled.findLast((f) => f.isNew) ?? filled.at(-1);
+    return picked?.value ?? null;
   }
 
   /** Remembers whose password a form is about that has no field for the username. */

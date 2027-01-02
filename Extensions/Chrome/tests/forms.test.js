@@ -13,7 +13,7 @@ test('plain login form: email then password', () => {
     field({ type: 'checkbox', name: 'remember' }),
   ]);
   assert.deepEqual(c, {
-    username: 1, passwords: [2], otp: [], newPasswords: [false], isNewPassword: false, asksForCurrent: false,
+    username: 1, passwords: [2], otp: [], newPasswords: [false], isNewPassword: false, asksForCurrent: false, isGuess: true,
   });
 });
 
@@ -104,6 +104,17 @@ test('a form that changes a password offers the new one and leaves the current o
     assert.deepEqual(newPasswords, flags, said);
     const typed = newPasswords.map((isNew, k) => ({ value: k ? 'new' : 'old', isNew }));
     assert.equal(forms.submittedPassword(typed), 'new', said);
+  }
+});
+
+test('a second field that says nothing, such as a PIN, is not offered as the password', () => {
+  for (const first of [{ label: 'Password' }, { label: 'Password', autocomplete: 'new-password' }]) {
+    for (const second of [{ label: 'PIN' }, { label: 'Security question' }]) {
+      const fields = [first, second].map((props) => field({ type: 'password', ...props }));
+      const { newPasswords, isGuess } = forms.classify(fields);
+      const typed = newPasswords.map((isNew, k) => ({ value: k ? 'other' : 'password', isNew }));
+      assert.equal(forms.submittedPassword(typed, isGuess), 'password', JSON.stringify([first, second]));
+    }
   }
 });
 

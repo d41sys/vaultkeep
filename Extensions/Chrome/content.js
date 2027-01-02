@@ -124,6 +124,7 @@
         passwords: c.passwords.map((i) => inputs[i]),
         newPasswords: c.newPasswords,
         asksForCurrent: c.asksForCurrent,
+        isGuess: c.isGuess,
         otp: c.otp.map((i) => inputs[i]),
       };
       groups.push(group);
@@ -597,7 +598,8 @@
 
   async function capture(group, event) {
     usernames.typed(group.username?.value);
-    const password = F.submittedPassword(group.passwords.map((el, k) => ({ value: el.value, isNew: group.newPasswords[k] })));
+    const typed = group.passwords.map((el, k) => ({ value: el.value, isNew: group.newPasswords[k] }));
+    const password = F.submittedPassword(typed, group.isGuess);
     if (!password) return;
     const username = group.username?.value || usernames.of(group);
     usernames.signedIn(username);
