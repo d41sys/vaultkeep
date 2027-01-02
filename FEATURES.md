@@ -88,6 +88,7 @@ Priority: **P0** first release · **P1** next · **P2** later · **Skip** does n
 | Credential Exchange export | Apple, Bitwarden, Dashlane | P1 |
 | CSV and 1Password `.1pux` and `.1pif` import, with secure notes, cards and the archive; the CSV files of Chrome, Apple Passwords, Safari, Firefox and LastPass without assigning columns | all | P0 |
 | Bitwarden `.json` import, with secure notes, cards, identities and folders | all | P0 |
+| Dashlane `.zip` import, with secure notes, cards, bank accounts, IDs and personal info | all | P0 |
 | Encrypted copy of the vault, and starting a new Mac from it | KeePassXC, Strongbox | P0 |
 | KeePass `.kdbx` import: KDBX 3.1, 4.0 and 4.1 with a password, a key file or both | all | P0 |
 | KDBX 4 export, encrypted with a password of its own | all | P1 |

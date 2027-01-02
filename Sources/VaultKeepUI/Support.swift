@@ -75,9 +75,9 @@ enum ErrorText {
             switch error {
             case .damagedArchive: return "This file is damaged or not a .1pux file. \(again)"
             case .noItems: return "No item in this .1pif file can be read. \(again)"
-            case .noDataFile: return "This folder has no data.1pif file in it. Pick the .1pif file or folder 1Password 7 exported."
+            case .noDataFile: return "This folder has no data.1pif file in it. Pick the .1pif file or folder 1Password 7 exported. From Dashlane, pick the ZIP file, or the CSV files in the folder one at a time."
             case .encrypted: return "This file is encrypted. VaultKeep imports the .1pux file as 1Password exports it, without a password."
-            case .notAnExport: return "This ZIP file has no data of 1Password or Proton Pass in it. Pick the .1pux file 1Password exported, or the .zip file of Proton Pass. From Bitwarden, export a .json file. From Safari, open the ZIP file and pick Passwords.csv in it."
+            case .notAnExport: return "This ZIP file has no data of 1Password, Proton Pass or Dashlane in it. Pick the .1pux file 1Password exported, or the .zip file of Proton Pass or Dashlane. From Bitwarden, export a .json file. From Safari, open the ZIP file and pick Passwords.csv in it."
             case .damagedData: return "The data in this file is damaged. \(again)"
             case .tooLarge:
                 return "This file is too large. The limit is \(LoginImport.onePasswordDataLimit / 1_048_576) MB of data, not counting attached files."
@@ -107,6 +107,22 @@ enum ErrorText {
             case .tooManyItems:
                 return "This file has too many items. The limit is \(LoginImport.rowLimit.formatted())."
             }
+        case let error as DashlaneFileError:
+            let again = "Export it from Dashlane again."
+            switch error {
+            case .encrypted:
+                return "This Dashlane export is encrypted. In Dashlane on the web, open Settings, choose Export data and then Export to CSV, and pick the ZIP file it saves. That file shows your passwords to anyone who opens it, so delete it after the import."
+            case .damaged(let file): return "“\(file)” in this ZIP file is damaged or cut short. \(again)"
+            case .notText(let file): return "“\(file)” in this ZIP file is not UTF-8 text. \(again)"
+            case .badQuotes(let file, let row):
+                return "Row \(row) of “\(file)” in this ZIP file has a quotation mark that is not closed or not doubled, so the file cannot be read reliably. \(again)"
+            case .unknownColumns(let file): return "“\(file)” in this ZIP file does not have the columns of a Dashlane export. Pick the ZIP file Dashlane saved."
+            case .noItems: return "This Dashlane export has no items in it."
+            case .tooLarge(let file):
+                return "“\(file)” in this ZIP file is too large. The limit is \(LoginImport.byteLimit / 1_048_576) MB for each file in it."
+            case .tooManyItems:
+                return "This file has too many items. The limit is \(LoginImport.rowLimit.formatted())."
+            }
         case let error as KeePassFileError:
             let instead = "save a copy of it with AES-256 or ChaCha20 as its encryption and Argon2 or AES-KDF as its key derivation, or export it as CSV, and import that."
             switch error {
@@ -131,7 +147,7 @@ enum ErrorText {
             case .keyFileTooLarge: return "This key file is too large. The limit is \(KeePassKeyFile.maxBytes / 1_048_576) MB."
             }
         case let error as ImportError:
-            let supported = "VaultKeep imports KeePass’s .kdbx files, 1Password’s .1pux and .1pif files, Bitwarden’s .json file, Proton Pass’s .zip and .json files, the CSV file exported by \(ImportSource.all.map(\.name).formatted(.list(type: .or))), and other CSV files whose first row names the columns."
+            let supported = "VaultKeep imports KeePass’s .kdbx files, 1Password’s .1pux and .1pif files, Bitwarden’s .json file, Proton Pass’s .zip and .json files, Dashlane’s .zip file and the CSV files in it, the CSV file exported by \(ImportSource.all.map(\.name).formatted(.list(type: .or))), and other CSV files whose first row names the columns."
             switch error {
             case .tooLarge, .tooManyRows:
                 return "This file is too large. \(supported) The limit is \(LoginImport.byteLimit / 1_048_576) MB and \(LoginImport.rowLimit.formatted()) rows."

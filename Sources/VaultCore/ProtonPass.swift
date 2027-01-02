@@ -29,7 +29,7 @@ extension LoginImport {
 
     static func isProtonPass(_ root: [String: Any]) -> Bool { root["vaults"] is [String: Any] }
 
-    /// A ZIP file of 1Password or Proton Pass: the names of the files in it tell which.
+    /// A ZIP file of 1Password, Proton Pass or Dashlane: the names of the files in it tell which.
     public init(archive: Data) throws {
         do {
             try self.init(onePux: archive)
@@ -44,7 +44,8 @@ extension LoginImport {
                 case .tooLarge: throw ProtonPassFileError.tooLarge
                 case .missing:
                     if ZipArchive.hasFile(Self.protonPassFolder + "data.pgp", in: archive) { throw ProtonPassFileError.encrypted }
-                    throw OnePasswordFileError.notAnExport
+                    try self.init(dashlane: archive)
+                    return
                 }
             }
             guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {

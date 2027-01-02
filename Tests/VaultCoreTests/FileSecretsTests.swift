@@ -36,6 +36,13 @@ import Testing
         func archive(_ name: String) -> Data { Zip.archive([.init(name, Data("{}".utf8))]).prefix(64) }
         #expect(FileSecrets(of: archive("Proton Pass/data.json"), name: "e.zip", passwords: patterns())?.export == .protonPass)
         #expect(FileSecrets(of: archive("Proton Pass/data.pgp"), name: "e.zip", passwords: patterns()) == nil)
+        for name in ["credentials.csv", "Dashlane CSV/personalInfo.csv"] {
+            #expect(FileSecrets(of: archive(name), name: "e.zip", passwords: patterns())?.export == .dashlane, "\(name)")
+        }
+        #expect(FileSecrets(of: archive("ids.csv"), name: "e.zip", passwords: patterns()) == nil)
+        #expect(look("username,username2,title,password\nbob,,Mail,pw\n", "c.csv")?.export == .dashlane)
+        #expect(look("type,number,name,place_of_issue\npassport,1,Bob,Hue\n", "i.csv")?.export == .dashlane)
+        #expect(look("title,note\nMilk,two\n", "shopping.csv") == nil)
         #expect(FileSecrets(of: archive("holiday.txt"), name: "e.zip", passwords: patterns()) == nil)
     }
 
