@@ -42,9 +42,9 @@ import VaultCore
 
     @Test func aLinkThatCannotBeUsedMakesRoomForTheNext() throws {
         requests.receive(try #require(URL(string: "otpauth://hotp/Example:alice?secret=JBSWY3DPEHPK3PXP&counter=1")))
-        guard case .refused = requests.pending?.content else { Issue.record("not refused"); return }
+        guard case .failure = requests.pending?.content else { Issue.record("not refused"); return }
         requests.receive(link)
-        #expect(requests.pending?.content == .code(try CodeSetup(link.absoluteString)))
+        #expect(requests.pending?.content == .success(try CodeSetup(link.absoluteString)))
         #expect(requests.askedAgainCount == 1)
     }
 

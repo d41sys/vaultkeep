@@ -49,7 +49,8 @@ public final class CodeLinkRequests {
         isSetAside = false
         if let pending {
             askedAgainCount += 1
-            guard pending.isUseless else { return }
+            // A link that sets up no code makes room for the next.
+            guard case .failure = pending.content else { return }
             drop()
         }
         pending = Pending(content: Result { () throws(CodeSetup.Refusal) in try CodeSetup(url.absoluteString) })
