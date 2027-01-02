@@ -20,7 +20,7 @@ import Testing
         try await session.unlock(password: TemporaryVaultFolder.password)
         let target = other.appending(path: "Target", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
-        let folder = FolderBackup(session: session, deviceID: UUID(), defaults: settings.defaults)
+        let folder = FolderBackup(session: session, deviceID: UUID(), defaults: settings)
         try await folder.choose(target)
         await folder.idle()
         let vault = try #require(session.vault)
