@@ -170,19 +170,31 @@ private struct OpenBackup: Identifiable {
     var id: URL { backup.id }
 }
 
-/// The items of an opened backup, the lost ones first, and which of them the vault still has.
-private struct BackupContents {
+/// The items of an opened backup, the lost ones first and then those that changed since, and which of them the vault
+/// still has.
+struct BackupContents {
     private(set) var items: [Credential]
     private(set) var stillInVault: Set<UUID> = []
+    /// Those whose values are others now. None for a backup of another vault: its items are not the same ones.
+    private(set) var changed: Set<UUID> = []
+    private let vaultID: UUID
 
     init(_ backup: UnlockedVault, comparedTo vault: UnlockedVault?) {
         items = backup.items
+        vaultID = backup.vaultID
         compare(to: vault)
-        items = items.filter { !stillInVault.contains($0.id) } + items.filter { stillInVault.contains($0.id) }
+        items = items.filter { !stillInVault.contains($0.id) } + items.filter { changed.contains($0.id) }
+            + items.filter { stillInVault.contains($0.id) && !changed.contains($0.id) }
     }
 
     mutating func compare(to vault: UnlockedVault?) {
         stillInVault = vault?.stillHas(items) ?? []
+        changed = []
+        guard let vault, vault.vaultID == vaultID else { return }
+        for item in items {
+            guard let now = vault[item.id], now.lastModified != item.lastModified else { continue }
+            if CredentialDraft(now).differs(from: CredentialDraft(item)) { changed.insert(item.id) }
+        }
     }
 }
 
@@ -233,6 +245,8 @@ private struct BackupSheet: View {
     @State private var password = ""
     @State private var isOpening = false
     @State private var passwordError: String?
+    /// The item, as it is in the backup, that is compared with the one in the vault.
+    @State private var compared: Credential?
     @FocusState private var passwordFocused: Bool
 
     init(model: AppModel, backup: VaultStore.Backup, contents: BackupContents?,
@@ -278,6 +292,10 @@ private struct BackupSheet: View {
         .onChange(of: selected) { model.session.noteActivity() }
         .onChange(of: password) { model.session.noteActivity() }
         #if os(macOS)
+        .sheet(item: $compared) { item in
+            BackupComparisonView(session: model.session, then: item, date: backup.title)
+                .privacyCover()
+        }
         .frame(width: VKLayout.backupSheetWidth, height: contents == nil ? nil : VKLayout.backupSheetHeight)
         #endif
     }
@@ -310,20 +328,30 @@ private struct BackupSheet: View {
             ContentUnavailableView("No Items", systemImage: "tray", description: Text("This backup is empty."))
         } else {
             List(contents.items) { item in
-                Toggle(isOn: Binding(
-                    get: { selected.contains(item.id) },
-                    set: { if $0 { selected.insert(item.id) } else { selected.remove(item.id) } })) {
-                    row(item, isStillInVault: contents.stillInVault.contains(item.id))
+                HStack(spacing: VKSpace.xs) {
+                    Toggle(isOn: Binding(
+                        get: { selected.contains(item.id) },
+                        set: { if $0 { selected.insert(item.id) } else { selected.remove(item.id) } })) {
+                        row(item, in: contents)
+                    }
+                    #if os(macOS)
+                    if contents.changed.contains(item.id) {
+                        Button("Compare…") { compared = item }
+                            .accessibilityLabel("Compare \(item.displayTitle)")
+                    }
+                    #endif
                 }
             }
         }
     }
 
-    private func row(_ item: Credential, isStillInVault: Bool) -> some View {
+    private func row(_ item: Credential, in contents: BackupContents) -> some View {
         HStack(spacing: VKSpace.xs) {
             ItemSummary(item: item)
             Spacer(minLength: VKSpace.xs)
-            if isStillInVault {
+            if contents.changed.contains(item.id) {
+                TagPill(text: "Changed since", systemImage: "pencil")
+            } else if contents.stillInVault.contains(item.id) {
                 // Under another id it may be a second account, so say no more than that it looks like one.
                 TagPill(text: model.session.vault?[item.id] == nil ? "Similar in your vault" : "In your vault",
                         systemImage: "checkmark")
@@ -355,3 +383,105 @@ private struct BackupSheet: View {
         announce(message)
     }
 }
+
+#if os(macOS)
+/// An item as it was in a backup beside what it is now, to put values back.
+struct BackupComparisonView: View {
+    let session: VaultSession
+    let then: Credential
+    /// Of the backup.
+    let date: String
+
+    @Environment(\.dismiss) private var dismiss
+    /// What the table shows of the item in the vault. What is saved is made of it, so it has to be that still.
+    @State private var now: CredentialDraft?
+    /// The labels of the values that are not put back. By these a choice outlasts a change of the item.
+    @State private var leftOut: Set<String> = []
+    @State private var areSecretsShown = false
+    @State private var note: String?
+    @State private var problem: String?
+
+    var body: some View {
+        let old = CredentialDraft(then)
+        let rows = now.map { ComparedValue.differences(between: [old, $0]) } ?? []
+        let chosen = rows.filter { !leftOut.contains($0.label) }
+        VStack(spacing: 0) {
+            HStack(spacing: VKSpace.xs) {
+                Text(then.displayTitle)
+                    .font(.title3.weight(.semibold))
+                    .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                if rows.contains(where: \.isSecret) {
+                    RevealButton(label: "secrets", isRevealed: $areSecretsShown)
+                }
+            }
+            .padding(.leading, VKSpace.lg)
+            .padding(.trailing, VKSpace.sm)
+            .frame(height: VKLayout.headerHeight)
+            Divider()
+            if rows.isEmpty {
+                VKMessage(title: now == nil ? "No longer in your vault" : "Nothing differs",
+                          message: now == nil ? "Copy the item from the backup to have it again."
+                              : "The item in your vault has these values.",
+                          systemImage: now == nil ? "tray" : "checkmark")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: VKSpace.md) {
+                        ComparisonTable(columnCount: 2, rows: rows, areSecretsShown: areSecretsShown) { index in
+                            Text(index == 0 ? "Then, \(date)" : "Now")
+                                .fontWeight(.semibold)
+                                .padding(.bottom, VKSpace.sm)
+                        } accessory: { row in
+                            Toggle("Put back \(row.label)", isOn: Binding(
+                                get: { !leftOut.contains(row.label) },
+                                set: { if $0 { leftOut.remove(row.label) } else { leftOut.insert(row.label) } }))
+                                .labelsHidden()
+                                .toggleStyle(.checkbox)
+                        }
+                        Text("The values with a check mark are put back. A password that is replaced stays in the old passwords of the login.")
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(VKSpace.lg)
+                }
+            }
+            VKActionBar(actions: [
+                VKAction(title: chosen.count == rows.count ? "Put Back This Version" : "Put Back \(chosen.count) of \(rows.count)",
+                         systemImage: "arrow.uturn.backward", shortcut: .init(.return, modifiers: .command),
+                         isEnabled: !chosen.isEmpty) { putBack(chosen, from: old) },
+                VKAction(title: "Cancel", systemImage: "xmark", shortcut: .cancelAction) { dismiss() },
+            ]) {
+                VKBarTitle(title: note ?? "From a backup", systemImage: note == nil ? "clock.arrow.circlepath" : "exclamationmark.triangle")
+            }
+        }
+        .frame(width: VKLayout.comparisonWidth, height: VKLayout.comparisonHeight)
+        .onAppear { now = live }
+        .onChange(of: session.revision, compareAgain)
+        .onChange(of: areSecretsShown) { session.noteActivity() }
+        .errorAlert($problem)
+    }
+
+    private var live: CredentialDraft? { session.vault?[then.id].map(CredentialDraft.init) }
+
+    /// The main window, Chrome or sync can change the item while it is shown here.
+    private func compareAgain() {
+        let live = live
+        guard live != now else { return }
+        now = live
+        note = "The item changed just now"
+        announce("The item changed just now. Compare it again.")
+    }
+
+    private func putBack(_ rows: [ComparedValue], from old: CredentialDraft) {
+        guard let now, live == now else { return compareAgain() }
+        do {
+            try session.update(then.id, to: ComparedValue.copy(rows, from: old, to: now))
+            announce("Put back \(then.displayTitle)")
+            dismiss()
+        } catch {
+            problem = ErrorText.message(for: error)
+        }
+    }
+}
+#endif

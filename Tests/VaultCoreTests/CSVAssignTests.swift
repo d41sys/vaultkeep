@@ -158,6 +158,13 @@ import Testing
         #expect(preview.added.first?.draft.customFields.map(\.value) == names)
     }
 
+    @Test func aRepeatedNameDoesNotHoldUpTheFile() throws {
+        func names(_ count: Int) -> String { Array(repeating: "a", count: count).joined(separator: ",") + "\nx\n" }
+        let columns = try table(names(1000)).columns
+        #expect(Set(columns).count == 1000 && columns.last == "a 1000")
+        #expect(throws: ImportError.noHeader) { try table(names(1_000_000)) }
+    }
+
     // MARK: Already saved, and updating
 
     /// Without a website the title is all that says which account a row is.

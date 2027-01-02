@@ -4,6 +4,8 @@ import { createInterface } from 'node:readline';
 import { start } from './processes.mjs';
 import { inTime, until } from './until.mjs';
 
+const is = ({ label, value }, text) => (text instanceof RegExp ? text.test(label) || text.test(value) : label === text || value === text);
+
 export class App {
   #process;
   #waiting = new Map();
@@ -59,11 +61,11 @@ export class App {
     return [...new Set(seen)].join(' | ').slice(0, 600);
   }
 
-  /** Waits for an element with this text; `wanted` can narrow it down by `window` and `role`. */
+  /** Waits for an element with this text, or one that this expression matches; `wanted` can narrow it down by `window` and `role`. */
   async find(text, wanted = {}) {
     return until(async () => {
       const elements = await this.read();
-      const index = elements.findIndex((e) => (e.label === text || e.value === text)
+      const index = elements.findIndex((e) => is(e, text)
         && Object.entries(wanted).every(([key, value]) => e[key] === value));
       return index >= 0 && { ...elements[index], index };
     }, async () => `the app does not show "${text}", but: ${await this.text(wanted.window)}`);
@@ -71,11 +73,7 @@ export class App {
 
   /** Clicks a button once it can be clicked. */
   async click(text, wanted = {}) {
-    const button = await until(async () => {
-      const found = await this.find(text, { role: 'AXButton', ...wanted });
-      return found.enabled && found;
-    }, `"${text}" cannot be clicked in the app`);
-    await this.#ask('click', button.index);
+    await this.pick(text, { role: 'AXButton', ...wanted });
   }
 
   /** Puts the pointer on something. */
@@ -83,8 +81,11 @@ export class App {
 
   async type(text) { await this.#ask('type', text); }
 
+  /** Presses a key as the keyboard does: what listens for keys before the windows do hears it too. */
+  async press(code, flags, characters) { await this.#ask('press', { code, flags, characters }); }
+
   /** Whether something on screen has this text, right now. */
-  async shows(text) { return (await this.read()).some((e) => e.label === text || e.value === text); }
+  async shows(text) { return (await this.read()).some((e) => is(e, text)); }
 
   /** Opens the invented vault of Sources/TrialVault, if it is locked. */
   async unlock() {
@@ -111,7 +112,12 @@ export class App {
   }
 
   /** Clicks what has this text, whatever it is. */
-  async pick(text, wanted) { await this.#ask('click', (await this.find(text, wanted)).index); }
+  async pick(text, wanted) {
+    await until(async () => {
+      const found = await this.find(text, wanted);
+      return found.enabled && this.#ask('click', found.index);
+    }, `"${text}" cannot be clicked in the app`);
+  }
 
   /** The menu commands with a tick, each as "Menu > Command". */
   async tickedMenus() { return this.#ask('tickedMenus'); }

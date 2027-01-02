@@ -28,6 +28,13 @@ struct DevicesView: View {
         })
     }
 
+    private var problems: [String] {
+        var problems: [String] = []
+        if let error = model.sync.storageError { problems.append("Pairing data could not be read or saved: \(error)") }
+        if model.sync.cannotSearch { problems.append(SyncCoordinator.searchFailed) }
+        return problems
+    }
+
     private var syncStateText: String {
         model.sync.isEnabled
             ? "Nearby devices running VaultKeep can find this device."
@@ -64,9 +71,8 @@ struct DevicesView: View {
             VKPageHeader(title: VaultTool.devices.title, isExperimental: true, onBack: onBack) {}
             VKPageScroll {
                 VStack(alignment: .leading, spacing: 0) {
-                    if let storageError = model.sync.storageError {
-                        Label("Pairing data could not be read or saved: \(storageError)",
-                              systemImage: "exclamationmark.triangle.fill")
+                    ForEach(problems, id: \.self) { problem in
+                        Label(problem, systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(VKTextColor.danger)
                             .padding(VKSpace.sm)
                     }
@@ -122,11 +128,12 @@ struct DevicesView: View {
     private var iosBody: some View {
         NavigationStack {
             Form {
-                if let storageError = model.sync.storageError {
+                if !problems.isEmpty {
                     Section {
-                        Label("Pairing data could not be read or saved: \(storageError)",
-                              systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(VKTextColor.danger)
+                        ForEach(problems, id: \.self) { problem in
+                            Label(problem, systemImage: "exclamationmark.triangle.fill")
+                                .foregroundStyle(VKTextColor.danger)
+                        }
                     }
                 }
                 Section {
@@ -463,8 +470,10 @@ struct PairingContent: View {
 /// A QR code rendered with Core Image, drawn without smoothing so it stays sharp at any size.
 struct QRCodeView: View {
     private let image: CGImage?
+    private let label: String
 
-    init(text: String) {
+    init(text: String, label: String = "Pairing QR code") {
+        self.label = label
         image = Self.render(text)
     }
 
@@ -478,7 +487,7 @@ struct QRCodeView: View {
                 .padding(VKSpace.md)
                 .background(.white, in: RoundedRectangle(cornerRadius: VKRadius.md))
                 .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
-                .accessibilityLabel("Pairing QR code")
+                .accessibilityLabel(label)
         } else {
             Label("The QR code could not be drawn. Use the code below instead.", systemImage: "exclamationmark.triangle")
         }

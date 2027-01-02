@@ -280,6 +280,28 @@ final class ConnectAttempt {
         #expect(await h.service.handle(r).error == .badRequest)
     }
 
+    @Test func onlyALoginOfThePageCountsAsUsed() async throws {
+        let h = try Harness([login("GitHub", ["https://github.com"], totp: "JBSWY3DPEHPK3PXP")])
+        let id = h.provider.vault!.credentials[0].id
+        var used: [UUID] = []
+        let listening = h.with(BrowserService(provider: h.provider, clients: h.service.clients, approveAssociation: { _ in false },
+                                              confirmSave: { _ in .decline }, chooseSignIn: { $0.logins.first?.id },
+                                              onUse: { used.append($0) }, now: { [now = h.now] in now }))
+        _ = try await listening.send(.getLogins, BrowserPayload.Logins(url: "https://github.com"), as: BrowserResult.Logins.self)
+        #expect(used.isEmpty)
+        let elsewhere = try listening.request(.usedLogin, BrowserPayload.UsedLogin(id: id, url: "https://gitlab.com"))
+        #expect(await listening.service.handle(elsewhere).error == .notFound)
+        #expect(used.isEmpty)
+
+        let page = "https://github.com/session"
+        _ = try await listening.send(.usedLogin, BrowserPayload.UsedLogin(id: id, url: page), as: BrowserResult.Noted.self)
+        #expect(used == [id])
+        _ = try await listening.send(.getTOTP, BrowserPayload.TOTP(id: id, url: page), as: BrowserResult.TOTP.self)
+        #expect(used == [id, id])
+        _ = try await listening.send(.signIn, BrowserPayload.SignIn(url: page), as: BrowserResult.SignIn.self)
+        #expect(used == [id, id, id])
+    }
+
     @Test func getTOTPRequiresTheCredentialToMatchTheURL() async throws {
         let h = try Harness([login("GitHub", ["https://github.com"], totp: "JBSWY3DPEHPK3PXP")])
         let id = h.provider.vault!.credentials[0].id
@@ -542,6 +564,7 @@ final class ConnectAttempt {
         ([["https://eu.login.mail.com"]], false),
         ([["https://mail.com"], ["https://eu.login.mail.com"]], false),
         ([["https://mail.com"], ["https://mail.com"]], false),
+        ([["https://mail.com:8443"]], false),
     ] as [([[String]], Bool)])
     func preselectsOnlyTheOnlyMatchWithTheSameHost(saved: [[String]], preselects: Bool) async throws {
         var seen: BrowserSaveRequest?
@@ -555,6 +578,57 @@ final class ConnectAttempt {
         let request = try #require(seen)
         #expect(request.duplicates.count == saved.count)
         #expect(request.preselected == (preselects ? request.duplicates[0].id : nil))
+    }
+
+    /// A form that only changes a password does not say whose it is: the user does, and that login keeps its username.
+    @Test func aPasswordWithoutAUsernameCanUpdateALoginOfTheSite() async throws {
+        var seen: BrowserSaveRequest?
+        let h = try Harness([login("Mail", ["https://mail.com"], password: "old")]) {
+            seen = $0
+            return .update($0.duplicates[0].id, username: "", password: $0.draft.password)
+        }
+        let result = try await h.send(.saveLogin, BrowserPayload.SaveLogin(url: "https://mail.com/reset", username: "", password: "new"),
+                                      as: BrowserResult.SaveLogin.self)
+        #expect(result.result == .updated && seen?.preselected == nil)
+        let saved = h.provider.vault!.credentials
+        #expect(saved.map(\.username.value) == ["alice"] && saved.map(\.password.value) == ["new"])
+    }
+
+    /// The prompt must not answer a corrected password with the mistyped one, nor drop what the user typed in it.
+    @Test func aNewerSaveOfTheSameLoginTakesThePlaceOfTheOlder() async throws {
+        var asked: [BrowserSaveRequest] = []
+        var replies: [CheckedContinuation<BrowserSaveDecision, Never>] = []
+        let h = try Harness { request in
+            await withCheckedContinuation {
+                asked.append(request)
+                replies.append($0)
+            }
+        }
+        func save(_ password: String) -> Task<BrowserResult.SaveLogin, any Error> {
+            Task {
+                try await h.send(.saveLogin, BrowserPayload.SaveLogin(url: "https://a.com", username: "u", password: password),
+                                 as: BrowserResult.SaveLogin.self)
+            }
+        }
+        let first = save("wrnog")
+        while asked.count < 1 { await Task.yield() }
+        let second = save("wrong")
+        while asked.count < 2 { await Task.yield() }
+        replies[0].resume(returning: .superseded)
+        await #expect(throws: BrowserErrorCode.busy) { try await first.value }
+
+        var form = BrowserSaveForm(asked[0])
+        form.draft.title = "Mine"
+        form.take(asked[1])
+        #expect(form.draft.password == "wrong" && form.draft.title == "Mine" && !form.hasNewerPassword)
+        var typed = BrowserSaveForm(asked[0])
+        typed.draft.password = "by hand"
+        typed.take(asked[1])
+        #expect(typed.draft.password == "by hand" && typed.hasNewerPassword)
+
+        replies[1].resume(returning: .save(form.draft))
+        #expect(try await second.value.result == .saved)
+        #expect(h.provider.vault!.credentials.map(\.password.value) == ["wrong"])
     }
 
     @Test func saveLoginReportsLockWhileConfirming() async throws {

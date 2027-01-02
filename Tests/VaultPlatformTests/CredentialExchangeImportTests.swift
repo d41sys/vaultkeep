@@ -37,9 +37,8 @@ private func card(number: String = "4111111111111111", expiry: String = "2027-08
 }
 
 @Suite struct CredentialExchangeImportTests {
+    @available(macOS 26.0, iOS 26.0, *)
     @Test func aCardIsACardAndWhatHasNoPlaceIsAField() throws {
-        guard #available(macOS 26.0, iOS 26.0, *) else { return }
-
         let draft = try #require(map([card(), .note(.init(content: field("blue")))]).first)
 
         #expect(draft == CredentialDraft(title: "Thing", notes: "blue", customFields: [.init(name: "Card type", value: "Visa")],
@@ -48,9 +47,8 @@ private func card(number: String = "4111111111111111", expiry: String = "2027-08
                                                            code: "032", pin: "0077")))
     }
 
+    @available(macOS 26.0, iOS 26.0, *)
     @Test func aSecondCardAndADateThatIsNoneAreKeptAsFields() throws {
-        guard #available(macOS 26.0, iOS 26.0, *) else { return }
-
         let draft = try #require(map([card(expiry: "soon"), card(number: "5555555555554444")]).first)
 
         #expect(draft.card.number == "4111111111111111" && draft.card.expiry.isEmpty)
@@ -58,9 +56,8 @@ private func card(number: String = "4111111111111111", expiry: String = "2027-08
         #expect(fields.contains("Expiry date=soon") && fields.contains("Card number=5555555555554444"))
     }
 
+    @available(macOS 26.0, iOS 26.0, *)
     @Test func aNoteIsASecureNoteWithItsFields() throws {
-        guard #available(macOS 26.0, iOS 26.0, *) else { return }
-
         let draft = try #require(map([.note(.init(content: field("Khoá cửa\nsố 9"))),
                                       .customFields(.init(fields: [field("12", label: "Room")]))]).first)
 
@@ -68,9 +65,8 @@ private func card(number: String = "4111111111111111", expiry: String = "2027-08
         #expect(draft.customFields.map(\.name) == ["Room"])
     }
 
+    @available(macOS 26.0, iOS 26.0, *)
     @Test func aLoginWithANoteAndACardStaysALogin() throws {
-        guard #available(macOS 26.0, iOS 26.0, *) else { return }
-
         let draft = try #require(map([.basicAuthentication(.init(userName: field("bob"), password: field("pw", .concealedString))),
                                       .note(.init(content: field("n"))), card()]).first)
 
@@ -79,8 +75,8 @@ private func card(number: String = "4111111111111111", expiry: String = "2027-08
         #expect(draft.customFields.contains { $0.value == "4111111111111111" && $0.isSecret })
     }
 
+    @available(macOS 26.0, iOS 26.0, *)
     @Test func importedTwiceTheyAreFoundAndAnUpdateKeepsTheOldValues() throws {
-        guard #available(macOS 26.0, iOS 26.0, *) else { return }
         let vault = try UnlockedVault.create(password: "pw", kdf: TemporaryVaultFolder.kdf)
         let drafts = map([card()]) + map([.note(.init(content: field("n")))], title: "Note")
         for draft in drafts { vault.add(try draft.cleaned()) }
@@ -97,8 +93,8 @@ private func card(number: String = "4111111111111111", expiry: String = "2027-08
     }
 
     /// Version 0.1 saved each as a login, as it then mapped it.
+    @available(macOS 26.0, iOS 26.0, *)
     @Test func whatVersionOneSavedAsLoginsIsFound() throws {
-        guard #available(macOS 26.0, iOS 26.0, *) else { return }
         let found = [item([card()], title: "Visa", at: "https://visa.example"),
                      item([.note(.init(content: field("n")))], title: "Note")].flatMap(candidates)
         let vault = try UnlockedVault.create(password: "pw", kdf: TemporaryVaultFolder.kdf)

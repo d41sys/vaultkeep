@@ -11,11 +11,17 @@
   const NOT_OTP_HINT = /zip|postal|post.?code|phone|mobile|promo|coupon|voucher|gift|captcha|search|country|area.?code/i;
   const USERNAME_HINT = /user|login|e-?mail|account|identifier|signin|sign.?in|nick|member|benutzer|courriel|usuario/i;
   const NOT_USERNAME_HINT = /search|query|captcha|coupon|promo|first.?name|last.?name|address|city|zip|postal/i;
-  const NEW_PASSWORD_HINT = /new|confirm|repeat|retype|re-?enter|again|verify|create|choose|neue|nouveau|nuevo|wiederhol/i;
-  const CURRENT_PASSWORD_HINT = /current|(^|[^a-z])old|existing|ancien|actuel|aktuell/i;
+  // Read without accents: "Xác nhận mật khẩu" is "Xac nhan mat khau".
+  const CONFIRM_PASSWORD_HINT = /confirm|conferma|repeat|retype|re-?enter|again|verify|wiederhol|bestatig|repit|repet|ripeti|xac nhan|nhap lai/i;
+  const NEW_PASSWORD_HINT = /new|create|choose|neue|nouve(au|l)|nuev[ao]|nuov[ao]|(^|[^a-z])nova|mat khau moi/i;
+  const CURRENT_PASSWORD_HINT = /current|(^|[^a-z])old|existing|ancien|actuel|aktuell|attuale|(^|[^a-z])(actual|atual|antigua|antiga|vecchia)([^a-z]|$)|hien tai|mat khau cu([^a-z]|$)/i;
 
   function hints(d) {
     return [d.name, d.id, d.placeholder, d.ariaLabel, d.label].filter(Boolean).join(' ');
+  }
+
+  function passwordHints(d) {
+    return hints(d).normalize('NFD').replace(/\p{M}/gu, '');
   }
 
   function autocomplete(d) {
@@ -59,7 +65,11 @@
     const ac = autocomplete(d);
     if (ac.includes('new-password')) return true;
     if (ac.includes('current-password')) return false;
-    return NEW_PASSWORD_HINT.test(hints(d));
+    return NEW_PASSWORD_HINT.test(passwordHints(d)) || isConfirmation(d);
+  }
+
+  function isConfirmation(d) {
+    return CONFIRM_PASSWORD_HINT.test(passwordHints(d));
   }
 
   /** Higher is more likely the username or email of a login form; 3 or more counts on its own. */
@@ -82,7 +92,7 @@
    * `newPasswords`, one flag per entry of `passwords`, `isNewPassword` if any is set, and `asksForCurrent` if the page
    * calls one of them the current password.
    * Without a password field, a field that looks like a username on its own counts (username-first sign-in pages).
-   * Unlabelled pairs are (new, confirm) and unlabelled triples (current, new, confirm).
+   * Pairs that say nothing are (new, confirm), and such triples (current, new, confirm).
    */
   function classify(fields) {
     const visible = fields.map((d, i) => ({ d, i })).filter(({ d }) => d.visible !== false);
@@ -108,28 +118,50 @@
   }
 
   function isCurrentPasswordField(d) {
-    return autocomplete(d).includes('current-password') || CURRENT_PASSWORD_HINT.test(hints(d));
+    return autocomplete(d).includes('current-password') || CURRENT_PASSWORD_HINT.test(passwordHints(d));
   }
 
   function newPasswordFlags(passwords) {
     if (passwords.some(isCurrentPasswordField)) return passwords.map((d) => !isCurrentPasswordField(d));
     const hinted = passwords.map(isNewPasswordField);
-    // "Password" + "Confirm password" on a sign-up form: both are new.
-    if (hinted.some(Boolean)) return passwords.length === 2 ? [true, true] : hinted;
+    if (hinted.some(Boolean)) {
+      // "Password" + "Confirm password" on a sign-up form are both new; "Password" + "New password" are not.
+      if (passwords.length === 2) return [hinted[0] || isConfirmation(passwords[1]), true];
+      // Of (current, new, confirm), only the last says what it is.
+      if (passwords.length === 3 && !hinted[0] && !hinted[1]) return [false, true, true];
+      return hinted;
+    }
     return passwords.map((_, k) => passwords.length >= 2 && k >= passwords.length - 2);
   }
 
   /**
    * The password to offer for saving when a form is submitted, from its password fields in order
-   * ([{ value, isNew }]); null if there is none. Change-password forms are (current, new, confirm).
+   * ([{ value, isNew }]); null if there is none. The new password comes last, in (current, new), in (new, confirm) and
+   * in (current, new, confirm), also where the first field is taken for a new one.
    */
   function submittedPassword(fields) {
     const filled = fields.filter((f) => f.value);
-    if (!filled.length) return null;
-    const marked = filled.find((f) => f.isNew);
-    if (marked) return marked.value;
-    // (new, confirm) and (current, new[, confirm]) both put the new password second.
-    return filled.length >= 2 ? filled[1].value : filled[0].value;
+    return (filled.findLast((f) => f.isNew) ?? filled.at(-1))?.value ?? null;
+  }
+
+  /** Remembers whose password a form is about that has no field for the username. */
+  function usernameMemory() {
+    let last = '';
+    let withPassword = '';
+    return {
+      /** Submitted in a form, perhaps the first page of a sign-in. */
+      typed(username) { last = username || last; },
+      /** Submitted or filled together with a password. */
+      signedIn(username) {
+        last = username || last;
+        withPassword = username || withPassword;
+      },
+      /**
+       * The username for `group`, or ''. Who changes a password has signed in before, so an address typed since then,
+       * such as that of someone they invited, is not theirs.
+       */
+      of: ({ newPasswords }) => (newPasswords.includes(true) && newPasswords.includes(false) ? withPassword : last),
+    };
   }
 
   /**
@@ -211,7 +243,7 @@
   }
 
   const api = {
-    passwordMemory, otpScore, isOTPField, isPasswordField, isNewPasswordField, usernameScore, classify, submittedPassword, generatedNote,
+    passwordMemory, usernameMemory, otpScore, isOTPField, isPasswordField, isNewPasswordField, usernameScore, classify, submittedPassword, generatedNote,
     loginPasswords, loginGroup, loginValues, pageRules,
   };
   if (typeof module === 'object' && module.exports) module.exports = api;

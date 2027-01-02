@@ -131,6 +131,22 @@ private struct VKIconButtonStyle: ButtonStyle {
     }
 }
 
+/// Words in the line of a heading that do something to what is below it. They take the font of the line, and the color of
+/// its text only under the pointer.
+struct VKTextButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(isHovered ? .primary : .secondary)
+            .frame(minHeight: VKLayout.sectionTitleHeight)
+            .contentShape(Rectangle())
+            .onHover { isHovered = $0 }
+            .vkSinks(configuration.isPressed && !reduceMotion)
+    }
+}
+
 /// Shows or hides a secret.
 struct RevealButton: View {
     var label = "password"

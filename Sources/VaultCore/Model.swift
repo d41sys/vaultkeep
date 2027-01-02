@@ -81,7 +81,7 @@ public enum ItemKind: String, Codable, CaseIterable, Sendable {
 }
 
 /// The plain values of a payment card.
-public struct CardDetails: Equatable, Sendable {
+public struct CardDetails: Codable, Equatable, Sendable {
     public var holder: String
     public var number: String
     /// As on the card, `MM/YY` or `MM/YYYY`.
@@ -253,8 +253,8 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
     public var isLoginInUse: Bool { kind == .login && !archived.value && !isInTrash && !isRemoved }
 
     /// Applies a local edit. Only changed fields get the new stamp, so concurrent edits to other fields survive.
-    /// Returns whether anything changed. A username, password or website in another Unicode spelling is a change,
-    /// which `==` does not see: a website gets the bytes.
+    /// Returns whether anything changed. A text in another Unicode spelling is a change, which `==` does not see: a
+    /// website gets the bytes.
     mutating func apply(_ draft: CredentialDraft, stamp s: Stamp) -> Bool {
         var changed = false
         func set<V>(_ field: inout Versioned<V>, _ value: V, isSame: (V, V) -> Bool) {
@@ -262,13 +262,13 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
             field = .init(value: value, stamp: s)
             changed = true
         }
-        func set<V: Equatable>(_ field: inout Versioned<V>, _ value: V) { set(&field, value, isSame: ==) }
+        func set(_ field: inout Versioned<String>, _ value: String) { set(&field, value) { $0.hasSameBytes(as: $1) } }
+        func set(_ field: inout Versioned<Bool>, _ value: Bool) { set(&field, value, isSame: ==) }
         if !password.value.hasSameBytes(as: draft.password) { archive(password) }
         set(&title, draft.title); set(&urls, draft.urls) { $0.hasSameBytes(as: $1) }
-        set(&username, draft.username) { $0.hasSameBytes(as: $1) }
-        set(&password, draft.password) { $0.hasSameBytes(as: $1) }
-        set(&notes, draft.notes)
-        set(&totpSecret, draft.totpSecret); set(&customFields, draft.customFields); set(&tags, draft.tags)
+        set(&username, draft.username); set(&password, draft.password); set(&notes, draft.notes)
+        set(&totpSecret, draft.totpSecret); set(&customFields, draft.customFields) { $0.hasSameBytes(as: $1) }
+        set(&tags, draft.tags) { $0.hasSameBytes(as: $1) }
         set(&favorite, draft.favorite); set(&archived, draft.archived)
         if var new = card {
             set(&new.holder, draft.card.holder); set(&new.number, draft.card.number); set(&new.expiry, draft.card.expiry)
@@ -282,6 +282,16 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
     mutating func setInTrash(_ isInTrash: Bool, stamp: Stamp) {
         trashed = .init(value: isInTrash, stamp: stamp)
         if !isInTrash { restored = stamp }
+    }
+
+    /// Changes the tags of an item in Recently Deleted. It stays there, until the same day: a later stamp on the tags alone
+    /// would take it out, and one of today on both would keep it longer.
+    mutating func setTagsInTrash(_ new: [String], node: UUID) {
+        var clock = HybridClock(node: node)
+        clock.observe(trashed.stamp)
+        let stamp = clock.now(wallMillis: 0)
+        tags = .init(value: new, stamp: stamp)
+        trashed.stamp = stamp
     }
 
     /// Lets go of an item whose time in Recently Deleted is up. Every device makes the same record of it.
@@ -397,7 +407,7 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
 }
 
 /// A password generated for a web page, kept from before the page gets it so that it cannot be lost when the login is
-/// never saved. It stays on this device: the list is not synced.
+/// never saved, or one copied from the app's own generator. It stays on this device: the list is not synced.
 public struct GeneratedPassword: Codable, Hashable, Identifiable, Sendable {
     /// Only the newest are kept.
     public static let limit = 50
@@ -407,6 +417,8 @@ public struct GeneratedPassword: Codable, Hashable, Identifiable, Sendable {
     /// Origin of the page it was generated for, e.g. `https://example.com`; empty if unknown.
     public let site: String
     public let stamp: Stamp
+    /// True for one from the app's own generator, else absent, as in files from before there was one.
+    public var madeInApp: Bool?
 
     public var date: Date { stamp.date }
 
@@ -417,7 +429,7 @@ public struct GeneratedPassword: Codable, Hashable, Identifiable, Sendable {
 }
 
 /// Plain values for creating or editing a credential.
-public struct CredentialDraft: Equatable, Sendable {
+public struct CredentialDraft: Codable, Equatable, Sendable {
     public var title: String
     public var urls: [String]
     public var username: String

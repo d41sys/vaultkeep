@@ -85,9 +85,7 @@ struct CommandApprovalPrompt: View {
             .padding(VKSpace.sm)
             .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.md))
 
-            Text(request.coversSession
-                 ? "Everything started in this terminal session can read your items, including notes and cards, and change your logins until the approval ends."
-                 : "This program does not run in a terminal session of its own, so the approval is for this command only.")
+            Text(scope)
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -103,6 +101,16 @@ struct CommandApprovalPrompt: View {
             }
         }
         .padding(VKSpace.lg)
+    }
+
+    private var scope: LocalizedStringKey {
+        if request.isAlwaysAsked {
+            "VaultKeep asks every time a command deletes something. What is deleted stays in Recently Deleted for 30 days."
+        } else if request.coversSession {
+            "Everything started in this terminal session can read your items, including notes and cards, and change them until the approval ends."
+        } else {
+            "This program does not run in a terminal session of its own, so the approval is for this command only."
+        }
     }
 
     private func detail(_ label: LocalizedStringKey, _ value: String) -> some View {

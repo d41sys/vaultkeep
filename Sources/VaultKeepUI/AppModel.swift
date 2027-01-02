@@ -6,6 +6,7 @@ import VaultCore
 import VaultPlatform
 import VaultSync
 #if os(macOS)
+import IOKit
 import VaultBrowser
 #endif
 #if canImport(UIKit)
@@ -62,6 +63,8 @@ public final class AppModel {
     public let session: VaultSession
     public let sync: SyncCoordinator
     public let theme: VKThemeStore
+    let keptSearches: KeptSearches
+    let unsavedForm: UnsavedForm
     #if os(macOS)
     public let browser: BrowserCoordinator
     public let commands: CommandCoordinator
@@ -71,10 +74,15 @@ public final class AppModel {
     /// The one-time-code set-up link the user clicked.
     public let codeLinks: CodeLinkRequests
     let loginImport: LoginImporter
-    let csvExport: CSVExporter
+    let codeTransfer: CodeTransferImport
+    let emergencySheet: EmergencySheet
+    let fileSearch: FileSearch
+    let itemExport: ItemExporter
     let copySaver: EncryptedCopySaver
     /// What the menu bar asked of the main window.
     let windowRequests: MainWindowRequests
+    let quickSearch: QuickSearchPanel
+    let recentItems: RecentItems
     private(set) var loginCommandRequest: LoginCommandRequest?
     private let captureShield: CaptureShield
     /// Whether screenshots and shared screens leave the app out. Kept in the app's defaults.
@@ -100,6 +108,10 @@ public final class AppModel {
     /// The order of the list of items. Kept in the app's defaults.
     var loginOrder = LoginOrder.title {
         didSet { defaults.loginOrder = loginOrder }
+    }
+    /// The user's own templates for the fields of an item. Kept in the app's defaults.
+    var fieldTemplates: [FieldTemplate] {
+        didSet { defaults.fieldTemplates = fieldTemplates }
     }
     /// A Credential Exchange import the system handed over; reviewed once the vault is unlocked.
     public var pendingImport: NSUserActivity?
@@ -128,6 +140,13 @@ public final class AppModel {
         return session.vault?[id]
     }
 
+    /// Call when something of an item was copied.
+    func noteUse(of id: UUID) {
+        #if os(macOS)
+        recentItems.noteUse(of: id)
+        #endif
+    }
+
     private static let autoLockKey = "VaultKeepAutoLockSeconds"
 
     @ObservationIgnored private var observedRevision = -1
@@ -137,33 +156,48 @@ public final class AppModel {
         self.configuration = configuration
         let defaults = configuration.defaults
         self.defaults = defaults
+        fieldTemplates = defaults.fieldTemplates
         self.theme = VKThemeStore(defaults: defaults)
         let session = VaultSession(store: configuration.vaultStore, biometrics: configuration.biometricKeyStore,
                                    defaults: defaults)
         self.session = session
         let device = Self.localDevice(defaults: configuration.sharedDefaults)
         let sync = SyncCoordinator(session: session, device: device,
-                                   keychainAccessGroup: configuration.keychainAccessGroup, defaults: defaults)
+                                   keychainAccessGroup: configuration.keychainAccessGroup, defaults: defaults,
+                                   storeDeviceID: { DeviceInfo.store($0, in: configuration.sharedDefaults) })
         self.sync = sync
+        let keptSearches = KeptSearches(session: session, defaults: defaults)
+        self.keptSearches = keptSearches
+        unsavedForm = UnsavedForm(session: session)
         #if os(macOS)
+        let recentItems = RecentItems(session: session, defaults: defaults)
+        self.recentItems = recentItems
         browser = BrowserCoordinator(session: session, keychainAccessGroup: configuration.keychainAccessGroup,
-                                     onChange: { [weak sync] in sync?.vaultDidChange() })
+                                     onChange: { [weak sync] in sync?.vaultDidChange() },
+                                     onUse: { [weak recentItems] in recentItems?.noteUse(of: $0) })
         loginImport = LoginImporter(session: session)
-        csvExport = CSVExporter(session: session) {
-            await chooseFileToSave(named: "VaultKeep Export.csv", of: .commaSeparatedText)
+        itemExport = ItemExporter(session: session) { format in
+            switch format {
+            case .csv: await chooseFileToSave(named: "VaultKeep Export.csv", of: .commaSeparatedText)
+            case .keePass: await chooseFileToSave(named: "VaultKeep Export.kdbx", of: UTType(filenameExtension: "kdbx") ?? .data)
+            }
         }
         copySaver = EncryptedCopySaver(session: session) {
             await chooseFileToSave(named: "VaultKeep Copy.vaultkeep",
                                    of: UTType(filenameExtension: "vaultkeep") ?? .data)
         }
+        codeTransfer = CodeTransferImport(session: session)
+        emergencySheet = EmergencySheet(session: session)
+        fileSearch = FileSearch(session: session)
         windowRequests = MainWindowRequests(session: session)
+        quickSearch = QuickSearchPanel(defaults: defaults)
         folderBackup = FolderBackup(session: session, deviceID: device.id, defaults: defaults)
         backupChecker = BackupChecker(session: session, folder: folderBackup)
         passwordChecker = PasswordChecker(session: session)
         codeLinks = CodeLinkRequests(session: session)
         commands = CommandCoordinator(session: session, socketPath: SocketLocation.path(
             CommandProtocol.socketFileName, override: CommandProtocol.socketPathEnvironmentKey,
-            appGroup: configuration.appGroup), defaults: defaults)
+            appGroup: configuration.appGroup), defaults: defaults, keptSearches: { keptSearches.all })
         let hides = defaults.object(forKey: Self.hidesFromCapturesKey) as? Bool ?? true
         hidesFromCaptures = hides
         captureShield = CaptureShield(isOn: hides)
@@ -206,13 +240,21 @@ public final class AppModel {
         }
     }
 
+    func requestNew(with template: FieldTemplate) { windowRequests.make(.newWithFields(template)) }
+
     public func requestFocusSearch() { windowRequests.make(.findItems) }
 
     public func requestOpenPaste() { windowRequests.make(.paste) }
 
     public func requestImport() { windowRequests.make(.importFile) }
 
-    public func requestExport() { windowRequests.make(.exportFile) }
+    public func requestCodeTransfer() { windowRequests.make(.importCodes) }
+
+    public func requestEmergencySheet() { windowRequests.make(.emergencySheet) }
+
+    func requestTags() { windowRequests.make(.manageTags) }
+
+    public func requestExport(_ format: ItemExporter.Format) { windowRequests.make(.exportFile(format)) }
 
     /// Ignored while the vault is locked.
     public func requestEncryptedCopy() { windowRequests.make(.saveCopy) }
@@ -224,7 +266,7 @@ public final class AppModel {
     #endif
 
     /// Re-arms itself on every change: local saves and unlocks wake the sync loops; a lock ends syncs that still
-    /// hold the vault and declines a browser save nobody can complete any more.
+    /// hold the vault.
     private func observeSession() {
         withObservationTracking {
             _ = session.revision
@@ -239,9 +281,6 @@ public final class AppModel {
                 }
                 if !unlocked && self.wasUnlocked {
                     self.sync.vaultDidLock()
-                    #if os(macOS)
-                    self.browser.answerSave(.decline)
-                    #endif
                 }
                 self.observedRevision = self.session.revision
                 self.wasUnlocked = unlocked
@@ -250,20 +289,19 @@ public final class AppModel {
         }
     }
 
-    /// A stable random id per installation (stored in the defaults shared with the extensions) and the user-visible
-    /// device name.
+    /// A random id that stays the same for this installation on this device (stored in the defaults shared with the
+    /// extensions), and the user-visible device name.
     private static func localDevice(defaults: UserDefaults) -> DeviceInfo {
-        let key = "VaultKeepDeviceID"
-        let id = defaults.string(forKey: key).flatMap(UUID.init(uuidString:)) ?? {
-            let id = UUID()
-            defaults.set(id.uuidString, forKey: key)
-            return id
-        }()
         #if canImport(UIKit)
         let name = UIDevice.current.name
+        let hardware = UIDevice.current.identifierForVendor?.uuidString
         #else
         let name = Host.current().localizedName ?? "Mac"
+        let platform = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPlatformExpertDevice"))
+        defer { IOObjectRelease(platform) }
+        let hardware = IORegistryEntryCreateCFProperty(platform, kIOPlatformUUIDKey as CFString, kCFAllocatorDefault, 0)?
+            .takeRetainedValue() as? String
         #endif
-        return DeviceInfo(id: id, name: name)
+        return DeviceInfo(id: DeviceInfo.id(in: defaults, hardware: hardware), name: name)
     }
 }

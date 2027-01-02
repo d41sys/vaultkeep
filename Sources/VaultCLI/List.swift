@@ -19,6 +19,9 @@ struct List: ParsableCommand {
     @Option(help: "Only logins that Chrome would offer on this address.")
     var url: String?
 
+    @Option(help: ArgumentHelp("Only items that this kept search of the app finds, by its name. Not with --vault.", valueName: "name"))
+    var search: String?
+
     @Option(help: "Only items of this kind: login, note or card.")
     var kind: ItemKind?
 
@@ -37,11 +40,15 @@ struct List: ParsableCommand {
         if let url, URLMatcher.site(url) == nil {
             throw ValidationError("--url needs a web address, such as example.com or https://example.com.")
         }
+        if search != nil, source.vault != nil {
+            throw ValidationError("--search does not work with --vault: kept searches are in the app and not in the file.")
+        }
         if url != nil, let kind, kind != .login { throw ValidationError("--url finds only logins.") }
     }
 
     func run() throws {
-        guard case .logins(let items) = try source.send(.list(query: text, url: url, kind: kind, archived: archived))
+        guard case .logins(let items) = try source.send(.list(query: text, url: url, kind: kind, archived: archived,
+                                                              search: search))
         else { throw AppConnection.unexpectedAnswer() }
         if json {
             func all(_ kind: ItemKind) -> [CommandLogin] { items.filter { $0.kind == kind } }

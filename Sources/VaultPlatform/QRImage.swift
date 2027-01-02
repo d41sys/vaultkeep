@@ -11,6 +11,8 @@ import AppKit
 public enum QRImage: Sendable {
     case data(Data)
     case file(URL)
+    /// Pixels that are in memory already, such as a picture of a window.
+    case picture(CGImage)
 
     public static let pixelLimit = 50_000_000
 
@@ -23,9 +25,11 @@ public enum QRImage: Sendable {
     public func texts() throws -> [String] {
         let accessed: URL? = if case .file(let url) = self, url.startAccessingSecurityScopedResource() { url } else { nil }
         defer { accessed?.stopAccessingSecurityScopedResource() }
-        let source = switch self {
-        case .data(let data): CGImageSourceCreateWithData(data as CFData, nil)
-        case .file(let url): CGImageSourceCreateWithURL(url as CFURL, nil)
+        let source: CGImageSource?
+        switch self {
+        case .data(let data): source = CGImageSourceCreateWithData(data as CFData, nil)
+        case .file(let url): source = CGImageSourceCreateWithURL(url as CFURL, nil)
+        case .picture(let picture): return try Self.texts(in: picture, orientation: .up)
         }
         // The size comes from the header: a small file can hold an image that would fill the memory once decoded.
         guard let source, CGImageSourceGetCount(source) > 0,
@@ -39,6 +43,10 @@ public enum QRImage: Sendable {
         else { throw Failure.notAnImage }
         let orientation = (properties[kCGImagePropertyOrientation] as? UInt32)
             .flatMap(CGImagePropertyOrientation.init) ?? .up
+        return try Self.texts(in: image, orientation: orientation)
+    }
+
+    private static func texts(in image: CGImage, orientation: CGImagePropertyOrientation) throws -> [String] {
         let request = VNDetectBarcodesRequest()
         request.symbologies = [.qr]
         try VNImageRequestHandler(cgImage: image, orientation: orientation).perform([request])

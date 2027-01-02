@@ -15,7 +15,7 @@ settings:
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.2.0"
+    MARKETING_VERSION: "0.2.1"
     CURRENT_PROJECT_VERSION: "1"
     VAULTKEEP_BUNDLE_PREFIX: dev.vaultkeep
     VAULTKEEP_APP_GROUP: group.dev.vaultkeep
@@ -35,10 +35,12 @@ targets:
     sources:
       - path: Apps/iOS
         excludes: ["Info.plist", "*.entitlements"]
-      # The licences of the lists of site rules and common passwords that are built into the app.
+      # The licences of the lists of site rules, common passwords and sites with one-time codes that are built into the app.
       - path: Sources/VaultCore/PasswordRulesList-LICENSE.txt
         buildPhase: resources
       - path: Sources/VaultCore/CommonPasswordsList-LICENSE.txt
+        buildPhase: resources
+      - path: Sources/VaultCore/TwoFactorSitesList-LICENSE.txt
         buildPhase: resources
     settings:
       base:
@@ -79,6 +81,8 @@ targets:
       - path: Sources/VaultCore/PasswordRulesList-LICENSE.txt
         buildPhase: resources
       - path: Sources/VaultCore/CommonPasswordsList-LICENSE.txt
+        buildPhase: resources
+      - path: Sources/VaultCore/TwoFactorSitesList-LICENSE.txt
         buildPhase: resources
     settings:
       base:
@@ -144,6 +148,7 @@ schemes:
         - package: VaultKeep/LocalTransportTests
         - package: VaultKeep/VaultCLITests
         - package: VaultKeep/VaultCoreTests
+        - package: VaultKeep/VaultKeepUITests
         - package: VaultKeep/VaultSyncTests
         - package: VaultKeep/VaultBrowserTests
         - package: VaultKeep/VaultPlatformTests

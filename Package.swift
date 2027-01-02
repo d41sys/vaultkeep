@@ -21,7 +21,8 @@ let package = Package(
         // Argon2 reference implementation (CC0 / Apache-2.0), vendored from P-H-C/phc-winner-argon2.
         .target(name: "CArgon2", exclude: ["LICENSE"]),
         // Pure model, crypto, merge, parsing. No UI, no platform services.
-        .target(name: "VaultCore", dependencies: ["CArgon2"], exclude: ["PasswordRulesList-LICENSE.txt", "CommonPasswordsList-LICENSE.txt"]),
+        .target(name: "VaultCore", dependencies: ["CArgon2"], exclude: ["PasswordRulesList-LICENSE.txt", "CommonPasswordsList-LICENSE.txt",
+                                                                   "TwoFactorSitesList-LICENSE.txt"]),
         // Device pairing and encrypted peer-to-peer sync protocol, plus the Multipeer transport.
         .target(name: "VaultSync", dependencies: ["VaultCore"]),
         // Message framing and the owner-only unix socket, server and client. Knows nothing about its messages.

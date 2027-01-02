@@ -34,19 +34,25 @@ struct VaultListView: View {
     let model: AppModel
 
     private enum EditorTarget: Identifiable {
-        case new(ItemKind)
+        case new(CredentialDraft)
         case edit(Credential)
+        case copy(Credential)
+        /// A form that a lock closed.
+        case unsaved(UnsavedForm.Contents)
 
         var id: String {
             switch self {
-            case .new(let kind): kind.rawValue
+            case .new: "new"
             case .edit(let credential): credential.id.uuidString
+            case .copy: "copy"
+            case .unsaved: "unsaved"
             }
         }
     }
 
     @State private var search = ""
     @State private var filter = VaultFilter.all
+    @State private var kept = KeptSearchState()
     @State private var selection: UUID?
     @State private var editor: EditorTarget?
     @State private var large: LargeSecret?
@@ -56,8 +62,8 @@ struct VaultListView: View {
     private var allTags: [String] { VaultFilter.tags(of: model.items) }
 
     private var filtered: [Credential] {
-        let query = SearchQuery(search)
-        return model.items.filter { filter.includes($0) && $0.matches(query) }.ordered(by: model.loginOrder)
+        let query = ItemSearch(search)
+        return filter.shown(of: model.items).filter { $0.matches(query) }.ordered(by: model.loginOrder)
     }
 
     var body: some View {
@@ -84,6 +90,7 @@ struct VaultListView: View {
             }
         }
         .vkStatusBanner(status)
+        .onAppear { editor = model.unsavedForm.takeBack().map(EditorTarget.unsaved) }
         .onChange(of: search) { model.session.noteActivity() }
         .onChange(of: model.loginOrder) { model.session.noteActivity() }
         .onChange(of: selection) { model.session.noteActivity() }
@@ -91,6 +98,7 @@ struct VaultListView: View {
             if case .tag(let tag) = filter, !tags.contains(tag) { filter = .all }
         }
         .onChange(of: filter) { model.session.noteActivity() }
+        .modifier(KeptSearchSheets(model: model, filter: $filter, state: $kept, status: status))
         .onChange(of: large?.id) { model.session.noteActivity() }
         .sheet(item: $large) { secret in
             LargeSecretView(secret: secret, isLocked: model.session.vault == nil)
@@ -99,10 +107,14 @@ struct VaultListView: View {
         .sheet(item: $editor) { target in
             Group {
                 switch target {
-                case .new(let kind):
-                    CredentialEditorView(model: model, existing: nil, prefill: CredentialDraft(kind: kind), onSaved: show)
+                case .new(let draft):
+                    CredentialEditorView(model: model, existing: nil, prefill: draft, onSaved: show)
                 case .edit(let credential):
                     CredentialEditorView(model: model, existing: credential, onSaved: show)
+                case .copy(let credential):
+                    CredentialEditorView(model: model, copying: credential, onSaved: show)
+                case .unsaved(let form):
+                    CredentialEditorView(model: model, unsaved: form, onSaved: show)
                 }
             }
             .privacyCover()
@@ -116,6 +128,11 @@ struct VaultListView: View {
         let favorites = items.filter(\.favorite.value)
         let others = items.filter { !$0.favorite.value }
         List(selection: $selection) {
+            if filter == .kind(.card), search.allSatisfy(\.isWhitespace) {
+                ExpiringCardsLine(model: model, status: status) { search = "is:expiring" }
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+            }
             if !favorites.isEmpty {
                 Section("Favorites") {
                     ForEach(favorites) { row($0) }
@@ -134,11 +151,11 @@ struct VaultListView: View {
                 } description: {
                     Text("Add a login, a secure note or a card, or paste a login in the Paste tab.")
                 } actions: {
-                    Button("New Login") { editor = .new(.login) }
+                    Button("New Login") { editor = .new(CredentialDraft()) }
                 }
             } else if items.isEmpty {
                 if search.allSatisfy(\.isWhitespace) {
-                    ContentUnavailableView(filter.emptyTitle, systemImage: filter.systemImage)
+                    ContentUnavailableView(filter.emptyTitle(for: model.items), systemImage: filter.systemImage)
                 } else {
                     ContentUnavailableView.search(text: search)
                 }
@@ -194,6 +211,7 @@ struct VaultListView: View {
             Button(credential.favorite.value ? "Remove from favorites" : "Add to favorites",
                    systemImage: credential.favorite.value ? "star.slash" : "star") { toggleFavorite(credential) }
             Button("Edit", systemImage: "pencil") { editor = .edit(credential) }
+            Button("Duplicate…", systemImage: "plus.square.on.square") { editor = .copy(credential) }
             Button(credential.archived.value ? "Unarchive" : "Archive",
                    systemImage: credential.archived.value ? "tray.and.arrow.up" : "archivebox") { toggleArchive(credential) }
             Button("Delete", systemImage: "trash", role: .destructive) { make(.delete(credential.id)) }
@@ -205,9 +223,12 @@ struct VaultListView: View {
         ToolbarItem(placement: .primaryAction) {
             Menu("New item", systemImage: "plus") {
                 ForEach(ItemKind.allCases, id: \.self) { kind in
-                    Button("New \(kind.title)", systemImage: kind.systemImage) { editor = .new(kind) }
-                        .keyboardShortcut(kind.newShortcut)
+                    Button("New \(kind.title)", systemImage: kind.systemImage) {
+                        editor = .new(CredentialDraft(kind: kind))
+                    }
+                    .keyboardShortcut(kind.newShortcut)
                 }
+                NewWithFieldsMenu(model: model) { editor = .new(CredentialDraft($0)) }
             }
         }
         ToolbarItem {
@@ -221,6 +242,13 @@ struct VaultListView: View {
                         ForEach(allTags, id: \.self) { Label($0, systemImage: "tag").tag(VaultFilter.tag($0)) }
                     }
                     .pickerStyle(.inline)
+                }
+                Section {
+                    KeptSearchMenuItems(model: model, filter: Binding(get: { filter }, set: {
+                        filter = $0
+                        search = ""
+                    }), state: $kept, words: ItemSearch(search).isEmpty || filtered.isEmpty ? nil
+                        : filter.words(with: search.trimmingCharacters(in: .whitespacesAndNewlines)))
                 }
                 LoginOrderPicker(order: Bindable(model).loginOrder)
                     .pickerStyle(.inline)
@@ -236,9 +264,9 @@ struct VaultListView: View {
     }
 
     private func toggleFavorite(_ credential: Credential) {
-        var draft = CredentialDraft(credential)
-        draft.favorite.toggle()
-        reportingErrors(to: $errorMessage) { try model.session.update(credential.id, to: draft) }
+        reportingErrors(to: $errorMessage) {
+            try model.session.setFavorite(!credential.favorite.value, for: credential.id)
+        }
     }
 
     private func toggleArchive(_ credential: Credential) {
@@ -299,6 +327,8 @@ struct CredentialRow: View {
 
     private var marks: some View {
         HStack(spacing: 6) {
+            ExpiryMark(item: credential)
+                .font(.caption)
             if credential.totp != nil {
                 Image(systemName: "clock")
                     .font(.caption2.weight(.medium))

@@ -11,6 +11,16 @@ extension CredentialDraft {
     /// be a recovery phrase.
     public static let untitledNote = "Secure Note"
 
+    /// A new item that starts with the values of `item`. A one-time code belongs to one account, so it stays behind, as
+    /// the old passwords do.
+    public static func copy(of item: Credential) -> CredentialDraft {
+        var draft = CredentialDraft(item)
+        if !draft.title.isEmpty { draft.title += " copy" }
+        draft.totpSecret = ""
+        draft.archived = false
+        return draft
+    }
+
     /// Trimmed (the password and notes are kept as they are), empty websites, tags and fields dropped, title
     /// defaulted from the website; throws if nothing to save or the one-time-code secret cannot be computed.
     /// `savedSecret` is the one the login being edited already has: an older version may have saved one that is refused
@@ -153,11 +163,15 @@ extension CredentialDraft {
         customFields.filter { $0.isSecret && $0.isNamed(Self.setAsideName) }.map(\.value)
     }
 
-    /// Whether this draft holds anything else than `other`. Unlike `!=` it sees a username, password or website in
-    /// another Unicode spelling.
+    /// Whether this draft holds anything else than `other`. Unlike `!=` it sees a text in another Unicode spelling.
     public func differs(from other: CredentialDraft) -> Bool {
-        self != other || !username.hasSameBytes(as: other.username) || !password.hasSameBytes(as: other.password)
-            || !urls.hasSameBytes(as: other.urls)
+        self != other || !zip(texts, other.texts).allSatisfy { $0.hasSameBytes(as: $1) }
+    }
+
+    /// As many as another draft that is `==` has.
+    private var texts: [String] {
+        [title, username, password, notes, totpSecret, card.holder, card.number, card.expiry, card.code, card.pin]
+            + urls + tags + customFields.flatMap { [$0.name, $0.value] }
     }
 
     /// Adds the field unless the login has it, also under a numbered name. If another field has its name, it gets a
@@ -188,6 +202,16 @@ struct FieldIndex {
 
     /// Whether `field` is there, also under a numbered name.
     func holds(_ field: CustomField) -> Bool { byValue[field.value]?.contains { $0.isSame(as: field) } == true }
+
+    /// Whether `field` is one of these as an export had to name it: with a number for the second of one name, and "Field"
+    /// for one without a name.
+    func holdsOriginal(of field: CustomField) -> Bool {
+        byValue[field.value]?.contains { original in
+            var original = original
+            if original.name.isEmpty { original.name = LoginImport.unnamedField }
+            return field.isSame(as: original)
+        } == true
+    }
 
     /// The field as the login gets it: with a number if its name is taken. Nil if the login has it.
     mutating func insert(_ field: CustomField) -> CustomField? {
@@ -232,6 +256,15 @@ struct ExactText: Hashable {
     func hash(into hasher: inout Hasher) {
         var text = text
         text.withUTF8 { hasher.combine(bytes: UnsafeRawBufferPointer($0)) }
+    }
+}
+
+extension [CustomField] {
+    /// Whether both are the same fields in the same order, byte for byte.
+    public func hasSameBytes(as other: [CustomField]) -> Bool {
+        elementsEqual(other) {
+            $0.isSecret == $1.isSecret && $0.name.hasSameBytes(as: $1.name) && $0.value.hasSameBytes(as: $1.value)
+        }
     }
 }
 
@@ -366,15 +399,18 @@ extension Credential {
         return id.uuidString < other.id.uuidString
     }
 
-    /// Whether every word is in the title, username, websites or tags, the text of a secure note, or the holder and last
-    /// digits of a card, whatever the case and accents. A blank query matches everything.
-    public func matches(_ query: SearchQuery) -> Bool {
+    /// Where words are looked for: the title, username, websites and tags, the text of a secure note, and the holder and last
+    /// digits of a card.
+    var searchedTexts: [String] {
         var texts = [title.value, username.value] + urls.value + tags.value
         if let signInProvider { texts.append(signInProvider) }
         if kind == .note { texts.append(notes.value) }
         if let card { texts += [card.holder.value, CardNumber(card.number.value).lastDigits] }
-        return query.matches(texts)
+        return texts
     }
 
-    public func matches(_ query: String) -> Bool { matches(SearchQuery(query)) }
+    /// Whether the search finds the item, whatever the case and accents. A blank one finds everything.
+    public func matches(_ search: ItemSearch) -> Bool { search.matches(self) }
+
+    public func matches(_ search: String) -> Bool { matches(ItemSearch(search)) }
 }

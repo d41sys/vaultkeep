@@ -33,7 +33,13 @@ extension LoginImport {
     private static func isJSONSpace(_ byte: UInt8) -> Bool { [0x20, 0x09, 0x0A, 0x0D].contains(byte) }
 
     public init(bitwarden data: Data) throws(BitwardenFileError) {
-        let file = try Bitwarden.items(in: data)
+        guard let json = try? JSONSerialization.jsonObject(with: data) else { throw .damaged }
+        guard let root = json as? [String: Any] else { throw .notAnExport }
+        try self.init(bitwarden: root)
+    }
+
+    init(bitwarden root: [String: Any]) throws(BitwardenFileError) {
+        let file = try Bitwarden.items(in: root)
         self.init(items: file.items, from: .bitwarden, outsideItems: file.outside, check: {})
     }
 }
@@ -41,13 +47,11 @@ extension LoginImport {
 /// Reads the JSON. A value that is not as described is kept as it is, in a secret field, rather than dropped; a key
 /// beyond what is described is told by its name.
 private struct Bitwarden {
-    private typealias Object = [String: Any]
+    typealias Object = [String: Any]
 
     private var item = ImportItem()
 
-    static func items(in data: Data) throws(BitwardenFileError) -> (items: [ImportItem?], outside: [Omission]) {
-        guard let json = try? JSONSerialization.jsonObject(with: data) else { throw .damaged }
-        guard let root = json as? Object else { throw .notAnExport }
+    static func items(in root: Object) throws(BitwardenFileError) -> (items: [ImportItem?], outside: [Omission]) {
         if (root["encrypted"] as? NSNumber)?.boolValue == true { throw .encrypted }
         guard let list = root["items"] as? [Any], !list.isEmpty else { throw .notAnExport }
         guard list.count <= LoginImport.rowLimit else { throw .tooManyItems }
@@ -92,10 +96,10 @@ private struct Bitwarden {
         return (items, outside)
     }
 
-    /// Read, or Bitwarden's own: identifiers and when the item was changed.
+    /// Read, or Bitwarden's own: identifiers, when the item was changed, and the `key` it was encrypted with there.
     private static let itemKeys: Set = ["id", "organizationId", "folderId", "collectionIds", "type", "reprompt", "name",
                                         "notes", "favorite", "fields", "passwordHistory", "creationDate", "revisionDate",
-                                        "deletedDate", "archivedDate"]
+                                        "deletedDate", "archivedDate", "key"]
 
     private mutating func read(_ object: Object) {
         item.title = item.text(object["name"], "Name")
@@ -125,12 +129,16 @@ private struct Bitwarden {
         case 5:
             readValues(contents("sshKey", "SSH key"), Self.sshKeyValues, tag: "SSH key")
         default:
-            // A kind that Bitwarden got since: what it holds is kept as it is.
+            // A kind that Bitwarden got since: each value it holds is kept as it is.
             item.type = "secure note"
             item.tags.append("Bitwarden item")
             for key in ImportItem.unknownKeys(of: object, known: known) {
                 known.insert(key)
-                item.keep(key, object[key] ?? "")
+                if let contents = object[key] as? Object {
+                    for (name, value) in contents.sorted(by: { $0.key < $1.key }) { item.keep(name, value) }
+                } else {
+                    item.keep(key, object[key] ?? "")
+                }
             }
         }
         item.noteUnknown(in: object, known: known)
@@ -170,8 +178,11 @@ private struct Bitwarden {
         if hasMatching { item.omitted.append(.setting("Website matching")) }
         if !ImportItem.isEmpty(login["fido2Credentials"] ?? "") { item.omitted.append(.passkey) }
         if (login["autofillOnPageLoad"] as? NSNumber) != nil { item.omitted.append(.setting("Autofill on page load")) }
+        if (login["httpAuthenticationEnabled"] as? NSNumber)?.boolValue == true {
+            item.omitted.append(.setting("HTTP authentication"))
+        }
         item.noteUnknown(in: login, known: ["uris", "username", "password", "totp", "fido2Credentials",
-                                            "passwordRevisionDate", "autofillOnPageLoad"])
+                                            "passwordRevisionDate", "autofillOnPageLoad", "httpAuthenticationEnabled"])
     }
 
     private mutating func readCard(_ card: Object) {

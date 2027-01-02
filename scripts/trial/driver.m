@@ -60,7 +60,7 @@ static void collect(id element, NSWindow *window, int depth, NSMutableArray *ele
         NSString *value = string([element accessibilityValue]);
         NSRect frame = [element accessibilityFrame];
         if ((label.length || value.length) && frame.size.width > 0) {
-            [elements addObject:@[element, window]];
+            [elements addObject:@[element, window, [NSValue valueWithRect:frame]]];
             [list addObject:@{@"window": window.title ?: @"", @"role": string([element accessibilityRole]), @"label": label,
                               @"value": value, @"enabled": @([element isAccessibilityEnabled])}];
         }
@@ -71,6 +71,17 @@ static void collect(id element, NSWindow *window, int depth, NSMutableArray *ele
 }
 
 static NSArray *lastElements;
+
+/// The windows a person sees, front to back. Panels and popovers come first: `orderedWindows` leaves them out.
+static NSArray<NSWindow *> *seenWindows(void) {
+    NSArray *ordered = NSApp.orderedWindows;
+    NSMutableArray *seen = [NSMutableArray new];
+    for (NSWindow *window in NSApp.windows) if (![ordered containsObject:window]) [seen addObject:window];
+    [seen addObjectsFromArray:ordered];
+    return [seen filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSWindow *window, NSDictionary *unused) {
+        return window.isVisible && window.frame.size.height > 60;
+    }]];
+}
 
 static NSArray *readWindows(void) {
     // Without this SwiftUI says nothing of what is in a window, unless some other program on this Mac asked before.
@@ -83,16 +94,18 @@ static NSArray *readWindows(void) {
     });
     NSMutableArray *elements = [NSMutableArray new], *list = [NSMutableArray new];
     // Nobody sees the windows of a hidden app, whatever they say of themselves.
-    for (NSWindow *window in NSApp.isHidden ? @[] : NSApp.orderedWindows)
-        if (window.isVisible && window.frame.size.height > 60) collect(window, window, 0, elements, list);
+    for (NSWindow *window in NSApp.isHidden ? @[] : seenWindows())
+        collect(window, window, 0, elements, list);
     lastElements = elements;
     return list;
 }
 
-static void click(NSInteger index) {
+/// NO, without a click, if the element is no longer where it was read: the click would hit something else.
+static BOOL click(NSInteger index) {
     id element = lastElements[index][0];
     NSWindow *window = lastElements[index][1];
     NSRect frame = [element accessibilityFrame];
+    if (!NSEqualRects(frame, [lastElements[index][2] rectValue])) return NO;
     NSPoint point = [window convertPointFromScreen:NSMakePoint(NSMidX(frame), NSMidY(frame))];
     [NSApp activateIgnoringOtherApps:YES];
     [window makeKeyAndOrderFront:nil];
@@ -103,6 +116,7 @@ static void click(NSInteger index) {
                                             pressure:type.unsignedIntegerValue == NSEventTypeLeftMouseDown];
         [NSApp postEvent:event atStart:NO];
     }
+    return YES;
 }
 
 /// Puts the pointer on an element, the real one: what the app shows under it depends on where that is.
@@ -127,6 +141,17 @@ static void press(NSString *characters, unsigned short keyCode) {
                                          timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
                                            context:nil characters:characters charactersIgnoringModifiers:characters
                                          isARepeat:NO keyCode:keyCode] atStart:NO];
+    }
+}
+
+static void pressKeys(NSDictionary *keys) {
+    for (NSNumber *type in @[@(NSEventTypeKeyDown), @(NSEventTypeKeyUp)]) {
+        [NSApp postEvent:[NSEvent keyEventWithType:type.unsignedIntegerValue location:NSZeroPoint
+                                     modifierFlags:[keys[@"flags"] unsignedIntegerValue]
+                                         timestamp:NSProcessInfo.processInfo.systemUptime
+                                      windowNumber:NSApp.keyWindow.windowNumber context:nil characters:keys[@"characters"]
+                       charactersIgnoringModifiers:keys[@"characters"] isARepeat:NO
+                                           keyCode:[keys[@"code"] unsignedShortValue]] atStart:NO];
     }
 }
 
@@ -216,8 +241,7 @@ static void letHide(BOOL may) {
 /// Pictures of the app's own windows, front to back.
 static NSArray *pictures(NSString *path) {
     NSMutableArray *written = [NSMutableArray new];
-    for (NSWindow *window in NSApp.orderedWindows) {
-        if (!window.isVisible || window.frame.size.height <= 60) continue;
+    for (NSWindow *window in seenWindows()) {
         CGImageRef image = takePicture(window);
         if (!image) continue;
         NSString *file = written.count ? [NSString stringWithFormat:@"%@-%lu.png", path, written.count + 1]
@@ -273,9 +297,10 @@ static NSWindow *windowTitled(NSString *title) {
 
 static id perform(NSString *command, id argument) {
     if ([command isEqual:@"read"]) return readWindows();
-    if ([command isEqual:@"click"]) { click([argument integerValue]); return @YES; }
+    if ([command isEqual:@"click"]) return @(click([argument integerValue]));
     if ([command isEqual:@"hover"]) { hover([argument integerValue]); return @YES; }
     if ([command isEqual:@"type"]) { type(argument); return @YES; }
+    if ([command isEqual:@"press"]) { pressKeys(argument); return @YES; }
     if ([command isEqual:@"menu"]) return @(choose(NSApp.mainMenu, argument));
     if ([command isEqual:@"tickedMenus"]) { NSMutableArray *found = [NSMutableArray new]; ticks(NSApp.mainMenu, found); return found; }
     if ([command isEqual:@"copyQR"]) return @(copyQR(argument));

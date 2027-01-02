@@ -1,6 +1,6 @@
 import Foundation
 
-/// What was typed into a search: folded and split into words once, then compared with every login.
+/// Words to look for, such as those typed into a search: folded and split into words once, then compared with every login.
 ///
 /// The Chrome popup folds and splits in the same way, in `Extensions/Chrome/lib/search.js`. `Tests/search-cases.json`
 /// holds the two to the same answers.
@@ -16,9 +16,13 @@ public struct SearchQuery: Sendable {
 
     /// Whether every word is somewhere in `fields`, each in any of them.
     func matches(_ fields: [String]) -> Bool {
-        guard !isEmpty else { return true }
+        isEmpty || Self.finds(words, in: fields)
+    }
+
+    /// Whether each of `words`, which are folded, is in any of `fields`.
+    static func finds(_ words: [String], in fields: [String]) -> Bool {
         // No word has a line break in it, so none is found across two fields.
-        var text = Self.folded(fields.joined(separator: "\n"))
+        var text = folded(fields.joined(separator: "\n"))
         return text.withUTF8 { text in
             words.allSatisfy { word in
                 var word = word
@@ -44,7 +48,7 @@ public struct SearchQuery: Sendable {
     }
 
     /// Lower case without accents, the same whatever the language of the Mac: "Đà Nẵng" is "da nang".
-    private static func folded(_ text: String) -> String {
+    static func folded(_ text: String) -> String {
         let lower = text.lowercased()
         if lower.utf8.allSatisfy({ $0 < 0x80 }) { return lower }
         var folded = String.UnicodeScalarView()

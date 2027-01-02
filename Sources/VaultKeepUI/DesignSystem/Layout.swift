@@ -41,11 +41,23 @@ enum VKLayout {
     static let backupSheetWidth: CGFloat = 460
     static let backupSheetHeight: CGFloat = 440
     static let recoveryListHeight: CGFloat = 180
+    static let tagsWidth: CGFloat = 460
+    /// Of two or three items side by side, and the least that one of them gets.
+    static let comparisonWidth: CGFloat = 680
+    static let comparisonHeight: CGFloat = 460
+    static let comparisonColumn: CGFloat = 180
+    static let tagsHeight: CGFloat = 400
     static let passwordSheetWidth: CGFloat = 460
     static let promptWidth: CGFloat = 460
     /// The box of one character of a secret shown large.
     static let largeCharacterWidth: CGFloat = 44
     static let largeCharacterHeight: CGFloat = 60
+    static let sheetSize = CGSize(width: 760, height: 560)
+    /// A page of the emergency sheet as it is shown before it is printed.
+    static let printedPageWidth: CGFloat = 380
+    /// The QR code of a network, with its white edge.
+    static let wifiCode: CGFloat = 220
+    static let wifiWidth: CGFloat = 340
     static let menuBarWidth: CGFloat = 372
     static let menuBarScrollHeight: CGFloat = 264
 
@@ -57,6 +69,10 @@ enum VKLayout {
     static let editorWidth: CGFloat = 580
     /// Low enough to stay inside a window of `MacWindowSize.initial`.
     static let editorHeight: CGFloat = 500
+    /// The longest address beside a login in Password Check.
+    static let addressWidth: CGFloat = 240
+    /// The menu that says where a code from Google Authenticator goes.
+    static let codeTargetWidth: CGFloat = 220
 
     static let macControlHitArea: CGFloat = 28
     #if os(macOS)

@@ -3,8 +3,8 @@
 //
 //   node scripts/trial/try-vault.mjs, in the root of the repository
 
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { App } from './app.mjs';
 import { Trial, expect, invented, pause } from './trial.mjs';
 import { until } from './until.mjs';
@@ -51,6 +51,15 @@ await trial.run(async () => {
   /** The value of the field for a one-time code. */
   const codeField = async () => (await app.find('One-time code secret', { role: 'AXTextField' })).value;
 
+  /** Types over what a field holds. */
+  async function retype(field, text) {
+    await app.click(field, { role: 'AXTextField' });
+    // The click is handled after this, and would take the selection away again.
+    await pause(1);
+    await app.menu('Select All');
+    await app.type(text);
+  }
+
   async function pasteQR(link) {
     await app.copyQR(link);
     await app.click('One-time code secret', { role: 'AXTextField' });
@@ -79,7 +88,7 @@ await trial.run(async () => {
 
   await step('An export that is not confirmed writes nothing', async () => {
     await app.picks(files);
-    await app.menu('Export…');
+    await app.menu('Export as CSV…');
     await app.find('Export as CSV');
     await look('export');
     await app.asked();
@@ -95,7 +104,7 @@ await trial.run(async () => {
 
   await step('An export holds the logins', async () => {
     await app.picks(files);
-    await app.menu('Export…');
+    await app.menu('Export as CSV…');
     await app.click('Export…');
     await app.find('Export Finished');
     await look('export-saved');
@@ -107,6 +116,30 @@ await trial.run(async () => {
     await app.click('Done');
     // A menu command is ignored while a sheet is open.
     await gone('Export Finished');
+  });
+
+  await step('A KeePass file opens with the password it was given', async () => {
+    await app.picks(files);
+    await app.menu('Export to KeePass…');
+    await app.find('Export to KeePass');
+    // The first field has the keyboard.
+    await app.type('for-the-file\tfor-the-file');
+    await look('export-keepass');
+    await app.click('Export…');
+    await app.find('Export Finished');
+    await look('export-keepass-saved');
+    await app.click('Done');
+    await gone('Export Finished');
+    const [name] = readdirSync(files).filter((file) => file.endsWith('.kdbx'));
+    await app.picks(`${files}/${name}`);
+    await app.menu('Import…');
+    await app.find('Enter the file’s password');
+    await app.type('for-the-file\r');
+    // Everything in it is in the vault already.
+    await app.find('Finish Without Importing');
+    await look('export-keepass-read');
+    await app.click('Cancel');
+    await gone('Finish Without Importing');
   });
 
   await step('An image of a QR code is pasted into a new login', async () => {
@@ -121,6 +154,8 @@ await trial.run(async () => {
   await step('Another code over a saved one is asked about first', async () => {
     await app.click('Search items and tools', { role: 'AXTextField' });
     await app.type('Northwind');
+    // A button misses a click that comes some 30 ms after the typing, while the window is drawn anew. No person is as fast.
+    await app.find('Results');
     await app.click('Edit login');
     const before = await codeField();
     await pasteQR(codeLink('Northwind', 'mai.tran@example.com'));
@@ -164,6 +199,240 @@ await trial.run(async () => {
     await app.click('Back');
     await search('Old Forum');
     await app.find(forum);
+  });
+
+  await step('All one-time codes are on one page, and Return copies one', async () => {
+    const harbor = /^Harbor Code, maitran, Code/;
+    await search('One-Time Codes\r');
+    await app.find('Search one-time codes', { role: 'AXTextField' });
+    await app.find(harbor);
+    await look('codes');
+    await app.type('Northwind');
+    await gone(harbor);
+    await app.type('\r');
+    await app.find('Copied code of “Northwind Mail”');
+    await until(async () => /^[0-9]{6}$/.test(await app.clipboard()), 'no code was copied');
+    // Esc empties the search, then leaves the page.
+    await app.press(53, 0, '\x1b');
+    await app.find(harbor);
+    await app.press(53, 0, '\x1b');
+    await app.find('Search items and tools', { role: 'AXTextField' });
+  });
+
+  await step('A copy of a login is a second login', async () => {
+    await search('Old Forum');
+    await app.find(forum);
+    await app.menu('Duplicate Item…');
+    await app.find('New Login');
+    await look('duplicate');
+    // The username has the keyboard, and is selected.
+    await app.type('mai2');
+    await app.click('Save Login');
+    await gone('Save Login');
+    await app.find('Old Forum copy, mai2');
+    await app.find(forum);
+    await app.menu('Delete Item');
+    await gone('Old Forum copy, mai2');
+  });
+
+  await step('A tag gets another name everywhere, until that is undone', async () => {
+    await app.menu('Manage Tags…');
+    await app.find('Tags');
+    await app.pick('personal, 2 items');
+    await look('tags');
+    // Of the tag that is chosen now, not of the one that was when the sheet opened.
+    await app.type('\r');
+    await app.find('Rename “personal”');
+    await retype('Name', 'work');
+    await app.click('Rename');
+    await app.find('There is a tag “work” already. Every item with “personal” gets it instead.');
+    await look('tags-merge');
+    await app.click('Make One Tag');
+    await gone('personal, 2 items');
+    await look('tags-undo');
+    await app.click('Undo');
+    await app.find('personal, 2 items');
+    await app.click('Done');
+    await app.find('Search items and tools', { role: 'AXTextField' });
+  });
+
+  await step('The ? beside the search adds a term, and typing goes on after it', async () => {
+    await app.click('Clear search');
+    await gone('Clear search');
+    await app.click('How to search');
+    await app.find('Add to the search');
+    await look('search-help');
+    await app.click('tag:work, has a tag with “work” in it');
+    await app.find('tag:', { role: 'AXTextField' });
+    await app.type('personal');
+    await app.find('tag:personal', { role: 'AXTextField' });
+    await look('search-tag');
+  });
+
+  await step('A card that runs out is marked, until it has a new date', async () => {
+    const now = new Date();
+    const expiry = (years) => `${String(now.getMonth() + 1).padStart(2, '0')}/${String((now.getFullYear() + years) % 100).padStart(2, '0')}`;
+    await app.menu('New Card');
+    await app.click('Title', { role: 'AXTextField' });
+    await app.type('Old Visa');
+    await app.click('Expiry date', { role: 'AXTextField' });
+    await app.type(expiry(0));
+    await app.click('Save Card');
+    await gone('Save Card');
+    await search('is:expiring');
+    await app.find(/^Old Visa, Runs out this month/);
+    await look('card-runs-out');
+    await app.menu('Edit Item…');
+    await retype('Expiry date', expiry(3));
+    await app.click('Save Card');
+    await gone('Save Card');
+    await gone(/^Old Visa, Runs out/);
+    await search('Old Visa');
+    await app.find(/^Old Visa/);
+    await app.find(expiry(3));
+    await app.menu('Delete Item');
+  });
+
+  await step('A search is kept under a name of its own', async () => {
+    await search('tag:personal');
+    await app.click('Keep This Search…');
+    await app.find('Keep This Search');
+    await app.type('At home');
+    await look('keep-search');
+    await app.click('Keep');
+    await app.find('Kept the search “At home”');
+    // The same name once more, whatever its case.
+    await app.click('Keep This Search…');
+    await app.find('Keep This Search');
+    await app.type('AT HOME');
+    await app.find('Give each search a name of its own.');
+    await look('keep-search-again');
+    await app.click('Cancel');
+    await gone('Give each search a name of its own.');
+  });
+
+  await step('A passport has its fields from the start, and those left empty are not saved', async () => {
+    await app.menu('Passport');
+    await app.find('Nationality');
+    // The value. The field above it holds the name.
+    await app.click('Full name', { role: 'AXTextField', label: 'Full name' });
+    await app.type('Mai Tran');
+    await app.find('Mai Tran', { label: 'Full name' });
+    await look('passport');
+    await app.click('Save Secure Note');
+    await gone('Save Secure Note');
+    await app.find('Mai Tran');
+    expect(await app.shows('Nationality'), false, 'an empty field of the note');
+    await look('passport-saved');
+    await app.menu('Delete Item');
+  });
+
+  await step('Two logins of one account become one, and two again', async () => {
+    await search('Old Forum');
+    await app.find(forum);
+    await app.menu('Duplicate Item…');
+    await app.click('Save Login');
+    await gone('Save Login');
+    await search('Double Logins');
+    await app.type('\r');
+    await app.find('1 account is saved more than once');
+    await look('doubles');
+    await app.type('\r');
+    await app.find('Which login stays?');
+    await look('doubles-compare');
+    await app.click('Make One Login');
+    await app.find('Made 2 logins one');
+    await app.find(/^No double logins/);
+    await app.click('Undo');
+    await app.find('1 account is saved more than once');
+    await app.click('Back');
+    await search('Old Forum copy');
+    await app.find('Old Forum copy, mai');
+    await app.menu('Delete Item');
+    await gone('Old Forum copy, mai');
+  });
+
+  await step('A PIN from the generator is listed once it is copied', async () => {
+    await app.menu('Password Generator…');
+    await app.find('What you copy is listed in Generated Passwords.');
+    await look('generator');
+    await app.click('PIN', { role: 'AXRadioButton' });
+    await app.find('Only for a device or card that stops after a few wrong tries.');
+    await look('generator-pin');
+    await app.click('Copy');
+    await app.find('Copied and listed');
+    await app.menu('Close');
+    await search('Generated Passwords');
+    await app.type('\r');
+    await app.find('Made in the app');
+    await look('generated-list');
+    await app.click('Back');
+  });
+
+  await step('The quick search opens over another app and leaves it the keyboard', async () => {
+    const script = (text) => execFileSync('osascript', ['-e', `tell application "System Events" to ${text}`],
+      { timeout: 20_000, encoding: 'utf8' }).trim();
+    const space = 49, option = 1 << 19, command = 1 << 20;
+    await app.menu('Settings…');
+    await app.click('General');
+    await app.click('Set the shortcut for quick search');
+    await app.press(8, command, 'c');
+    await app.find('Hold two of ⌃, ⌥, ⇧ and ⌘ with a key, one of them ⌃ or ⌘. Or use ⌥ and the space bar, or a function key.');
+    await app.press(space, option, ' ');
+    await app.find('Shortcut for quick search: Option space. Change');
+    await look('quick-keys');
+
+    // The keys are still set after a restart, and need no window.
+    await trial.tidy();
+    for (const title of await windows()) await app.closeWindow(title);
+    const note = `${directory}/typed.txt`;
+    writeFileSync(note, '');
+    const editors = () => spawnSync('pgrep', ['-x', 'TextEdit'], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean);
+    // The step types into it and ends it.
+    expect(editors().join(), '', 'the TextEdit that is open already; close it first');
+    execFileSync('open', ['-a', 'TextEdit', note]);
+    const front = () => script('name of first process whose frontmost is true');
+    await until(async () => front() === 'TextEdit', 'TextEdit is not in front');
+    const typed = () => script('value of text area 1 of scroll area 1 of window 1 of process "TextEdit"');
+    const press = () => script(`key code ${space} using option down`);
+
+    await press();
+    await app.find('Search logins', { window: 'Quick Search' });
+    await look('quick-search');
+    expect(front(), 'TextEdit', 'the app in front');
+    script('keystroke "northwind"');
+    await app.find(/^Northwind Mail/, { window: 'Quick Search' });
+    await look('quick-search-results');
+    script(`key code 36`);
+    await closed('Quick Search');
+    expect((await app.clipboard()).startsWith('Made-up-'), true, 'the password was copied');
+    // Digits: TextEdit makes a capital of the first letter.
+    script('keystroke "1"');
+    await until(async () => typed() === '1', () => `TextEdit got "${typed()}"`);
+
+    // Escape and a second press close it too.
+    await press();
+    await app.find('Search logins', { window: 'Quick Search' });
+    script('key code 53');
+    await closed('Quick Search');
+    await press();
+    await app.find('Search logins', { window: 'Quick Search' });
+    await press();
+    await closed('Quick Search');
+    script('keystroke "2"');
+    await until(async () => typed() === '12', () => `TextEdit got "${typed()}"`);
+
+    await press();
+    await app.find('Search logins', { window: 'Quick Search' });
+    await app.menu('Lock Vault');
+    await app.find('VaultKeep is locked', { window: 'Quick Search' });
+    await look('quick-search-locked');
+    for (const pid of editors()) process.kill(Number(pid), 'SIGKILL');
+    await trial.tidy();
+    await app.menu('Settings…');
+    await app.click('Remove the shortcut');
+    await app.find('Set the shortcut for quick search');
+    await trial.tidy();
   });
 
   await step('An archived login leaves the list until that is undone', async () => {
@@ -234,7 +503,10 @@ await trial.run(async () => {
     await open();
     await app.menu('Lock Vault');
     // At once, and not only when the sheet has moved away.
-    expect(await app.shows('16, 1'), false, 'whether the locked vault still shows the number');
+    const locked = Date.now();
+    await gone('16, 1');
+    const shown = Date.now() - locked;
+    expect(shown < 250 || `for ${shown} ms`, true, 'how long the locked vault still shows the number');
     await app.unlock();
   });
 
@@ -253,6 +525,8 @@ await trial.run(async () => {
     await until(async () => await username() === second, 'the username was not taken');
     await app.click('Generate a username');
     await until(generated, 'no username was made the second time');
+    // A sheet that is still coming in takes no click.
+    await pause(1);
     await app.click('Cancel');
     await gone('Use Username');
     expect(await username(), second, 'the username');

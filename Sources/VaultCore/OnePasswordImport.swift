@@ -2,7 +2,8 @@ import Foundation
 
 extension LoginImport {
     init(onePassword items: [ImportItem?], outsideItems: [Omission] = [], lines: [Int]? = nil) {
-        self.init(items: items, from: .onePassword, outsideItems: outsideItems, lines: lines, check: {})
+        self.init(items: items, from: .onePassword, outsideItems: outsideItems,
+                  places: lines?.map { "Line \($0)" }, check: {})
     }
 }
 

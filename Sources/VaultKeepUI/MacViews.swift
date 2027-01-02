@@ -10,6 +10,7 @@ public enum MacWindowID {
     public static let main = "main"
     public static let browserRequest = "browser-request"
     public static let codeLink = "code-link"
+    public static let passwordGenerator = "password-generator"
 }
 
 /// The main window's sizes.
@@ -115,28 +116,48 @@ struct BrowserRequestPresenter: ViewModifier {
 
 // MARK: Menu bar
 
-/// The menu bar window: search and copy while unlocked, unlock while locked. The same rows, highlight and action bar as
-/// the main window.
+/// The menu bar window, and the one over other apps: search and copy while unlocked, unlock while locked. The same rows,
+/// highlight and action bar as the main window.
 public struct QuickSearchView: View {
     let model: AppModel
-    @Environment(\.openWindow) private var openWindow
+    private let isPanel: Bool
+    private let givenOpenWindow: OpenWindowAction?
+    @Environment(\.openWindow) private var ownOpenWindow
     @State private var query = ""
     @State private var selection: UUID?
     @State private var status = VKStatus()
     @State private var isUnlocking = false
     @State private var errorMessage: String?
+    /// As it was when the search opened: a copy must not move the row under the pointer.
+    @State private var recent: [UUID] = []
     @FocusState private var searchFocused: Bool
 
     public init(model: AppModel) {
         self.model = model
+        isPanel = false
+        givenOpenWindow = nil
+    }
+
+    /// For `QuickSearchPanel`, a window of AppKit, where the environment can open no other.
+    init(model: AppModel, over openWindow: OpenWindowAction) {
+        self.model = model
+        isPanel = true
+        givenOpenWindow = openWindow
+    }
+
+    private var openWindow: OpenWindowAction { givenOpenWindow ?? ownOpenWindow }
+
+    private func openMainWindow() {
+        if isPanel { model.quickSearch.close() }
+        showMainWindow(openWindow)
     }
 
     public var body: some View {
-        let results = results
+        let sections = sections
         let current = current
         VStack(spacing: 0) {
             switch model.session.state {
-            case .unlocked: unlocked(results, current: current)
+            case .unlocked: unlocked(sections, current: current)
             case .locked: locked
             case .noVault:
                 openApp("Set up VaultKeep to start saving passwords.", symbol: "lock.shield.fill")
@@ -157,14 +178,22 @@ public struct QuickSearchView: View {
             }
         }
         .frame(width: VKLayout.menuBarWidth)
+        // What was searched for says something about the vault too.
+        .onChange(of: model.session.vault == nil) {
+            query = ""
+            errorMessage = nil
+            recent = model.recentItems.ids
+        }
+        .onAppear { recent = model.recentItems.ids }
     }
 
     private var appMenu: some View {
         Menu {
-            Button("Open VaultKeep", systemImage: "macwindow") { showMainWindow(openWindow) }
+            Button("Open VaultKeep", systemImage: "macwindow", action: openMainWindow)
             if model.session.vault != nil {
                 Button("Lock Vault", systemImage: "lock", action: model.lockVault)
             }
+            PasswordGeneratorButton(openWindow)
             Divider()
             Button("Quit VaultKeep", systemImage: "power") { NSApp.terminate(nil) }
         } label: {
@@ -180,7 +209,7 @@ public struct QuickSearchView: View {
     /// What the menu bar shows when only the main window can help.
     private func openApp(_ message: String, symbol: String) -> some View {
         prompt(message, symbol: symbol) {
-            Button("Open VaultKeep") { showMainWindow(openWindow) }
+            Button("Open VaultKeep", action: openMainWindow)
                 .buttonStyle(.vk(isPrimary: true, fillsWidth: true))
         }
     }
@@ -192,7 +221,7 @@ public struct QuickSearchView: View {
                     .buttonStyle(.vk(isPrimary: true, fillsWidth: true))
                     .disabled(isUnlocking)
             }
-            Button("Unlock with Master Password…") { showMainWindow(openWindow) }
+            Button("Unlock with Master Password…", action: openMainWindow)
                 .buttonStyle(.vk(isPrimary: !model.session.isBiometricUnlockEnabled, fillsWidth: true))
         }
     }
@@ -210,19 +239,34 @@ public struct QuickSearchView: View {
     }
 
     private var current: Credential? {
-        let results = results
+        let results = sections.flatMap(\.items)
         return results.first { $0.id == selection } ?? results.first
     }
 
     private var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private var results: [Credential] {
-        let matches = trimmed.isEmpty ? model.credentials.filter(\.favorite.value) : model.credentials.matching(SearchQuery(trimmed))
-        return Array(matches.prefix(10))
+    /// At most ten logins, none of them twice.
+    private var sections: [VKRowSection<Credential>] {
+        let logins = model.credentials
+        guard trimmed.isEmpty else {
+            return [VKRowSection(title: "Results", items: Array(logins.matching(ItemSearch(trimmed)).prefix(10)))]
+        }
+        let used = Array(recent.lazy.compactMap { id in logins.first { $0.id == id } }.prefix(5))
+        let favorites = logins.filter { login in login.favorite.value && !used.contains { $0.id == login.id } }
+        return [VKRowSection(title: "Used Lately", button: ("Clear", "Forget what was used lately", clearRecent), items: used),
+                VKRowSection(title: "Favorites", items: Array(favorites.prefix(10 - used.count)))].filter { !$0.items.isEmpty }
+    }
+
+    private func clearRecent() {
+        model.recentItems.clear()
+        recent = []
+        selection = nil
+        model.session.noteActivity()
     }
 
     @ViewBuilder
-    private func unlocked(_ results: [Credential], current: Credential?) -> some View {
+    private func unlocked(_ sections: [VKRowSection<Credential>], current: Credential?) -> some View {
+        let results = sections.flatMap(\.items)
         HStack(spacing: VKSpace.xxs) {
             TextField("Search logins…", text: $query)
                 .accessibilityLabel("Search logins")
@@ -251,12 +295,13 @@ public struct QuickSearchView: View {
         Divider()
 
         if results.isEmpty {
-            VKMessage(title: trimmed.isEmpty ? "No favorites yet" : "No matches",
-                      message: trimmed.isEmpty ? "Type to search, or star logins to keep them here."
+            VKMessage(title: trimmed.isEmpty ? (model.recentItems.isOn ? "Nothing here yet" : "No favorites yet") : "No matches",
+                      message: trimmed.isEmpty ? (model.recentItems.isOn ? "Type to search. Logins you use and your favorites show up here."
+                                                                         : "Type to search, or star logins to keep them here.")
                                                : "No login matches “\(trimmed)”.",
                       systemImage: trimmed.isEmpty ? "star" : "magnifyingglass")
         } else {
-            let rows = VKSelectableRows(sections: [VKRowSection(title: trimmed.isEmpty ? "Favorites" : "Results", items: results)],
+            let rows = VKSelectableRows(sections: sections,
                                         selection: current?.id, onSelect: {
                                             selection = $0.id
                                             model.session.noteActivity()
@@ -292,7 +337,7 @@ public struct QuickSearchView: View {
         [LoginCommand.copyMain, .copyName, .copyCode].compactMap { command in
             command.source(in: credential).map { source in
                 VKAction(title: command.title(for: credential), systemImage: command.systemImage(for: credential)) {
-                    copy(source.value(), source.name)
+                    copy(source.value(), source.name, of: credential.id)
                 }
             }
         }
@@ -305,9 +350,12 @@ public struct QuickSearchView: View {
         return [primary]
     }
 
-    private func copy(_ value: String, _ name: String) {
+    private func copy(_ value: String, _ name: String, of id: UUID) {
         if model.copy(value) {
-            status.show("Copied \(name)")
+            model.noteUse(of: id)
+            guard isPanel else { return status.show("Copied \(name)") }
+            announce("Copied \(name)")
+            model.quickSearch.close()
         } else {
             // Said here, so the main window must not bring it up later.
             model.errorMessage = nil
@@ -318,8 +366,12 @@ public struct QuickSearchView: View {
     private func unlockWithBiometrics() {
         isUnlocking = true
         errorMessage = nil
+        if isPanel { model.quickSearch.staysOpen = true }
         Task {
-            defer { isUnlocking = false }
+            defer {
+                isUnlocking = false
+                if isPanel { model.quickSearch.staysOpen = false }
+            }
             do {
                 try await model.session.unlockWithBiometrics(reason: "Unlock your passwords")
             } catch BiometricError.cancelled, VaultSession.SessionError.locked {
@@ -357,11 +409,14 @@ public struct BrowserRequestView: View {
                 .id(association.id)
                 .onDisappear { model.browser.answerAssociation(association.id, allow: false) }
             } else if let save = model.browser.pendingSave {
-                SavePrompt(request: save.request, onCopy: { model.copy($0) }) { decision in
-                    model.browser.answerSave(decision)
+                SavePrompt(request: save.request, onCopy: { model.copy($0) },
+                           onActivity: { model.session.noteActivity() }) { decision in
+                    model.browser.answerSave(save.id, decision)
                     model.session.noteActivity()
                 }
-                .id(save.id)
+                .id(save.window)
+                // "Not now", never an answer that lasts.
+                .onDisappear { model.browser.answerSave(save.id, .decline) }
             } else if let add = model.browser.pendingAddSite {
                 AddSitePrompt(request: add.request, logins: model.credentials,
                               onActivity: { model.session.noteActivity() }) { login in
@@ -404,9 +459,6 @@ public struct BrowserRequestView: View {
                   && model.browser.pendingAddSite == nil && model.browser.pendingProvider == nil && model.browser.pendingCard == nil
                   && model.browser.pendingSignIn == nil, initial: true) { _, idle in
             if idle { dismissWindow(id: MacWindowID.browserRequest) }
-        }
-        .onDisappear {
-            model.browser.closeSavePrompt()
         }
     }
 }
@@ -467,23 +519,25 @@ struct AssociationPrompt: View {
 }
 
 struct SavePrompt: View {
+    /// Another one while the prompt is open is the same login, submitted again.
     let request: BrowserSaveRequest
     let onCopy: (String) -> Bool
+    let onActivity: () -> Void
     let answer: (BrowserSaveDecision) -> Void
-    @State private var draft: CredentialDraft
-    @State private var updateTarget: UUID?
+    @State private var form: BrowserSaveForm
     @State private var errorMessage: String?
 
-    init(request: BrowserSaveRequest, onCopy: @escaping (String) -> Bool,
+    init(request: BrowserSaveRequest, onCopy: @escaping (String) -> Bool, onActivity: @escaping () -> Void,
          answer: @escaping (BrowserSaveDecision) -> Void) {
         self.request = request
         self.onCopy = onCopy
+        self.onActivity = onActivity
         self.answer = answer
-        _draft = State(initialValue: request.draft)
-        _updateTarget = State(initialValue: request.preselected)
+        _form = State(initialValue: BrowserSaveForm(request))
     }
 
     var body: some View {
+        let draft = form.draft
         VStack(alignment: .leading, spacing: VKSpace.md) {
             VKTitleRow(pictureSize: MonogramAvatar.Size.medium.dimension) {
                 MonogramAvatar(title: draft.title.isEmpty ? request.url : draft.title,
@@ -500,25 +554,33 @@ struct SavePrompt: View {
             }
 
             VStack(alignment: .leading, spacing: VKSpace.xs) {
-                TextField("Title", text: $draft.title)
+                TextField("Title", text: $form.draft.title)
                     .vkField("Title")
-                TextField("Username", text: $draft.username)
+                TextField("Username", text: $form.draft.username)
                     .autocorrectionDisabled()
                     .vkField("Username")
-                RevealableField(title: "Password", text: $draft.password, onCopy: onCopy)
+                RevealableField(title: "Password", text: $form.draft.password, onCopy: onCopy)
             }
 
-            if !request.duplicates.isEmpty {
+            if form.hasNewerPassword {
+                VKNotice(title: "The page has submitted another password",
+                         message: "The field above still holds the one you typed.",
+                         actionTitle: "Use the Page's Password", isCompact: true) { form.useNewerPassword() }
+            }
+
+            if !form.request.duplicates.isEmpty {
                 VStack(alignment: .leading, spacing: VKSpace.inset) {
-                    Picker("Or update", selection: $updateTarget) {
-                        if request.preselected == nil {
+                    Picker("Or update", selection: $form.updateTarget) {
+                        if form.request.preselected == nil {
                             Text("Choose a login").tag(UUID?.none)
                         }
-                        ForEach(request.duplicates) { credential in
-                            Text(credential.choiceLabel).tag(UUID?.some(credential.id))
+                        ForEach(form.request.duplicates) { credential in
+                            Text(label(credential)).tag(UUID?.some(credential.id))
                         }
                     }
-                    Text("The submitted username and password replace the selected login's; its old password stays in its history.")
+                    Text(draft.username.isEmpty
+                         ? "The submitted password replaces the selected login's; its old password stays in its history."
+                         : "The submitted username and password replace the selected login's; its old password stays in its history.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -538,7 +600,18 @@ struct SavePrompt: View {
             }
         }
         .padding(VKSpace.lg)
+        .onChange(of: request.id) { form.take(request) }
+        .onChange(of: form.draft, onActivity)
+        .onChange(of: form.updateTarget, onActivity)
         .errorAlert($errorMessage)
+    }
+
+    /// With the address of a login of another host or port, which can have the same title and username.
+    private func label(_ credential: Credential) -> String {
+        guard credential.belongs(to: form.request.url) != .exact,
+              let place = credential.urls.value.lazy.compactMap({ URLMatcher.site($0)?.place }).first
+        else { return credential.choiceLabel }
+        return "\(credential.choiceLabel) · \(place)"
     }
 
     @ViewBuilder private func refusals(fillsWidth: Bool) -> some View {
@@ -554,13 +627,15 @@ struct SavePrompt: View {
 
     @ViewBuilder private func saves(fillsWidth: Bool) -> some View {
         Group {
-            if let updateTarget, !request.duplicates.isEmpty {
-                Button("Update") { answer(.update(updateTarget, username: draft.username, password: draft.password)) }
+            if let updateTarget = form.updateTarget, !form.request.duplicates.isEmpty {
+                Button("Update") {
+                    answer(.update(updateTarget, username: form.draft.username, password: form.draft.password))
+                }
             }
             // No default button: a page decides when this window appears, and a Return already on its way must
             // not save anything.
             Button("Save as new") {
-                reportingErrors(to: $errorMessage) { answer(.save(try draft.cleaned())) }
+                reportingErrors(to: $errorMessage) { answer(.save(try form.draft.cleaned())) }
             }
         }
         .buttonStyle(.vk(isPrimary: false, fillsWidth: fillsWidth))

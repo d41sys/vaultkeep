@@ -43,7 +43,8 @@ struct LargeCharacter: Identifiable, Equatable {
     init(_ character: Character, position: Int) {
         self.position = position
         let scalars = character.unicodeScalars
-        let attached = Self.isEmoji(character) ? [] : scalars.filter(Self.isInvisible)
+        let unseen = Self.unseen(in: character)
+        let attached = zip(scalars, unseen).filter(\.1).map(\.0)
         if let (shown, spoken) = Self.blanks[character] {
             (self.shown, self.spoken, kind, isStandIn, hidden) = (shown, spoken, .sign, true, nil)
         } else if attached.count == scalars.count, !attached.isEmpty {
@@ -51,7 +52,7 @@ struct LargeCharacter: Identifiable, Equatable {
             (shown, spoken, kind, isStandIn, hidden) = (code, Self.name(of: character) ?? code, .sign, true, nil)
         } else if !attached.isEmpty {
             var visible = String.UnicodeScalarView()
-            visible.append(contentsOf: scalars.filter { !Self.isInvisible($0) })
+            visible.append(contentsOf: zip(scalars, unseen).filter { !$0.1 }.map(\.0))
             let text = String(visible)
             // Two signs that only the joiner made one.
             let plain = text.count == 1 ? Self(Character(text), position: position) : nil
@@ -94,7 +95,27 @@ struct LargeCharacter: Identifiable, Equatable {
         scalars.map { "U+" + String(format: "%04X", $0.value) }.joined(separator: " ")
     }
 
-    /// In an emoji the joiners and selectors show, as the picture they make.
+    /// For each scalar, whether it leaves no trace. In an emoji a joiner, a selector and the letters of a flag show, as the
+    /// picture they make, but only in their place: a joiner that joins nothing is as unseen as after a letter.
+    private static func unseen(in character: Character) -> [Bool] {
+        let scalars = Array(character.unicodeScalars)
+        guard isEmoji(character) else { return scalars.map(isInvisible) }
+        return scalars.indices.map { index in
+            let scalar = scalars[index]
+            guard isInvisible(scalar) else { return false }
+            let before = index > 0 ? scalars[index - 1] : nil
+            switch scalar.value {
+            case 0xFE0F: return before?.properties.isEmoji != true
+            case 0x200D:
+                let joins = before.map { $0.properties.isEmoji || $0 == "\u{FE0F}" } ?? false
+                return !(joins && index + 1 < scalars.count && scalars[index + 1].properties.isEmoji)
+            case 0xE0020...0xE007F: return scalars[0] != "\u{1F3F4}"
+            default: return true
+            }
+        }
+    }
+
+    /// Whether it is shown as a picture.
     private static func isEmoji(_ character: Character) -> Bool {
         let scalars = character.unicodeScalars
         return scalars.contains { $0.properties.isEmojiPresentation || $0 == "\u{20E3}" }

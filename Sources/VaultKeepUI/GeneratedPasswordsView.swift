@@ -2,12 +2,14 @@
 import SwiftUI
 import VaultCore
 
-/// The passwords generated in the browser, newest first, so that one whose login was never saved can still be found.
+/// The passwords generated in the browser or copied from the generator, newest first, so that one whose login was never
+/// saved can still be found.
 struct GeneratedPasswordsView: View {
     let model: AppModel
     let onBack: () -> Void
     /// Opens the editor with this draft.
     let onSave: (CredentialDraft) -> Void
+    @Environment(\.openWindow) private var openWindow
 
     private var passwords: [GeneratedPassword] {
         _ = model.session.revision
@@ -16,11 +18,15 @@ struct GeneratedPasswordsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VKPageHeader(title: VaultTool.generated.title, onBack: onBack) {}
+            VKPageHeader(title: VaultTool.generated.title, onBack: onBack) {
+                VKIconButton(title: "Password Generator…", systemImage: "plus") {
+                    openWindow(id: MacWindowID.passwordGenerator)
+                }
+            }
             Group {
                 if passwords.isEmpty {
                     VKMessage(title: "No generated passwords",
-                              message: "Passwords you generate in Chrome are kept here, also when the login is never saved.",
+                              message: "Passwords you generate in Chrome or copy from the password generator are kept here, also when no login is saved.",
                               systemImage: VaultTool.generated.systemImage)
                 } else {
                     GeneratedPasswordsList(passwords: passwords, reveal: { model.session.noteActivity() },
@@ -66,7 +72,7 @@ private struct GeneratedPasswordRow: View {
     @State private var revealed = false
 
     var body: some View {
-        VKMetadataRow(label: entry.host ?? "Unknown site",
+        VKMetadataRow(label: entry.madeInApp == true ? "Made in the app" : entry.host ?? "Unknown site",
                       detail: entry.date.formatted(date: .abbreviated, time: .shortened)) {
             SecretText(value: entry.password, revealed: revealed)
                 .fixedSize(horizontal: false, vertical: true)

@@ -69,7 +69,8 @@ struct PasswordCheckStatus {
         case .done: "Check Again"
         case .notChecked, .incomplete: "Check \(Self.passwords(open, capitalized: true))"
         }
-        nothingFound = if !findings.exposed.isEmpty || !findings.reused.isEmpty || !findings.weak.isEmpty {
+        nothingFound = if !findings.exposed.isEmpty || !findings.reused.isEmpty || !findings.weak.isEmpty || !findings.insecure.isEmpty
+            || !findings.withoutCode.isEmpty {
             nil
         } else if kind == .done {
             ("No problems found", "No password is weak, reused or in a breach that Have I Been Pwned knows.")

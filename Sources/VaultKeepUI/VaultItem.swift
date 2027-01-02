@@ -4,15 +4,18 @@ import VaultCore
 
 /// A page of the main window besides the search, listed there like a login.
 enum VaultTool: CaseIterable, Identifiable {
-    case paste, generated, check, devices, deleted
+    case codes, paste, generated, check, files, doubles, devices, deleted
 
     var id: Self { self }
 
     var title: String {
         switch self {
+        case .codes: "One-Time Codes"
         case .paste: "Paste & Parse"
         case .generated: "Generated Passwords"
         case .check: "Password Check"
+        case .files: "Passwords in Files"
+        case .doubles: "Double Logins"
         case .devices: "Devices & Sync"
         case .deleted: "Recently Deleted"
         }
@@ -20,9 +23,12 @@ enum VaultTool: CaseIterable, Identifiable {
 
     var systemImage: String {
         switch self {
+        case .codes: "clock"
         case .paste: "text.bubble"
         case .generated: "wand.and.stars"
         case .check: "checkmark.shield"
+        case .files: "doc.text.magnifyingglass"
+        case .doubles: "square.on.square"
         case .devices: "laptopcomputer.and.iphone"
         case .deleted: "trash"
         }
@@ -30,9 +36,12 @@ enum VaultTool: CaseIterable, Identifiable {
 
     var summary: String {
         switch self {
+        case .codes: "Every one-time code on one page, running. Type to find one and press Return to copy it."
         case .paste: "Turn notes, messages or exports into logins. Everything is read on this Mac."
-        case .generated: "Passwords generated in Chrome, also when the login was never saved."
-        case .check: "Find weak and reused passwords, and ask whether any is in a known breach."
+        case .generated: "Passwords generated in Chrome or in the app, also when no login was saved."
+        case .check: "Find weak and reused passwords, unsafe websites and missing one-time codes, and ask whether a password is in a known breach."
+        case .files: "Look through a folder for files that hold passwords in plain text, such as old exports."
+        case .doubles: "Find accounts that are saved twice, compare them and make them one."
         case .devices: "Sync directly between your own devices. Nothing passes through a server."
         case .deleted: "Put back what you deleted in the last \(Credential.daysInTrash) days."
         }
@@ -82,9 +91,9 @@ enum VaultItem: Identifiable {
     /// Favorites, other items and tools; while searching, one list of items with the best matches first.
     static func sections(_ credentials: [Credential], filter: VaultFilter, order: LoginOrder,
                          search: String) -> [VKRowSection<VaultItem>] {
-        let query = SearchQuery(search)
-        let logins = credentials.filter(filter.includes).ordered(by: order).matching(query)
-        let tools = filter == .all ? VaultTool.allCases.filter { query.matches($0.title) } : []
+        let query = ItemSearch(search)
+        let logins = filter.shown(of: credentials).ordered(by: order).matching(query)
+        let tools = filter == .all ? VaultTool.allCases.filter { query.matches(name: $0.title) } : []
         var sections: [VKRowSection<VaultItem>] = []
         func add(_ title: String, _ items: [VaultItem]) {
             if !items.isEmpty { sections.append(VKRowSection(title: title, items: items)) }
@@ -99,8 +108,8 @@ enum VaultItem: Identifiable {
             let section = VKRowSection(title: "Tools", items: tools.map(VaultItem.tool))
             // Return runs the first row: a tool typed by name must not copy the password of a login that only has the
             // text in a tag or address.
-            let isToolNamed = !query.isEmpty && !(logins.first?.titleStarts(with: query) ?? false)
-                && tools.contains { query.begins($0.title) }
+            let isToolNamed = !query.isEmpty && !(logins.first?.titleStarts(with: query.words) ?? false)
+                && tools.contains { query.words.begins($0.title) }
             sections.insert(section, at: isToolNamed ? 0 : sections.count)
         }
         return sections
@@ -125,6 +134,7 @@ struct VaultItemRow: View {
                         .help("Has one-time code")
                         .accessibilityLabel("Has one-time code")
                 }
+                ExpiryMark(item: credential)
             } trailing: {}
         case .tool(let tool):
             HStack(spacing: VKSpace.xs) {

@@ -96,13 +96,13 @@ import Testing
 
     @Test func anSSHKeyAndAnUnknownKindLoseNothing() throws {
         let key = try only(item(5, "Server", #""sshKey":{"privateKey":"-----BEGIN","publicKey":"ssh-ed25519 A","keyFingerprint":"SHA256:x"}"#))
-        let new = try only(item(9, "Later", #""bankAccount":{"iban":"XX1"}"#))
+        let new = try only(item(9, "Later", #""bankAccount":{"iban":"XX1","pin":"12","owner":null,"branch":{"city":"Hue"}}"#))
 
         #expect(key.kind == .note && key.tags.value == ["SSH key"])
         #expect(key.customFields.value == [secret("Private key", "-----BEGIN"), plain("Public key", "ssh-ed25519 A"),
                                            plain("Fingerprint", "SHA256:x")])
         #expect(new.kind == .note && new.tags.value == ["Bitwarden item"])
-        #expect(new.customFields.value == [secret("bankAccount", #"{"iban":"XX1"}"#)])
+        #expect(new.customFields.value == [secret("branch", #"{"city":"Hue"}"#), secret("iban", "XX1"), secret("pin", "12")])
     }
 
     /// VaultKeep fills on every website of a login, so these must not become one.
@@ -129,6 +129,14 @@ import Testing
         #expect(has(1, .setting("Master password re-prompt")) && has(2, .setting("Linked field “user”")))
         #expect(has(3, .trashed) && has(4, .unreadable) && has(nil, .folder("Bare", trashed: false)))
         #expect(omitted.count == 9)
+    }
+
+    @Test func whatIsBitwardensOwnIsNotListed() throws {
+        func login(_ enabled: Bool) -> String {
+            item(1, "A", #""key":"2.x|y","login":{"password":"pw","httpAuthenticationEnabled":\#(enabled)}"#)
+        }
+        #expect(try omitted([login(false)]).isEmpty)
+        #expect(try omitted([login(true)]) == [.init(1, .setting("HTTP authentication"))])
     }
 
     @Test func archivedItemsGoToTheArchive() throws {

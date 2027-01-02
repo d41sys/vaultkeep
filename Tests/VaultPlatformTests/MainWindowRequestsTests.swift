@@ -1,4 +1,5 @@
 import Testing
+import VaultCore
 import VaultPlatform
 
 /// What the menu bar asks of the main window, which may not be open yet.
@@ -13,7 +14,8 @@ import VaultPlatform
         return (session, MainWindowRequests(session: session))
     }
 
-    @Test(arguments: MainWindowRequest.allCases)
+    @Test(arguments: [MainWindowRequest.newLogin, .newNote, .newCard, .newWithFields(.passport), .findItems, .paste, .importFile,
+                     .exportFile(.csv), .exportFile(.keePass), .saveCopy, .manageTags])
     func aRequestWaitsForTheWindowAndIsCarriedOutOnce(_ request: MainWindowRequest) async throws {
         let (_, requests) = try await unlocked()
 

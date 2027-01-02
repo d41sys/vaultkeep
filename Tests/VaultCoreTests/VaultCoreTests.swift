@@ -631,6 +631,38 @@ func fastKDF() -> KDFParams { KDFParams(memoryKiB: 8 * 1024, iterations: 1, para
             == [CredentialDraft(username: "alice@x.com", password: "pw1"), CredentialDraft(username: "bob", password: "pw2")])
     }
 
+    @Test func aSeparatorInAPasswordStaysThere() {
+        let drafts = PasteParser.parse("a@x.com:pw1\nb@x.com:pw:2\nc@x.com | p|w:3")
+        #expect(drafts == [CredentialDraft(username: "a@x.com", password: "pw1"), CredentialDraft(username: "b@x.com", password: "pw:2"),
+                           CredentialDraft(username: "c@x.com", password: "p|w:3")])
+    }
+
+    /// Whatever the order, no value is dropped, and no password or PIN is shown in clear.
+    @Test func aValueWhosePlaceIsTakenIsAField() {
+        func permutations(_ lines: [String]) -> [[String]] {
+            lines.count < 2 ? [lines] : lines.indices.flatMap { index in
+                var rest = lines
+                let line = rest.remove(at: index)
+                return permutations(rest).map { [line] + $0 }
+            }
+        }
+        for lines in permutations(["Username: alice", "Email: alice@example.com", "Password: hunter2", "PIN: 9876", "Title: Bank", "Name: Second"]) {
+            let drafts = PasteParser.parse(lines.joined(separator: "\n")), draft = drafts[0]
+            #expect(drafts.count == 1 && draft.password == "hunter2")
+            #expect(draft.customFields.contains(CustomField(name: "PIN", value: "9876", isSecret: true)))
+            let clear = [draft.title, draft.username, draft.notes] + draft.customFields.filter { !$0.isSecret }.map(\.value)
+            #expect(Set(clear).isSuperset(of: ["alice", "alice@example.com", "Bank", "Second"]), "\(lines)")
+            #expect(!clear.contains { $0.contains("hunter2") || $0.contains("9876") })
+        }
+    }
+
+    @Test func aLineInABlockOfItsOwnIsKept() {
+        #expect(PasteParser.parse("GitHub\nuser: bob\npass: hunter2\n\nBackup code 1234-5678")
+            == [CredentialDraft(title: "GitHub", username: "bob", password: "hunter2", notes: "Backup code 1234-5678")])
+        // The address has its name already.
+        #expect(PasteParser.parse("GitHub\nuser: bob\npass: hunter2\n\nhttps://github.com").map(\.notes) == [""])
+    }
+
     @Test func blankLineSeparatedAccountsAndSharedHeader() {
         let two = PasteParser.parse("user: a\npass: 1\n\nuser: b\npass: 2")
         #expect(two.map(\.username) == ["a", "b"])

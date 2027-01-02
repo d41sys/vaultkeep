@@ -18,8 +18,8 @@ struct VaultKeepApp: App {
             case .active:
                 model.activate()
             case .background:
+                // The session locks by itself.
                 model.deactivate()
-                if model.session.locksOnBackground { model.session.lock() }
             default:
                 break
             }

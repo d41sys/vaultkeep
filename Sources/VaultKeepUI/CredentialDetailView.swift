@@ -21,7 +21,8 @@ struct CredentialDetailView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var revealPassword = false
     @State private var revealedCardValues: Set<String> = []
-    @State private var revealedFields: Set<Int> = []
+    /// By the whole field: an edit or a sync can put another one in its place.
+    @State private var revealedFields: Set<CustomField> = []
     @State private var revealedHistory: Set<PasswordHistoryEntry> = []
     @State private var historyExpanded = false
 
@@ -58,7 +59,7 @@ struct CredentialDetailView: View {
                 header(c)
                 switch c.kind {
                 case .login: account(c)
-                case .card: card(c.card?.details ?? CardDetails())
+                case .card: card(c.card?.details ?? CardDetails(), warning: c.expiryToWarnOf())
                 case .note: notes(c)
                 }
                 websites(c)
@@ -163,7 +164,7 @@ struct CredentialDetailView: View {
     }
 
     @ViewBuilder
-    private func card(_ card: CardDetails) -> some View {
+    private func card(_ card: CardDetails, warning: CardExpiry?) -> some View {
         if card != CardDetails() { VKRowDivider() }
         if !card.holder.isEmpty {
             VKMetadataRow(label: "Name on card") {
@@ -176,7 +177,14 @@ struct CredentialDetailView: View {
                    shown: CardNumberText.grouped(card.number))
         if !card.expiry.isEmpty {
             VKMetadataRow(label: "Expiry date") {
-                Text(card.expiry).textSelection(.enabled)
+                VStack(alignment: .leading, spacing: VKSpace.hair) {
+                    Text(card.expiry).textSelection(.enabled)
+                    if let warning {
+                        Text(warning.words())
+                            .font(.callout)
+                            .foregroundStyle(VKTextColor.warning)
+                    }
+                }
             } accessory: {
                 copyButton("expiry date", card.expiry)
             }
@@ -235,17 +243,17 @@ struct CredentialDetailView: View {
     @ViewBuilder
     private func customFields(_ c: Credential) -> some View {
         if !c.customFields.value.isEmpty { VKRowDivider() }
-        ForEach(Array(c.customFields.value.enumerated()), id: \.offset) { index, field in
+        ForEach(Array(c.customFields.value.enumerated()), id: \.offset) { _, field in
             let label = field.name.isEmpty ? "Field" : field.name
             VKMetadataRow(label: label) {
                 if field.isSecret {
-                    SecretText(value: field.value, revealed: revealedFields.contains(index))
+                    SecretText(value: field.value, revealed: revealedFields.contains(field))
                 } else {
                     Text(field.value).textSelection(.enabled)
                 }
             } accessory: {
                 if field.isSecret {
-                    RevealButton(label: label, isRevealed: revealing(membership(of: index, in: $revealedFields)))
+                    RevealButton(label: label, isRevealed: revealing(membership(of: field, in: $revealedFields)))
                     largeButton(label, name: label, field.value)
                 }
                 copyButton(label, field.value)
@@ -259,30 +267,8 @@ struct CredentialDetailView: View {
             // The text of a secure note is what the other kinds have notes beside.
             let label = c.kind == .note ? "Text" : "Notes"
             VKRowDivider()
-            #if os(macOS)
-            VKMetadataRow(label: label) {
-                SecretTextArea(text: c.notes.value) { copy($0, "selected text") }
-            } accessory: {
-                copyButton(label.lowercased(), c.notes.value)
-            }
-            #else
-            VStack(alignment: .leading, spacing: 0) {
-                VKMetadataRow(label: label) {
-                    Color.clear.frame(height: 0)
-                } accessory: {
-                    copyButton(label.lowercased(), c.notes.value)
-                }
-                // Not selectable: the system's Copy would share the text with other devices and never clear it.
-                Text(c.notes.value)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .contextMenu {
-                        Button("Copy \(label)", systemImage: "doc.on.doc") { _ = copy(c.notes.value, label.lowercased()) }
-                    }
-                    .padding(.horizontal, VKSpace.sm)
-                    .padding(.bottom, VKSpace.xs)
-            }
-            #endif
+            NoteRow(label: label, note: c.notes.value, defaults: model.defaults, onActivity: model.session.noteActivity,
+                    onCopy: copy)
         }
     }
 
@@ -345,6 +331,7 @@ struct CredentialDetailView: View {
 
     private func copy(_ value: String, _ name: String) -> Bool {
         let copied = model.copy(value)
+        if copied { model.noteUse(of: id) }
         onCopy(copied ? name : nil)
         return copied
     }

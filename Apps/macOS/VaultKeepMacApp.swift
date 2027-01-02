@@ -55,8 +55,20 @@ struct VaultKeepMacApp: App {
                 Button("Import…") {
                     model.requestImport()
                 }
-                Button("Export…") {
-                    model.requestExport()
+                Button("Scan Code on Screen…") {
+                    model.scanCodeOnScreen()
+                }
+                Button("Codes from Google Authenticator…") {
+                    model.requestCodeTransfer()
+                }
+                Button("Export as CSV…") {
+                    model.requestExport(.csv)
+                }
+                Button("Export to KeePass…") {
+                    model.requestExport(.keePass)
+                }
+                Button("Emergency Sheet…") {
+                    model.requestEmergencySheet()
                 }
                 Button("Save an Encrypted Copy…") {
                     model.requestEncryptedCopy()
@@ -75,6 +87,8 @@ struct VaultKeepMacApp: App {
                     model.requestOpenPaste()
                 }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
+
+                PasswordGeneratorButton()
 
                 Divider()
 
@@ -109,6 +123,16 @@ struct VaultKeepMacApp: App {
         // Opened by `presentsCodeLinks` alone, which knows whether the link is still wanted.
         .handlesExternalEvents(matching: [])
 
+        Window("Password Generator", id: MacWindowID.passwordGenerator) {
+            PasswordGeneratorWindow(model: model)
+                .vkThemed(model.theme)
+        }
+        .windowResizability(.contentSize)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+        // Opened from the Vault menu and the menu bar.
+        .commandsRemoved()
+
         Window("Terminal Access", id: MacWindowID.commandApproval) {
             CommandApprovalView(model: model)
                 .vkThemed(model.theme)
@@ -138,6 +162,7 @@ struct VaultKeepMacApp: App {
                 .presentsCodeLinks(model)
                 .presentsFailedBrowserSaves(model)
                 .presentsMainWindowRequests(model)
+                .presentsQuickSearch(model)
                 .accessibilityLabel(!model.hasSaveNotice
                                     ? (model.session.vault == nil ? "VaultKeep, locked" : "VaultKeep, unlocked")
                                     : model.session.failedSave == nil && model.session.lostChanges == nil

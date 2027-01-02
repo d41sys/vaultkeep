@@ -51,6 +51,19 @@ private extension View {
     }
 }
 
+/// Something the user waits for, on one line like the message that may take its place.
+struct VKProgressLine: View {
+    let title: String
+
+    var body: some View {
+        HStack(spacing: VKSpace.xs) {
+            ProgressView().controlSize(.small)
+            Text(title)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// A warning that stays until its cause is gone or the user acts on it.
 struct VKNotice: View {
     let title: String

@@ -5,8 +5,10 @@ import Foundation
 public enum CommandProtocol {
     public static let name = "vaultkeep-cli"
     /// 2 added secure notes, cards and the archive. An app that knows only 1 would leave out what it was asked to filter
-    /// by, and answer with other logins than were meant.
-    public static let version = 2
+    /// by, and answer with other logins than were meant. 3 added new secure notes and cards: an app that knows only 2
+    /// would save them as logins. It also added archiving, deleting, custom fields and the
+    /// password check, and kept searches, whose names an app that knows only 2 would pass over.
+    public static let version = 3
     /// The tool's socket, next to the browser's.
     public static let socketFileName = "cli.sock"
     /// Overrides the socket path for the tool and the app, in debug builds only.
@@ -43,16 +45,50 @@ public enum CommandRequest: Codable, Equatable, Sendable {
     case lock
     /// Items that `Credential.matches` finds for `query`, and logins that are saved for `url`: those Chrome would offer
     /// there, unless they are in the archive. A missing one does not filter. Either the archive or what is outside it.
-    case list(query: String?, url: String?, kind: ItemKind? = nil, archived: Bool = false)
+    /// `search` is the name of a kept search, which only the app knows.
+    case list(query: String?, url: String?, kind: ItemKind? = nil, archived: Bool = false, search: String? = nil)
     case get(LoginName, reveal: Bool)
     case field(LoginName, LoginField)
+    /// One value of each, all or none.
+    case values([NamedValue])
+    /// What git or Docker signs in with on one of these websites. One request, so that the user is asked once and told that
+    /// a secret is given.
+    case loginSecret(urls: [String], username: String?)
+    /// The identifier and the secret of an access key for Amazon Web Services.
+    case accessKey(LoginName)
     case totp(LoginName)
     /// The app puts the field on the clipboard and does not send it back. Without a field it is the one that matters most
     /// in an item of its kind.
     case copy(LoginName, LoginField?)
-    /// A new login, which `changes` must name. `allowDuplicate` saves it also if it is already saved.
-    case add(LoginChanges, allowDuplicate: Bool)
+    /// A new item of this kind, which `changes` must name. `allowDuplicate` saves it also if it is already saved.
+    /// With `needsNewTitle` no login may have its title, by which commands then find it.
+    case add(LoginChanges, kind: ItemKind, allowDuplicate: Bool, needsNewTitle: Bool)
+    /// A login, unless the name has another kind.
     case edit(LoginName, LoginChanges)
+    /// Each of these items, all or none. See `UnlockedVault.item(_:toMoveTo:)`.
+    case move([LoginName], to: ItemPlace)
+    /// What Password Check finds. With `breaches` the app asks the service that knows breached passwords.
+    case check(breaches: Bool)
+}
+
+/// Where a command can put an item.
+public enum ItemPlace: String, Codable, Sendable {
+    case archive
+    /// The list, out of the archive.
+    case list
+    case recentlyDeleted
+}
+
+/// What became of one item of `move`. Its keys are what `--json` prints.
+public struct MovedItem: Codable, Equatable, Sendable {
+    public var id: UUID
+    /// False if it was there already.
+    public var changed: Bool
+
+    public init(id: UUID, changed: Bool) {
+        self.id = id
+        self.changed = changed
+    }
 }
 
 public enum CommandResponse: Codable, Equatable, Sendable {
@@ -63,14 +99,35 @@ public enum CommandResponse: Codable, Equatable, Sendable {
     case login(LoginDetails)
     /// The values of the field that was asked for.
     case values([String])
+    /// For each that was asked for, in the same order. A list has one value per line.
+    case eachValue([String])
+    /// The first of them that there is no value or no item for, and why.
+    case valueFailed(Int, CommandError)
+    /// Every login that fits. The secret only if that is one.
+    case loginSecret([CommandLogin], String?)
+    case accessKey(id: String, secret: String)
     case code(LoginCode)
     /// The value is on the clipboard.
     case copied
     /// The login that was added or edited, which is on disk. Not `changed` if it already had every value given.
     case saved(UUID, changed: Bool)
+    /// Each item once, in the order they were named, and on disk.
+    case moved([MovedItem])
+    case checked(CheckReport)
     /// Not the answer: the app is asking the user, and the answer follows.
     case waitingForApproval
     case failed(CommandError)
+}
+
+/// A field of an item, as `run` asks for it.
+public struct NamedValue: Codable, Equatable, Sendable {
+    public var item: LoginName
+    public var field: LoginField
+
+    public init(_ item: LoginName, _ field: LoginField) {
+        self.item = item
+        self.field = field
+    }
 }
 
 /// An item as `list` shows it: nothing secret. Its keys are what `--json` prints.
@@ -97,7 +154,8 @@ public struct CommandLogin: Codable, Equatable, Sendable {
         if let digits = credential.card.map({ CardNumber($0.number.value).lastDigits }), !digits.isEmpty { lastDigits = digits }
         title = credential.title.value
         username = credential.username.value
-        urls = credential.urls.value
+        // A password can stand in an address.
+        urls = credential.urls.value.map(\.hidingUserInfo)
         tags = credential.tags.value
     }
 }
@@ -148,6 +206,8 @@ public enum CommandError: Error, Codable, Equatable, Sendable {
     case noSuchItem
     /// No login has this title, but a secure note or card does, and one value was asked for without a kind.
     case needsKind
+    /// No kept search has the name that was given. These are the names there are, which only an approved caller is told.
+    case noSuchSearch([String])
     case severalLogins([CommandLogin])
     /// The item has no such field, or nothing in it.
     case noValue
@@ -157,12 +217,20 @@ public enum CommandError: Error, Codable, Equatable, Sendable {
     case copyFailed
     /// These logins are the same as the one that was to be added.
     case duplicate([CommandLogin])
+    /// These logins have the title that the new one was to have alone.
+    case titleTaken([CommandLogin])
     /// A change is only in memory, because the vault could not be written.
     case saveFailed
     /// The one-time-code secret given cannot be used.
     case invalidTOTP
     /// The approval prompt cannot name all the websites.
     case tooManyWebsites
+    /// Nor all the items.
+    case tooManyItems
+    /// Nor all the custom fields.
+    case tooManyFields
+    /// The service that knows breached passwords gave no answer that can be used.
+    case breachesUnknown(isOffline: Bool)
     /// The change would leave no title, username or password.
     case emptyLogin
 }

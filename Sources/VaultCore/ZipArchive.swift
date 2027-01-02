@@ -2,7 +2,7 @@ import Compression
 import Foundation
 import zlib
 
-/// Takes one file out of a ZIP archive, in memory. Names inside the archive are only compared, never used as paths.
+/// Takes files out of a ZIP archive, one at a time and in memory. Names inside the archive are only compared, never used as paths.
 /// Everything the archive says about itself is checked before it is relied on.
 enum ZipArchive {
     enum Problem: Error {
@@ -19,12 +19,40 @@ enum ZipArchive {
 
     /// The contents of the file called `name`. Unpacking never produces more than `limit` bytes.
     static func file(_ name: String, in archive: Data, limit: Int) throws(Problem) -> Data {
+        try open(archive) { bytes throws(Problem) in try read(Array(name.utf8), bytes, limit: limit) }
+    }
+
+    /// The names of all files, as they stand there. More than `limit` bytes of them are refused.
+    static func names(in archive: Data, limit: Int) throws(Problem) -> [String] {
+        try open(archive) { bytes throws(Problem) in
+            var names: [String] = [], size = 0
+            _ = try forEachEntry(bytes) { name, _ throws(Problem) in
+                size += name.count
+                guard size <= limit else { throw .tooLarge }
+                names.append(String(decoding: name, as: UTF8.self))
+            }
+            return names
+        }
+    }
+
+    private static func open<Result>(_ archive: Data, _ body: (Bytes) throws(Problem) -> Result) throws(Problem) -> Result {
         do {
-            return try archive.withUnsafeBytes { try read(Array(name.utf8), Bytes(all: $0), limit: limit) }
+            return try archive.withUnsafeBytes { try body(Bytes(all: $0)) }
         } catch let problem as Problem {
             throw problem
         } catch {
             throw .damaged
+        }
+    }
+
+    /// Whether the archive has a file called `name`, whatever its state.
+    static func hasFile(_ name: String, in archive: Data) -> Bool {
+        do {
+            _ = try file(name, in: archive, limit: 0)
+            return true
+        } catch {
+            if case .missing = error { return false }
+            return true
         }
     }
 
@@ -88,13 +116,11 @@ enum ZipArchive {
         return (start, directoryEnd, entries)
     }
 
-    private static func read(_ name: [UInt8], _ bytes: Bytes, limit: Int) throws(Problem) -> Data {
+    /// Goes through the central directory, and returns where it starts.
+    private static func forEachEntry(_ bytes: Bytes, _ body: (UnsafeRawBufferPointer, Entry) throws(Problem) -> Void)
+        throws(Problem) -> Int {
         let directory = try directory(bytes)
         var position = directory.start
-        var wanted: Entry?
-        // What each file takes up at least, so that no two can share their bytes.
-        var spans: [(start: Int, end: Int)] = []
-        spans.reserveCapacity(directory.entries)
         for _ in 0..<directory.entries {
             guard try bytes.u32(position) == 0x0201_4b50 else { throw .damaged }
             let nameLength = try bytes.u16(position + 28), extraLength = try bytes.u16(position + 30)
@@ -106,14 +132,24 @@ enum ZipArchive {
             guard entry.offset < directory.start, entry.packed <= directory.start - entry.offset,
                   30 + nameLength <= directory.start - entry.offset - entry.packed
             else { throw .damaged }
-            spans.append((entry.offset, entry.offset + 30 + nameLength + entry.packed))
-            if try bytes[position + 46, nameLength].elementsEqual(name) {
-                guard wanted == nil else { throw .damaged }
-                wanted = entry
-            }
+            try body(try bytes[position + 46, nameLength], entry)
             position += 46 + nameLength + extraLength + (try bytes.u16(position + 32))
         }
         guard position == directory.end else { throw .damaged }
+        return directory.start
+    }
+
+    private static func read(_ name: [UInt8], _ bytes: Bytes, limit: Int) throws(Problem) -> Data {
+        var wanted: Entry?
+        // What each file takes up at least, so that no two can share their bytes.
+        var spans: [(start: Int, end: Int)] = []
+        let directoryStart = try forEachEntry(bytes) { entryName, entry throws(Problem) in
+            spans.append((entry.offset, entry.offset + 30 + entryName.count + entry.packed))
+            if entryName.elementsEqual(name) {
+                guard wanted == nil else { throw .damaged }
+                wanted = entry
+            }
+        }
         spans.sort { $0.start < $1.start }
         guard zip(spans, spans.dropFirst()).allSatisfy({ $0.end <= $1.start }) else { throw .damaged }
         guard let entry = wanted else { throw .missing }
@@ -125,7 +161,7 @@ enum ZipArchive {
         guard entry.method == 8 || entry.packed == entry.size else { throw .damaged }
 
         let start = try dataStart(entry, name: name, bytes)
-        let next = spans.first { $0.start > entry.offset }?.start ?? directory.start
+        let next = spans.first { $0.start > entry.offset }?.start ?? directoryStart
         guard start <= next, entry.packed <= next - start else { throw .damaged }
         let packed = try bytes[start, entry.packed]
         let data = entry.method == 0 ? Data(packed) : try inflate(packed, size: entry.size)

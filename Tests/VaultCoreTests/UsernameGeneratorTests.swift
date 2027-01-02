@@ -40,7 +40,10 @@ import Testing
         for wrong in ["", "@", "example", "ada@example.com", "https://example.com"] {
             #expect(throws: UsernameGenerator.Failure.invalidDomain) { try UsernameGenerator.address(at: wrong) }
         }
-        #expect(throws: UsernameGenerator.Failure.publicProvider("gmail.com")) { try UsernameGenerator.address(at: "Gmail.com") }
+        for taken in ["gmail.com", "hotmail.co.uk", "yahoo.co.uk", "outlook.fr", "icloud.com"] {
+            #expect(throws: UsernameGenerator.Failure.publicProvider(taken)) { try UsernameGenerator.address(at: taken.uppercased()) }
+        }
+        #expect(throws: Never.self) { try UsernameGenerator.address(at: "live.example.com") }
     }
 
     @Test(arguments: [

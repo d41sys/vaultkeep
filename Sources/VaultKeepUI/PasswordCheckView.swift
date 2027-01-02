@@ -3,7 +3,8 @@ import SwiftUI
 import VaultCore
 import VaultPlatform
 
-/// The logins whose password is exposed, reused or weak, and the check for exposed ones, which only starts here.
+/// The logins whose password is exposed, reused or weak, whose website is saved with http, or whose site takes one-time
+/// codes that are not used, and the check for exposed passwords, which only starts here.
 struct PasswordCheckView: View {
     let model: AppModel
     let status: VKStatus
@@ -16,25 +17,49 @@ struct PasswordCheckView: View {
     let isCovered: Bool
 
     @State private var selection: PasswordFinding.ID?
+    /// Shown before they are changed together.
+    @State private var securing: Websites?
+    @State private var errorMessage: String?
+    @State private var codesElsewhere: Set<UUID> = []
+    @Environment(\.openURL) private var openURL
     @FocusState private var isFocused: Bool
     @Environment(\.controlActiveState) private var controlActiveState
+
+    private struct Websites: Identifiable {
+        let id = UUID()
+        let all: [InsecureWebsite]
+    }
 
     var body: some View {
         // Its progress changes often, and is only read where it is shown.
         let checker = model.passwordChecker
-        let sections = checker.findings.map(PasswordFinding.sections) ?? []
+        let all = checker.findings, found = all?.hiding(codesOf: codesElsewhere)
+        let sections = found.map(PasswordFinding.sections) ?? []
         let items = sections.flatMap(\.items)
         let current = items.first { $0.id == selection }
         VStack(spacing: 0) {
-            VKPageHeader(title: VaultTool.check.title, onBack: onBack) {}
+            let changeable = found?.insecure.map(\.website).filter { !$0.hasPort } ?? []
+            VKPageHeader(title: VaultTool.check.title, onBack: onBack) {
+                if found?.withoutCode.count != all?.withoutCode.count {
+                    Button("Show Hidden") { setCodesElsewhere([]) }
+                        .buttonStyle(.vkSecondary)
+                        .help("List the logins again whose codes you keep elsewhere")
+                }
+                if changeable.count > 1 {
+                    Button("Use HTTPS for All…") { securing = Websites(all: changeable) }
+                        .buttonStyle(.vkSecondary)
+                        .help("Shows every address before it is changed")
+                }
+            }
             Group {
-                if let findings = checker.findings {
+                if let findings = found {
                     if findings.total == 0 {
                         VKMessage(title: "No passwords to check", message: "None of your logins has a password yet.",
                                   systemImage: VaultTool.check.systemImage)
                     } else {
                         PasswordFindingsPage(checker: checker, findings: findings, sections: sections,
-                                             selection: selection, onShow: { onShow($0.login.id) }, action: action)
+                                             selection: selection, onShow: { onShow($0.login.id) }, action: action,
+                                             solutions: solutions)
                     }
                 } else {
                     ProgressView().controlSize(.small)
@@ -42,9 +67,9 @@ struct PasswordCheckView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .vkBelowHeader()
-            VKActionBar(actions: current.map { barActions($0.login) } ?? []) {
+            VKActionBar(actions: current.map(barActions) ?? []) {
                 VKStatusSwitcher(status: status) {
-                    VKBarTitle(title: "Weak and reused passwords are found on this Mac",
+                    VKBarTitle(title: "Everything but exposed passwords is found on this Mac",
                                systemImage: VaultTool.check.systemImage)
                 }
             }
@@ -62,13 +87,74 @@ struct PasswordCheckView: View {
             guard let request, controlActiveState == .key, !isCovered else { return }
             if let current, let action = action(request.command, current.login) { action.perform() } else { NSSound.beep() }
         }
-        .onAppear(perform: checker.open)
+        .sheet(item: $securing, onDismiss: { isFocused = true }) { websites in
+            SecureWebsitesView(websites: websites.all) { secure(websites.all) }
+                .privacyCover()
+        }
+        .errorAlert($errorMessage)
+        .onAppear {
+            codesElsewhere = model.defaults.codesElsewhere
+            checker.open()
+        }
         .onDisappear(perform: checker.close)
     }
 
-    private func barActions(_ login: Credential) -> [VKAction] {
-        [VKAction(title: "Show Login", systemImage: "key", shortcut: .init(.return, modifiers: [])) { onShow(login.id) },
-         action(.edit, login), action(.openWebsite, login)].compactMap(\.self)
+    private func setCodesElsewhere(_ new: Set<UUID>) {
+        codesElsewhere = new
+        model.defaults.codesElsewhere = new
+        model.session.noteActivity()
+    }
+
+    private func secure(_ websites: [InsecureWebsite]) {
+        save {
+            let done = try await model.session.secure(websites)
+            if done.count > 0 { offerUndo(done) }
+        }
+    }
+
+    private func offerUndo(_ done: SecuredWebsites) {
+        status.show(done.count == 1 ? "Changed 1 website to HTTPS" : "Changed \(done.count.formatted()) websites to HTTPS") {
+            save { try await model.session.undo(done) } failed: { offerUndo(done) }
+        }
+    }
+
+    private func save(_ change: @escaping @MainActor () async throws -> Void, failed: @escaping @MainActor () -> Void = {}) {
+        Task {
+            do { try await change() } catch {
+                errorMessage = ErrorText.message(for: error)
+                failed()
+            }
+        }
+    }
+
+    private func barActions(_ finding: PasswordFinding) -> [VKAction] {
+        [VKAction(title: "Show Login", systemImage: "key", shortcut: .init(.return, modifiers: [])) { onShow(finding.login.id) }]
+            + finding.buttons(solutions(finding), action).reversed()
+    }
+
+    /// What solves the problem of a row, apart from the commands that every login has.
+    private func solutions(_ finding: PasswordFinding) -> [VKAction] {
+        let login = finding.login
+        switch finding.problem {
+        case .exposed, .reused, .weak:
+            return []
+        case .insecure(let website):
+            return [VKAction(title: "Use HTTPS", systemImage: "lock") { secure([website]) }]
+        case .withoutCode(let site):
+            var found: [VKAction] = []
+            if let page = site.instructions {
+                found.append(VKAction(title: "Open Instructions", systemImage: "questionmark.circle") {
+                    model.session.noteActivity()
+                    openURL(page)
+                })
+            }
+            found.append(VKAction(title: "I Have It Elsewhere", systemImage: "eye.slash") {
+                let before = codesElsewhere
+                setCodesElsewhere(before.union([login.id]))
+                status.show("Hidden: \(login.title.value)") { setCodesElsewhere(before) }
+            })
+            return found
+        }
     }
 }
 
@@ -76,6 +162,9 @@ struct PasswordCheckView: View {
 struct PasswordFinding: Identifiable {
     enum Problem: Hashable {
         case exposed, reused, weak
+        /// A login can have several.
+        case insecure(InsecureWebsite)
+        case withoutCode(TwoFactorSite)
     }
 
     struct ID: Hashable {
@@ -85,10 +174,24 @@ struct PasswordFinding: Identifiable {
 
     let problem: Problem
     let login: Credential
-    /// What is known of the password, at the end of the row.
+    /// What is known of the password, or the address, at the end of the row.
     let detail: String
 
     var id: ID { ID(problem: problem, login: login.id) }
+
+    /// The detail of a password is short; an address can have any length.
+    var hasAddress: Bool {
+        switch problem {
+        case .exposed, .reused, .weak: false
+        case .insecure, .withoutCode: true
+        }
+    }
+
+    /// Those at the end of the row: a new password solves what nothing else does.
+    func buttons(_ solutions: [VKAction], _ action: (LoginCommand, Credential) -> VKAction?) -> [VKAction] {
+        let first = solutions.isEmpty ? [action(.changePassword, login)].compactMap(\.self) : solutions
+        return first + [action(.edit, login)].compactMap(\.self)
+    }
 
     /// Logins that share a password stand together, with a line before the next ones.
     static func sections(_ findings: PasswordCheck) -> [VKRowSection<PasswordFinding>] {
@@ -114,6 +217,16 @@ struct PasswordFinding: Identifiable {
                 return PasswordFinding(problem: .weak, login: $0.login, detail: detail)
             }))
         }
+        if !findings.insecure.isEmpty {
+            sections.append(VKRowSection(title: "Website without a secure connection", items: findings.insecure.map {
+                PasswordFinding(problem: .insecure($0.website), login: $0.login, detail: $0.website.address.hidingUserInfo)
+            }))
+        }
+        if !findings.withoutCode.isEmpty {
+            sections.append(VKRowSection(title: "Two-factor sign-in available", items: findings.withoutCode.map {
+                PasswordFinding(problem: .withoutCode($0.site), login: $0.login, detail: $0.site.domain)
+            }))
+        }
         return sections
     }
 }
@@ -125,6 +238,7 @@ struct PasswordFindingsPage: View {
     let selection: PasswordFinding.ID?
     let onShow: (PasswordFinding) -> Void
     let action: (LoginCommand, Credential) -> VKAction?
+    let solutions: (PasswordFinding) -> [VKAction]
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -136,10 +250,10 @@ struct PasswordFindingsPage: View {
                         Divider()
                             .padding(VKSpace.inset)
                         VKSelectableRows(sections: sections, selection: selection, onSelect: onShow) { finding, _ in
-                            PasswordFindingRow(finding: finding, website: action(.openWebsite, finding.login),
-                                               edit: action(.edit, finding.login))
+                            PasswordFindingRow(finding: finding, buttons: finding.buttons(solutions(finding), action))
                         } menu: { finding in
                             Button("Show Login", systemImage: "key") { onShow(finding) }
+                            VKActionMenuItems(actions: solutions(finding))
                             VKActionMenuItems(actions: LoginCommand.allCases.compactMap { action($0, finding.login) })
                         }
                     }
@@ -227,8 +341,7 @@ private struct PasswordCheckStatusView: View {
 
 private struct PasswordFindingRow: View {
     let finding: PasswordFinding
-    let website: VKAction?
-    let edit: VKAction?
+    let buttons: [VKAction]
 
     var body: some View {
         LoginRow(credential: finding.login, accountAlignment: .leading) {} trailing: {
@@ -237,23 +350,69 @@ private struct PasswordFindingRow: View {
                     .font(.callout)
                     .fontWeight(.regular)
                     .foregroundStyle(.secondary)
-                    .fixedSize()
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: finding.hasAddress ? VKLayout.addressWidth : nil, alignment: .trailing)
+                    .fixedSize(horizontal: !finding.hasAddress, vertical: true)
+                    .help(finding.hasAddress ? finding.detail : "")
                 HStack(spacing: 0) {
-                    if let website {
-                        button(website)
-                    } else {
-                        // So that the words before it end at one edge in all rows.
+                    if buttons.count < 2 {
+                        // So that the words before them end at one edge.
                         Color.clear.frame(width: VKLayout.iconButton, height: VKLayout.iconButton)
                     }
-                    if let edit { button(edit) }
+                    ForEach(buttons) { action in
+                        VKIconButton(title: action.title, systemImage: action.systemImage, shortcut: action.shortcut,
+                                     action: action.perform)
+                    }
                 }
             }
             .padding(.trailing, VKLayout.rowEndPadding(for: VKLayout.iconButton))
         }
     }
+}
 
-    private func button(_ action: VKAction) -> some View {
-        VKIconButton(title: action.title, systemImage: action.systemImage, shortcut: action.shortcut, action: action.perform)
+/// Every address that would change, before it does.
+struct SecureWebsitesView: View {
+    let websites: [InsecureWebsite]
+    let onChange: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            // A list cuts a long footer off after one line.
+            Form {
+                Section {
+                    ForEach(websites, id: \.self) { website in
+                        LabeledContent {
+                            Text(verbatim: website.secure.hidingUserInfo)
+                                .textSelection(.enabled)
+                        } label: {
+                            Text(verbatim: website.address.hidingUserInfo)
+                                .foregroundStyle(.secondary)
+                        }
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    }
+                } footer: {
+                    Text("VaultKeep does not ask the websites whether they support it. If one does not open any more, choose Undo, or edit the login. Chrome does not fill a login with an https address on an http page.")
+                        .vkFooter()
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Use HTTPS")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", role: .cancel) { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Change \(websites.count.formatted()) Websites") {
+                        onChange()
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .frame(width: VKLayout.editorWidth, height: VKLayout.tagsHeight)
     }
 }
 #endif

@@ -34,6 +34,51 @@ import VaultPlatform
         }
     }
 
+    // MARK: One-time codes
+
+    private func codes(_ search: String = "") -> [[String]] {
+        LoginCode.sections(vault.items, search: search).map { $0.items.map(\.login.title.value) }
+    }
+
+    @Test func theCodesPageHasFavoritesFirstAndUnusableSecretsLast() throws {
+        let code = "JBSWY3DPEHPK3PXP"
+        vault.add(CredentialDraft(title: "Zoo", username: "a", password: "p", totpSecret: code, favorite: true))
+        vault.add(CredentialDraft(title: "Bank", username: "linh", password: "p", totpSecret: code))
+        vault.add(CredentialDraft(title: "Attic", username: "a", password: "p", totpSecret: code, archived: true))
+        vault.add(CredentialDraft(title: "Alarm", username: "a", password: "p", totpSecret: "not a secret!"))
+
+        #expect(codes() == [["Zoo"], ["Bank", "Mail"], ["Alarm"]])
+        #expect(codes("linh") == [["Bank", "Mail"]])
+        #expect(codes("zoo") == [["Zoo"]])
+        #expect(codes("attic").isEmpty && codes("router").isEmpty)
+    }
+
+    // MARK: A copy of an item
+
+    @Test func aCopyStartsWithTheValuesButNotTheCodeOfTheFirst() throws {
+        var draft = CredentialDraft(try item("Mail"))
+        draft.password = "pw2"
+        try vault.update(item("Mail").id, to: draft)
+        let mail = try item("Mail"), copy = CredentialDraft.copy(of: mail)
+        #expect(copy.title == "Mail copy" && copy.username == "linh" && copy.password == "pw2" && copy.tags == ["home"])
+        #expect(copy.urls == ["https://mail.example"] && copy.totpSecret.isEmpty)
+        #expect(CredentialEditorView.leftBehind(by: mail) == "The one-time code and old passwords are not copied.")
+
+        let added = vault.add(copy)
+        #expect(added.passwordHistory.isEmpty && added.id != mail.id)
+        #expect(try item("Mail") == mail)
+    }
+
+    @Test func aCopyOfACardFromTheArchiveIsInUse() throws {
+        let copy = CredentialDraft.copy(of: try item("Old Card"))
+        #expect(copy.kind == .card && copy.card.number == Self.visa && !copy.archived)
+        #expect(CredentialEditorView.leftBehind(by: try item("Old Card")) == nil)
+    }
+
+    @Test func theTagsListCountsTheArchiveToo() {
+        #expect(TagUse.all(in: vault.items) == [TagUse(tag: "home", count: 2), TagUse(tag: "old", count: 1)])
+    }
+
     // MARK: Filter and search
 
     @Test func eachFilterShowsItsItemsAndOnlyTheArchiveShowsArchivedOnes() {

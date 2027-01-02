@@ -122,7 +122,8 @@ function isWebURL(url) {
 /** URL of the frame a content-script message came from, refusing frames not same-origin with their tab. */
 function frameURL(sender) {
   const url = sender.url;
-  if (!sender.tab || !url || !isWebURL(url)) throw new VaultKeepError('unsupported-page');
+  // A sandboxed page has the address of its host and none of its rights.
+  if (!sender.tab || !url || !isWebURL(url) || sender.origin === 'null') throw new VaultKeepError('unsupported-page');
   if (sender.frameId !== 0) {
     const top = sender.tab.url;
     if (!top || !isWebURL(top) || new URL(top).origin !== new URL(url).origin) throw new VaultKeepError('cross-origin-frame');
@@ -475,7 +476,10 @@ const handlers = {
   // From content scripts; the URL is the sender's frame.
   'list': async (_m, sender) => ({ logins: (await logins(frameURL(sender))).map(summary) }),
   'credentials': async (m, sender) => {
-    const l = await login(frameURL(sender), m.id);
+    const url = frameURL(sender);
+    const l = await login(url, m.id);
+    // For the app's list of what was used last. An older app does not know this, and the fill does not wait for it.
+    call('used-login', { id: m.id, url }).catch(() => {});
     return { username: l.username, password: l.password };
   },
   // What tells the cards apart. The app never sends a number for this.

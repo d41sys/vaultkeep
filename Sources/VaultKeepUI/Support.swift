@@ -75,9 +75,9 @@ enum ErrorText {
             switch error {
             case .damagedArchive: return "This file is damaged or not a .1pux file. \(again)"
             case .noItems: return "No item in this .1pif file can be read. \(again)"
-            case .noDataFile: return "This folder has no data.1pif file in it. Pick the .1pif file or folder 1Password 7 exported."
+            case .noDataFile: return "This folder has no data.1pif file in it. Pick the .1pif file or folder 1Password 7 exported. From Dashlane, pick the ZIP file, or the CSV files in the folder one at a time."
             case .encrypted: return "This file is encrypted. VaultKeep imports the .1pux file as 1Password exports it, without a password."
-            case .notAnExport: return "This ZIP file has no 1Password data in it. Pick the .1pux file 1Password exported. From Bitwarden, export a .json file. From Safari, open the ZIP file and pick Passwords.csv in it."
+            case .notAnExport: return "This ZIP file has no data of 1Password, Proton Pass or Dashlane in it. Pick the .1pux file 1Password exported, or the .zip file of Proton Pass or Dashlane. From Bitwarden, export a .json file. From Safari, open the ZIP file and pick Passwords.csv in it."
             case .damagedData: return "The data in this file is damaged. \(again)"
             case .tooLarge:
                 return "This file is too large. The limit is \(LoginImport.onePasswordDataLimit / 1_048_576) MB of data, not counting attached files."
@@ -90,9 +90,36 @@ enum ErrorText {
             switch error {
             case .encrypted:
                 return "This Bitwarden export is encrypted. Export again and choose .json as the file format, not .json (Encrypted). That file shows your passwords to anyone who opens it, so delete it after the import."
-            case .damaged: return "This .json file is damaged or cut short. Export it from Bitwarden again."
-            case .notAnExport: return "This .json file has no Bitwarden items in it. Pick the .json file Bitwarden exported."
+            case .damaged: return "This .json file is damaged or cut short. Export it again."
+            case .notAnExport: return "This .json file has no items of Bitwarden or Proton Pass in it. Pick the file the program exported."
             case .tooLarge: return "This file is too large. The limit is \(LoginImport.bitwardenDataLimit / 1_048_576) MB."
+            case .tooManyItems:
+                return "This file has too many items. The limit is \(LoginImport.rowLimit.formatted())."
+            }
+        case let error as ProtonPassFileError:
+            switch error {
+            case .encrypted:
+                return "This Proton Pass export is encrypted. Export again and choose ZIP without encryption as the file format. That file shows your passwords to anyone who opens it, so delete it after the import."
+            case .damaged: return "This file is damaged or cut short. Export it from Proton Pass again."
+            case .noItems: return "This Proton Pass export has no items in it. Choose at least one vault with items when you export."
+            case .tooLarge:
+                return "This file is too large. The limit is \(LoginImport.protonPassDataLimit / 1_048_576) MB of data, not counting attached files."
+            case .tooManyItems:
+                return "This file has too many items. The limit is \(LoginImport.rowLimit.formatted())."
+            }
+        case let error as DashlaneFileError:
+            let again = "Export it from Dashlane again."
+            switch error {
+            case .encrypted:
+                return "This Dashlane export is encrypted. In Dashlane on the web, open Settings, choose Export data and then Export to CSV, and pick the ZIP file it saves. That file shows your passwords to anyone who opens it, so delete it after the import."
+            case .damaged(let file): return "“\(file)” in this ZIP file is damaged or cut short. \(again)"
+            case .notText(let file): return "“\(file)” in this ZIP file is not UTF-8 text. \(again)"
+            case .badQuotes(let file, let row):
+                return "Row \(row) of “\(file)” in this ZIP file has a quotation mark that is not closed or not doubled, so the file cannot be read reliably. \(again)"
+            case .unknownColumns(let file): return "“\(file)” in this ZIP file does not have the columns of a Dashlane export. Pick the ZIP file Dashlane saved."
+            case .noItems: return "This Dashlane export has no items in it."
+            case .tooLarge(let file):
+                return "“\(file)” in this ZIP file is too large. The limit is \(LoginImport.byteLimit / 1_048_576) MB for each file in it."
             case .tooManyItems:
                 return "This file has too many items. The limit is \(LoginImport.rowLimit.formatted())."
             }
@@ -120,7 +147,7 @@ enum ErrorText {
             case .keyFileTooLarge: return "This key file is too large. The limit is \(KeePassKeyFile.maxBytes / 1_048_576) MB."
             }
         case let error as ImportError:
-            let supported = "VaultKeep imports KeePass’s .kdbx files, 1Password’s .1pux and .1pif files, Bitwarden’s .json file, the CSV file exported by \(ImportSource.all.map(\.name).formatted(.list(type: .or))), and other CSV files whose first row names the columns."
+            let supported = "VaultKeep imports KeePass’s .kdbx files, 1Password’s .1pux and .1pif files, Bitwarden’s .json file, Proton Pass’s .zip and .json files, Dashlane’s .zip file and the CSV files in it, the CSV file exported by \(ImportSource.all.map(\.name).formatted(.list(type: .or))), and other CSV files whose first row names the columns."
             switch error {
             case .tooLarge, .tooManyRows:
                 return "This file is too large. \(supported) The limit is \(LoginImport.byteLimit / 1_048_576) MB and \(LoginImport.rowLimit.formatted()) rows."
@@ -132,6 +159,8 @@ enum ErrorText {
             case .unknownColumns, .noHeader:
                 return "This file does not start with a row of column names, such as “title,website,username,password”, with its values separated by commas. \(supported)"
             }
+        case let error as KeptSearchProblem:
+            return error.message
         case let error as DraftError:
             switch error {
             case .empty: return "Enter at least a title, a username or a password."
@@ -388,12 +417,12 @@ struct LoginOrderPicker: View {
 }
 
 extension [Credential] {
-    /// The logins that match, those whose title starts with the query first.
-    func matching(_ query: SearchQuery) -> [Credential] {
+    /// The logins that match, those whose title starts with the words of the search first.
+    func matching(_ query: ItemSearch) -> [Credential] {
         guard !query.isEmpty else { return self }
         var named: [Credential] = [], others: [Credential] = []
         for login in self where login.matches(query) {
-            if login.titleStarts(with: query) { named.append(login) } else { others.append(login) }
+            if login.titleStarts(with: query.words) { named.append(login) } else { others.append(login) }
         }
         return named + others
     }
@@ -408,10 +437,11 @@ extension CredentialDraft {
         func take<V>(_ field: WritableKeyPath<CredentialDraft, V>, isSame: (V, V) -> Bool) {
             if !isSame(edited[keyPath: field], original[keyPath: field]) { result[keyPath: field] = self[keyPath: field] }
         }
-        func take<V: Equatable>(_ field: WritableKeyPath<CredentialDraft, V>) { take(field, isSame: ==) }
+        func take(_ field: WritableKeyPath<CredentialDraft, String>) { take(field) { $0.hasSameBytes(as: $1) } }
         take(\.title); take(\.urls) { $0.hasSameBytes(as: $1) }; take(\.notes)
-        take(\.username) { $0.hasSameBytes(as: $1) }; take(\.password) { $0.hasSameBytes(as: $1) }
-        take(\.totpSecret); take(\.customFields); take(\.tags); take(\.favorite); take(\.archived)
+        take(\.username); take(\.password); take(\.totpSecret)
+        take(\.customFields) { $0.hasSameBytes(as: $1) }; take(\.tags) { $0.hasSameBytes(as: $1) }
+        take(\.favorite, isSame: ==); take(\.archived, isSame: ==)
         take(\.card.holder); take(\.card.number); take(\.card.expiry); take(\.card.code); take(\.card.pin)
         return result
     }
@@ -562,6 +592,8 @@ struct SecretText: View {
 /// A password entry with a reveal toggle.
 struct RevealableField: View {
     let title: String
+    /// What VoiceOver and the button call it, where the title is only a placeholder.
+    var spokenTitle: String?
     @Binding var text: String
     /// The text as it is written while it can be seen, where that differs: a card number in groups.
     var shown: Binding<String>?
@@ -569,7 +601,10 @@ struct RevealableField: View {
     @State private var revealed = false
 
     /// Within a sentence. A name such as PIN stays as it is.
-    private var name: String { title == title.uppercased() ? title : title.lowercased() }
+    private var name: String {
+        let title = spokenTitle ?? title
+        return title == title.uppercased() ? title : title.lowercased()
+    }
 
     var body: some View {
         Group {
@@ -579,7 +614,7 @@ struct RevealableField: View {
                 SecureField(title, text: $text).plainTextEntry()
             }
         }
-        .vkField(title) { RevealButton(label: name, isRevealed: $revealed) }
+        .vkField(spokenTitle ?? title) { RevealButton(label: name, isRevealed: $revealed) }
     }
 }
 
@@ -680,36 +715,69 @@ extension [String] {
 }
 
 struct CustomFieldsEditor: View {
-    @Binding var fields: [CustomField]
-    /// Called with text copied from a secret field.
-    let onCopy: (String) -> Bool
-    @FocusState private var focused: Int?
+    @Binding var draft: CredentialDraft
+    let model: AppModel
+    let status: VKStatus
+    @FocusState private var focused: Part?
+    /// How often a field was removed. Each makes the rows new, so that a shown secret does not pass its place to the next.
+    @State private var removals = 0
+
+    private enum Part: Hashable {
+        case name(Int), value(Int)
+    }
 
     var body: some View {
+        let fields = draft.customFields
         ForEach(Array(fields.indices), id: \.self) { index in
-            let field = $fields.element(index, default: CustomField(name: "", value: ""))
-            VStack(alignment: .leading, spacing: VKSpace.xs) {
+            let field = $draft.customFields.element(index, default: CustomField(name: "", value: ""))
+            // Of several values, each is called by its name.
+            let spokenTitle = field.wrappedValue.name.allSatisfy(\.isWhitespace) ? "Value" : field.wrappedValue.name
+            // Closer than one field is to the next.
+            VStack(alignment: .leading, spacing: VKSpace.xxs) {
                 HStack(spacing: VKSpace.sm) {
                     TextField("Name", text: field.name)
-                        .focused($focused, equals: index)
+                        .focused($focused, equals: .name(index))
                         .vkField("Name") {
                             VKIconButton(title: "Remove field", systemImage: "minus.circle") {
-                                if fields.indices.contains(index) { fields.remove(at: index) }
+                                guard draft.customFields.indices.contains(index) else { return }
+                                draft.customFields.remove(at: index)
+                                removals += 1
                             }
                         }
                     Toggle("Secret", isOn: field.isSecret)
                         .fixedSize()
                 }
                 if field.wrappedValue.isSecret {
-                    RevealableField(title: "Value", text: field.value, onCopy: onCopy)
+                    RevealableField(title: "Value", spokenTitle: spokenTitle, text: field.value) { model.copy($0) }
+                        .focused($focused, equals: .value(index))
                 } else {
-                    TextField("Value", text: field.value).plainTextEntry().vkField("Value")
+                    TextField("Value", text: field.value)
+                        .plainTextEntry()
+                        .focused($focused, equals: .value(index))
+                        .vkField(spokenTitle)
                 }
             }
+            .id([removals, index])
         }
+        #if os(macOS)
+        HStack(spacing: VKSpace.xs) { buttons }
+        #else
+        buttons
+        #endif
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
         AddEntryButton(title: "Add Field") {
-            fields.append(CustomField(name: "", value: ""))
-            Task { focused = fields.indices.last }
+            draft.customFields.append(CustomField(name: "", value: ""))
+            Task { focused = draft.customFields.indices.last.map(Part.name) }
+        }
+        // A card has fields of its own.
+        if draft.kind != .card {
+            AddFieldsMenu(draft: $draft, model: model, status: status) { first in
+                // The names are there, so the first value is what to type.
+                Task { focused = .value(first) }
+            }
         }
     }
 }
@@ -718,41 +786,61 @@ struct CustomFieldsEditor: View {
 struct TOTPCodeView: View {
     let totp: TOTP
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.vkAccent) private var accent
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
+        TimelineView(TOTP.clock) { context in
             let code = totp.code(at: context.date)
             let remaining = totp.remaining(at: context.date)
-            let progress = max(0, min(1, Double(remaining) / Double(max(totp.period, 1))))
-            let isEnding = remaining <= 5
 
             HStack(spacing: VKSpace.xs) {
                 Text(groupedCode(code))
                     .font(.title3.monospaced().weight(.semibold))
                     .contentTransition(.numericText())
                     .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: code)
-                HStack(spacing: VKSpace.xxs) {
-                    ZStack {
-                        Circle()
-                            .stroke(VKSurface.hover, lineWidth: 2.5)
-                        Circle()
-                            .trim(from: 0, to: progress)
-                            .stroke(isEnding ? .red : accent.swatchColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                            .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: remaining)
-                    }
-                    .frame(width: 14, height: 14)
-                    Text("\(remaining)s")
-                        .font(.callout.monospacedDigit())
-                        .contentTransition(.numericText(countsDown: true))
-                        .foregroundStyle(isEnding ? VKTextColor.danger : Color.secondary)
-                        // Two digits' room, so that the code does not move at nine seconds.
-                        .frame(minWidth: VKSpace.xl, alignment: .trailing)
-                }
-                .accessibilityElement()
-                .accessibilityLabel("\(remaining) seconds left")
+                TOTPCountdown(remaining: remaining, period: totp.period)
             }
         }
+    }
+}
+
+/// The time a code still has: a ring that empties, and the seconds.
+struct TOTPCountdown: View {
+    let remaining: Int
+    let period: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.vkAccent) private var accent
+
+    var body: some View {
+        let isEnding = remaining <= TOTP.endingSeconds
+        HStack(spacing: VKSpace.xxs) {
+            ZStack {
+                Circle()
+                    .stroke(VKSurface.hover, lineWidth: 2.5)
+                Circle()
+                    .trim(from: 0, to: max(0, min(1, Double(remaining) / Double(period))))
+                    .stroke(isEnding ? .red : accent.swatchColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .animation(VKMotion.numberRoll(reduceMotion: reduceMotion), value: remaining)
+            }
+            .frame(width: 14, height: 14)
+            Text("\(remaining)s")
+                .font(.callout.monospacedDigit())
+                .contentTransition(.numericText(countsDown: true))
+                .foregroundStyle(isEnding ? VKTextColor.danger : Color.secondary)
+                // Two digits' room, so that the code does not move at nine seconds.
+                .frame(minWidth: VKSpace.xl, alignment: .trailing)
+        }
+        .accessibilityElement()
+        .accessibilityLabel("\(remaining) seconds left")
+    }
+}
+
+extension TOTP {
+    /// A code is about to change when it has no more than this left.
+    static let endingSeconds = 5
+
+    /// Ticks as each second begins, which is when a code changes.
+    static var clock: PeriodicTimelineSchedule {
+        .init(from: Date(timeIntervalSince1970: Date.now.timeIntervalSince1970.rounded(.down)), by: 1)
     }
 }

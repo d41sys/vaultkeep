@@ -39,7 +39,13 @@ public struct LoginBatch: Sendable {
         /// All the values of the login from now on.
         public var draft: CredentialDraft
         /// The old passwords to add.
-        public var oldPasswords: [PasswordHistoryEntry] = []
+        public var oldPasswords: [PasswordHistoryEntry]
+
+        public init(id: UUID, draft: CredentialDraft, oldPasswords: [PasswordHistoryEntry] = []) {
+            self.id = id
+            self.draft = draft
+            self.oldPasswords = oldPasswords
+        }
     }
 
     public var added: [New]
@@ -67,6 +73,11 @@ public struct VaultIdentity: Codable, Sendable {
     public var vaultID: UUID
     public var vaultKey: Data
     public var passwordKey: Versioned<PasswordWrappedKey>
+
+    /// Throws `wrongPasswordOrCorrupted` if `password` is not the master password. Slow: it derives the key.
+    public func check(password: String) throws {
+        guard try passwordKey.value.unwrap(password: password).rawData == vaultKey else { throw VaultError.wrongPasswordOrCorrupted }
+    }
 }
 
 /// What a user can check a vault file by: the last change, by its own time stamps, and the number of items outside
@@ -112,13 +123,15 @@ public final class UnlockedVault {
                              records: [:], recordSequence: [:], sequence: 0, hasUnsavedChanges: true)
     }
 
-    /// An empty replica of a paired device's vault, with this device's own clock node. Records arrive by sync.
-    public static func join(_ identity: VaultIdentity) -> UnlockedVault {
+    /// An empty replica of a paired device's vault, with this device's own clock node. Records arrive by sync. They are
+    /// numbered from the current time: this device may have held the vault before, and its other peers know the numbers
+    /// it had then.
+    public static func join(_ identity: VaultIdentity, now: Date = Date()) -> UnlockedVault {
         var clock = HybridClock()
         clock.observe(identity.passwordKey.stamp)
         return UnlockedVault(vaultID: identity.vaultID, key: SymmetricKey(data: identity.vaultKey),
-                             passwordKey: identity.passwordKey, clock: clock,
-                             records: [:], recordSequence: [:], sequence: 0, hasUnsavedChanges: true)
+                             passwordKey: identity.passwordKey, clock: clock, records: [:], recordSequence: [:],
+                             sequence: UInt64(max(now.timeIntervalSince1970, 0) * 1000), hasUnsavedChanges: true)
     }
 
     public var identity: VaultIdentity {
@@ -355,8 +368,10 @@ public final class UnlockedVault {
 
     /// A new entry for the list of generated passwords, for `VaultStore.save(_:adding:)`. It is not in the list until
     /// it is written, so one that cannot be stored leaves no trace.
-    func newGeneratedPassword(_ password: String, site: String) -> GeneratedPassword {
-        GeneratedPassword(id: UUID(), password: password, site: site, stamp: clock.now())
+    /// `site` is nil for one made in the app.
+    func newGeneratedPassword(_ password: String, site: String?) -> GeneratedPassword {
+        GeneratedPassword(id: UUID(), password: password, site: site ?? "", stamp: clock.now(),
+                          madeInApp: site == nil ? true : nil)
     }
 
     public func serialized() throws -> Data { try serialized(adding: nil) }
@@ -390,8 +405,7 @@ public final class UnlockedVault {
     /// the main actor.
     public static func passwordChange(of identity: VaultIdentity, from current: String, to new: String,
                                       kdf: KDFParams = .standard()) throws -> PasswordChange {
-        guard try identity.passwordKey.value.unwrap(password: current).rawData == identity.vaultKey
-        else { throw VaultError.wrongPasswordOrCorrupted }
+        try identity.check(password: current)
         let replica = join(identity)
         try replica.changePassword(to: new, kdf: kdf)
         return PasswordChange(replacing: identity.passwordKey, new: replica.passwordKey)
@@ -409,6 +423,21 @@ public final class UnlockedVault {
         hasUnsavedChanges = true
         return true
     }
+
+    // MARK: Local data
+
+    /// `data` for a place outside the vault file that stays on this device, readable only with the vault open. `purpose`
+    /// says what it is, so that one kind cannot be passed off as another.
+    public func seal(_ data: Data, for purpose: String) throws -> Data {
+        try AES.GCM.seal(data, using: key, authenticating: localData(purpose)).combined!
+    }
+
+    /// What `seal` was given, or nil if it was another vault or another purpose, or the data is damaged.
+    public func open(_ sealed: Data, for purpose: String) -> Data? {
+        try? AES.GCM.open(AES.GCM.SealedBox(combined: sealed), using: key, authenticating: localData(purpose))
+    }
+
+    private func localData(_ purpose: String) -> Data { Data("vaultkeep.local.v1|\(vaultID.uuidString)|\(purpose)".utf8) }
 
     // MARK: Credentials
 
@@ -535,7 +564,10 @@ public final class UnlockedVault {
         }
         if let edits = batch.edits {
             for id in edits.ids {
-                if let item = edited(id, by: edits, stamp: stamp) { store(item) }
+                if let item = edited(id, by: edits, stamp: stamp) {
+                    clock.observe(item.lastModified)
+                    store(item)
+                }
             }
         }
         return batch.added.map { add($0, stamp: stamp) } + others
@@ -560,7 +592,13 @@ public final class UnlockedVault {
             let id = entry.login.id
             clock.observe(entry.login.lastModified)
             if let own = records[id] {
-                records[id] = own.merged(with: entry.login)
+                let merged = own.merged(with: entry.login)
+                if merged != own, entry.sequence <= told {
+                    store(merged)
+                    unsaved = true
+                    continue
+                }
+                records[id] = merged
             } else if entry.sequence <= told {
                 // A peer may have been told a number as high already: it gets a new one, which has to be saved.
                 store(entry.login)

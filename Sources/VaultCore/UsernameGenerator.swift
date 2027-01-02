@@ -27,7 +27,7 @@ public enum UsernameGenerator {
         var domain = domain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if domain.hasPrefix("@") { domain.removeFirst() }
         guard isDomain(domain) else { throw .invalidDomain }
-        guard !publicProviders.contains(domain) else { throw .publicProvider(domain) }
+        guard !isPublicProvider(domain) else { throw .publicProvider(domain) }
         return "\(tag(website: website))@\(domain)"
     }
 
@@ -52,7 +52,7 @@ public enum UsernameGenerator {
     /// The domain at which `items` have the most different names, if these are enough to take it for the person's own.
     public static func usualDomain(in items: [Credential]) -> String? {
         let addresses = Set(addresses(in: items).map { "\($0.name.lowercased())@\($0.domain)" })
-        let domains = addresses.compactMap { parts(of: $0)?.domain }.filter { !publicProviders.contains($0) }
+        let domains = addresses.compactMap { parts(of: $0)?.domain }.filter { !isPublicProvider($0) }
         return mostFrequent(domains).flatMap { $0.count >= 3 ? $0.value : nil }
     }
 
@@ -99,10 +99,17 @@ public enum UsernameGenerator {
         }
     }
 
+    /// Some have a domain for each country, such as "hotmail.co.uk".
+    private static func isPublicProvider(_ domain: String) -> Bool {
+        let labels = domain.split(separator: ".")
+        return publicProviders.contains(domain)
+            || ["gmail", "outlook", "hotmail", "live", "msn", "yahoo", "ymail", "gmx", "yandex"].contains(labels[0])
+            && (labels.count == 2 || labels.count == 3 && labels[2].count == 2 && URLMatcher.secondLevelNames.contains(labels[1]))
+    }
+
     private static let publicProviders: Set<String> = [
-        "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "icloud.com", "me.com", "mac.com",
-        "yahoo.com", "ymail.com", "proton.me", "protonmail.com", "pm.me", "aol.com", "gmx.com", "gmx.de", "gmx.net", "web.de",
-        "mail.com", "mail.ru", "yandex.com", "yandex.ru", "zoho.com", "fastmail.com", "tuta.com", "tutanota.com", "qq.com",
-        "163.com", "126.com", "naver.com",
+        "googlemail.com", "icloud.com", "me.com", "mac.com", "proton.me", "protonmail.com", "pm.me", "aol.com", "web.de",
+        "mail.com", "mail.ru", "zoho.com", "fastmail.com", "tuta.com", "tutanota.com", "qq.com", "163.com", "126.com",
+        "naver.com",
     ]
 }

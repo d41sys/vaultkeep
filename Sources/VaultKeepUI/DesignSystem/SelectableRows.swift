@@ -5,6 +5,8 @@ import SwiftUI
 /// Rows that stand together, under a title or, without one, below a line.
 struct VKRowSection<Item: Identifiable> {
     var title: String?
+    /// At the end of the title's line, with what it does for its tooltip.
+    var button: (title: String, help: String, action: () -> Void)?
     let items: [Item]
 }
 
@@ -34,7 +36,7 @@ struct VKSelectableRows<Item: Identifiable, Row: View, Menu: View>: View {
     /// What stands below one another. One `ForEach` has all of it: with one for each section, a lazy stack goes on
     /// showing a row that moved to another section as it was before, with the highlight on it.
     private struct Entry: Identifiable {
-        enum Content { case title(String, isFirst: Bool), line, item(Item, index: Int, of: [Item]) }
+        enum Content { case title(String, of: VKRowSection<Item>, isFirst: Bool), line, item(Item, index: Int, of: [Item]) }
         let id: VKRowID<Item.ID>
         let content: Content
     }
@@ -42,7 +44,7 @@ struct VKSelectableRows<Item: Identifiable, Row: View, Menu: View>: View {
     private var entries: [Entry] {
         sections.enumerated().flatMap { number, section in
             let header: [Entry] = if let title = section.title {
-                [Entry(id: .header(number), content: .title(title, isFirst: number == 0))]
+                [Entry(id: .header(number), content: .title(title, of: section, isFirst: number == 0))]
             } else if number > 0 {
                 [Entry(id: .header(number), content: .line)]
             } else {
@@ -83,15 +85,23 @@ struct VKSelectableRows<Item: Identifiable, Row: View, Menu: View>: View {
 
     @ViewBuilder private func view(of entry: Entry) -> some View {
         switch entry.content {
-        case .title(let title, let isFirst):
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .padding(.horizontal, VKSpace.inset)
-                .padding(.top, isFirst ? 0 : VKSpace.xs)
-                .frame(height: VKLayout.sectionTitleHeight + (isFirst ? 0 : VKSpace.xs))
-                .accessibilityAddTraits(.isHeader)
+        case .title(let title, let section, let isFirst):
+            HStack(spacing: VKSpace.xs) {
+                Text(title)
+                    .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                if let button = section.button {
+                    Spacer(minLength: 0)
+                    Button(button.title, action: button.action)
+                        .buttonStyle(VKTextButtonStyle())
+                        .help(button.help)
+                }
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, VKSpace.inset)
+            .padding(.top, isFirst ? 0 : VKSpace.xs)
+            .frame(height: VKLayout.sectionTitleHeight + (isFirst ? 0 : VKSpace.xs))
         case .line:
             Divider().padding(VKSpace.inset)
         case .item(let item, let index, let items):

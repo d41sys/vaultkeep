@@ -45,7 +45,9 @@ public final class CommandCoordinator {
                 now: @escaping @MainActor () -> ContinuousClock.Instant = { .now },
                 sleep: @escaping @MainActor (ContinuousClock.Instant) async -> Void = {
                     try? await Task.sleep(until: $0, clock: .continuous)
-                }) {
+                },
+                keptSearches: @escaping @MainActor () -> [KeptSearch] = { [] },
+                configure: @escaping @Sendable (URLSessionConfiguration) -> Void = { _ in }) {
         self.socketPath = socketPath
         self.defaults = defaults
         self.authentication = authentication
@@ -59,7 +61,8 @@ public final class CommandCoordinator {
                 }
                 return ask(request, answer)
             },
-            now: now, sleep: sleep)
+            now: now, sleep: sleep, codesElsewhere: { defaults.codesElsewhere },
+            keptSearches: keptSearches, configure: configure)
     }
 
     /// Listens if access is on. Call again to retry after `serverError`.
@@ -107,7 +110,7 @@ public final class CommandCoordinator {
         guard !pending.isAuthenticating else { return }
         pendingApproval?.isAuthenticating = true
         let reason = pending.request.coversSession
-            ? "let this terminal session read your items, including notes and cards, and change your logins"
+            ? "let this terminal session read your items, including notes and cards, and change them"
             : "answer one vaultkeep command"
         authenticating = Task { [authentication] in
             let allowed = await authentication.confirm(reason)

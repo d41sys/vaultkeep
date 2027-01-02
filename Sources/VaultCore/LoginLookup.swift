@@ -50,6 +50,14 @@ public enum LoginField: Codable, Equatable, Sendable {
         }
     }
 
+    /// Whether only a card has it.
+    public var isOfCard: Bool {
+        switch self {
+        case .holder, .number, .expiry, .code, .pin: true
+        default: false
+        }
+    }
+
     /// What `copy` takes of an item if no field is named.
     public static func main(of kind: ItemKind) -> LoginField {
         switch kind {
@@ -100,9 +108,54 @@ extension UnlockedVault {
         guard !forValue else { throw .needsKind }
         return other
     }
+
+    /// The one item `name` means for a command that moves it. One that is elsewhere goes before one of the same name that
+    /// is in `place` already. No kind goes before another here: what is deleted must be clear.
+    public func item(_ name: LoginName, toMoveTo place: ItemPlace) throws(CommandError) -> Credential {
+        let named = items.filter { name.kind == nil || $0.kind == name.kind }
+        let elsewhere = switch place {
+        case .archive: named.filter { !$0.archived.value }
+        case .list: named.filter(\.archived.value)
+        case .recentlyDeleted: named
+        }
+        do { return try elsewhere.login(name) } catch {
+            guard error == .noSuchLogin else { throw error }
+        }
+        do { return try named.login(name) } catch { throw error == .noSuchLogin ? .noSuchItem : error }
+    }
 }
 
-/// The values a command gives a login. A nil one is left as it is, and empty in a new login.
+/// The values a command gives a card. A nil one is left as it is.
+public struct CardChanges: Codable, Equatable, Sendable {
+    public var holder: String?
+    public var number: String?
+    public var expiry: String?
+    public var code: String?
+    public var pin: String?
+
+    public init(holder: String? = nil, number: String? = nil, expiry: String? = nil, code: String? = nil, pin: String? = nil) {
+        self.holder = holder; self.number = number; self.expiry = expiry; self.code = code; self.pin = pin
+    }
+
+    static var fields: [(new: KeyPath<CardChanges, String?>, saved: WritableKeyPath<CardDetails, String>, name: LoginField)] {
+        [(\.holder, \.holder, .holder), (\.number, \.number, .number), (\.expiry, \.expiry, .expiry),
+         (\.code, \.code, .code), (\.pin, \.pin, .pin)]
+    }
+}
+
+/// A custom field a command sets. Its keys are what `--fields-stdin` takes, and those that `get --json` prints.
+public struct NewField: Codable, Equatable, Sendable {
+    public var name: String
+    public var value: String
+    /// For a field that is new, which is secret if this is nil. One that is there stays as it is.
+    public var secret: Bool?
+
+    public init(name: String, value: String, secret: Bool? = nil) {
+        self.name = name; self.value = value; self.secret = secret
+    }
+}
+
+/// The values a command gives an item. A nil one is left as it is, and empty in a new item.
 public struct LoginChanges: Codable, Equatable, Sendable {
     public var title: String?
     public var username: String?
@@ -111,11 +164,37 @@ public struct LoginChanges: Codable, Equatable, Sendable {
     public var password: String?
     public var notes: String?
     public var totpSecret: String?
+    public var card: CardChanges?
+    /// Each name once, and none that is in `removedFields`.
+    public var custom: [NewField]?
+    public var removedFields: [String]?
 
     public init(title: String? = nil, username: String? = nil, urls: [String]? = nil, tags: [String]? = nil,
-                password: String? = nil, notes: String? = nil, totpSecret: String? = nil) {
+                password: String? = nil, notes: String? = nil, totpSecret: String? = nil, card: CardChanges? = nil) {
         self.title = title; self.username = username; self.urls = urls; self.tags = tags
         self.password = password; self.notes = notes; self.totpSecret = totpSecret
+        self.card = card
+    }
+
+    /// The fields that are given and stay, in the order they are named to the user.
+    public var fields: [LoginField] {
+        let given: [LoginField?] = [
+            title.map { _ in .title }, username.map { _ in .username }, password.map { _ in .password },
+            urls.map { _ in .urls }, tags.map { _ in .tags },
+        ] + CardChanges.fields.map { field in card?[keyPath: field.new].map { _ in field.name } } + [
+            notes.map { _ in .notes }, totpSecret.map { _ in .totpSecret },
+        ] + (custom ?? []).map { .custom($0.name) }
+        return given.compactMap(\.self)
+    }
+
+    /// Whether an item of `kind` has every field that is given.
+    public func fit(_ kind: ItemKind) -> Bool {
+        fields.allSatisfy { field in
+            switch field {
+            case .title, .tags, .notes, .custom: true
+            default: kind == (field.isOfCard ? .card : .login)
+            }
+        }
     }
 
     /// `saved` with the given values, cleaned as the app's editor does it. The other values stay exactly as they are.
@@ -128,6 +207,20 @@ public struct LoginChanges: Codable, Equatable, Sendable {
         if let password { changed.password = password }
         if let notes { changed.notes = notes }
         if let totpSecret { changed.totpSecret = totpSecret }
+        for field in CardChanges.fields {
+            if let value = card?[keyPath: field.new] { changed.card[keyPath: field.saved] = value }
+        }
+        for field in custom ?? [] {
+            if let index = try changed.customFields.place(of: field.name) {
+                changed.customFields[index].value = field.value
+            } else {
+                changed.customFields.append(CustomField(name: field.name, value: field.value, isSecret: field.secret ?? true))
+            }
+        }
+        for name in removedFields ?? [] {
+            guard let index = try changed.customFields.place(of: name) else { throw .noValue }
+            changed.customFields.remove(at: index)
+        }
         let clean: CredentialDraft
         do {
             clean = try changed.cleaned(savedSecret: saved.totpSecret)
@@ -142,12 +235,24 @@ public struct LoginChanges: Codable, Equatable, Sendable {
         if urls != nil { changed.urls = clean.urls }
         if tags != nil { changed.tags = clean.tags }
         if totpSecret != nil { changed.totpSecret = clean.totpSecret }
+        for field in CardChanges.fields where card?[keyPath: field.new] != nil {
+            changed.card[keyPath: field.saved] = clean.card[keyPath: field.saved]
+        }
         // The check above can pass on a title taken from a website, which is not taken over unless one was given.
         // Only clearing the username can leave a login with none of the three.
         if username != nil, changed.title.isEmpty, changed.username.isEmpty, changed.password.isEmpty {
             throw .emptyLogin
         }
         return changed
+    }
+}
+
+private extension [CustomField] {
+    /// The one of this name, or nil. Which of two is meant cannot be told.
+    func place(of name: String) throws(CommandError) -> Int? {
+        let named = indices.filter { self[$0].name == name }
+        guard named.count <= 1 else { throw .severalFields }
+        return named.first
     }
 }
 
@@ -264,10 +369,17 @@ extension Credential {
 }
 
 extension UnlockedVault {
-    /// What a request that only reads is answered with.
-    public func answer(_ request: CommandRequest) throws(CommandError) -> CommandResponse {
+    /// What a request that only reads is answered with. `keptSearches` are those that `list` can name.
+    public func answer(_ request: CommandRequest, keptSearches: [KeptSearch] = []) throws(CommandError) -> CommandResponse {
         switch request {
-        case .list(let query, let url, let kind, let archived):
+        case .list(let query, let url, let kind, let inArchive, let name):
+            var kept: ItemSearch?
+            if let name {
+                guard let search = keptSearches.named(name) else { throw .noSuchSearch(keptSearches.map(\.name)) }
+                kept = ItemSearch(search.text)
+            }
+            // As its page in the app: words that ask for what is archived find nothing else.
+            let archived = inArchive || kept?.looksInArchive == true
             var found: [Credential]
             if let url, !archived {
                 found = credentials(matching: url)
@@ -276,15 +388,30 @@ extension UnlockedVault {
                 if let url { found = found.filter { $0.kind == .login && $0.fills(on: url) } }
             }
             if let kind { found = found.filter { $0.kind == kind } }
-            if let query = query.map(SearchQuery.init) { found = found.filter { $0.matches(query) } }
+            if let search = query.map({ ItemSearch($0) }) { found = found.filter { $0.matches(search) } }
+            if let kept { found = found.filter { $0.matches(kept) } }
             return .logins(found.map(CommandLogin.init))
         case .get(let name, let reveal):
             return .login(try item(name).details(reveal: reveal))
         case .field(let name, let field):
             return .values(try item(name, forValue: true).values(of: field))
+        case .values(let wanted):
+            var found: [String] = []
+            for (index, value) in wanted.enumerated() {
+                do {
+                    found.append(try item(value.item, forValue: true).values(of: value.field).joined(separator: "\n"))
+                } catch {
+                    return .valueFailed(index, error)
+                }
+            }
+            return .eachValue(found)
+        case .loginSecret(let urls, let username):
+            return try loginSecret(for: urls, username: username)
+        case .accessKey(let name):
+            return try accessKey(in: name)
         case .totp(let name):
             return .code(try credentials.login(name).currentCode())
-        case .status, .lock, .copy, .add, .edit:
+        case .status, .lock, .copy, .add, .edit, .move, .check:
             throw .badRequest
         }
     }

@@ -3,14 +3,21 @@ import UniformTypeIdentifiers
 import VaultCore
 import VaultPlatform
 
-/// Adds an item (`existing == nil`, starting from `prefill`, which says its kind) or edits one. `onSaved` receives the
-/// saved item's id.
+/// Adds an item (`existing == nil`, starting from `prefill`, which says its kind, or from a copy of `source`) or edits one.
+/// `onSaved` receives the saved item's id.
 struct CredentialEditorView: View {
     let model: AppModel
     let existingID: UUID?
     let onSaved: (UUID) -> Void
     /// What the form opened with; only fields the user changed from this are written on save.
     let original: CredentialDraft
+    /// What a copy leaves behind, or nil for anything but a copy of an item that has such a thing.
+    private let leftBehind: String?
+    private let isCopy: Bool
+    /// The fields of the saved item, or of the one that is copied.
+    private let savedFields: [CustomField]
+    /// Whether a lock closed this form before.
+    private let isBroughtBack: Bool
 
     @Environment(\.dismiss) private var dismiss
     @State private var draft: CredentialDraft
@@ -18,7 +25,10 @@ struct CredentialEditorView: View {
     @State private var showGenerator = false
     @State private var showUsernameGenerator = false
     @State private var errorMessage: String?
+    @State private var status = VKStatus()
     @FocusState private var isNumberFocused: Bool
+    /// On the field that makes a copy another item: the username of a login, the title of others.
+    @FocusState private var isCopyFocused: Bool
     #if os(macOS)
     @State private var codeImage: CodeImageImport
     @State private var isChoosingImage = false
@@ -46,13 +56,60 @@ struct CredentialEditorView: View {
         existingID = existing?.id
         self.onSaved = onSaved
         original = existing.map(CredentialDraft.init) ?? prefill
+        isCopy = false
+        savedFields = existing?.customFields.value ?? []
+        leftBehind = nil
+        isBroughtBack = false
         _draft = State(initialValue: original)
         #if os(macOS)
         _codeImage = State(initialValue: CodeImageImport(session: model.session))
         #endif
     }
 
+    init(model: AppModel, unsaved form: UnsavedForm.Contents, onSaved: @escaping (UUID) -> Void) {
+        self.model = model
+        existingID = form.itemID
+        self.onSaved = onSaved
+        original = form.original
+        isCopy = form.isCopy
+        savedFields = form.savedFields
+        leftBehind = form.leftBehind
+        isBroughtBack = true
+        _draft = State(initialValue: form.draft)
+        _newTag = State(initialValue: form.newTag)
+        #if os(macOS)
+        _codeImage = State(initialValue: CodeImageImport(session: model.session))
+        #endif
+    }
+
+    init(model: AppModel, copying source: Credential, onSaved: @escaping (UUID) -> Void) {
+        self.model = model
+        existingID = nil
+        self.onSaved = onSaved
+        original = .copy(of: source)
+        isCopy = true
+        savedFields = source.customFields.value
+        leftBehind = Self.leftBehind(by: source)
+        isBroughtBack = false
+        _draft = State(initialValue: original)
+        #if os(macOS)
+        _codeImage = State(initialValue: CodeImageImport(session: model.session))
+        #endif
+    }
+
+    static func leftBehind(by source: Credential) -> String? {
+        switch (source.totpSecret.value.isEmpty, source.passwordHistory.isEmpty) {
+        case (true, true): nil
+        case (false, true): "The one-time code is not copied."
+        case (true, false): "Old passwords are not copied."
+        case (false, false): "The one-time code and old passwords are not copied."
+        }
+    }
+
     private var kind: ItemKind { original.kind }
+
+    /// A note that the form opened with fields and no text, such as a passport. Its fields come first.
+    private var isAboutFields: Bool { kind == .note && original.notes.isEmpty && !original.customFields.isEmpty }
 
     private var screenTitle: String { "\(existingID == nil ? "New" : "Edit") \(kind.title)" }
 
@@ -66,11 +123,23 @@ struct CredentialEditorView: View {
     }
 
     var body: some View {
-        #if os(macOS)
-        macBody
-        #else
-        iosBody
-        #endif
+        Group {
+            #if os(macOS)
+            macBody
+            #else
+            iosBody
+            #endif
+        }
+        .onChange(of: draft, initial: true, keepForLock)
+        .onChange(of: newTag, keepForLock)
+        .onAppear { if isBroughtBack { status.show("Not saved yet: the vault locked", isFailure: true) } }
+        .onDisappear { model.unsavedForm.contents = nil }
+    }
+
+    private func keepForLock() {
+        model.unsavedForm.contents = !draft.differs(from: original) && newTag.isEmpty ? nil
+            : .init(itemID: existingID, original: original, draft: draft, newTag: newTag, savedFields: savedFields,
+                    isCopy: isCopy, leftBehind: leftBehind)
     }
 
     #if os(macOS)
@@ -97,20 +166,18 @@ struct CredentialEditorView: View {
             VKPageScroll {
                 VStack(spacing: VKSpace.sm) {
                     row("Title") {
-                        TextField("Title", text: $draft.title).vkField("Title")
+                        startOfCopy(TextField("Title", text: $draft.title), if: kind != .login).vkField("Title")
+                        if let leftBehind { hint(leftBehind) }
                         if showsNoteTitleHint { hint(Self.noteTitleHint) }
                     }
                     switch kind {
                     case .login: loginRows
                     case .card: cardRows
-                    case .note:
-                        row("Text") {
-                            notesField("Text", minHeight: VKLayout.noteMinHeight)
-                        }
+                    case .note: if isAboutFields { customFieldsRow } else { noteTextRow }
                     }
                     Divider()
                     row("Tags") { TagEditor(tags: $draft.tags, newTag: $newTag) }
-                    row("Custom fields") { CustomFieldsEditor(fields: $draft.customFields) { model.copy($0) } }
+                    if isAboutFields { noteTextRow } else { customFieldsRow }
                     if kind != .note {
                         row("Notes") {
                             notesField("Notes", minHeight: VKLayout.notesMinHeight)
@@ -125,8 +192,10 @@ struct CredentialEditorView: View {
                          isEnabled: !codeImage.isPending, perform: save),
                 VKAction(title: "Cancel", systemImage: "xmark", shortcut: .cancelAction, perform: { dismiss() }),
             ]) {
-                VKBarTitle(title: screenTitle,
-                           systemImage: existingID == nil ? "plus.circle.fill" : "pencil.circle.fill")
+                VKStatusSwitcher(status: status) {
+                    VKBarTitle(title: screenTitle,
+                               systemImage: existingID == nil ? "plus.circle.fill" : "pencil.circle.fill")
+                }
             }
         }
         .frame(width: VKLayout.editorWidth, height: VKLayout.editorHeight)
@@ -177,11 +246,21 @@ struct CredentialEditorView: View {
         .errorAlert($errorMessage)
     }
 
+    private var customFieldsRow: some View {
+        row("Custom fields") { CustomFieldsEditor(draft: $draft, model: model, status: status) }
+    }
+
+    private var noteTextRow: some View {
+        row("Text") {
+            notesField("Text", minHeight: isAboutFields ? VKLayout.notesMinHeight : VKLayout.noteMinHeight)
+        }
+    }
+
     @ViewBuilder
     private var loginRows: some View {
         row("Username") {
             HStack(spacing: VKSpace.xs) {
-                TextField("Username or email", text: $draft.username)
+                startOfCopy(TextField("Username or email", text: $draft.username), if: kind == .login)
                     .textContentType(.username)
                     .plainTextEntry()
                     .vkField("Username or email")
@@ -332,6 +411,18 @@ struct CredentialEditorView: View {
     }
     #endif
 
+    /// Gives `field` the keyboard when the form opens, if the form is a copy and `isFirst`.
+    @ViewBuilder
+    private func startOfCopy(_ field: some View, if isFirst: Bool) -> some View {
+        if isCopy, isFirst {
+            field
+                .focused($isCopyFocused)
+                .focusedOnAppear($isCopyFocused)
+        } else {
+            field
+        }
+    }
+
     // MARK: Cards and notes
 
     private var numberField: some View {
@@ -370,16 +461,16 @@ struct CredentialEditorView: View {
                 switch kind {
                 case .login: iosLoginSections
                 case .card: iosCardSection
-                case .note: iosNoteSection
+                case .note:
+                    iosNoteSection
+                    if isAboutFields { iosCustomFieldsSection }
                 }
 
                 Section("Tags") {
                     TagEditor(tags: $draft.tags, newTag: $newTag)
                 }
 
-                Section("Custom fields") {
-                    CustomFieldsEditor(fields: $draft.customFields) { model.copy($0) }
-                }
+                if !isAboutFields { iosCustomFieldsSection }
 
                 if kind != .note {
                     Section("Notes") {
@@ -417,6 +508,9 @@ struct CredentialEditorView: View {
             }
             .onChange(of: draft) { model.session.noteActivity() }
             .onChange(of: newTag) { model.session.noteActivity() }
+            #if os(iOS)
+            .vkStatusBanner(status)
+            #endif
             .errorAlert($errorMessage)
         }
     }
@@ -426,7 +520,7 @@ struct CredentialEditorView: View {
         Section {
             TextField("Title", text: $draft.title)
             HStack {
-                TextField("Username or email", text: $draft.username)
+                startOfCopy(TextField("Username or email", text: $draft.username), if: kind == .login)
                     .textContentType(.username)
                     .plainTextEntry()
                 Button {
@@ -452,6 +546,8 @@ struct CredentialEditorView: View {
             if !draft.password.isEmpty {
                 StrengthMeter(strength: PasswordStrength(draft))
             }
+        } footer: {
+            if let leftBehind { Text(leftBehind).vkFooter() }
         }
 
         Section("Websites") {
@@ -482,7 +578,7 @@ struct CredentialEditorView: View {
 
     private var iosCardSection: some View {
         Section {
-            TextField("Title", text: $draft.title)
+            startOfCopy(TextField("Title", text: $draft.title), if: true)
             TextField("Name on card", text: $draft.card.holder)
                 .autocorrectionDisabled()
             numberField
@@ -498,11 +594,17 @@ struct CredentialEditorView: View {
         }
     }
 
+    private var iosCustomFieldsSection: some View {
+        Section("Custom fields") {
+            CustomFieldsEditor(draft: $draft, model: model, status: status)
+        }
+    }
+
     private var iosNoteSection: some View {
         Section {
-            TextField("Title", text: $draft.title)
+            startOfCopy(TextField("Title", text: $draft.title), if: true)
             TextField("Text", text: $draft.notes, axis: .vertical)
-                .lineLimit(6...)
+                .lineLimit((isAboutFields ? 2 : 6)...)
                 .plainTextEntry()
                 .writingToolsBehavior(.disabled)
         } footer: {
@@ -517,10 +619,12 @@ struct CredentialEditorView: View {
         // A tag typed without Return is meant too.
         draft.tags.addTag(newTag)
         newTag = ""
+        // The form keeps them, for a save that fails.
+        let filled = draft.withoutEmptyFields(saved: savedFields)
         reportingErrors(to: $errorMessage) {
             let cleaned: CredentialDraft
             do {
-                cleaned = try draft.cleaned(savedSecret: existingID == nil ? "" : original.totpSecret)
+                cleaned = try filled.cleaned(savedSecret: existingID == nil ? "" : original.totpSecret)
             } catch DraftError.empty {
                 errorMessage = kind.emptyDraftMessage
                 return
@@ -530,7 +634,7 @@ struct CredentialEditorView: View {
                 // The record may have changed by sync, AutoFill or the browser while the form was open:
                 // apply only this form's edits on top of the live values.
                 guard let live = model.credential(existingID) else { throw VaultError.unknownRecord(existingID) }
-                var merged = cleaned.rebased(edited: draft, original: original, onto: CredentialDraft(live))
+                var merged = cleaned.rebased(edited: filled, original: original, onto: CredentialDraft(live))
                 #if os(macOS)
                 let isAgreed = agreed?.secret == draft.totpSecret
                 // Also where it reads as the code the form opened with, which is otherwise no change.
@@ -557,12 +661,14 @@ struct CredentialEditorView: View {
 /// The codes of an image that holds more than one.
 struct CodeChoices: View {
     let codes: [CodeSetup]
+    var explanation = "This image holds several codes. Choose the one for this login."
+    var cancelKey: KeyboardShortcut?
     let choose: (CodeSetup) -> Void
     let cancel: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: VKSpace.xs) {
-            Text("This image holds several codes. Choose the one for this login.")
+            Text(explanation)
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -591,6 +697,7 @@ struct CodeChoices: View {
             .padding(VKSpace.xxs)
             .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.field))
             Button("Cancel", action: cancel)
+                .keyboardShortcut(cancelKey)
                 .buttonStyle(.vkSecondary)
         }
     }
@@ -608,7 +715,7 @@ extension CodeImageImport.Problem {
         case .noCode(.counterBased):
             "This QR code is for counter-based codes. VaultKeep makes only codes that change with time."
         case .noCode(.transfer):
-            "This is a transfer code from Google Authenticator. Use the setup QR code from the website instead."
+            "This is a transfer code from Google Authenticator. Choose File, Codes from Google Authenticator, to take it over."
         }
     }
 }
@@ -632,143 +739,3 @@ extension QRImage {
     }
 }
 #endif
-
-struct PasswordGeneratorView: View {
-    let model: AppModel
-    /// Receives the chosen password; nil shows only Copy.
-    var onUse: ((String) -> Void)?
-
-    private enum Kind: String, CaseIterable, Identifiable {
-        case characters = "Characters"
-        case passphrase = "Passphrase"
-        var id: Self { self }
-    }
-
-    private struct Settings: Equatable {
-        var kind = Kind.characters
-        var length = 20.0
-        var lowercase = true
-        var uppercase = true
-        var digits = true
-        var symbols = true
-        var excludeAmbiguous = false
-        var words = 6
-        var separator = "-"
-        var capitalize = true
-        var includeDigit = true
-    }
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var settings = Settings()
-    @State private var generated = ""
-    @State private var problem: String?
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    HStack(spacing: VKSpace.xxs) {
-                        ZStack(alignment: .leading) {
-                            // Room for the longest result, so that nothing below moves while the options change.
-                            Text(verbatim: " \n ")
-                                .hidden()
-                            Text(breakable(generated))
-                                .accessibilityLabel(generated)
-                        }
-                        .font(.title3.monospaced())
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        VKIconButton(title: "Regenerate", systemImage: "arrow.clockwise", action: regenerate)
-                        CopyFeedbackButton(label: "password") { model.copy(generated) }
-                            .disabled(generated.isEmpty)
-                    }
-                    if let problem {
-                        Label(problem, systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(VKTextColor.warning)
-                    } else {
-                        StrengthMeter(strength: PasswordStrength(generated))
-                    }
-                }
-
-                Section {
-                    Picker("Type", selection: $settings.kind) {
-                        ForEach(Kind.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    switch settings.kind {
-                    case .characters:
-                        LabeledContent("Length: \(Int(settings.length))") {
-                            // Rounded here: with a step the Mac draws a mark for each of the 57 lengths.
-                            Slider(value: Binding(get: { settings.length }, set: { settings.length = $0.rounded() }),
-                                   in: 8...64)
-                                // Without a step VoiceOver would move it by six characters at a time.
-                                .accessibilityRepresentation {
-                                    Slider(value: $settings.length, in: 8...64, step: 1) { Text("Length") }
-                                }
-                        }
-                        .monospacedDigit()
-                        Toggle("Lowercase (a–z)", isOn: $settings.lowercase)
-                        Toggle("Uppercase (A–Z)", isOn: $settings.uppercase)
-                        Toggle("Digits (0–9)", isOn: $settings.digits)
-                        Toggle("Symbols (!@#…)", isOn: $settings.symbols)
-                        Toggle("Avoid look-alikes (I l 1 O 0)", isOn: $settings.excludeAmbiguous)
-                    case .passphrase:
-                        Stepper("Words: \(settings.words)", value: $settings.words, in: 3...12)
-                        TextField("Separator", text: $settings.separator)
-                        Toggle("Capitalize words", isOn: $settings.capitalize)
-                        Toggle("Include a digit", isOn: $settings.includeDigit)
-                    }
-                }
-            }
-            .formStyle(.grouped)
-            #if os(macOS)
-            .fixedSize(horizontal: false, vertical: true)
-            #endif
-            .navigationTitle("Password Generator")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                if let onUse {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Use Password") {
-                            onUse(generated)
-                            dismiss()
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(generated.isEmpty)
-                    }
-                }
-            }
-            .onAppear(perform: regenerate)
-            .onChange(of: settings) { regenerate() }
-        }
-        #if os(macOS)
-        .frame(width: VKLayout.passwordSheetWidth)
-        #endif
-    }
-
-    /// Random characters fill each line: a line that ends early at a symbol would make the text a line longer.
-    private func breakable(_ password: String) -> String {
-        settings.kind == .characters ? password.map(String.init).joined(separator: "\u{200B}") : password
-    }
-
-    private func regenerate() {
-        do {
-            switch settings.kind {
-            case .characters:
-                generated = try PasswordGenerator.password(PasswordOptions(
-                    length: Int(settings.length), lowercase: settings.lowercase, uppercase: settings.uppercase,
-                    digits: settings.digits, symbols: settings.symbols, excludeAmbiguous: settings.excludeAmbiguous))
-            case .passphrase:
-                generated = try PasswordGenerator.passphrase(PassphraseOptions(
-                    wordCount: settings.words, separator: settings.separator, capitalize: settings.capitalize,
-                    includeDigit: settings.includeDigit))
-            }
-            problem = nil
-        } catch {
-            generated = ""
-            problem = ErrorText.message(for: error)
-        }
-        model.session.noteActivity()
-    }
-}

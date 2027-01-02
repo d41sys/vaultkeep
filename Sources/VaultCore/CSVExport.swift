@@ -55,7 +55,7 @@ public enum CSVExport {
     }
 
     /// A bare secret as an `otpauth` address. A link, and what cannot be computed, stays as it is.
-    private static func address(_ secret: String, title: String) -> String {
+    static func address(_ secret: String, title: String) -> String {
         let bare = secret.trimmingCharacters(in: .whitespacesAndNewlines)
         guard TOTP(bare) != nil, Base32.decode(bare) != nil else { return secret }
         var address = URLComponents()

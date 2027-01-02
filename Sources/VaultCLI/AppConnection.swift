@@ -87,7 +87,12 @@ enum AppConnection {
         case .noSuchItem:
             fail("No item matches. Name one by its full title or its identifier.", code: 13)
         case .needsKind:
-            fail("No login matches, but a secure note or card does. Use --kind note or --kind card for it.", code: 13)
+            fail("No login matches, but a secure note or card does. Name it by its identifier, or "
+                 + "with --kind note or --kind card where the command takes that.", code: 13)
+        case .noSuchSearch(let names) where names.isEmpty:
+            fail("No kept search has that name: none is kept in VaultKeep.", code: 13)
+        case .noSuchSearch(let names):
+            fail("No kept search has that name. Name one of these:", names: names, code: 13)
         case .noValue:
             fail("There is no such field, or it is empty.", code: 13)
         case .copyFailed:
@@ -97,16 +102,27 @@ enum AppConnection {
             fail("VaultKeep could not save the vault. Changes are held in the app, but are not on disk yet. "
                  + "See the app.", code: 1)
         case .duplicate(let logins) where logins.allSatisfy(\.archived):
-            fail("This login is already saved, in the archive. Take it out of the archive in VaultKeep, or add another with "
+            fail("This \(word(logins)) is already saved, in the archive. Take it out of the archive in VaultKeep, or add another with "
                  + "--allow-duplicate:", candidates: logins, code: 15)
         case .duplicate(let logins):
-            fail("This login is already saved. Change it with vaultkeep edit, or add another with --allow-duplicate:",
+            fail("This \(word(logins)) is already saved. Change it with vaultkeep edit, or add another with --allow-duplicate:",
                  candidates: logins, code: 15)
+        case .titleTaken(let logins):
+            fail("There is a login with this title already. Nothing was saved. Choose another title:", candidates: logins, code: 15)
         case .invalidTOTP:
             fail("The one-time-code secret cannot be used. Nothing was changed.", code: 64)
         case .tooManyWebsites:
             fail("The websites are too many or too long to show when VaultKeep asks for approval. Nothing was changed. "
                  + "Set them in the app.", code: 64)
+        case .tooManyItems:
+            fail("These are too many items to show when VaultKeep asks for approval. Nothing was changed. Name fewer at a time.",
+                 code: 64)
+        case .tooManyFields:
+            fail("The names of the custom fields are too many or too long to show when VaultKeep asks for approval. "
+                 + "Nothing was changed. Change fewer at a time.", code: 64)
+        case .breachesUnknown(let isOffline):
+            fail(isOffline ? "This Mac is not connected to the Internet, which --breaches needs. Without it the rest works."
+                     : "haveibeenpwned.com did not answer as expected. Try again later, or leave out --breaches.", code: 1)
         case .emptyLogin:
             fail("The login would have no title, username or password. Nothing was changed.", code: 64)
         case .unusableTOTP:
@@ -119,8 +135,18 @@ enum AppConnection {
         }
     }
 
-    static func fail(_ message: String, candidates: [CommandLogin] = [], code: Int32) -> ExitCode {
+    /// What the matches of a new item are called.
+    private static func word(_ items: [CommandLogin]) -> String {
+        switch items.first?.kind {
+        case .note: "secure note"
+        case .card: "card"
+        case .login, nil: "login"
+        }
+    }
+
+    static func fail(_ message: String, names: [String] = [], candidates: [CommandLogin] = [], code: Int32) -> ExitCode {
         try? Output.write(message, to: .standardError)
+        for name in names { try? Output.write(name, to: .standardError) }
         for login in candidates {
             try? Output.write([login.id.uuidString, login.title, login.lastDigits ?? login.username] + login.marks,
                               to: .standardError)

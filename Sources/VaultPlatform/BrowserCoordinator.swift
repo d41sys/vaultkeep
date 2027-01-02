@@ -27,7 +27,10 @@ public final class BrowserCoordinator: BrowserVaultProvider {
     }
 
     public struct PendingSave: Identifiable {
-        public let id = UUID()
+        /// Of this request alone, so that an answer meant for an older password does nothing.
+        public var id: UUID { request.id }
+        /// Stays when the same login is submitted again, so that the window keeps what the user typed into it.
+        public let window: UUID
         public let request: BrowserSaveRequest
         fileprivate let reply: CheckedContinuation<BrowserSaveDecision, Never>
     }
@@ -79,31 +82,31 @@ public final class BrowserCoordinator: BrowserVaultProvider {
     @ObservationIgnored private let sleep: @MainActor (Duration) async -> Void
     @ObservationIgnored private var authenticating: Task<Void, Never>?
     @ObservationIgnored private let onChange: @MainActor () -> Void
+    @ObservationIgnored private let onUse: @MainActor (UUID) -> Void
     @ObservationIgnored private let clientStore: KeychainValue<[BrowserClient]>
     @ObservationIgnored private(set) var service: BrowserService!
     @ObservationIgnored private var server: LocalSocketServer?
 
     /// - Parameter onChange: called after a browser save changed the vault (e.g. to wake sync).
+    /// - Parameter onUse: called when the browser filled in or copied something of a login.
     public init(session: VaultSession, keychainAccessGroup: String?,
                 keychainService: String = "app.vaultkeep.browser-clients",
                 authentication: DeviceOwnerAuthentication = DeviceOwnerAuthentication(),
                 sleep: @escaping @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) },
-                onChange: @escaping @MainActor () -> Void) {
+                onChange: @escaping @MainActor () -> Void,
+                onUse: @escaping @MainActor (UUID) -> Void = { _ in }) {
         self.session = session
         self.authentication = authentication
         self.sleep = sleep
         self.onChange = onChange
+        self.onUse = onUse
         clientStore = KeychainValue(service: keychainService, account: "chrome", accessGroup: keychainAccessGroup)
         let stored = (try? clientStore.load()) ?? []
         clients = stored
         service = BrowserService(
             provider: self, clients: stored,
             approveAssociation: { [weak self] request in await self?.ask(request) ?? false },
-            confirmSave: { [weak self] request in
-                guard let self else { return .decline }
-                self.session.noteActivity()
-                return await withCheckedContinuation { self.pendingSave = .init(request: request, reply: $0) }
-            },
+            confirmSave: { [weak self] request in await self?.ask(request) ?? .decline },
             chooseLogin: { [weak self] request in
                 guard let self else { return nil }
                 self.session.noteActivity()
@@ -121,10 +124,12 @@ public final class BrowserCoordinator: BrowserVaultProvider {
             },
             chooseSignIn: { [weak self] request in await self?.ask(request) },
             showPrompt: { [weak self] in self?.askedAgainCount += 1 },
+            onUse: { [weak self] in self?.onUse($0) },
             clientsDidChange: { [weak self] clients in self?.persist(clients) })
         session.onLock { [weak self] in
             guard let self else { return }
             // Their windows show what is in the vault.
+            if let pending = pendingSave { answerSave(pending.id, .locked) }
             if let pending = pendingAddSite { answerAddSite(pending.id, login: nil) }
             if let pending = pendingProvider { answerProvider(pending.id, nil) }
             if let pending = pendingCard { answerCard(pending.id, .decline) }
@@ -222,14 +227,22 @@ public final class BrowserCoordinator: BrowserVaultProvider {
         pending.reply.resume(returning: approved)
     }
 
-    public func answerSave(_ decision: BrowserSaveDecision) {
-        pendingSave?.reply.resume(returning: decision)
-        pendingSave = nil
+    /// Shows the login until the user answers or the vault locks. A prompt that is open already is about the same login,
+    /// submitted before this.
+    private func ask(_ request: BrowserSaveRequest) async -> BrowserSaveDecision {
+        session.noteActivity()
+        return await withCheckedContinuation { reply in
+            let older = pendingSave
+            pendingSave = .init(window: older?.window ?? UUID(), request: request, reply: reply)
+            older?.reply.resume(returning: .superseded)
+        }
     }
 
-    /// Closing the window is "Not now", never an answer that lasts.
-    public func closeSavePrompt() {
-        answerSave(.decline)
+    /// An answer to a window that has closed, or to a request that a newer one replaced, does nothing.
+    public func answerSave(_ id: PendingSave.ID, _ decision: BrowserSaveDecision) {
+        guard let pending = pendingSave, pending.id == id else { return }
+        pendingSave = nil
+        pending.reply.resume(returning: decision)
     }
 
     /// The login that gets the site, or nil to add it to none. An answer to a window that has closed does nothing.

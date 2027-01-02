@@ -192,6 +192,10 @@ struct ImportPreviewList: View {
             }
             Section {
                 LabeledContent("To add", value: preview.added.count, format: .number)
+                // Of a file with only logins, the number says it all.
+                if !preview.addedKinds.keys.allSatisfy({ $0 == .login }) {
+                    note("\(kinds(preview.addedKinds)).")
+                }
                 if !preview.completions.isEmpty {
                     LabeledContent("To complete", value: preview.completions.count, format: .number)
                 }
@@ -225,14 +229,20 @@ struct ImportPreviewList: View {
                     matches(preview.conflicts, all: "All conflicts")
                 }
             }
-            if !omitted.isEmpty {
+            if omitted.contains(where: \.what.isImported) {
+                Section("Check these") {
+                    OmissionRows(omitted: omitted, areImported: true, names: preview.names, usernames: preview.usernames,
+                                 alike: preview.alikeItems, source: preview.itemSource)
+                }
+            }
+            if !omitted.allSatisfy(\.what.isImported) {
                 Section("Not imported") {
                     if preview.attachedFiles > 0 {
                         explanation("Save the attached files from \(preview.sourceName ?? "the other app") before you leave it."
                             + (preview.attachments.isEmpty ? "" : " Each item keeps the names of its files."))
                     }
                     PasskeyRow(omitted: omitted, source: preview.itemSource)
-                    OmissionRows(omitted: omitted, names: preview.names, usernames: preview.usernames,
+                    OmissionRows(omitted: omitted, areImported: false, names: preview.names, usernames: preview.usernames,
                                  alike: preview.alikeItems, source: preview.itemSource)
                 }
             }
@@ -374,6 +384,13 @@ private struct MissingNotice: View {
         } else if itemSource == .bitwarden {
             ImportNotice(text: "Attached files are not in this file. Save them from Bitwarden before you leave it.",
                          systemImage: "paperclip", color: .orange)
+        } else if itemSource == .protonPass {
+            ImportNotice(text: "Vaults that others share with you are not in this file. Copy what you need from them before you leave Proton Pass.",
+                         systemImage: "person.2", color: .orange)
+        } else if itemSource == .dashlane {
+            passkeys("Dashlane")
+            ImportNotice(text: "Attached files, and logins that others share with you only to fill in, are not in this file either. Save what you need before you leave Dashlane.",
+                         systemImage: "paperclip", color: .orange)
         } else if sourceName == ImportSource.apple.name {
             passkeys(ImportSource.apple.name)
         } else if sourceName == ImportSource.lastPass.name {
@@ -459,7 +476,9 @@ struct ImportReportForm: View {
                         file
                     }
                     if canStillDelete, !report.notImported.isEmpty {
-                        Label("Not everything in the file is in your vault: see the list below. Delete the file only once you no longer need what is in it.",
+                        Label(report.notImported.allSatisfy(\.what.isImported)
+                              ? "Compare the items below with \(report.sourceName ?? "the other app") before you delete the file."
+                              : "Not everything in the file is in your vault: see the list below. Delete the file only once you no longer need what is in it.",
                               systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(VKTextColor.warning)
                             .fixedSize(horizontal: false, vertical: true)
@@ -468,10 +487,16 @@ struct ImportReportForm: View {
                 // One matter: what is said of the file, and its button.
                 .listRowSeparator(.hidden)
             }
-            if !report.notImported.isEmpty {
+            if report.notImported.contains(where: \.what.isImported) {
+                Section("Check these") {
+                    OmissionRows(omitted: report.notImported, areImported: true, names: report.names, usernames: report.usernames,
+                                 alike: report.alikeItems, source: report.itemSource)
+                }
+            }
+            if !report.notImported.allSatisfy(\.what.isImported) {
                 Section("Not in your vault") {
                     PasskeyRow(omitted: report.notImported, source: report.itemSource)
-                    OmissionRows(omitted: report.notImported, names: report.names, usernames: report.usernames,
+                    OmissionRows(omitted: report.notImported, areImported: false, names: report.names, usernames: report.usernames,
                                  alike: report.alikeItems, source: report.itemSource)
                 }
             }
@@ -544,10 +569,11 @@ private func unfit(_ count: Int) -> String {
     count == 1 ? "1 old password does not fit" : "\(count) old passwords do not fit"
 }
 
-/// One row for each thing of the file that the vault does not get, however many there are: a list makes only those on
-/// screen.
+/// One row for each thing of the file that the vault does not get, or for each it has that should be looked at, however
+/// many there are: a list makes only those on screen.
 private struct OmissionRows: View {
     let omitted: [Omission]
+    let areImported: Bool
     let names: [Int: String]
     let usernames: [Int: String]
     /// Items of the file that would read the same are told apart by their numbers, also if only one is left out.
@@ -556,7 +582,7 @@ private struct OmissionRows: View {
 
     var body: some View {
         // Not the indices as they are: a list takes rows with equal ids for one, and the matches have numbers as theirs.
-        return ForEach(omitted.indices, id: \.omissionID) { index in
+        return ForEach(omitted.indices.filter { omitted[$0].what.isImported == areImported }, id: \.omissionID) { index in
             row(omitted[index], isAlone: omitted[index].number.map { !alike.contains($0) } ?? true)
         }
     }
@@ -628,6 +654,14 @@ private struct OmissionID: Hashable { let index: Int }
 
 private extension Int {
     var omissionID: OmissionID { OmissionID(index: self) }
+}
+
+/// "1 login, 3 secure notes and 2 cards".
+private func kinds(_ counts: [ItemKind: Int]) -> String {
+    ItemKind.allCases.compactMap { kind in
+        counts[kind].map { "\($0.formatted()) \($0 == 1 ? kind.name : kind.pluralTitle.lowercased())" }
+    }
+    .formatted(.list(type: .and))
 }
 
 /// "row 3", "rows 3, 5–9 and 12".

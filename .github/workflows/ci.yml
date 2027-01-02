@@ -6,18 +6,22 @@ on:
     branches: [main]
     tags: ['**']
   pull_request:
+    # The last one starts the jobs that a draft left out.
+    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}-${{ github.ref_type }}
-  # Only a newer commit of the same pull request shares a group with a run that is still going.
-  cancel-in-progress: true
+  # A newer commit of a pull request or of main replaces the run that is still going. A tag's run makes the release, so
+  # nothing stops it.
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
   swift-tests:
     name: Swift tests (${{ matrix.runner }})
+    if: ${{ !github.event.pull_request.draft }}
     strategy:
       fail-fast: false
       matrix:
@@ -39,6 +43,7 @@ jobs:
 
   extension-tests:
     name: Extension tests
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -62,6 +67,7 @@ jobs:
   # Builds what a release ships, on every push, and tries the unpacked app: a runner has no real vault.
   package:
     name: Package
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: xcode-27
     timeout-minutes: 30
     env:
@@ -140,6 +146,25 @@ jobs:
           cat > notes.md <<'EOF'
           **Preview, not notarized.** Apple has not checked this build. For Apple silicon Macs with macOS 15 or later.
 
+          **Two fixes since 0.2.0. Please update.**
+
+          In three windows, a key could act on the login you chose first instead of the one you chose last:
+          - Add this site to a login: ⌘↵ added the website to the first login. VaultKeep then offers that login there.
+          - Add a one-time code from a link: ⌘↵ gave the code to the first login.
+          - Password Check: ⌘E edited the first login, and ⌘O opened its website.
+
+          Clicking the buttons acted on the login chosen last.
+
+          When you added a one-time code from a link and searched for the login, the list could mark another login than the
+          one you had chosen, or none. Clicking Add Code gave the code to the login you had chosen, not to the marked one.
+
+          Check the websites you added with ⌘↵, the one-time codes you added from a link, and the logins you edited from
+          Password Check with ⌘E. If VaultKeep asked to replace a one-time code and you agreed, the older code of the
+          login named in that question is gone. That login may not be the one you meant: with ⌘↵ it could be the one you
+          chose first, and after a search the list could mark another one. If the code went to the wrong login, take its
+          older code from a backup made before that day, or set it up again on the website. Then add the code from the link
+          to the right login.
+
           New since 0.1.0: secure notes and cards, an archive, Recently Deleted (30 days), Password Check for weak, reused
           and exposed passwords, 1Password and KeePass import, and VaultKeep is left out of screenshots and shared screens.
 
@@ -206,6 +231,7 @@ jobs:
 
   app-builds:
     name: Compile ${{ matrix.scheme }}
+    if: ${{ !github.event.pull_request.draft }}
     strategy:
       fail-fast: false
       matrix:

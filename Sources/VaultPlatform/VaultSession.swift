@@ -26,7 +26,7 @@ import AppKit
 /// Auto-lock: the vault locks once `autoLockInterval` passes without `noteActivity()`, measured on the
 /// continuous clock (time asleep counts), and immediately on system sleep, screen lock, session switch, or (iOS)
 /// entering the background and protected data becoming unavailable. Locking drops the decrypted vault and clears
-/// any secret this session left on the pasteboard.
+/// any secret this session left on the pasteboard, except when it is for entering the background.
 @MainActor
 @Observable
 public final class VaultSession {
@@ -264,7 +264,7 @@ public final class VaultSession {
     }
 
     /// Run at a lock that drops an open vault, once it has been saved for the last time and while it is still open.
-    func onDiscard(_ handler: @escaping () -> Void) {
+    public func onDiscard(_ handler: @escaping () -> Void) {
         discardHandlers.append(handler)
     }
 
@@ -273,6 +273,12 @@ public final class VaultSession {
     /// still running end locked.
     public func lock() {
         if let failure = endSession() { noteLostChanges(since: failure.savedUntil) }
+    }
+
+    /// The lock of an app that leaves the screen. What was copied stays for its time: leaving is how one gets to where it
+    /// is pasted.
+    func lockInBackground() {
+        if let failure = endSession(clearsClipboard: false) { noteLostChanges(since: failure.savedUntil) }
     }
 
     /// Adds to what was lost before and not dismissed yet.
@@ -297,11 +303,11 @@ public final class VaultSession {
     }
 
     /// Returns what could not be saved.
-    private func endSession(saving: Bool = true) -> FailedSave? {
+    private func endSession(saving: Bool = true, clearsClipboard: Bool = true) -> FailedSave? {
         lockCount += 1
         autoLockTask?.cancel()
         autoLockTask = nil
-        clipboard.clearIfUnchanged()
+        if clearsClipboard { clipboard.clearIfUnchanged() }
         closeBackup()
         lockHandlers.forEach { $0() }
         guard case .unlocked = state else { return nil }
@@ -381,7 +387,7 @@ public final class VaultSession {
     }
 
     fileprivate func systemWillSuspendOrSleep() { lock() }
-    fileprivate func appDidEnterBackground() { if locksOnBackground { lock() } }
+    fileprivate func appDidEnterBackground() { if locksOnBackground { lockInBackground() } }
     fileprivate func appDidBecomeActive() { lockIfIdle() }
     fileprivate func appWillTerminate() { clipboard.clearIfUnchanged() }
 
@@ -522,6 +528,25 @@ public final class VaultSession {
         return done?.result ?? ItemEdits(edits.change, of: [])
     }
 
+    /// Gives one login what others of the same account have, and moves these to Recently Deleted, all in one save. Nil if one
+    /// of them is gone meanwhile, or if they have several one-time codes, unless the user agreed to that: `joiningCodes`.
+    public func join(_ others: [UUID], into kept: UUID, joiningCodes: Bool) async throws -> LoginJoin? {
+        try await apply(backingUp: false) { $0.join(others, into: kept, joiningCodes: joiningCodes) }?.result
+    }
+
+    public func undo(_ join: LoginJoin) async throws {
+        try await apply(backingUp: false) { ($0.undo(join), ()) }
+    }
+
+    /// Changes these addresses to https in one save. Nothing is asked of the websites.
+    public func secure(_ websites: [InsecureWebsite]) async throws -> SecuredWebsites {
+        try await apply(backingUp: false) { $0.secure(websites) }?.result ?? SecuredWebsites()
+    }
+
+    public func undo(_ done: SecuredWebsites) async throws {
+        try await apply(backingUp: false) { ($0.undo(done), ()) }
+    }
+
     private struct BatchOutcome<Result: Sendable>: Sendable {
         let result: Result
         let added: [Credential]
@@ -549,9 +574,9 @@ public final class VaultSession {
     /// Merges changes another process (the AutoFill extension) saved, writes the vault and republishes AutoFill
     /// identities. Mutation helpers call this; call it yourself after changing `vault` directly (sync merges). It does
     /// not count as user activity, so merges from other devices never postpone auto-lock.
-    /// A `generated` password is kept only if the save succeeds, and is not a change at risk if it fails; the same
+    /// A `generated` password, whose site is nil if it was made in the app, is kept only if the save succeeds, and is not a change at risk if it fails; the same
     /// goes for a `change` of the master password.
-    public func save(adding generated: (password: String, site: String)? = nil,
+    public func save(adding generated: (password: String, site: String?)? = nil,
                      changing change: PasswordChange? = nil) throws {
         let vault = try unlockedVault()
         do {

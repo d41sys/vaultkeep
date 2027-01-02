@@ -39,11 +39,13 @@ Priority: **P0** first release · **P1** next · **P2** later · **Skip** does n
 | Login with several URLs, custom fields, tags, favorites | all | P0 |
 | Password history, including values that lost a sync conflict | Apple 26, NordPass, KeePass | P0 |
 | TOTP codes (otpauth URIs, Steam) | Strongbox, Apple, Proton | P0 |
-| Set up a code from an image of its QR code, or from an `otpauth` link clicked in a browser | Apple, 1Password | P1 |
+| Set up a code from a window on the screen, an image of its QR code, or an `otpauth` link clicked in a browser | Apple, 1Password | P1 |
 | Passkeys: create, store, sign in | all modern | P1 |
 | Secure notes (plain text) and cards | Dashlane, Secrets, Strongbox | P1 |
 | A password or other secret in large, numbered characters | 1Password | P1 |
-| Markdown in secure notes, identities, bank accounts | Dashlane, Secrets, Strongbox | P2 |
+| Headings, lists, links and code in notes, from a small part of Markdown | 1Password, Dashlane, Secrets, Strongbox | P2 |
+| Identities, bank accounts | Dashlane, Secrets, Strongbox | P2 |
+| Ready-made fields for passports, bank accounts, licences, servers and databases, and own templates | 1Password, Dashlane | P2 |
 | Wi-Fi item shown as a QR code | Dashlane, Apple | P1 |
 | Expiry dates, reminder at unlock | KeePassXC | P1 |
 | File attachments | most paid tiers | P2 |
@@ -87,9 +89,10 @@ Priority: **P0** first release · **P1** next · **P2** later · **Skip** does n
 | Credential Exchange export | Apple, Bitwarden, Dashlane | P1 |
 | CSV and 1Password `.1pux` and `.1pif` import, with secure notes, cards and the archive; the CSV files of Chrome, Apple Passwords, Safari, Firefox and LastPass without assigning columns | all | P0 |
 | Bitwarden `.json` import, with secure notes, cards, identities and folders | all | P0 |
+| Dashlane `.zip` import, with secure notes, cards, bank accounts, IDs and personal info | all | P0 |
 | Encrypted copy of the vault, and starting a new Mac from it | KeePassXC, Strongbox | P0 |
 | KeePass `.kdbx` import: KDBX 3.1, 4.0 and 4.1 with a password, a key file or both | all | P0 |
-| KDBX export | all | P1 |
+| KDBX 4 export, encrypted with a password of its own | all | P1 |
 | Mac relays to NAS / SFTP / encrypted iCloud backup | Strongbox | P2 |
 | Optional CloudKit sync | Strongbox Sync, Secrets | P2 |
 
@@ -99,6 +102,7 @@ Priority: **P0** first release · **P1** next · **P2** later · **Skip** does n
 |---|---|---|
 | Weak and reused passwords (on device) | all | P1 |
 | Breached-password check with HIBP k-anonymity range API (free, no key), only when asked for | Strongbox, KeePassXC, Apple | P1 |
+| Open a website's own page to change the password (`/.well-known/change-password`), asked for by a click | Apple | P1 |
 | "2FA available but not enabled" | Strongbox, Proton | P1 |
 | ★ One-tap password change with on-device AI (Apple iOS 27, announced, shipping status unverified) | Apple | P2 |
 | Email breach monitoring (needs paid API and a server) | Dashlane, Proton, NordPass | Skip |
@@ -123,8 +127,10 @@ Priority: **P0** first release · **P1** next · **P2** later · **Skip** does n
 | Apple Watch: TOTP and logins | Strongbox, Keeper, Secrets | P2 |
 | SSH agent with per-use approval and Git signing | Strongbox, KeePassXC, 1Password, Bitwarden | P2 |
 | CLI: read and copy logins, secure notes and cards; TOTP, generate, add and edit logins | KeePassXC, 1Password, Bitwarden | P0 |
-| CLI: run a command with secrets, templates, secret references | 1Password | P2 |
-| Find plaintext `.env` files and SSH keys on disk | 1Password | P2 |
+| CLI: run a command with secrets from the vault as environment variables | 1Password | P2 |
+| CLI: fill secrets into a settings file with placeholders | 1Password | P2 |
+| CLI: hiding secrets in output | 1Password | P2 |
+| Find plaintext passwords, `.env` files and SSH keys on disk | 1Password | P1 |
 | AI-agent sign-in without exposing secrets | 1Password, Bitwarden (alpha) | Skip for now |
 
 ## 9. Sharing
@@ -134,7 +140,7 @@ or other people: **Skip**. One exception: AirDrop / QR handoff of a single item 
 
 ## P0 release scope
 
-v0.2.0 supports the Mac app, the Chrome extension, CSV, 1Password and KeePass import, and the `vaultkeep` CLI on macOS 15 and later. The iPhone app,
+v0.2.1 supports the Mac app, the Chrome extension, CSV, 1Password and KeePass import, and the `vaultkeep` CLI on macOS 15 and later. The iPhone app,
 system AutoFill, device sync and Credential Exchange import are in the repository as experimental.
 
 To move to a new Mac, save an encrypted copy on the old one and start from it on the new one: see

@@ -2,8 +2,8 @@ import Foundation
 import Observation
 import VaultCore
 
-/// One import of a CSV, 1Password, Bitwarden or KeePass file, from the picked file to the question whether to delete it. A lock
-/// ends it.
+/// One import of a CSV, 1Password, Bitwarden, Proton Pass, Dashlane or KeePass file, from the picked file to the
+/// question whether to delete it. A lock ends it.
 @MainActor
 @Observable
 public final class LoginImporter {
@@ -431,13 +431,17 @@ public final class LoginImporter {
         // What the file is counts, not its name: an export can have been renamed.
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
-        let head = isFolder ? nil : try handle.read(upToCount: 4)
-        if !isFolder, KeePassFile.isKeePass(head ?? Data()) || ["kdbx", "kdb"].contains(url.pathExtension.lowercased()) {
+        let head = isFolder ? Data() : try handle.read(upToCount: 1000) ?? Data()
+        if !isFolder, KeePassFile.isKeePass(head) || ["kdbx", "kdb"].contains(url.pathExtension.lowercased()) {
             guard values.fileSize ?? 0 <= KeePassFile.maxBytes else { throw KeePassFileError.tooLarge }
             // Not mapped: KeePass may save over the file while its password is being typed.
             return (.keePass(try KeePassFile(try Data(contentsOf: url))), Data(), url)
         }
-        let isArchive = head == Data([0x50, 0x4B, 0x03, 0x04])
+        let isArchive = head.starts(with: [0x50, 0x4B, 0x03, 0x04])
+        // Before its size is looked at: how to get another file helps more.
+        if !isFolder, !isArchive, LoginImport.isDashlaneSecuredExport(head) || url.pathExtension.lowercased() == "dash" {
+            throw DashlaneFileError.encrypted
+        }
         var isPif = isFolder || !isArchive && url.pathExtension.lowercased() == "1pif"
         // Under another name, its first line tells a `.1pif` file.
         if !isArchive, !isPif, values.fileSize ?? 0 <= LoginImport.onePasswordDataLimit {
@@ -446,11 +450,8 @@ public final class LoginImporter {
         guard isArchive || isPif || url.pathExtension.lowercased() != "1pux" else {
             throw OnePasswordFileError.damagedArchive
         }
-        var isJSON = !isArchive && !isPif && url.pathExtension.lowercased() == "json"
-        if !isArchive, !isPif, !isJSON {
-            try handle.seek(toOffset: 0)
-            isJSON = LoginImport.startsAsJSON(try handle.read(upToCount: 1000) ?? Data())
-        }
+        let isJSON = !isArchive && !isPif
+            && (url.pathExtension.lowercased() == "json" || LoginImport.startsAsJSON(head))
         let limit = isArchive ? Int(UInt32.max) : isPif ? LoginImport.onePasswordDataLimit
             : isJSON ? LoginImport.bitwardenDataLimit : LoginImport.byteLimit
         guard values.fileSize ?? 0 <= limit else {
@@ -462,15 +463,21 @@ public final class LoginImporter {
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
         let file: File
         if isArchive {
-            file = .logins(try LoginImport(onePux: data))
+            file = .logins(try LoginImport(archive: data))
         } else if isPif {
             let found = isFolder ? try folderFiles(picked) : nil
             file = .logins(try LoginImport(onePif: data, attached: found?.attached, beside: found?.beside ?? []))
         } else if isJSON {
-            file = .logins(try LoginImport(bitwarden: data))
+            file = .logins(try LoginImport(json: data))
+        } else if LoginImport.isPGPMessage(data) {
+            throw ProtonPassFileError.encrypted
         } else {
             let table = try CSVTable(data)
-            file = table.source == nil ? .columns(table) : .logins(try LoginImport(table))
+            if let contents = LoginImport(dashlane: table) {
+                file = .logins(contents)
+            } else {
+                file = table.source == nil ? .columns(table) : .logins(try LoginImport(table))
+            }
         }
         return (file, VaultSession.digest(data), url)
     }

@@ -4,8 +4,8 @@ import VaultCore
 
 /// What the menu bar, the action panel and the action bar can do with the item selected in the main window.
 enum LoginCommand: String, CaseIterable {
-    case copyMain, copyName, copyCode, copyExpiry, copyPIN, showLarge, openWebsite, edit, toggleFavorite, toggleArchive,
-         putBack, delete, showActions
+    case copyMain, copyName, copyCode, copyExpiry, copyPIN, showLarge, showWiFi, openWebsite, changePassword, edit, duplicate,
+         editTags, toggleFavorite, toggleArchive, putBack, delete, showActions
 
     /// In the menu bar, where one title serves every kind of item.
     var title: String {
@@ -16,8 +16,12 @@ enum LoginCommand: String, CaseIterable {
         case .copyExpiry: "Copy Expiry Date"
         case .copyPIN: "Copy PIN"
         case .showLarge: "Show Password or Number in Large Letters"
+        case .showWiFi: "Show Wi-Fi as QR Code"
         case .openWebsite: "Open Website"
+        case .changePassword: "Change Password on Website"
         case .edit: "Edit Item…"
+        case .duplicate: "Duplicate Item…"
+        case .editTags: "Add or Remove Tags…"
         case .toggleFavorite: "Add to or Remove from Favorites"
         case .toggleArchive: "Archive or Unarchive"
         case .putBack: "Put Back Deleted Item"
@@ -38,13 +42,15 @@ enum LoginCommand: String, CaseIterable {
         case (.copyCode, _): "Copy One-Time Code"
         case (.showLarge, .card): "Show Number in Large Letters"
         case (.showLarge, _): "Show Password in Large Letters"
+        case (.changePassword, _): "Change Password"
         case (.edit, let kind): "Edit \(kind.title)…"
+        case (.duplicate, let kind): "Duplicate \(kind.title)…"
         case (.toggleFavorite, _): item.favorite.value ? "Remove from Favorites" : "Add to Favorites"
         case (.toggleArchive, _): item.archived.value ? "Unarchive" : "Archive"
         case (.putBack, _): "Put Back"
         case (.delete, _) where item.isInTrash: "Delete Now…"
         case (.delete, let kind): "Delete \(kind.title)"
-        case (.copyExpiry, _), (.copyPIN, _), (.openWebsite, _), (.showActions, _): title
+        case (.copyExpiry, _), (.copyPIN, _), (.showWiFi, _), (.openWebsite, _), (.editTags, _), (.showActions, _): title
         }
     }
 
@@ -56,8 +62,12 @@ enum LoginCommand: String, CaseIterable {
         case .copyExpiry: "calendar"
         case .copyPIN: "circle.grid.3x3"
         case .showLarge: "textformat.size"
+        case .showWiFi: "qrcode"
         case .openWebsite: "globe"
+        case .changePassword: "lock.rotation"
         case .edit: "pencil"
+        case .duplicate: "plus.square.on.square"
+        case .editTags: "tag"
         case .toggleFavorite: "star"
         case .toggleArchive: "archivebox"
         case .putBack: "arrow.uturn.backward"
@@ -77,14 +87,17 @@ enum LoginCommand: String, CaseIterable {
     /// None where Return does it in the window: in the menu bar it would swallow every Return.
     var shortcut: KeyboardShortcut? {
         switch self {
-        case .copyMain, .putBack: nil
+        case .copyMain, .showWiFi, .putBack: nil
         case .copyName: .init(.return, modifiers: .command)
         case .copyCode: .init("c", modifiers: [.option, .command])
         case .copyExpiry: .init("e", modifiers: [.option, .command])
         case .copyPIN: .init("p", modifiers: [.option, .command])
         case .showLarge: .init("l", modifiers: [.option, .command])
         case .openWebsite: .init("o", modifiers: .command)
+        case .changePassword: .init("o", modifiers: [.option, .command])
         case .edit: .init("e", modifiers: .command)
+        case .duplicate: .init("d", modifiers: .command)
+        case .editTags: .init("t", modifiers: [.shift, .command])
         case .toggleFavorite: .init("f", modifiers: [.shift, .command])
         case .toggleArchive: .init("a", modifiers: [.control, .command])
         case .delete: .init("x", modifiers: .control)
@@ -95,8 +108,8 @@ enum LoginCommand: String, CaseIterable {
     /// The group of the action panel it stands in.
     var group: Int {
         switch self {
-        case .copyMain, .copyName, .copyCode, .copyExpiry, .copyPIN, .showLarge, .openWebsite: 0
-        case .edit, .toggleFavorite, .toggleArchive: 1
+        case .copyMain, .copyName, .copyCode, .copyExpiry, .copyPIN, .showLarge, .showWiFi, .openWebsite, .changePassword: 0
+        case .edit, .duplicate, .editTags, .toggleFavorite, .toggleArchive: 1
         case .putBack, .delete, .showActions: 2
         }
     }
@@ -109,7 +122,8 @@ enum LoginCommand: String, CaseIterable {
         case .copyCode: .code
         case .copyExpiry: .expiry
         case .copyPIN: .pin
-        case .showLarge, .openWebsite, .edit, .toggleFavorite, .toggleArchive, .putBack, .delete, .showActions: nil
+        case .showLarge, .showWiFi, .openWebsite, .changePassword, .edit, .duplicate, .editTags, .toggleFavorite, .toggleArchive,
+             .putBack, .delete, .showActions: nil
         }
     }
 
@@ -152,6 +166,7 @@ public struct NewItemButtons: View {
             Button("New \(kind.title)", systemImage: kind.systemImage) { model.requestNew(kind) }
                 .keyboardShortcut(bindsShortcuts ? kind.newShortcut : nil)
         }
+        NewWithFieldsMenu(model: model, choose: model.requestNew)
     }
 }
 
@@ -172,6 +187,8 @@ public struct LoginCommands: Commands {
                 Button(command.title, systemImage: command.systemImage) { model.request(command) }
                     .keyboardShortcut(command.shortcut)
             }
+            Divider()
+            Button("Manage Tags…", systemImage: "tag.square", action: model.requestTags)
         }
     }
 }

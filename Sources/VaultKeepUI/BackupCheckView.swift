@@ -119,10 +119,7 @@ struct BackupCheckView: View {
     private var result: some View {
         if checker.isChecking {
             Section {
-                HStack(spacing: VKSpace.xs) {
-                    ProgressView().controlSize(.small)
-                    Text("Checking…")
-                }
+                VKProgressLine(title: "Checking…")
             }
         }
         if case .success(let summary) = checker.outcome {

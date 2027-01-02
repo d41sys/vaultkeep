@@ -29,6 +29,8 @@ import AppKit
 /// `SecretTextField`. It is as high as its text, and at least as high as `minHeight`. Without a binding it is read only.
 struct SecretTextArea: View {
     let text: String
+    /// The same text with its fonts and links, if it has any.
+    var styled: NSAttributedString?
     var edit: ((String) -> Void)?
     var placeholder = ""
     var minHeight: CGFloat = 0
@@ -37,6 +39,12 @@ struct SecretTextArea: View {
     init(text: String, onCopy: @escaping (String) -> Bool) {
         self.text = text
         self.onCopy = onCopy
+    }
+
+    /// Keep one `text` for as long as it says the same: another one is laid out anew.
+    init(styled text: NSAttributedString, onCopy: @escaping (String) -> Bool) {
+        self.init(text: text.string, onCopy: onCopy)
+        styled = text
     }
 
     init(_ placeholder: String, text: Binding<String>, minHeight: CGFloat, onCopy: @escaping (String) -> Bool) {
@@ -48,7 +56,7 @@ struct SecretTextArea: View {
     }
 
     var body: some View {
-        MacSecretTextArea(text: text, edit: edit, minHeight: minHeight, onCopy: onCopy)
+        MacSecretTextArea(text: text, styled: styled, edit: edit, minHeight: minHeight, onCopy: onCopy)
             .background(alignment: .topLeading) {
                 if text.isEmpty {
                     Text(placeholder)
@@ -65,9 +73,12 @@ private struct MacSecretTextArea: NSViewRepresentable {
     static let font = NSFont.preferredFont(forTextStyle: .body)
 
     let text: String
+    let styled: NSAttributedString?
     let edit: ((String) -> Void)?
     let minHeight: CGFloat
     let onCopy: (String) -> Bool
+    @Environment(\.openURL) private var openURL
+    @Environment(\.vkAccent) private var accent
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -86,25 +97,33 @@ private struct MacSecretTextArea: NSViewRepresentable {
         view.textContainer?.widthTracksTextView = true
         view.onCopy = { [coordinator = context.coordinator] in coordinator.parent.onCopy($0) }
         view.string = text
+        if let styled { view.textStorage?.setAttributedString(styled) }
         view.delegate = context.coordinator
         return view
     }
 
     func updateNSView(_ view: SecretFieldEditor, context: Context) {
+        let old = context.coordinator.parent.styled
         context.coordinator.parent = self
-        guard view.string != text else { return }
+        view.linkTextAttributes = [.foregroundColor: NSColor(accent.accentTextColor), .cursor: NSCursor.pointingHand]
+        guard styled !== old || view.string != text else { return }
         view.string = text
+        if let styled { view.textStorage?.setAttributedString(styled) }
         // The recorded edits belong to the replaced text.
         view.undoHistory.removeAllActions()
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: SecretFieldEditor, context: Context) -> CGSize? {
         guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
-        // An empty last line has no height of its own.
-        let measured = text.isEmpty || text.last?.isNewline == true ? text + " " : text
-        let height = (measured as NSString).boundingRect(
-            with: CGSize(width: width, height: .greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: Self.font]).height
+        let room = CGSize(width: width, height: .greatestFiniteMagnitude)
+        let options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+        let height = if let styled {
+            styled.boundingRect(with: room, options: options).height
+        } else {
+            // An empty last line has no height of its own.
+            ((text.isEmpty || text.last?.isNewline == true ? text + " " : text) as NSString)
+                .boundingRect(with: room, options: options, attributes: [.font: Self.font]).height
+        }
         return CGSize(width: width, height: max(height.rounded(.up), minHeight))
     }
 
@@ -119,6 +138,32 @@ private struct MacSecretTextArea: NSViewRepresentable {
             parent.edit?(view.string)
             // Once the view has grown by the new line, which is out of sight until then.
             Task { view.scrollRangeToVisible(view.selectedRange()) }
+        }
+
+        func textView(_ view: NSTextView, clickedOnLink link: Any, at index: Int) -> Bool {
+            if let url = link as? URL { parent.openURL(url) }
+            return true
+        }
+
+        /// The system's Copy Link would share the address with other devices and never clear it.
+        func textView(_ view: NSTextView, menu: NSMenu, for event: NSEvent, at index: Int) -> NSMenu? {
+            guard let text = view.textStorage, index < text.length,
+                  let url = text.attribute(.link, at: index, effectiveRange: nil) as? URL else { return menu }
+            let menu = NSMenu()
+            for (title, action) in [("Open Link", #selector(openLink)), ("Copy Link", #selector(copyLink))] {
+                let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+                item.target = self
+                item.representedObject = url
+            }
+            return menu
+        }
+
+        @objc private func openLink(_ item: NSMenuItem) {
+            if let url = item.representedObject as? URL { parent.openURL(url) }
+        }
+
+        @objc private func copyLink(_ item: NSMenuItem) {
+            if let url = item.representedObject as? URL { _ = parent.onCopy(url.absoluteString) }
         }
     }
 }

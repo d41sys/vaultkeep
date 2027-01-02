@@ -49,6 +49,18 @@ import Testing
         #expect(!file.contains("second") && !file.contains("one.example"))
     }
 
+    @Test func onePasswordFromTheAppIsToldFromOneOfAnUnknownSite() throws {
+        let vault = try savedVault()
+        try store.save(vault, adding: ("000000", nil))
+        try keep("from a page", in: vault, site: "")
+
+        let kept = try opened().generatedPasswords
+        #expect(kept.map(\.madeInApp) == [nil, true] && kept.map(\.site) == ["", ""])
+        // As in a file from before there was a generator in the app.
+        let old = #"{"id":"\#(UUID())","password":"p","site":"","stamp":\#(String(decoding: try JSONEncoder().encode(kept[0].stamp), as: UTF8.self))}"#
+        #expect(try JSONDecoder().decode(GeneratedPassword.self, from: Data(old.utf8)).madeInApp == nil)
+    }
+
     @Test func aPasswordThatCannotBeStoredIsNotKept() throws {
         let vault = try savedVault()
         try keep("stored", in: vault)

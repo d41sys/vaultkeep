@@ -15,7 +15,7 @@ final class RunningApp {
         // Short: a socket path has room for about 100 characters.
         .appending(path: "vk-\(UUID().uuidString.prefix(8))", directoryHint: .isDirectory)
     private let store: VaultStore
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
     /// Stands in for the clipboard: no test touches what the developer has copied.
     let pasteboard = NSPasteboard(name: NSPasteboard.Name("VaultCLITests-\(UUID().uuidString)"))
 
@@ -27,6 +27,7 @@ final class RunningApp {
 
     private(set) var session: VaultSession
     private(set) var commands: CommandCoordinator!
+    private(set) var searches: KeptSearches!
 
     /// What the person at the Mac does when a prompt comes up.
     enum User { case allows, refuses, ignores }
@@ -89,6 +90,8 @@ final class RunningApp {
 
     private func makeCommands() -> CommandCoordinator {
         let realCommand = realCommand
+        let searches = KeptSearches(session: session, defaults: defaults)
+        self.searches = searches
         let commands = CommandCoordinator(
             session: session, socketPath: socket, defaults: defaults, authentication: system.authentication,
             identify: { [weak self] peer in
@@ -100,7 +103,8 @@ final class RunningApp {
                 }
             },
             now: { [weak self] in self?.now ?? .now },
-            sleep: { [weak self] in await self?.sleep(until: $0) })
+            sleep: { [weak self] in await self?.sleep(until: $0) },
+            keptSearches: { searches.all }, configure: BreachStub.isolate)
         commands.start()
         return commands
     }

@@ -29,7 +29,11 @@ If someone may have seen a password, change it at the website. Deleting the logi
 
 ### Exported files
 
-A CSV export is not encrypted. It holds every password, one-time-code secret, secure note, card number, security code, PIN and custom field, of items in the archive too. It does not hold what is in Recently Deleted, old passwords or generated passwords. An encrypted copy is the whole vault, with Recently Deleted, and as safe as your master password.
+A CSV export is not encrypted. It holds every password, one-time-code secret, secure note, card number, security code, PIN and custom field, of items in the archive too. It does not hold what is in Recently Deleted, old passwords or generated passwords.
+
+A KeePass export is encrypted with the password you give it, which VaultKeep does not keep, and is only as safe as that password. It holds the same as a CSV export and the old passwords. Its key is made with Argon2id (64 MB of memory, 10 passes) and a new random salt for each file. Anyone with the file can see that it is a KeePass file and how large it is, nothing else. It does not follow a later change of an item or of your master password.
+
+An encrypted copy is the whole vault, with Recently Deleted, and as safe as your master password.
 
 ## What VaultKeep does not protect against
 
@@ -50,7 +54,9 @@ Command-line access is off until you turn it on. While it is on, the app listens
 
 VaultKeep asks you before a terminal session can use the vault, and you confirm with Touch ID or your Mac password. If your account has no password, a click is enough.
 
-An approval covers **everything started in that terminal session**, including install scripts and other programs you run there, and lets them read logins, secure notes and cards, those in the archive too, and add and change logins. It ends after 10 minutes without use, after 12 hours, when the vault locks, when VaultKeep quits, when you turn access off or when you revoke it under Settings, Command Line.
+An approval covers **everything started in that terminal session**, including install scripts and other programs you run there, and lets them read logins, secure notes and cards, those in the archive too, add and change items, and move them into and out of the archive. It does not let them delete: VaultKeep asks about every `vaultkeep delete`, names the items, and only moves them to Recently Deleted. An approval ends after 10 minutes without use, after 12 hours, when the vault locks, when VaultKeep quits, when you turn access off or when you revoke it under Settings, Command Line.
+
+`vaultkeep run` gives the values you name to the command you name, as environment variables. That command, what it starts and any other program running as you can read them while it runs. They are not written to disk or put in an argument, and what the command prints is not filtered.
 
 Reading a file with `--vault` does not use the app or an approval. It needs the master password.
 
@@ -66,10 +72,11 @@ A card belongs to no site, so nothing in the vault says which page may have it. 
 
 ## The network
 
-Two things can make VaultKeep use the network, and neither starts by itself:
+Three things can make VaultKeep use the network, and none starts by itself:
 
 - **Device sync,** once you turn it on, and joining a vault from another device. Both are experimental. They need the same version of VaultKeep on both devices. If the versions do not fit together, nothing is exchanged, and the device that shows the pairing code says so.
-- **Password Check,** when you press its button to look for exposed passwords. Opening the page sends nothing, and there is no check on a timer or at unlock.
+- **Password Check,** when you press its button to look for exposed passwords, or run `vaultkeep check --breaches`. Opening the page sends nothing, and there is no check on a timer or at unlock.
+- **Change Password on Website,** when you choose it for a login.
 
 Password Check asks the Pwned Passwords service of Have I Been Pwned, at `https://api.pwnedpasswords.com/range/`. For each different password it sends the first 5 of the 40 characters of its SHA-1 hash. The service answers with every hash it knows that begins that way, and VaultKeep compares them on your Mac. It sends no password, no whole hash, and no title, username or website.
 
@@ -79,6 +86,10 @@ What others can learn from a check:
 - Someone watching your connection sees that you contact the service and roughly how many passwords you check. The connection is encrypted, and the answers are padded so that their size does not tell which one it is.
 
 VaultKeep keeps no cookies or cache for these requests and does not follow redirects. The results are kept in memory until the vault locks or VaultKeep quits, and are not written to disk or to a log.
+
+Change Password on Website asks the website of that login for two addresses: `/.well-known/change-password`, which [websites can offer for this](https://w3c.github.io/webappsec-change-password-url/), and one that cannot exist, to see whether its answers mean anything. It sends the name of the website, and nothing else of the saved address, no username and no cookies. The website sees your IP address and that VaultKeep asks. Only `https` is used, and a redirect is followed only between `example.com` and `www.example.com`. After at most 5 seconds your browser opens the page, or the saved website if none was found.
+
+Open Instructions, in the two-factor part of Password Check, hands an address from a list that came with the app to your browser. VaultKeep itself sends nothing for it, and the list is not updated over the network.
 
 ## The preview build
 

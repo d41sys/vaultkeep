@@ -224,7 +224,7 @@ private final class MainThreadProbe: @unchecked Sendable {
 }
 
 /// A ZIP file with one stored file, written by hand.
-private enum StoredZip {
+enum StoredZip {
     static func archive(name: String, _ data: Data) -> Data {
         func bytes(_ values: [(Int, Int)]) -> Data {
             Data(values.flatMap { value, count in (0..<count).map { UInt8(truncatingIfNeeded: value >> (8 * $0)) } })

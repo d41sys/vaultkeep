@@ -130,8 +130,7 @@ struct ChangeMasterPasswordView: View {
         } footer: {
             Group {
                 if isWorking {
-                    ProgressView("Changing the password…")
-                        .controlSize(.small)
+                    VKProgressLine(title: "Changing the password…")
                 } else if let message = errorMessage ?? problem {
                     warning(message)
                 }
@@ -191,8 +190,7 @@ struct ChangeMasterPasswordView: View {
         } footer: {
             Group {
                 if isWorking {
-                    ProgressView("Making a new backup…")
-                        .controlSize(.small)
+                    VKProgressLine(title: "Making a new backup…")
                 } else if let errorMessage {
                     warning(errorMessage)
                 }

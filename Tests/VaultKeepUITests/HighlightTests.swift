@@ -149,7 +149,7 @@ import VaultPlatform
 
         var body: some View {
             PasswordFindingsPage(checker: checker, findings: findings, sections: PasswordFinding.sections(findings),
-                                 selection: selection.finding, onShow: { _ in }, action: { _, _ in nil })
+                                 selection: selection.finding, onShow: { _ in }, action: { _, _ in nil }, solutions: { _ in [] })
         }
     }
 
