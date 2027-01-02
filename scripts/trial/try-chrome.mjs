@@ -593,6 +593,9 @@ async function steps() {
     await start('https://code.harbor.example');
     await app.find('Choose a login to sign in with');
     await answer('Cancel');
+    // The app's window is gone before its answer is in Chrome. Until then a page that loads itself is one to ask about.
+    await until(async () => (await chrome.worker("chrome.storage.session.get('leftToChrome').then(JSON.stringify)"))
+      .includes('https://code.harbor.example'), 'Chrome did not get the Cancel');
     await page.send('Page.navigate', { url: 'https://code.harbor.example/private?again' });
     await noPrompt();
 
