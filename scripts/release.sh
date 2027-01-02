@@ -1,9 +1,12 @@
 #!/bin/sh
-# Builds a release of VaultKeep with Command Line Tools only (no Xcode): the app with the vaultkeep command and the
-# Chrome native host inside, signed ad hoc with the hardened runtime, then the app and extension ZIPs and their
-# SHA-256 checksums. The app is built for the processor of this Mac.
+# Builds a release of VaultKeep: the app with the vaultkeep command and the Chrome native host inside, signed ad hoc with
+# the hardened runtime, then the app and extension ZIPs and their SHA-256 checksums. The app is built for the processor
+# of this Mac.
 #
 #   sh scripts/release.sh [output folder]      default: .build/dist
+#
+# Needs Xcode, for the actions in the Shortcuts app (see add-actions.sh). With Command Line Tools only, set NO_ACTIONS=1:
+# everything else is the same, and Shortcuts does not show the actions.
 #
 # Writes into the output folder, replacing what an earlier run left under the same names:
 #   VaultKeep.app                                  move it to Applications
@@ -27,6 +30,12 @@ VERSION=$(sh scripts/check-version.sh)
 BUILD=$(sed -n 's/^ *CURRENT_PROJECT_VERSION: "\(.*\)"$/\1/p' project.yml)
 MINIMUM_MACOS=$(sed -n 's/^ *macOS: "\(.*\)"$/\1/p' project.yml)
 [ -n "$BUILD" ] && [ -n "$MINIMUM_MACOS" ] || { echo "no build number or macOS version in project.yml" >&2; exit 1; }
+
+# Before the build, which takes minutes.
+if [ "${NO_ACTIONS:-0}" != 1 ] && ! xcrun --find appintentsmetadataprocessor > /dev/null 2>&1; then
+  echo "the actions for the Shortcuts app need Xcode; to build without them, set NO_ACTIONS=1" >&2
+  exit 1
+fi
 
 for product in VaultKeepMac vaultkeep vaultkeep-browser-host; do
   swift build -c release --product "$product"
@@ -64,6 +73,8 @@ set_key LSMinimumSystemVersion "$MINIMUM_MACOS"
 plutil -remove VaultKeepAppGroup "$PLIST"
 plutil -remove VaultKeepKeychainGroup "$PLIST"
 if grep -F '$(' "$PLIST"; then echo "Info.plist has a build setting this script does not fill in" >&2; exit 1; fi
+
+[ "${NO_ACTIONS:-0}" = 1 ] || sh scripts/add-actions.sh "$APP" "$BIN"
 
 # Inside out: the app's signature covers the helpers'. No entitlements, so no sandbox: the vault and the sockets
 # are in ~/Library/Application Support/VaultKeep, where the command and the native host look.

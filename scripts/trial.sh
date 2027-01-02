@@ -40,7 +40,7 @@ WORK=$(mktemp -d "$VAULTKEEP_TRIAL_DIRECTORY/bundle.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 NEW="$WORK/new"
 
-NO_REGISTER=1 sh scripts/dev-bundle.sh "$NEW"
+NO_REGISTER=1 NO_ACTIONS=1 sh scripts/dev-bundle.sh "$NEW"
 swift build --product vaultkeep
 swift build --product TrialVault
 BIN=$(swift build --show-bin-path)
@@ -63,6 +63,8 @@ plutil -replace CFBundleName -string "VaultKeep Trial" "$PLIST"
 plutil -replace CFBundleDisplayName -string "VaultKeep Trial" "$PLIST"
 # A set-up link clicked in a browser must reach your app, not the trial.
 plutil -remove CFBundleURLTypes "$PLIST"
+# With the identifier of the trial.
+sh scripts/add-actions.sh --if-possible "$NEW" "$BIN"
 
 if [ -e "$APP" ]; then mv "$APP" "$WORK/old"; fi
 mv "$NEW" "$APP"

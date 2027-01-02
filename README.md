@@ -49,13 +49,15 @@ Intel Macs can build from source. That is not tested.
 
 ## Build from source
 
-You need Apple's Command Line Tools with the macOS 26 SDK or later (`xcode-select --install`). You do not need Xcode or an Apple account. The first build downloads one dependency, [Swift Argument Parser](https://github.com/apple/swift-argument-parser).
+You need Apple's Command Line Tools with the macOS 26 SDK or later (`xcode-select --install`). You do not need an Apple account, and Xcode only for the [actions in Shortcuts](#what-you-can-save). The first build downloads one dependency, [Swift Argument Parser](https://github.com/apple/swift-argument-parser).
 
 ```sh
 git clone https://github.com/d41sys/vaultkeep.git
 cd vaultkeep
-sh scripts/release.sh
+NO_ACTIONS=1 sh scripts/release.sh
 ```
+
+If you have Xcode, leave out `NO_ACTIONS=1`, and the app has its actions in Shortcuts too.
 
 The app is `.build/dist/VaultKeep.app`, with the command line tool and the Chrome helper inside. Move it to the Applications folder. It is built for the processor of your Mac and has the same limits as the preview build. A build you make this way (a source build) keeps its vault in `~/Library/Application Support/VaultKeep`, apart from the one a signed build will keep. The extension is in `Extensions/Chrome`, and also in a ZIP next to the app.
 
@@ -94,6 +96,8 @@ Each can have custom fields, tags and a favorite mark.
 **What you used last.** The quick search in the menu bar lists the five logins you copied or filled last before you type, then your favorites. The list stays on this Mac, encrypted with the key of your vault, and is not synced or exported. Clear empties it, and a switch in Settings, General, turns it off.
 
 **Quick search from any app.** In Settings, General, set a shortcut, such as ⌥ and the space bar. It opens a small search over the app you are in: type a few letters, press Return, and the password is copied and the window gone, with the keyboard back where you were. Escape, the same keys again or a click elsewhere close it too. VaultKeep needs no permission for this, and it must be running.
+
+**Actions in Shortcuts.** The Shortcuts app of macOS has four actions of VaultKeep: Lock VaultKeep, Generate a Password, Open Quick Search and Show an Item. Put one in a shortcut, and you can give that shortcut a key or run it from Spotlight. A new password is copied to the clipboard and listed in Generated Passwords; no action passes a password, username or title on to the shortcut. Show an Item opens the window with your words in the search. Except for locking, the vault must be unlocked: if it is not, VaultKeep opens so that you can unlock it, and you run the shortcut again. To turn the actions off, use the switch in Settings, General.
 
 **Several items at once.** In the Mac app, hold ⌘ and click items in the list, or hold ⇧ and click or press ↑ and ↓ for a range. ⌘A selects every item the list shows. You can then archive, delete, favorite or tag all of them in one step, and Undo takes that step back for all of them.
 

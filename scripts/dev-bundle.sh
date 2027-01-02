@@ -9,6 +9,7 @@
 #   Contents/MacOS/VaultKeepMac                 the app
 #   Contents/Helpers/vaultkeep-browser-host     the native host Chrome launches
 #   Contents/Info.plist                         CFBundleIdentifier dev.vaultkeep.devpreview
+#   Contents/Resources/Metadata.appintents      the actions for the Shortcuts app, only if Xcode is there
 # and ~/Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.vaultkeep.browser.json (plus the same file
 # for every other installed Chromium browser), allowing only the unpacked extension in Extensions/Chrome. Its ID is
 # derived from the "key" in Extensions/Chrome/manifest.json, so it does not depend on the folder it is loaded from.
@@ -18,7 +19,7 @@
 # Set HOST_ONLY=1 to update only Contents/Helpers and the Chrome registration, leaving the app binary and Info.plist
 # of an existing bundle alone.
 # Set NO_REGISTER=1 to leave every browser's registration as it is. To try the app without touching your own vault either,
-# use scripts/trial.sh.
+# use scripts/trial.sh. Set NO_ACTIONS=1 to leave out the actions for the Shortcuts app.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -97,6 +98,7 @@ mv -f "$BUNDLE/Contents/Helpers/vaultkeep-browser-host.new" "$BUNDLE/Contents/He
 </dict>
 </plist>
 PLIST
+[ "$HOST_ONLY" = 1 ] || [ "${NO_ACTIONS:-0}" = 1 ] || sh scripts/add-actions.sh --if-possible "$BUNDLE" "$BIN"
 
 if [ "${NO_REGISTER:-0}" = 1 ]; then
   echo "bundle:       $BUNDLE"
