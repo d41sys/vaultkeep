@@ -51,6 +51,15 @@ await trial.run(async () => {
   /** The value of the field for a one-time code. */
   const codeField = async () => (await app.find('One-time code secret', { role: 'AXTextField' })).value;
 
+  /** Types over what a field holds. */
+  async function retype(field, text) {
+    await app.click(field, { role: 'AXTextField' });
+    // The click is handled after this, and would take the selection away again.
+    await pause(1);
+    await app.menu('Select All');
+    await app.type(text);
+  }
+
   async function pasteQR(link) {
     await app.copyQR(link);
     await app.click('One-time code secret', { role: 'AXTextField' });
@@ -234,9 +243,7 @@ await trial.run(async () => {
     // Of the tag that is chosen now, not of the one that was when the sheet opened.
     await app.type('\r');
     await app.find('Rename “personal”');
-    await app.click('Name', { role: 'AXTextField' });
-    await app.menu('Select All');
-    await app.type('work');
+    await retype('Name', 'work');
     await app.click('Rename');
     await app.find('There is a tag “work” already. Every item with “personal” gets it instead.');
     await look('tags-merge');
@@ -275,14 +282,13 @@ await trial.run(async () => {
     await app.find(/^Old Visa, Runs out this month/);
     await look('card-runs-out');
     await app.menu('Edit Item…');
-    await app.click('Expiry date', { role: 'AXTextField' });
-    await app.menu('Select All');
-    await app.type(expiry(3));
+    await retype('Expiry date', expiry(3));
     await app.click('Save Card');
     await gone('Save Card');
     await gone(/^Old Visa, Runs out/);
     await search('Old Visa');
     await app.find(/^Old Visa/);
+    await app.find(expiry(3));
     await app.menu('Delete Item');
   });
 
@@ -296,6 +302,7 @@ await trial.run(async () => {
     await app.find('Kept the search “At home”');
     // The same name once more, whatever its case.
     await app.click('Keep This Search…');
+    await app.find('Keep This Search');
     await app.type('AT HOME');
     await app.find('Give each search a name of its own.');
     await look('keep-search-again');
@@ -306,8 +313,10 @@ await trial.run(async () => {
   await step('A passport has its fields from the start, and those left empty are not saved', async () => {
     await app.menu('Passport');
     await app.find('Nationality');
-    await app.click('Full name', { role: 'AXTextField' });
+    // The value. The field above it holds the name.
+    await app.click('Full name', { role: 'AXTextField', label: 'Full name' });
     await app.type('Mai Tran');
+    await app.find('Mai Tran', { label: 'Full name' });
     await look('passport');
     await app.click('Save Secure Note');
     await gone('Save Secure Note');
@@ -393,8 +402,9 @@ await trial.run(async () => {
     script(`key code 36`);
     await closed('Quick Search');
     expect((await app.clipboard()).startsWith('Made-up-'), true, 'the password was copied');
-    script('keystroke "one "');
-    await until(async () => typed() === 'one ', () => `TextEdit got "${typed()}"`);
+    // Digits: TextEdit makes a capital of the first letter.
+    script('keystroke "1"');
+    await until(async () => typed() === '1', () => `TextEdit got "${typed()}"`);
 
     // Escape and a second press close it too.
     await press();
@@ -405,8 +415,8 @@ await trial.run(async () => {
     await app.find('Search logins', { window: 'Quick Search' });
     await press();
     await closed('Quick Search');
-    script('keystroke "two"');
-    await until(async () => typed() === 'one two', () => `TextEdit got "${typed()}"`);
+    script('keystroke "2"');
+    await until(async () => typed() === '12', () => `TextEdit got "${typed()}"`);
 
     await press();
     await app.find('Search logins', { window: 'Quick Search' });
