@@ -272,6 +272,39 @@ final class Dialog: AuthenticationContext, Sendable {
         #expect(await fill.value.error == .locked)
     }
 
+    /// A page asks, not the user: that must not keep the vault open, and its window goes when nobody waits for it.
+    @Test func theWindowForASignInGoesWithThePageAndKeepsNothingOpen() async throws {
+        let app = try await App()
+        let response = try await app.connect()
+        await app.approve()
+        _ = await response.value
+        let vault = try #require(app.session.vault)
+        _ = vault.add(CredentialDraft(title: "Router", urls: ["http://router.test"], username: "admin", password: "secret"))
+        let service = try #require(app.browser.service)
+        func ask() throws -> Task<BrowserResponse, Never> {
+            let request = try BrowserRequest.signed(.signIn, clientID: "client-001", key: app.key,
+                                                    payload: BrowserPayload.SignIn(url: "http://router.test/"))
+            return Task { await service.handle(request) }
+        }
+
+        let before = ContinuousClock.now
+        let first = try ask()
+        while app.browser.pendingSignIn == nil { await Task.yield() }
+        #expect(app.session.lastActivity < before)
+        // Another page that asks is left to the browser, and brings nothing forward.
+        #expect(await (try ask()).value.error == .busy)
+        #expect(app.browser.askedAgainCount == 0)
+        first.cancel()
+        _ = await first.value
+        #expect(app.browser.pendingSignIn == nil)
+
+        let second = try ask()
+        while app.browser.pendingSignIn == nil { await Task.yield() }
+        app.session.lock()
+        #expect(app.browser.pendingSignIn == nil)
+        #expect(await second.value.error == .locked)
+    }
+
     /// A window that opens is the user at work, so the vault does not lock under it at once. Any program of the user
     /// can ask to be connected, so that must not keep the vault open.
     @Test func onlyAnApprovedBrowsersWindowCountsAsActivity() async throws {

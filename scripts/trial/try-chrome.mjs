@@ -30,7 +30,8 @@ let site;
 let page;
 
 trial.pictureMore = async (path, dark) => {
-  if (page?.isOpen) { await page.dark(dark); await page.picture(`${path}-chrome.png`); }
+  // While Chrome asks for a password it has drawn nothing yet, and hangs when told to take a picture of that.
+  if (page?.isOpen && await page.eval('location.href') !== 'about:blank') { await page.dark(dark); await page.picture(`${path}-chrome.png`); }
 };
 
 /** Opens `url` in the tab this step uses. */
@@ -118,6 +119,14 @@ async function typeAndSubmit(login, button = 'Sign in') {
 
 async function promptCloses() {
   await until(async () => !(await app.read()).some((e) => e.window === 'Browser Request'), 'the app\'s prompt did not close');
+}
+
+/** Answers the app's prompt. A button misses a click in the moment its window comes up. No person is as fast. */
+async function answer(button) {
+  await app.find(button, { role: 'AXButton' });
+  await pause(0.5);
+  await app.click(button);
+  await promptCloses();
 }
 
 /**
@@ -366,8 +375,7 @@ async function steps() {
     await visit(`${shop.url}/pay`);
     await page.openMenu('number');
     await page.pick(card.title);
-    await app.click('Not now');
-    await promptCloses();
+    await answer('Not now');
     await pause(0.5);
     expect(await page.value('number'), '', 'the number');
     await page.openMenu('holder');
@@ -513,6 +521,94 @@ async function steps() {
     await popup.sees(`Added this site to “${club.title}” (${club.username}).`);
     await popup.close();
     await fillAndSubmit(also);
+  });
+
+  await step('A site where one signs in with Google says so from then on, and nothing is filled there', async () => {
+    await visit('https://circle.example/login');
+    const popup = await chrome.popup();
+    await popup.clickButton('I sign in here with…');
+    await app.find('How do you sign in here?');
+    await look('provider');
+    await app.click('Google', { role: 'AXRadioButton' });
+    await app.click('Account', { role: 'AXTextField' });
+    await app.type('mai.tran@example.com');
+    await look('provider-chosen');
+    await app.click('Save');
+    await promptCloses();
+    await popup.sees('Saved. On this site VaultKeep now says: Sign in with Google (mai.tran@example.com).');
+    await look('provider-popup');
+    await popup.close();
+    expect(await page.openMenu('username'), ['circle.exampleSign in with Google (mai.tran@example.com)'], 'what the menu says');
+    await look('provider-menu');
+    await visit('https://another.example/login');
+    expect(await page.openMenu('username'), ['No saved logins for this site.'], 'the menu of another site');
+  });
+
+  await step('Where Chrome itself asks for a password, the app is asked only once the popup turns that on', async () => {
+    const start = async (url) => {
+      await page?.close();
+      site.signIns();
+      page = await chrome.start(`${url}/private`);
+    };
+    const turn = async (on) => {
+      await visit(`${forum.url}/login`);
+      const popup = await chrome.popup();
+      await popup.sees('Sign in where Chrome itself asks for a password');
+      await popup.clickField('sign-in');
+      await until(async () => await chrome.worker("chrome.storage.local.get('signIn').then((kept) => kept.signIn === true)") === on,
+        `the switch did not turn ${on ? 'on' : 'off'}`);
+      await popup.close();
+    };
+    const signedInAs = ({ username, password }) => `${username}:${password}`;
+    site.letIn(signedInAs(forum));
+    await start(forum.url);
+    await noPrompt();
+    expect(site.signIns(), [''], 'what the site was told while this is off');
+
+    await turn(true);
+    await start(forum.url);
+    await app.find(`Sign in with “${forum.title}”?`);
+    await app.find(forum.url);
+    await until(async () => (await app.text()).includes('not encrypted'), 'the app does not warn of http');
+    await look('sign-in');
+    expect(site.signIns(), [''], 'what the site was told before the answer');
+    await answer('Sign in');
+    await page.sees('Signed in');
+    expect(site.signIns(), [signedInAs(forum)], 'what the site was told');
+
+    // A saved login that the site refuses: then it is Chrome's turn, and the app is not asked again.
+    site.letIn('someone:else');
+    await start(mail.url);
+    await answer('Sign in');
+    await noPrompt();
+    expect(site.signIns(), ['', signedInAs(mail)], 'what the site was told of a wrong login');
+
+    // Several logins: none is chosen. Closing the tab takes the window down.
+    await start('https://code.harbor.example');
+    await app.find('Choose a login to sign in with');
+    await look('sign-in-several');
+    await page.close();
+    await promptCloses();
+
+    // After Cancel, a page that loads itself again does not bring the app back.
+    await start('https://code.harbor.example');
+    await app.find('Choose a login to sign in with');
+    await answer('Cancel');
+    // The app's window is gone before its answer is in Chrome. Until then a page that loads itself is one to ask about.
+    await until(async () => (await chrome.worker("chrome.storage.session.get('leftToChrome').then(JSON.stringify)"))
+      .includes('https://code.harbor.example'), 'Chrome did not get the Cancel');
+    await page.send('Page.navigate', { url: 'https://code.harbor.example/private?again' });
+    await noPrompt();
+
+    // A picture from another site gets nothing.
+    site.signIns();
+    page = await chrome.start(`${shop.url}/picture`);
+    await noPrompt();
+    expect(site.signIns(), [''], 'what the site of the picture was told');
+
+    await turn(false);
+    await start('https://code.harbor.example');
+    await noPrompt();
   });
 
   await step('While the vault is locked, the page says so and an unsaved login is reported without its password', async () => {

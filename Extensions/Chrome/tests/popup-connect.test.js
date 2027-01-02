@@ -8,6 +8,7 @@ function element() {
     children: [], textContent: '', hidden: false,
     append() {},
     replaceChildren() {},
+    focus() {},
     addEventListener(type, listener) { listeners[type] = listener; },
     click() { return listeners.click?.(); },
   };

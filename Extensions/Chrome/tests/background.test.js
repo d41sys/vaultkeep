@@ -40,9 +40,10 @@ function fakeApp() {
       answer = app.state === 'locked' ? { error: 'locked' } : { logins: await app.logins(payload.url) };
     }
     if (request.action === 'save-login') answer = await app.save(payload);
-    if (request.action === 'add-site') answer = await app.addSite(payload);
+    if (['add-site', 'add-provider'].includes(request.action)) answer = await app.addSite(payload);
     if (request.action === 'get-cards') answer = { cards: app.cards };
     if (request.action === 'fill-card') answer = app.card(payload);
+    if (request.action === 'sign-in') answer = await app.signIn(payload);
     if (answer.error) return answer;
     const result = JSON.stringify(answer);
     const k = await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -85,6 +86,7 @@ function browser(app, local = area(), session = area()) {
       async setBadgeText({ text }) { this.badge = text; },
       async setBadgeBackgroundColor() {},
     },
+    webRequest: events('onAuthRequired', 'onErrorOccurred'),
     runtime: {
       id: 'ext',
       getURL: (path) => `chrome-extension://ext/${path}`,
@@ -112,7 +114,12 @@ function browser(app, local = area(), session = area()) {
 function events(...names) {
   return Object.fromEntries(names.map((name) => {
     const listeners = [];
-    return [name, { addListener: (l) => listeners.push(l), emit: (...args) => listeners.forEach((l) => l(...args)) }];
+    return [name, {
+      listeners,
+      addListener: (l) => listeners.push(l),
+      removeListener: (l) => { listeners.splice(listeners.indexOf(l), 1); },
+      emit: (...args) => [...listeners].forEach((l) => l(...args)),
+    }];
   }));
 }
 
@@ -950,4 +957,154 @@ test('a card goes only to an https page of the tab\'s own site, and its number i
     assert.equal(chrome.listener({ type, id: 'c1' }, { id: 'ext' }, () => {}), false);
   }
   assert.equal(app.seen.length, before);
+});
+
+/** A connected browser on `url`. `challenge` is Chrome asking who signs in; it resolves to what Chrome is told. */
+async function askedByChrome({ on = true, url = 'https://router.example/status', active = true, focused = true } = {}) {
+  const app = fakeApp();
+  app.signIn = async () => ({ login: { username: 'ada', password: 'secret' } });
+  const chrome = browser(app);
+  chrome.tabs = { get: async (id) => {
+    if (id < 0) throw new Error('no such tab');
+    return { id, url, active, windowId: 7 };
+  } };
+  chrome.windows = { get: async () => ({ focused }) };
+  const send = await startWorker(chrome);
+  await connect(chrome);
+  if (on) assert.deepEqual(await send({ type: 'sign-in', on }), { ok: true, result: { on } });
+  let last = 0;
+  const challenge = (details = {}) => new Promise((resolve) => {
+    chrome.webRequest.onAuthRequired.emit({
+      requestId: String(++last), url, frameId: 0, tabId: 1, isProxy: false, documentLifecycle: 'active', ...details,
+    }, resolve);
+  });
+  return { app, chrome, send, challenge, asked: () => app.payloads.filter((_, i) => app.seen[i] === 'sign-in') };
+}
+
+const signedIn = { authCredentials: { username: 'ada', password: 'secret' } };
+
+test('where Chrome would ask for a password, the login chosen in the app signs in, once for each request', async () => {
+  const { app, chrome, challenge, asked } = await askedByChrome();
+  assert.deepEqual(await challenge({ requestId: 'a' }), signedIn);
+  assert.deepEqual(asked(), [{ url: 'https://router.example/status' }]);
+  // The site refused it: now Chrome asks.
+  assert.deepEqual(await challenge({ requestId: 'a' }), {});
+  assert.equal(asked().length, 1);
+  assert.deepEqual(await challenge({ tabId: 2, frameId: 3, url: 'https://router.example/menu' }), signedIn);
+
+  for (const error of ['locked', 'not-found', 'busy', 'app-not-running']) {
+    app.signIn = async () => ({ error });
+    assert.deepEqual(await challenge({ tabId: 3 }), {}, error);
+  }
+  // None of those was the user's own answer.
+  app.signIn = async () => ({ login: { username: 'ada', password: 'secret' } });
+  assert.deepEqual(await challenge({ tabId: 3 }), signedIn);
+  assert.equal(chrome.webRequest.onErrorOccurred.listeners.length, 0);
+});
+
+test('Chrome asks by itself for anything but the page in front and its own frames', async () => {
+  const { challenge, asked } = await askedByChrome();
+  assert.deepEqual(await challenge({ isProxy: true }), {});
+  assert.deepEqual(await challenge({ documentLifecycle: 'prerender' }), {});
+  assert.deepEqual(await challenge({ tabId: -1 }), {});
+  assert.deepEqual(await challenge({ frameId: 3, url: 'https://ads.example/' }), {});
+  assert.deepEqual(asked(), []);
+  const behind = await askedByChrome({ active: false });
+  assert.deepEqual(await behind.challenge(), {});
+  assert.deepEqual(behind.asked(), []);
+  const elsewhere = await askedByChrome({ focused: false });
+  assert.deepEqual(await elsewhere.challenge(), {});
+  assert.deepEqual(elsewhere.asked(), []);
+});
+
+for (const [name, leave] of [
+  ['Cancel', async ({ app, challenge }) => {
+    const { signIn } = app;
+    app.signIn = async () => ({});
+    assert.deepEqual(await challenge(), {});
+    app.signIn = signIn;
+  }],
+  ['a login that the site refused', async ({ challenge }) => {
+    const requestId = crypto.randomUUID();
+    assert.deepEqual(await challenge({ requestId }), signedIn);
+    assert.deepEqual(await challenge({ requestId }), {});
+  }],
+]) {
+  test(`after ${name}, a page that loads itself again is left to Chrome for five minutes`, async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+    const worker = await askedByChrome(), { challenge, asked, send } = worker;
+    await leave(worker);
+    const before = asked().length;
+    assert.deepEqual(await challenge(), {});
+    assert.deepEqual(await challenge({ frameId: 3, url: 'https://router.example/menu' }), {});
+    assert.equal(asked().length, before);
+    // In that tab, for that address.
+    assert.deepEqual(await challenge({ tabId: 2 }), signedIn);
+    t.mock.timers.setTime(1_000_000 + 5 * 60_000 - 1);
+    assert.deepEqual(await challenge(), {});
+    t.mock.timers.setTime(1_000_000 + 5 * 60_000);
+    assert.deepEqual(await challenge(), signedIn);
+
+    // Turning it on in the popup asks for it now.
+    await leave(worker);
+    assert.deepEqual(await challenge(), {});
+    await send({ type: 'sign-in', on: true });
+    assert.deepEqual(await challenge(), signedIn);
+  });
+}
+
+test('signing in for Chrome is off until the popup turns it on, and off again after that', async () => {
+  const { send, challenge, asked, chrome } = await askedByChrome({ on: false });
+  assert.deepEqual(await send({ type: 'sign-in' }), { ok: true, result: { on: false } });
+  assert.deepEqual(await challenge(), {});
+  await send({ type: 'sign-in', on: true });
+  assert.deepEqual(await challenge(), signedIn);
+  await send({ type: 'sign-in', on: false });
+  assert.deepEqual(await challenge(), {});
+  assert.equal(asked().length, 1);
+  const page = { id: 'ext', tab: { id: 1, url: 'https://a.example/' }, frameId: 0, url: 'https://a.example/' };
+  assert.equal(chrome.listener({ type: 'sign-in', on: true }, page, () => {}), false);
+});
+
+test('closing a tab that waits for a login takes the question in the app back', async () => {
+  const { app, chrome, challenge } = await askedByChrome();
+  app.signIn = () => new Promise(() => {});
+  const answer = challenge({ requestId: 'a' });
+  await settle();
+  chrome.webRequest.onErrorOccurred.emit({ requestId: 'b' });
+  assert.equal(chrome.runtime.native.disconnected, false);
+  chrome.webRequest.onErrorOccurred.emit({ requestId: 'a' });
+  assert.equal(chrome.runtime.native.disconnected, true);
+  assert.deepEqual(await answer, {});
+});
+
+test('a login that signs in with an account elsewhere is listed, and never filled', async () => {
+  const app = fakeApp();
+  const url = 'https://club.example/login';
+  app.logins = async () => [{ id: 'g', title: 'Club', username: 'ada', password: '', hasTOTP: false, provider: 'Google' }];
+  app.addSite = async () => ({ result: 'added', login: { id: 'g', title: 'Club', username: 'ada', hasTOTP: false, provider: 'Google' } });
+  const chrome = browser(app);
+  const told = [];
+  chrome.tabs = {
+    get: async () => ({ id: 1, url, windowId: 2 }),
+    query: async () => [{ id: 1, url }],
+    sendMessage: async (_tab, message) => { told.push(message); return { ok: true }; },
+  };
+  const send = await startWorker(chrome);
+  await connect(chrome);
+  const page = { id: 'ext', tab: { id: 1, url }, frameId: 0, url };
+  const summary = { id: 'g', title: 'Club', username: 'ada', hasTOTP: false, provider: 'Google' };
+  assert.deepEqual(await send({ type: 'list' }, page), { ok: true, result: { logins: [summary] } });
+  assert.deepEqual(await send({ type: 'credentials', id: 'g' }, page), { ok: false, error: 'not-found' });
+  // The key and the menu open the popup, which says how to sign in.
+  await chrome.commands.onCommand.press('fill-login', { id: 1, url, windowId: 2 });
+  await chrome.contextMenus.onClicked.click({ menuItemId: 'password', frameId: 0, pageUrl: url }, { id: 1, url, windowId: 2 });
+  assert.equal(chrome.action.opened.length, 2);
+  assert.deepEqual(told, []);
+
+  await send({ type: 'add-provider', tabId: 1 });
+  assert.equal(app.seen.at(-1), 'add-provider');
+  assert.deepEqual(app.payloads.at(-1), { url: 'https://club.example' });
+  assert.deepEqual(await send({ type: 'add-site-answer', tabId: 1 }), { ok: true, result: { result: 'added', login: summary } });
+  assert.equal(chrome.listener({ type: 'add-provider', tabId: 1 }, page, () => {}), false);
 });

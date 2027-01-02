@@ -33,6 +33,7 @@ async function openPopup(app) {
           case 'unsaved-list': return ok([]);
           case 'status': return ok({ associated: true, state: 'unlocked' });
           case 'popup-list': return ok({ url: 'https://shop.example/', logins: app.logins });
+          case 'add-provider':
           case 'add-site': if (app.fails) return { ok: false, error: app.fails }; app.answer = app.reply(); return ok(undefined);
           case 'add-site-answer': {
             const { answer = null } = app;
@@ -82,7 +83,7 @@ test('a site with a login has it in the menu, and a refusal is said', async () =
   assert.equal(document.getElementById('added').hidden, true);
 
   await click('add-item');
-  assert.equal(elements['added-text'].textContent, 'This site was not added to a login.');
+  assert.equal(elements['added-text'].textContent, 'Nothing was saved for this site.');
 });
 
 test('the next popup shows the answer that came after the last one closed', async () => {
@@ -124,4 +125,27 @@ test('a site that only looks like a saved one is warned about, unless it has a l
   await click('warn-again');
   assert.equal(elements.trusted.hidden, true);
   assert.equal(elements.lookalike.hidden, false);
+});
+
+test('a site without a login takes how the user signs in there, and then says it instead of a button to fill', async () => {
+  const google = { id: 'id-2', title: 'club.example', username: 'ada@example.com', hasTOTP: false, provider: 'Google' };
+  const app = { logins: [] };
+  app.reply = () => {
+    app.logins = [google];
+    return { result: 'added', login: google };
+  };
+  const { elements, sent, click } = await openPopup(app);
+  assert.equal(elements['add-provider'].hidden, false);
+  await click('add-provider');
+  assert.ok(sent.some(({ type, tabId }) => type === 'add-provider' && tabId === 7));
+  assert.equal(elements['added-text'].textContent, 'Saved. On this site VaultKeep now says: Sign in with Google (ada@example.com).');
+  assert.equal(elements['add-provider'].hidden, true);
+
+  const [title, line, actions] = elements.logins.children[0].children;
+  assert.equal(title.textContent, 'club.example');
+  assert.equal(line.textContent, 'Sign in with Google (ada@example.com)');
+  assert.deepEqual(actions.children.map((b) => b.textContent), ['Copy username']);
+
+  const bare = await openPopup({ logins: [{ ...google, username: '' }] });
+  assert.deepEqual(bare.elements.logins.children[0].children.map((e) => e.textContent), ['club.example', 'Sign in with Google']);
 });
