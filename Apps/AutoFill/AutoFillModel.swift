@@ -255,10 +255,11 @@ final class AutoFillModel {
         if let vault = session.vault { _ = try? await AutoFillIdentities.rebuild(from: vault.credentials) }
     }
 
-    /// The login a save would update instead of adding: same username on an overlapping site, or without a
-    /// site, the same username and a title or website host that names it (`UnlockedVault.duplicates`).
-    func existingLogin(for draft: SavePasswordDraft) -> Credential? {
-        session.vault?.duplicates(of: draft.credentialDraft).first
+    /// The logins a save may be a change to, and the one of them that needs no choice by the user.
+    func existingLogins(for draft: SavePasswordDraft) -> (all: [Credential], only: Credential?) {
+        let login = draft.credentialDraft
+        let all = session.vault?.logins(changedBy: login, on: draft.site) ?? []
+        return (all, all.onlyLogin(for: login, on: draft.site))
     }
 
     #if os(iOS)
@@ -268,15 +269,25 @@ final class AutoFillModel {
     #endif
 
     #if os(iOS) && compiler(>=6.2.3)
-    /// Saves the login the system captured: updates the password of an existing login with the same username on
-    /// the site, otherwise adds a new login.
-    func savePassword(_ draft: SavePasswordDraft) {
+    /// Saves the login the system captured without a screen, unless the user has to unlock the vault or choose the
+    /// login it changes.
+    func savePasswordWithoutAsking(_ draft: SavePasswordDraft) {
+        guard session.vault != nil else { return cancel(.userInteractionRequired) }
+        do { try session.reloadFromDisk() } catch { return cancel(.failed) }
+        let existing = existingLogins(for: draft)
+        guard existing.all.isEmpty || existing.only != nil else { return cancel(.userInteractionRequired) }
+        savePassword(draft, updating: existing.only?.id)
+    }
+
+    /// Saves the login the system captured: as the new password of the login `id`, or as a new login.
+    func savePassword(_ draft: SavePasswordDraft, updating id: UUID?) {
         guard #available(iOS 26.2, *) else { return cancel(.failed) }
         guard !finished, !isFinishing else { return }
         guard session.vault != nil else { return cancel(.userInteractionRequired) }
         do {
             try session.reloadFromDisk()
-            if let existing = existingLogin(for: draft) {
+            if let id {
+                guard let existing = session.vault?[id] else { return cancel(.failed) }
                 var updated = CredentialDraft(existing)
                 updated.password = draft.password
                 updated.archived = false

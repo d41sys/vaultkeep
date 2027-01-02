@@ -2,8 +2,8 @@
 // under `node --test`. Loaded as a classic content script (globalThis.VaultKeepUIGuard) and as CommonJS in tests.
 //
 // The page owns the DOM around our UI host, so before a click on our UI may fill anything, the clicked control must
-// have been really visible: shown in the top layer, every element from the control up to the document root fully
-// opaque and untransformed, the control on screen and big enough, the click inside it, and long enough after the
+// have been really visible: shown in the top layer, every element from the control up to our host and the document root
+// fully opaque and untransformed, the control on screen and big enough, the click inside it, and long enough after the
 // control appeared that a double-click on a decoy cannot run through it.
 
 (function (root) {
@@ -50,7 +50,7 @@
    * `state`: {
    *   connected, inTopLayer, topLayerChanged — host still attached, shown as a popover, and no other element
    *     entered the top layer (where it could cover us) since the control appeared;
-   *   styles — computed styles from the control up to the document root, through the shadow host;
+   *   styles — computed styles from the control up to the shadow host, and of the document root;
    *   rects — client rects of the control and the boxes containing it (the menu);
    *   viewport — { width, height }.
    * }

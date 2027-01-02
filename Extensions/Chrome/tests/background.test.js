@@ -685,6 +685,17 @@ test('a right click in a frame of another site is refused before the app is aske
   }
 });
 
+test('a sandboxed page is not the site in its address, and the app is not asked', async () => {
+  const { app, send } = await onShop();
+  const asked = app.seen.length;
+  const url = 'https://shop.example/login';
+  const sender = { id: 'ext', tab: { id: 1, url }, frameId: 0, url, origin: 'null' };
+  for (const type of ['list', 'credentials', 'totp', 'save', 'list-cards', 'fill-card']) {
+    assert.deepEqual(await send({ type, id: '1', password: 'x' }, sender), { ok: false, error: 'unsupported-page' }, type);
+  }
+  assert.equal(app.seen.length, asked);
+});
+
 test('a right click fills nothing without a login, with a locked vault or on a tab that moved on', async () => {
   const empty = await onShop({ saved: [] });
   await empty.choose('password');

@@ -100,7 +100,7 @@ struct AutoFillRootView: View {
         #endif
         #if os(iOS) && compiler(>=6.2.3)
         case .savePassword(let draft):
-            SavePasswordView(model: model, draft: draft) { model.savePassword($0) }
+            SavePasswordView(model: model, draft: draft) { model.savePassword($0, updating: $1) }
         case .generatePasswords:
             ProgressView()
         #endif
@@ -474,19 +474,23 @@ struct TextInsertView: View {
 /// Confirms a login the system captured from a form. Updating replaces only the password of the existing login.
 struct SavePasswordView: View {
     let model: AutoFillModel
-    let onSave: @MainActor (SavePasswordDraft) -> Void
+    /// With the login to update, or nil to add one.
+    let onSave: @MainActor (SavePasswordDraft, UUID?) -> Void
 
     @State private var draft: SavePasswordDraft
+    @State private var updateTarget: UUID?
     @State private var revealsPassword = false
 
-    init(model: AutoFillModel, draft: SavePasswordDraft, onSave: @escaping @MainActor (SavePasswordDraft) -> Void) {
+    init(model: AutoFillModel, draft: SavePasswordDraft, onSave: @escaping @MainActor (SavePasswordDraft, UUID?) -> Void) {
         self.model = model
         self.onSave = onSave
         _draft = State(initialValue: draft)
     }
 
     var body: some View {
-        let existing = model.existingLogin(for: draft)
+        let existing = model.existingLogins(for: draft)
+        // Another username can take the chosen one off the list.
+        let target = existing.all.first { $0.id == updateTarget } ?? existing.only
         Form {
             Section {
                 TextField("Title", text: $draft.title)
@@ -502,17 +506,39 @@ struct SavePasswordView: View {
                 }
                 Toggle("Show password", isOn: $revealsPassword)
                 LabeledContent("Website", value: URLMatcher.site(draft.site)?.host ?? draft.site)
-            } footer: {
-                if let existing {
-                    Text("Updates the password of “\(existing.displayTitle)”"
-                         + (existing.archived.value ? " and takes it out of the archive." : "."))
+            }
+            if !existing.all.isEmpty {
+                Section {
+                    Picker("Update", selection: Binding(get: { target?.id }, set: { updateTarget = $0 })) {
+                        if existing.only == nil {
+                            Text("Choose a login").tag(UUID?.none)
+                        }
+                        ForEach(existing.all) { login in
+                            Text(Self.label(login)).tag(UUID?.some(login.id))
+                        }
+                    }
+                    Button("Update Password") { onSave(draft, target?.id) }
+                        .disabled(draft.password.isEmpty || target == nil)
+                } footer: {
+                    if let target {
+                        Text("Updates the password of “\(target.displayTitle)”"
+                             + (target.archived.value ? " and takes it out of the archive." : "."))
+                    }
                 }
             }
             Section {
-                Button(existing == nil ? "Save Login" : "Update Password") { onSave(draft) }
+                Button(existing.all.isEmpty ? "Save Login" : "Save as New Login") { onSave(draft, nil) }
                     .disabled(draft.password.isEmpty)
             }
         }
+    }
+}
+
+extension SavePasswordView {
+    /// Logins on several parts of one site can have the same title and username.
+    private static func label(_ login: Credential) -> String {
+        let place = login.urls.value.lazy.compactMap { URLMatcher.site($0)?.place }.first ?? ""
+        return [login.displayTitle, login.username.value, place].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
