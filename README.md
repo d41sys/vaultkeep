@@ -77,6 +77,8 @@ Screenshots and shared screens leave VaultKeep out, so that a password is not sh
 
 Each can have custom fields, tags and a favorite mark.
 
+**Passports, bank accounts, servers.** Click + and choose New with Fields for to start with the right fields: bank account, passport, driving licence, identity card, software licence, membership, server or database. Only the values are left to type, and numbers and passwords that should not be seen are hidden. A server or database becomes a login, the others a secure note. In a login or secure note you have already, Add Fields for… under its custom fields adds those that are missing. A new field you leave empty is not saved. To use the fields of an item again, choose Keep These Fields as a Template… in the same menu. A template holds the names of the fields and which are secret, never a value. Yours stay in the settings of this Mac and do not sync; Edit Templates… renames and removes them.
+
 **Large letters.** To type a password on a TV or another computer, or to answer a bank that asks for "the 3rd and 7th character", click the button with the two letters beside it, or press Option-Command-L. Each character stands in a box with its number. Spaces and characters that cannot be seen are marked.
 
 **Wi-Fi for guests.** For a login or secure note with your Wi-Fi password, choose Show Wi-Fi as QR Code in its actions (Command-K). A guest points the phone's camera at it and joins. The command is there if the item has a field called Network or SSID, or if its title or a tag says Wi-Fi. You can correct the name of the network before the phone reads it, and save it in the item. The code has the password in it, so treat a picture of it like the password.

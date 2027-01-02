@@ -34,13 +34,13 @@ struct VaultListView: View {
     let model: AppModel
 
     private enum EditorTarget: Identifiable {
-        case new(ItemKind)
+        case new(CredentialDraft)
         case edit(Credential)
         case copy(Credential)
 
         var id: String {
             switch self {
-            case .new(let kind): kind.rawValue
+            case .new: "new"
             case .edit(let credential): credential.id.uuidString
             case .copy: "copy"
             }
@@ -101,8 +101,8 @@ struct VaultListView: View {
         .sheet(item: $editor) { target in
             Group {
                 switch target {
-                case .new(let kind):
-                    CredentialEditorView(model: model, existing: nil, prefill: CredentialDraft(kind: kind), onSaved: show)
+                case .new(let draft):
+                    CredentialEditorView(model: model, existing: nil, prefill: draft, onSaved: show)
                 case .edit(let credential):
                     CredentialEditorView(model: model, existing: credential, onSaved: show)
                 case .copy(let credential):
@@ -138,7 +138,7 @@ struct VaultListView: View {
                 } description: {
                     Text("Add a login, a secure note or a card, or paste a login in the Paste tab.")
                 } actions: {
-                    Button("New Login") { editor = .new(.login) }
+                    Button("New Login") { editor = .new(CredentialDraft()) }
                 }
             } else if items.isEmpty {
                 if search.allSatisfy(\.isWhitespace) {
@@ -210,9 +210,12 @@ struct VaultListView: View {
         ToolbarItem(placement: .primaryAction) {
             Menu("New item", systemImage: "plus") {
                 ForEach(ItemKind.allCases, id: \.self) { kind in
-                    Button("New \(kind.title)", systemImage: kind.systemImage) { editor = .new(kind) }
-                        .keyboardShortcut(kind.newShortcut)
+                    Button("New \(kind.title)", systemImage: kind.systemImage) {
+                        editor = .new(CredentialDraft(kind: kind))
+                    }
+                    .keyboardShortcut(kind.newShortcut)
                 }
+                NewWithFieldsMenu(model: model) { editor = .new(CredentialDraft($0)) }
             }
         }
         ToolbarItem {

@@ -106,6 +106,10 @@ public final class AppModel {
     var loginOrder = LoginOrder.title {
         didSet { defaults.loginOrder = loginOrder }
     }
+    /// The user's own templates for the fields of an item. Kept in the app's defaults.
+    var fieldTemplates: [FieldTemplate] {
+        didSet { defaults.fieldTemplates = fieldTemplates }
+    }
     /// A Credential Exchange import the system handed over; reviewed once the vault is unlocked.
     public var pendingImport: NSUserActivity?
     /// A failure to show at the root, for errors whose screen went away (e.g. vault created but biometrics failed).
@@ -149,6 +153,7 @@ public final class AppModel {
         self.configuration = configuration
         let defaults = configuration.defaults
         self.defaults = defaults
+        fieldTemplates = defaults.fieldTemplates
         self.theme = VKThemeStore(defaults: defaults)
         let session = VaultSession(store: configuration.vaultStore, biometrics: configuration.biometricKeyStore,
                                    defaults: defaults)
@@ -227,6 +232,8 @@ public final class AppModel {
         case .card: windowRequests.make(.newCard)
         }
     }
+
+    func requestNew(with template: FieldTemplate) { windowRequests.make(.newWithFields(template)) }
 
     public func requestFocusSearch() { windowRequests.make(.findItems) }
 

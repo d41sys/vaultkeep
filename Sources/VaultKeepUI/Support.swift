@@ -573,6 +573,8 @@ struct SecretText: View {
 /// A password entry with a reveal toggle.
 struct RevealableField: View {
     let title: String
+    /// What VoiceOver and the button call it, where the title is only a placeholder.
+    var spokenTitle: String?
     @Binding var text: String
     /// The text as it is written while it can be seen, where that differs: a card number in groups.
     var shown: Binding<String>?
@@ -580,7 +582,10 @@ struct RevealableField: View {
     @State private var revealed = false
 
     /// Within a sentence. A name such as PIN stays as it is.
-    private var name: String { title == title.uppercased() ? title : title.lowercased() }
+    private var name: String {
+        let title = spokenTitle ?? title
+        return title == title.uppercased() ? title : title.lowercased()
+    }
 
     var body: some View {
         Group {
@@ -590,7 +595,7 @@ struct RevealableField: View {
                 SecureField(title, text: $text).plainTextEntry()
             }
         }
-        .vkField(title) { RevealButton(label: name, isRevealed: $revealed) }
+        .vkField(spokenTitle ?? title) { RevealButton(label: name, isRevealed: $revealed) }
     }
 }
 
@@ -691,36 +696,64 @@ extension [String] {
 }
 
 struct CustomFieldsEditor: View {
-    @Binding var fields: [CustomField]
-    /// Called with text copied from a secret field.
-    let onCopy: (String) -> Bool
-    @FocusState private var focused: Int?
+    @Binding var draft: CredentialDraft
+    let model: AppModel
+    let status: VKStatus
+    @FocusState private var focused: Part?
+
+    private enum Part: Hashable {
+        case name(Int), value(Int)
+    }
 
     var body: some View {
+        let fields = draft.customFields
         ForEach(Array(fields.indices), id: \.self) { index in
-            let field = $fields.element(index, default: CustomField(name: "", value: ""))
-            VStack(alignment: .leading, spacing: VKSpace.xs) {
+            let field = $draft.customFields.element(index, default: CustomField(name: "", value: ""))
+            // Of several values, each is called by its name.
+            let spokenTitle = field.wrappedValue.name.allSatisfy(\.isWhitespace) ? "Value" : field.wrappedValue.name
+            // Closer than one field is to the next.
+            VStack(alignment: .leading, spacing: VKSpace.xxs) {
                 HStack(spacing: VKSpace.sm) {
                     TextField("Name", text: field.name)
-                        .focused($focused, equals: index)
+                        .focused($focused, equals: .name(index))
                         .vkField("Name") {
                             VKIconButton(title: "Remove field", systemImage: "minus.circle") {
-                                if fields.indices.contains(index) { fields.remove(at: index) }
+                                if draft.customFields.indices.contains(index) { draft.customFields.remove(at: index) }
                             }
                         }
                     Toggle("Secret", isOn: field.isSecret)
                         .fixedSize()
                 }
                 if field.wrappedValue.isSecret {
-                    RevealableField(title: "Value", text: field.value, onCopy: onCopy)
+                    RevealableField(title: "Value", spokenTitle: spokenTitle, text: field.value) { model.copy($0) }
+                        .focused($focused, equals: .value(index))
                 } else {
-                    TextField("Value", text: field.value).plainTextEntry().vkField("Value")
+                    TextField("Value", text: field.value)
+                        .plainTextEntry()
+                        .focused($focused, equals: .value(index))
+                        .vkField(spokenTitle)
                 }
             }
         }
+        #if os(macOS)
+        HStack(spacing: VKSpace.xs) { buttons }
+        #else
+        buttons
+        #endif
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
         AddEntryButton(title: "Add Field") {
-            fields.append(CustomField(name: "", value: ""))
-            Task { focused = fields.indices.last }
+            draft.customFields.append(CustomField(name: "", value: ""))
+            Task { focused = draft.customFields.indices.last.map(Part.name) }
+        }
+        // A card has fields of its own.
+        if draft.kind != .card {
+            AddFieldsMenu(draft: $draft, model: model, status: status) { first in
+                // The names are there, so the first value is what to type.
+                Task { focused = .value(first) }
+            }
         }
     }
 }

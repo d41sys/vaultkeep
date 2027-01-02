@@ -166,6 +166,7 @@ public struct NewItemButtons: View {
             Button("New \(kind.title)", systemImage: kind.systemImage) { model.requestNew(kind) }
                 .keyboardShortcut(bindsShortcuts ? kind.newShortcut : nil)
         }
+        NewWithFieldsMenu(model: model, choose: model.requestNew)
     }
 }
 
