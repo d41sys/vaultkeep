@@ -6,6 +6,7 @@ import VaultCore
 import VaultPlatform
 import VaultSync
 #if os(macOS)
+import IOKit
 import VaultBrowser
 #endif
 #if canImport(UIKit)
@@ -143,7 +144,8 @@ public final class AppModel {
         self.session = session
         let device = Self.localDevice(defaults: configuration.sharedDefaults)
         let sync = SyncCoordinator(session: session, device: device,
-                                   keychainAccessGroup: configuration.keychainAccessGroup, defaults: defaults)
+                                   keychainAccessGroup: configuration.keychainAccessGroup, defaults: defaults,
+                                   storeDeviceID: { DeviceInfo.store($0, in: configuration.sharedDefaults) })
         self.sync = sync
         #if os(macOS)
         browser = BrowserCoordinator(session: session, keychainAccessGroup: configuration.keychainAccessGroup,
@@ -224,7 +226,7 @@ public final class AppModel {
     #endif
 
     /// Re-arms itself on every change: local saves and unlocks wake the sync loops; a lock ends syncs that still
-    /// hold the vault and declines a browser save nobody can complete any more.
+    /// hold the vault.
     private func observeSession() {
         withObservationTracking {
             _ = session.revision
@@ -239,9 +241,6 @@ public final class AppModel {
                 }
                 if !unlocked && self.wasUnlocked {
                     self.sync.vaultDidLock()
-                    #if os(macOS)
-                    self.browser.answerSave(.decline)
-                    #endif
                 }
                 self.observedRevision = self.session.revision
                 self.wasUnlocked = unlocked
@@ -250,20 +249,19 @@ public final class AppModel {
         }
     }
 
-    /// A stable random id per installation (stored in the defaults shared with the extensions) and the user-visible
-    /// device name.
+    /// A random id that stays the same for this installation on this device (stored in the defaults shared with the
+    /// extensions), and the user-visible device name.
     private static func localDevice(defaults: UserDefaults) -> DeviceInfo {
-        let key = "VaultKeepDeviceID"
-        let id = defaults.string(forKey: key).flatMap(UUID.init(uuidString:)) ?? {
-            let id = UUID()
-            defaults.set(id.uuidString, forKey: key)
-            return id
-        }()
         #if canImport(UIKit)
         let name = UIDevice.current.name
+        let hardware = UIDevice.current.identifierForVendor?.uuidString
         #else
         let name = Host.current().localizedName ?? "Mac"
+        let platform = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPlatformExpertDevice"))
+        defer { IOObjectRelease(platform) }
+        let hardware = IORegistryEntryCreateCFProperty(platform, kIOPlatformUUIDKey as CFString, kCFAllocatorDefault, 0)?
+            .takeRetainedValue() as? String
         #endif
-        return DeviceInfo(id: id, name: name)
+        return DeviceInfo(id: DeviceInfo.id(in: defaults, hardware: hardware), name: name)
     }
 }

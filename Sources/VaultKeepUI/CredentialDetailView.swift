@@ -21,7 +21,8 @@ struct CredentialDetailView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var revealPassword = false
     @State private var revealedCardValues: Set<String> = []
-    @State private var revealedFields: Set<Int> = []
+    /// By the whole field: an edit or a sync can put another one in its place.
+    @State private var revealedFields: Set<CustomField> = []
     @State private var revealedHistory: Set<PasswordHistoryEntry> = []
     @State private var historyExpanded = false
 
@@ -235,17 +236,17 @@ struct CredentialDetailView: View {
     @ViewBuilder
     private func customFields(_ c: Credential) -> some View {
         if !c.customFields.value.isEmpty { VKRowDivider() }
-        ForEach(Array(c.customFields.value.enumerated()), id: \.offset) { index, field in
+        ForEach(Array(c.customFields.value.enumerated()), id: \.offset) { _, field in
             let label = field.name.isEmpty ? "Field" : field.name
             VKMetadataRow(label: label) {
                 if field.isSecret {
-                    SecretText(value: field.value, revealed: revealedFields.contains(index))
+                    SecretText(value: field.value, revealed: revealedFields.contains(field))
                 } else {
                     Text(field.value).textSelection(.enabled)
                 }
             } accessory: {
                 if field.isSecret {
-                    RevealButton(label: label, isRevealed: revealing(membership(of: index, in: $revealedFields)))
+                    RevealButton(label: label, isRevealed: revealing(membership(of: field, in: $revealedFields)))
                     largeButton(label, name: label, field.value)
                 }
                 copyButton(label, field.value)

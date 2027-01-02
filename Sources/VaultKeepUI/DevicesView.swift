@@ -28,6 +28,13 @@ struct DevicesView: View {
         })
     }
 
+    private var problems: [String] {
+        var problems: [String] = []
+        if let error = model.sync.storageError { problems.append("Pairing data could not be read or saved: \(error)") }
+        if model.sync.cannotSearch { problems.append(SyncCoordinator.searchFailed) }
+        return problems
+    }
+
     private var syncStateText: String {
         model.sync.isEnabled
             ? "Nearby devices running VaultKeep can find this device."
@@ -64,9 +71,8 @@ struct DevicesView: View {
             VKPageHeader(title: VaultTool.devices.title, isExperimental: true, onBack: onBack) {}
             VKPageScroll {
                 VStack(alignment: .leading, spacing: 0) {
-                    if let storageError = model.sync.storageError {
-                        Label("Pairing data could not be read or saved: \(storageError)",
-                              systemImage: "exclamationmark.triangle.fill")
+                    ForEach(problems, id: \.self) { problem in
+                        Label(problem, systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(VKTextColor.danger)
                             .padding(VKSpace.sm)
                     }
@@ -122,11 +128,12 @@ struct DevicesView: View {
     private var iosBody: some View {
         NavigationStack {
             Form {
-                if let storageError = model.sync.storageError {
+                if !problems.isEmpty {
                     Section {
-                        Label("Pairing data could not be read or saved: \(storageError)",
-                              systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(VKTextColor.danger)
+                        ForEach(problems, id: \.self) { problem in
+                            Label(problem, systemImage: "exclamationmark.triangle.fill")
+                                .foregroundStyle(VKTextColor.danger)
+                        }
                     }
                 }
                 Section {
