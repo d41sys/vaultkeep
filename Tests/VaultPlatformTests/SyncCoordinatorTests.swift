@@ -671,7 +671,8 @@ private struct BreakingChannel: SyncChannel {
         let before = network.invitationRounds
 
         for _ in 1...4 { network.report(.invitationFailed(inviter.id)) }
-        // The longest of the waits is eight times the first.
+        await settle { network.invitationRounds > before }
+        // The longest of the waits is eight times the first, so any others would have come by now.
         try await Task.sleep(for: .seconds(2))
 
         #expect(network.invitationRounds == before + 1)
