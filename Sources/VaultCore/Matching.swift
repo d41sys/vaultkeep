@@ -12,8 +12,11 @@ public enum URLMatcher {
 
         /// "https://example.com", or "https://example.com:8443" for a non-default port.
         public var origin: String {
-            "\(isSecure ? "https" : "http")://\(host)\(port.map { ":\($0)" } ?? "")"
+            "\(isSecure ? "https" : "http")://\(place)"
         }
+
+        /// "example.com", or "example.com:8443" for a non-default port.
+        public var place: String { host + (port.map { ":\($0)" } ?? "") }
     }
 
     /// Parses "https://www.Example.com/login", "example.com" or "example.com:8443".
@@ -86,12 +89,20 @@ public enum URLMatcher {
     }
 
     public static func match(saved: String, requested: String) -> Match? {
+        guard let s = site(saved), let r = site(requested), !s.isSecure || r.isSecure else { return nil }
+        return place(of: r, under: s)
+    }
+
+    /// `match` whatever the schemes, for what does not fill anything: an https login is also the one of the http page.
+    fileprivate static func matchOfPlace(saved: String, requested: String) -> Match? {
         guard let s = site(saved), let r = site(requested) else { return nil }
-        if s.isSecure && !r.isSecure { return nil }
-        guard s.port == r.port else { return nil }
-        if r.host == s.host { return .exact }
-        if r.host.hasSuffix("." + s.host) { return .subdomain }
-        return nil
+        return place(of: r, under: s)
+    }
+
+    private static func place(of requested: Site, under saved: Site) -> Match? {
+        guard saved.port == requested.port else { return nil }
+        if requested.host == saved.host { return .exact }
+        return requested.host.hasSuffix("." + saved.host) ? .subdomain : nil
     }
 }
 
@@ -105,6 +116,12 @@ extension Credential {
 
     /// Whether this login is for the page at `url`: it may be suggested and filled there.
     public func fills(on url: String) -> Bool { match(for: url) != nil }
+
+    /// How closely this login belongs to the site of the page at `url`, by host and port; nil if it is another site's.
+    /// An https login belongs to its site's http page too, where it does not fill.
+    public func belongs(to url: String) -> URLMatcher.Match? {
+        urls.value.compactMap { URLMatcher.matchOfPlace(saved: $0, requested: url) }.max()
+    }
 
     /// Whether the user may pick this login by hand for the page at `url`, also one it is not saved for. A login with
     /// an https address is never offered on a plain http page that no address of it covers: the network can read and
@@ -178,6 +195,15 @@ extension UnlockedVault {
     public func duplicates(of draft: CredentialDraft) -> [Credential] {
         Self.byCloseness(Self.duplicates(of: (try? draft.cleaned()) ?? draft, among: items), to: draft.username)
             .flatMap(\.self)
+    }
+
+    /// The logins that `draft`, submitted on the page at `url`, may be a change to: its duplicates, and if the page did
+    /// not say whose password it is, also those that fill there. Which one it is, `onlyLogin(for:on:)` or the user says.
+    public func logins(changedBy draft: CredentialDraft, on url: String) -> [Credential] {
+        let duplicates = duplicates(of: draft)
+        guard draft.username.usernameKey.isEmpty else { return duplicates }
+        let known = Set(duplicates.map(\.id))
+        return duplicates + credentials(matching: url).filter { !known.contains($0.id) }
     }
 
     /// `duplicates(of:)` for a draft read from pasted text. Whether the user confirmed its code makes no difference, nor
@@ -306,6 +332,16 @@ extension UnlockedVault {
         draft.remember(site.origin)
         guard draft.urls != c.urls.value else { return }
         try update(id, to: draft)
+    }
+}
+
+extension [Credential] {
+    /// The login among `logins(changedBy:on:)` that may be changed without asking which: the only one, with the draft's
+    /// username and saved for the very host and port of the page at `url`. Any other choice is the user's to make.
+    public func onlyLogin(for draft: CredentialDraft, on url: String) -> Credential? {
+        guard count == 1, self[0].username.value.usernameKey == draft.username.usernameKey, self[0].belongs(to: url) == .exact
+        else { return nil }
+        return self[0]
     }
 }
 

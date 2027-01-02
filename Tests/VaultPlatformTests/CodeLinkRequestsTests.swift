@@ -40,6 +40,14 @@ import VaultCore
         #expect(try requests.pending?.content.get().issuer == "Example")
     }
 
+    @Test func aLinkThatCannotBeUsedMakesRoomForTheNext() throws {
+        requests.receive(try #require(URL(string: "otpauth://hotp/Example:alice?secret=JBSWY3DPEHPK3PXP&counter=1")))
+        guard case .refused = requests.pending?.content else { Issue.record("not refused"); return }
+        requests.receive(link)
+        #expect(requests.pending?.content == .code(try CodeSetup(link.absoluteString)))
+        #expect(requests.askedAgainCount == 1)
+    }
+
     @Test func nothingIsSavedUntilALoginIsChosen() async throws {
         try await unlock()
         requests.receive(link)
