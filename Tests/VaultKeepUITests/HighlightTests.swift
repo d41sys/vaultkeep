@@ -23,41 +23,41 @@ import VaultPlatform
         return try #require(login).id
     }
 
-    @Test func addCodeMarksTheLoginThatGetsTheCode() throws {
+    @Test func addCodeMarksTheLoginThatGetsTheCode() async throws {
         var answers: [UUID] = []
         // Harbor Code is suggested, so it stands apart until something is searched for.
         let code = try CodeSetup("otpauth://totp/Harbor:maitran?secret=GEZDGNBVGY3TQOJQ&issuer=Harbor")
-        let window = HiddenWindow(CodeLinkPrompt(code: code, logins: logins, onActivity: {}) {
+        let window = try await HiddenWindow(CodeLinkPrompt(code: code, logins: logins, onActivity: {}) {
             if case .add(let id) = $0 { answers.append(id) }
         })
         #expect(window.chosenRows() == [])
-        try window.press(.down)
+        try await window.press(.down)
         #expect(window.chosenRows() == ["Harbor Code"])
-        try window.press(.down)
+        try await window.press(.down)
         #expect(window.chosenRows() == ["Cloud Kitchen"])
 
-        try window.type("mai")
+        try await window.type("mai")
         #expect(window.chosenRows() == [])
-        try window.press(.down)
+        try await window.press(.down)
         #expect(window.chosenRows() == ["Cloud Kitchen"])
-        try window.press(.down)
+        try await window.press(.down)
         #expect(window.chosenRows() == ["Harbor Code"])
-        try window.press(.commandReturn)
+        try await window.press(.commandReturn)
         let expected = try id("Harbor Code")
         #expect(answers == [expected])
     }
 
-    @Test func addSiteMarksTheLoginThatGetsTheSite() throws {
+    @Test func addSiteMarksTheLoginThatGetsTheSite() async throws {
         var answers: [UUID?] = []
-        let window = HiddenWindow(AddSitePrompt(request: BrowserAddSiteRequest(url: "https://harbor.example"), logins: logins,
+        let window = try await HiddenWindow(AddSitePrompt(request: BrowserAddSiteRequest(url: "https://harbor.example"), logins: logins,
                                                 onActivity: {}) { answers.append($0) })
-        try window.press(.down)
+        try await window.press(.down)
         #expect(window.chosenRows() == ["Cloud Kitchen"])
-        try window.type("mail")
+        try await window.type("mail")
         #expect(window.chosenRows() == [])
-        try window.press(.down)
+        try await window.press(.down)
         #expect(window.chosenRows() == ["Northwind Mail"])
-        try window.press(.commandReturn)
+        try await window.press(.commandReturn)
         let expected = try id("Northwind Mail")
         #expect(answers == [expected])
     }
@@ -82,33 +82,34 @@ import VaultPlatform
         }
     }
 
-    @Test func theListMarksTheItemTheKeysWorkOn() throws {
+    @Test func theListMarksTheItemTheKeysWorkOn() async throws {
         let items = Items()
         items.logins = logins
         items.logins[0].favorite.value = true
-        let window = HiddenWindow(ItemList(items: items))
-        func marksOnly(_ title: String) {
-            window.settle()
+        let window = try await HiddenWindow(ItemList(items: items))
+        func marksOnly(_ title: String) async throws {
+            try await window.settle()
             #expect(items.current?.title == title)
             #expect(window.chosenRows() == [title])
         }
         items.selection = .login(try id("Northwind Mail"))
-        marksOnly("Northwind Mail")
+        try await marksOnly("Northwind Mail")
         items.logins[2].favorite.value = true
-        marksOnly("Northwind Mail")
+        try await marksOnly("Northwind Mail")
         items.selection = .login(try id("Old Forum"))
-        marksOnly("Old Forum")
+        try await marksOnly("Old Forum")
         items.logins[2].favorite.value = false
-        marksOnly("Old Forum")
+        try await marksOnly("Old Forum")
         items.selection = .login(try id("Northwind Mail"))
-        marksOnly("Northwind Mail")
+        try await marksOnly("Northwind Mail")
 
         items.search = "o"
         items.selection = nil
         let first = items.sections.first?.items.first
-        marksOnly(try #require(first).title)
+        let found = try #require(first)
+        try await marksOnly(found.title)
         items.selection = .login(try id("Old Forum"))
-        marksOnly("Old Forum")
+        try await marksOnly("Old Forum")
     }
 
     /// The keys work on the selected item, so it must be on screen, however far down it is.
@@ -116,26 +117,23 @@ import VaultPlatform
         let items = Items()
         items.logins = (1000..<3000).map { Self.login("Item \($0)") }
         for (place, login) in items.logins.enumerated() { items.logins[place].title.stamp.millis = UInt64(login.title.value.suffix(4))! }
-        let window = HiddenWindow(ItemList(items: items))
-        func select(_ place: Int) {
+        let window = try await HiddenWindow(ItemList(items: items))
+        func select(_ place: Int) async throws {
             items.selection = .login(items.logins[place].id)
-            window.settle()
+            try await window.settle()
             #expect(window.chosenRows() == ["Item \(1000 + place)"])
         }
-        select(1900)
-        select(3)
-        select(1000)
+        try await select(1900)
+        try await select(3)
+        try await select(1000)
         // The newest first: the same item is somewhere else now.
         items.selection = .login(items.logins[1900].id)
-        window.settle()
+        try await window.settle()
         items.order = .dateChanged
-        window.settle()
-        // The list scrolls in a task of its own, which only runs while this one waits.
-        try await Task.sleep(for: .milliseconds(100))
-        window.settle()
+        try await window.settle()
         #expect(window.chosenRows() == ["Item 2900"])
-        select(0)
-        select(1999)
+        try await select(0)
+        try await select(1999)
     }
 
     @Observable final class Selection {
@@ -153,15 +151,15 @@ import VaultPlatform
         }
     }
 
-    @Test func aFindingFarDownIsBroughtIntoView() {
+    @Test func aFindingFarDownIsBroughtIntoView() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "HighlightTests-\(UUID().uuidString)")
         let session = VaultSession(store: VaultStore(directory: folder), publishesAutoFillIdentities: false, observesSystemEvents: false)
         let logins = (1000..<1600).map { Self.login("Item \($0)") }
         let selection = Selection()
-        let window = HiddenWindow(Findings(checker: PasswordChecker(session: session), findings: PasswordCheck(logins), selection: selection))
+        let window = try await HiddenWindow(Findings(checker: PasswordChecker(session: session), findings: PasswordCheck(logins), selection: selection))
         for (problem, place) in [(PasswordFinding.Problem.weak, 550), (.reused, 2), (.reused, 500), (.weak, 1)] {
             selection.finding = PasswordFinding.ID(problem: problem, login: logins[place].id)
-            window.settle()
+            try await window.settle()
             #expect(window.chosenRows() == ["Item \(1000 + place)"])
         }
     }
@@ -175,7 +173,7 @@ import VaultPlatform
                                   defer: false)
     private let host: NSView
 
-    init(_ view: some View) {
+    init(_ view: some View) async throws {
         _ = NSApplication.shared
         // What a screen reader does first: until then SwiftUI says nothing of what is in a window.
         NSApp.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
@@ -183,14 +181,20 @@ import VaultPlatform
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .aqua)
         window.contentView = host
-        settle()
+        try await settle()
     }
 
-    func settle() {
+    /// Waits most of the time, so the other tests that need the main thread get it.
+    func settle() async throws {
         for _ in 0..<8 {
-            RunLoop.main.run(until: .now + 0.05)
-            host.layoutSubtreeIfNeeded()
+            update()
+            try await Task.sleep(for: .milliseconds(40))
         }
+    }
+
+    private func update() {
+        RunLoop.main.run(until: .now + 0.002)
+        host.layoutSubtreeIfNeeded()
     }
 
     private func field() throws -> NSTextField {
@@ -199,23 +203,23 @@ import VaultPlatform
         return try #require(editable)
     }
 
-    private func focus() throws -> NSTextView {
+    private func focus() async throws -> NSTextView {
         let field = try field()
         if field.currentEditor() == nil {
             window.makeFirstResponder(field)
-            settle()
+            try await settle()
         }
         let editor = field.currentEditor() as? NSTextView
         return try #require(editor)
     }
 
-    func type(_ text: String) throws {
-        try focus().insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
-        settle()
+    func type(_ text: String) async throws {
+        try await focus().insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await settle()
     }
 
-    func press(_ key: Key) throws {
-        _ = try focus()
+    func press(_ key: Key) async throws {
+        _ = try await focus()
         let (characters, code, flags): (String, UInt16, NSEvent.ModifierFlags) = switch key {
         case .down: ("\u{F701}", 125, [.function, .numericPad])
         case .commandReturn: ("\r", 36, .command)
@@ -225,7 +229,7 @@ import VaultPlatform
                                     charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)
         let event = try #require(made)
         if key == .down { window.sendEvent(event) } else { _ = window.performKeyEquivalent(with: event) }
-        settle()
+        try await settle()
     }
 
     /// The titles of the rows with the highlight. Fails unless VoiceOver calls the same ones selected.
