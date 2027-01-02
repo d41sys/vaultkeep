@@ -550,12 +550,13 @@ async function steps() {
       site.signIns();
       page = await chrome.start(`${url}/private`);
     };
-    const turn = async () => {
+    const turn = async (on) => {
       await visit(`${forum.url}/login`);
       const popup = await chrome.popup();
       await popup.sees('Sign in where Chrome itself asks for a password');
       await popup.clickField('sign-in');
-      await pause(0.3);
+      await until(async () => await chrome.worker("chrome.storage.local.get('signIn').then((kept) => kept.signIn === true)") === on,
+        `the switch did not turn ${on ? 'on' : 'off'}`);
       await popup.close();
     };
     const signedInAs = ({ username, password }) => `${username}:${password}`;
@@ -564,7 +565,7 @@ async function steps() {
     await noPrompt();
     expect(site.signIns(), [''], 'what the site was told while this is off');
 
-    await turn();
+    await turn(true);
     await start(forum.url);
     await app.find(`Sign in with “${forum.title}”?`);
     await app.find(forum.url);
@@ -605,7 +606,7 @@ async function steps() {
     await noPrompt();
     expect(site.signIns(), [''], 'what the site of the picture was told');
 
-    await turn();
+    await turn(false);
     await start('https://code.harbor.example');
     await noPrompt();
   });

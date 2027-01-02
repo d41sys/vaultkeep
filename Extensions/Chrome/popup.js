@@ -276,13 +276,15 @@ async function load() {
     if (status.state === 'locked') return say('locked');
     // Only now: before this the app could not generate anything.
     $('footer').hidden = false;
-    await Promise.all([showShortcut(), showSignIn()]);
+    await showShortcut();
     const result = await list();
     $('search').focus();
     if (result.notice ?? field) say(result.notice ?? 'choose-login');
   } catch (e) {
     say(e.message);
   }
+  // Last, also without a list: what comes above the switch would push it away from under a click.
+  if (!$('footer').hidden) await showSignIn();
 }
 
 /** The key that fills, as the user has it set in Chrome. */
