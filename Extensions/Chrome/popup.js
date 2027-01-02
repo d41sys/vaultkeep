@@ -418,8 +418,12 @@ $('choices').addEventListener('change', () => {
 // Return in a number field would load the popup again.
 $('choices').addEventListener('submit', (e) => e.preventDefault());
 
+// An app that hangs takes the question and never answers it.
+const waiting = setTimeout(() => { $('waiting').textContent = 'Waiting for VaultKeep…'; }, 1000);
 // All parts at once: one that came later would push the others away from under a click, which could then fill a login.
 Promise.all([showUnsaved().catch((e) => say(e.message)), load()]).finally(() => {
+  clearTimeout(waiting);
+  $('waiting').textContent = '';
   $('parts').hidden = false;
   if (!$('search').hidden) $('search').focus();
 });

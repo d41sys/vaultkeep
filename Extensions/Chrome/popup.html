@@ -15,6 +15,7 @@
   <div id="menu" popover>
     <button id="add-item">Add this site to a login…</button>
   </div>
+  <p id="waiting" role="status"></p>
   <main id="parts" hidden>
     <section id="unsaved" aria-labelledby="unsaved-title" hidden>
       <h2 id="unsaved-title">Not saved</h2>
@@ -28,7 +29,7 @@
     <section id="added" hidden>
       <p id="added-text" role="status"></p>
     </section>
-    <p id="message" hidden></p>
+    <p id="message" role="status" hidden></p>
     <button id="connect" class="primary" hidden>Connect to VaultKeep</button>
     <input id="search" type="search" placeholder="Search logins for this site" autocomplete="off" hidden>
     <ul id="logins"></ul>
