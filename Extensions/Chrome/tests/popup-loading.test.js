@@ -8,7 +8,7 @@ const element = () => ({
   replaceChildren(...nodes) { this.children = nodes; },
   addEventListener() {}, setAttribute() {}, focus() { this.focused = true; },
 });
-const ids = ['parts', 'search', 'footer', 'sign-in', 'shortcut', 'unsaved', 'lookalike', 'message'];
+const ids = ['parts', 'search', 'footer', 'sign-in', 'shortcut', 'unsaved', 'lookalike', 'message', 'waiting'];
 
 let opened = 0;
 
@@ -65,3 +65,24 @@ for (const late of ['status', 'popup-list', 'unsaved-list', 'lookalike']) {
     assert.equal(elements.message.hidden, late === 'lookalike');
   });
 }
+
+test('the popup says that it waits once that takes a second, and no longer than it does', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { elements, arrive } = await open('status');
+  t.mock.timers.tick(999);
+  assert.equal(elements.waiting.textContent, '');
+  t.mock.timers.tick(1);
+  assert.equal(elements.waiting.textContent, 'Waiting for VaultKeep…');
+  assert.equal(elements.parts.hidden, true);
+  await arrive();
+  assert.equal(elements.waiting.textContent, '');
+  assert.equal(elements.parts.hidden, false);
+});
+
+test('a popup that was quick never says that it waits', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { elements, arrive } = await open('status');
+  await arrive();
+  t.mock.timers.tick(5000);
+  assert.equal(elements.waiting.textContent, '');
+});

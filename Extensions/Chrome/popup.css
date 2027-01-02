@@ -6,7 +6,9 @@ body, #parts { display: flex; flex-direction: column; gap: 12px; }
 body { width: 340px; margin: 0; padding: 12px; font: 13px -apple-system, system-ui, sans-serif; }
 header { display: flex; align-items: center; gap: 8px; }
 #site { margin-left: auto; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#message { color: var(--muted); margin: 0; }
+#message, #waiting { color: var(--muted); margin: 0; }
+/* Always there, so that a screen reader says what comes into it, but without a gap of its own. */
+#waiting:empty { position: absolute; }
 /* It has the keyboard from the start; the caret says so, not a ring. */
 #search { width: 100%; box-sizing: border-box; padding: 7px 8px; border: 0; border-radius: 6px; background: var(--fill); font: inherit; outline: none; }
 #search::placeholder { color: var(--muted); }
