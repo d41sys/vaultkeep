@@ -46,6 +46,20 @@ import Testing
         #expect(ComparedValue.copy(rows.filter { $0.label == "Username" }, from: old, to: now) == some)
     }
 
+    @Test(arguments: [
+        ([("PIN", "1"), ("PIN", "2")], []),
+        ([("PIN", "1"), ("PIN", "2"), ("PIN", "3")], [("PIN", "1")]),
+        ([("A", "a"), ("B", "b"), ("C", "c")], []),
+        ([("A", "a"), ("PIN", "1"), ("B", "b"), ("PIN", "2")], [("PIN", "9"), ("N", "n"), ("N", "m")]),
+    ] as [([(String, String)], [(String, String)])])
+    func allFieldsComeBackInTheirOrder(old: [(String, String)], now: [(String, String)]) {
+        func draft(_ fields: [(String, String)]) -> CredentialDraft {
+            CredentialDraft(title: "Shop", customFields: fields.map { CustomField(name: $0.0, value: $0.1, isSecret: true) })
+        }
+        let rows = ComparedValue.differences(between: [draft(old), draft(now)])
+        #expect(ComparedValue.copy(rows, from: draft(old), to: draft(now)).customFields == draft(old).customFields)
+    }
+
     @Test func aBackupTellsWhichItemsChangedSinceIfItIsOfThisVault() throws {
         let kdf = KDFParams(memoryKiB: 8, iterations: 1, parallelism: 1, salt: Data(repeating: 1, count: 16))
         let vault = try UnlockedVault.create(password: "pw", kdf: kdf)

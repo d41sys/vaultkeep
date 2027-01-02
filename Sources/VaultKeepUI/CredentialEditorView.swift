@@ -16,6 +16,8 @@ struct CredentialEditorView: View {
     private let isCopy: Bool
     /// The fields of the saved item, or of the one that is copied.
     private let savedFields: [CustomField]
+    /// Whether a lock closed this form before.
+    private let isBroughtBack: Bool
 
     @Environment(\.dismiss) private var dismiss
     @State private var draft: CredentialDraft
@@ -57,7 +59,24 @@ struct CredentialEditorView: View {
         isCopy = false
         savedFields = existing?.customFields.value ?? []
         leftBehind = nil
+        isBroughtBack = false
         _draft = State(initialValue: original)
+        #if os(macOS)
+        _codeImage = State(initialValue: CodeImageImport(session: model.session))
+        #endif
+    }
+
+    init(model: AppModel, unsaved form: UnsavedForm.Contents, onSaved: @escaping (UUID) -> Void) {
+        self.model = model
+        existingID = form.itemID
+        self.onSaved = onSaved
+        original = form.original
+        isCopy = form.isCopy
+        savedFields = form.savedFields
+        leftBehind = form.leftBehind
+        isBroughtBack = true
+        _draft = State(initialValue: form.draft)
+        _newTag = State(initialValue: form.newTag)
         #if os(macOS)
         _codeImage = State(initialValue: CodeImageImport(session: model.session))
         #endif
@@ -71,6 +90,7 @@ struct CredentialEditorView: View {
         isCopy = true
         savedFields = source.customFields.value
         leftBehind = Self.leftBehind(by: source)
+        isBroughtBack = false
         _draft = State(initialValue: original)
         #if os(macOS)
         _codeImage = State(initialValue: CodeImageImport(session: model.session))
@@ -103,11 +123,23 @@ struct CredentialEditorView: View {
     }
 
     var body: some View {
-        #if os(macOS)
-        macBody
-        #else
-        iosBody
-        #endif
+        Group {
+            #if os(macOS)
+            macBody
+            #else
+            iosBody
+            #endif
+        }
+        .onChange(of: draft, initial: true, keepForLock)
+        .onChange(of: newTag, keepForLock)
+        .onAppear { if isBroughtBack { status.show("Not saved yet: the vault locked", isFailure: true) } }
+        .onDisappear { model.unsavedForm.contents = nil }
+    }
+
+    private func keepForLock() {
+        model.unsavedForm.contents = !draft.differs(from: original) && newTag.isEmpty ? nil
+            : .init(itemID: existingID, original: original, draft: draft, newTag: newTag, savedFields: savedFields,
+                    isCopy: isCopy, leftBehind: leftBehind)
     }
 
     #if os(macOS)

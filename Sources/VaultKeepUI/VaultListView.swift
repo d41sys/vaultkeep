@@ -37,12 +37,15 @@ struct VaultListView: View {
         case new(CredentialDraft)
         case edit(Credential)
         case copy(Credential)
+        /// A form that a lock closed.
+        case unsaved(UnsavedForm.Contents)
 
         var id: String {
             switch self {
             case .new: "new"
             case .edit(let credential): credential.id.uuidString
             case .copy: "copy"
+            case .unsaved: "unsaved"
             }
         }
     }
@@ -87,6 +90,7 @@ struct VaultListView: View {
             }
         }
         .vkStatusBanner(status)
+        .onAppear { editor = model.unsavedForm.takeBack().map(EditorTarget.unsaved) }
         .onChange(of: search) { model.session.noteActivity() }
         .onChange(of: model.loginOrder) { model.session.noteActivity() }
         .onChange(of: selection) { model.session.noteActivity() }
@@ -109,6 +113,8 @@ struct VaultListView: View {
                     CredentialEditorView(model: model, existing: credential, onSaved: show)
                 case .copy(let credential):
                     CredentialEditorView(model: model, copying: credential, onSaved: show)
+                case .unsaved(let form):
+                    CredentialEditorView(model: model, unsaved: form, onSaved: show)
                 }
             }
             .privacyCover()
@@ -258,9 +264,9 @@ struct VaultListView: View {
     }
 
     private func toggleFavorite(_ credential: Credential) {
-        var draft = CredentialDraft(credential)
-        draft.favorite.toggle()
-        reportingErrors(to: $errorMessage) { try model.session.update(credential.id, to: draft) }
+        reportingErrors(to: $errorMessage) {
+            try model.session.setFavorite(!credential.favorite.value, for: credential.id)
+        }
     }
 
     private func toggleArchive(_ credential: Credential) {

@@ -437,10 +437,11 @@ extension CredentialDraft {
         func take<V>(_ field: WritableKeyPath<CredentialDraft, V>, isSame: (V, V) -> Bool) {
             if !isSame(edited[keyPath: field], original[keyPath: field]) { result[keyPath: field] = self[keyPath: field] }
         }
-        func take<V: Equatable>(_ field: WritableKeyPath<CredentialDraft, V>) { take(field, isSame: ==) }
+        func take(_ field: WritableKeyPath<CredentialDraft, String>) { take(field) { $0.hasSameBytes(as: $1) } }
         take(\.title); take(\.urls) { $0.hasSameBytes(as: $1) }; take(\.notes)
-        take(\.username) { $0.hasSameBytes(as: $1) }; take(\.password) { $0.hasSameBytes(as: $1) }
-        take(\.totpSecret); take(\.customFields); take(\.tags); take(\.favorite); take(\.archived)
+        take(\.username); take(\.password); take(\.totpSecret)
+        take(\.customFields) { $0.hasSameBytes(as: $1) }; take(\.tags) { $0.hasSameBytes(as: $1) }
+        take(\.favorite, isSame: ==); take(\.archived, isSame: ==)
         take(\.card.holder); take(\.card.number); take(\.card.expiry); take(\.card.code); take(\.card.pin)
         return result
     }

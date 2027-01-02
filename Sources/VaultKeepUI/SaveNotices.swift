@@ -66,6 +66,8 @@ enum UnsavedText {
         "\(ErrorText.message(for: failure.error)) \(atRisk(failure.savedUntil)) are lost if you \(action) now."
     }
 
+    static let form = "The item you were editing is not saved. If you quit now, what you typed is lost."
+
     static let batch = "New items are still being saved. If you quit now, they may not be added."
 
     private static func atRisk(_ since: Date?) -> String {
@@ -104,7 +106,7 @@ extension AppModel {
     public func confirmQuit() -> Bool {
         do {
             try session.ensureSaved()
-            if !session.isSavingBatch { return true }
+            if !session.isSavingBatch && !unsavedForm.isHolding { return true }
         } catch {}
         return confirmsLoss(title: "Quit without saving?", action: "quit", button: "Quit Anyway")
     }
@@ -112,7 +114,8 @@ extension AppModel {
     /// An app-wide alert, because locking and quitting also work from the menu bar, without a window.
     private func confirmsLoss(title: String, action: String, button: String) -> Bool {
         let unsaved = [session.failedSave.map { UnsavedText.question($0, before: action) },
-                       action == "quit" && session.isSavingBatch ? UnsavedText.batch : nil].compactMap(\.self)
+                       action == "quit" && session.isSavingBatch ? UnsavedText.batch : nil,
+                       action == "quit" && unsavedForm.isHolding ? UnsavedText.form : nil].compactMap(\.self)
         guard !unsaved.isEmpty else { return true }
         let alert = NSAlert()
         alert.alertStyle = .critical

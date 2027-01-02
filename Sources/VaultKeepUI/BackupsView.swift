@@ -384,14 +384,6 @@ private struct BackupSheet: View {
     }
 }
 
-private extension CredentialDraft {
-    /// By the bytes, too: a website gets those.
-    func differs(from other: CredentialDraft) -> Bool {
-        self != other || !username.hasSameBytes(as: other.username) || !password.hasSameBytes(as: other.password)
-            || !urls.hasSameBytes(as: other.urls)
-    }
-}
-
 #if os(macOS)
 /// An item as it was in a backup beside what it is now, to put values back.
 struct BackupComparisonView: View {

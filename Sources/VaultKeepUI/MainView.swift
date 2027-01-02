@@ -15,6 +15,8 @@ struct MainView: View {
         case generated(CredentialDraft)
         case edit(Credential)
         case copy(Credential)
+        /// A form that a lock closed.
+        case unsaved(UnsavedForm.Contents)
 
         var id: String {
             switch self {
@@ -22,6 +24,7 @@ struct MainView: View {
             case .generated: "generated"
             case .edit(let credential): credential.id.uuidString
             case .copy: "copy"
+            case .unsaved: "unsaved"
             }
         }
     }
@@ -58,26 +61,15 @@ struct MainView: View {
 
     var body: some View {
         watchedPage
-            .sheet(item: $editor, onDismiss: focusSearch) { target in
-                Group {
-                    switch target {
-                    case .new(let draft): CredentialEditorView(model: model, existing: nil, prefill: draft, onSaved: show)
-                    case .generated(let draft): CredentialEditorView(model: model, existing: nil, prefill: draft) { _ in }
-                    case .edit(let credential): CredentialEditorView(model: model, existing: credential) {
-                        // A page it was opened from stays.
-                        if tool == nil { show($0) }
-                    }
-                    case .copy(let credential): CredentialEditorView(model: model, copying: credential, onSaved: show)
-                    }
-                }
-                .privacyCover()
-            }
+            .sheet(item: $editor, onDismiss: editorDidClose) { editorView($0).privacyCover() }
             .sheet(item: $large, onDismiss: focusSearch) { secret in
                 LargeSecretView(secret: secret, isLocked: model.session.vault == nil)
                     .privacyCover()
             }
             .sheet(item: $wifi, onDismiss: focusSearch) { item in
-                WiFiCodeView(item: item, isLocked: model.session.vault == nil) { saveNetworkName($0, in: item.id) }
+                WiFiCodeView(item: item, isLocked: model.session.vault == nil, onActivity: model.session.noteActivity) {
+                    saveNetworkName($0, in: item.id)
+                }
                     .privacyCover()
             }
             .sheet(isPresented: $managesTags, onDismiss: focusSearch) {
@@ -103,11 +95,36 @@ struct MainView: View {
             .errorAlert($errorMessage)
     }
 
+    @ViewBuilder
+    private func editorView(_ target: EditorTarget) -> some View {
+        switch target {
+        case .new(let draft): CredentialEditorView(model: model, existing: nil, prefill: draft, onSaved: show)
+        case .generated(let draft): CredentialEditorView(model: model, existing: nil, prefill: draft) { _ in }
+        case .edit(let credential): CredentialEditorView(model: model, existing: credential) {
+            // A page it was opened from stays.
+            if tool == nil { show($0) }
+        }
+        case .copy(let credential): CredentialEditorView(model: model, copying: credential, onSaved: show)
+        case .unsaved(let form): CredentialEditorView(model: model, unsaved: form, onSaved: show)
+        }
+    }
+
+    private func editorDidClose() {
+        focusSearch()
+        bringBackForm()
+    }
+
+    /// The form a lock closed. It waits while another one is open.
+    private func bringBackForm() {
+        if !hasOpenSheet { editor = model.unsavedForm.takeBack().map(EditorTarget.unsaved) }
+    }
+
     /// Apart from the sheets: the compiler gives up on both in one expression.
     private var watchedPage: some View {
         page
             .ignoresSafeArea(.container, edges: .top)
             .navigationTitle(tool?.title ?? filter.title)
+            .onAppear(perform: bringBackForm)
             .onChange(of: tool) { model.session.noteActivity() }
             .onChange(of: selection) { model.session.noteActivity() }
             .onChange(of: choice) { model.session.noteActivity() }

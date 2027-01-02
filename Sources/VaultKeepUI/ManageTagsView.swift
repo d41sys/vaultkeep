@@ -70,6 +70,7 @@ struct ManageTagsView: View {
         }
         .frame(width: VKLayout.tagsWidth, height: VKLayout.tagsHeight)
         .onAppear { if selection == nil { selection = tags.first?.id } }
+        .onChange(of: newName, onActivity)
         // The new name of a tag is another row, and one that is gone leaves its place to the next.
         .onChange(of: tags.map(\.id)) { old, new in
             guard let selection, !new.contains(selection) else { return }

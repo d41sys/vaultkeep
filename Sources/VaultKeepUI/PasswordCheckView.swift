@@ -219,7 +219,7 @@ struct PasswordFinding: Identifiable {
         }
         if !findings.insecure.isEmpty {
             sections.append(VKRowSection(title: "Website without a secure connection", items: findings.insecure.map {
-                PasswordFinding(problem: .insecure($0.website), login: $0.login, detail: $0.website.address)
+                PasswordFinding(problem: .insecure($0.website), login: $0.login, detail: $0.website.address.hidingUserInfo)
             }))
         }
         if !findings.withoutCode.isEmpty {
@@ -384,10 +384,10 @@ struct SecureWebsitesView: View {
                 Section {
                     ForEach(websites, id: \.self) { website in
                         LabeledContent {
-                            Text(verbatim: website.secure)
+                            Text(verbatim: website.secure.hidingUserInfo)
                                 .textSelection(.enabled)
                         } label: {
-                            Text(verbatim: website.address)
+                            Text(verbatim: website.address.hidingUserInfo)
                                 .foregroundStyle(.secondary)
                         }
                         .lineLimit(1)
