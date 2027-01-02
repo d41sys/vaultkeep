@@ -8,8 +8,16 @@ struct VKActionBar<Leading: View>: View {
     /// Whether the keys work through these buttons. Off where a text field or the menu bar already handles them.
     var bindsShortcuts = true
     @ViewBuilder let leading: Leading
+    @State private var latest = Latest()
+
+    /// The actions as they are now. SwiftUI keeps for a shortcut the closure the button had when it was first shown, which
+    /// is about the item that was selected then.
+    @MainActor private final class Latest {
+        var actions: [VKAction] = []
+    }
 
     var body: some View {
+        let _ = latest.actions = actions
         VStack(spacing: 0) {
             // Above the padding, not over it: the buttons are as far from the line as from the bottom.
             Divider()
@@ -17,7 +25,9 @@ struct VKActionBar<Leading: View>: View {
                 leading
                 Spacer(minLength: VKSpace.xs)
                 ForEach(Array(actions.enumerated()), id: \.element.id) { index, action in
-                    Button(action: action.perform) {
+                    Button {
+                        latest.actions.first { $0.id == action.id }?.perform()
+                    } label: {
                         HStack(spacing: VKSpace.xs) {
                             Text(action.title)
                                 .foregroundStyle(index == 0 ? .primary : .secondary)
@@ -34,6 +44,14 @@ struct VKActionBar<Leading: View>: View {
             .padding(VKSpace.inset)
         }
         .background(VKSurface.card)
+    }
+}
+
+extension View {
+    /// The key of a button that does something to `choice`. SwiftUI keeps for a shortcut the closure of the first choice, so
+    /// each choice gets a button of its own.
+    func vkShortcut(_ key: KeyEquivalent, modifiers: EventModifiers = .command, for choice: some Hashable) -> some View {
+        keyboardShortcut(key, modifiers: modifiers).id(choice)
     }
 }
 
