@@ -15,7 +15,10 @@ import Testing
                    stamp: Stamp(millis: 0, counter: 0, node: UUID()))
     }
 
-    private func id(_ title: String) throws -> UUID { try #require(logins.first { $0.title.value == title }).id }
+    private func id(_ title: String) throws -> UUID {
+        let login = logins.first { $0.title.value == title }
+        return try #require(login).id
+    }
 
     @Test func addCodeMarksTheLoginThatGetsTheCode() throws {
         var answers: [UUID] = []
@@ -37,7 +40,8 @@ import Testing
         try window.press(.down)
         #expect(window.chosenRows() == ["Harbor Code"])
         try window.press(.commandReturn)
-        #expect(answers == [try id("Harbor Code")])
+        let expected = try id("Harbor Code")
+        #expect(answers == [expected])
     }
 
     @Test func addSiteMarksTheLoginThatGetsTheSite() throws {
@@ -51,7 +55,8 @@ import Testing
         try window.press(.down)
         #expect(window.chosenRows() == ["Northwind Mail"])
         try window.press(.commandReturn)
-        #expect(answers == [try id("Northwind Mail")])
+        let expected = try id("Northwind Mail")
+        #expect(answers == [expected])
     }
 
     @Observable final class Items {
@@ -96,7 +101,8 @@ import Testing
 
         items.search = "o"
         items.selection = nil
-        marksOnly(try #require(items.sections.first?.items.first).title)
+        let first = items.sections.first?.items.first
+        marksOnly(try #require(first).title)
         items.selection = .login(try id("Old Forum"))
         marksOnly("Old Forum")
     }
@@ -130,7 +136,8 @@ import Testing
 
     private func field() throws -> NSTextField {
         func fields(_ view: NSView) -> [NSTextField] { (view as? NSTextField).map { [$0] } ?? view.subviews.flatMap(fields) }
-        return try #require(fields(host).first(where: \.isEditable))
+        let editable = fields(host).first(where: \.isEditable)
+        return try #require(editable)
     }
 
     private func focus() throws -> NSTextView {
@@ -139,7 +146,8 @@ import Testing
             window.makeFirstResponder(field)
             settle()
         }
-        return try #require(field.currentEditor() as? NSTextView)
+        let editor = field.currentEditor() as? NSTextView
+        return try #require(editor)
     }
 
     func type(_ text: String) throws {
@@ -153,10 +161,10 @@ import Testing
         case .down: ("\u{F701}", 125, [.function, .numericPad])
         case .commandReturn: ("\r", 36, .command)
         }
-        let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
-                                                  timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                                                  context: nil, characters: characters, charactersIgnoringModifiers: characters,
-                                                  isARepeat: false, keyCode: code))
+        let made = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                                    windowNumber: window.windowNumber, context: nil, characters: characters,
+                                    charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)
+        let event = try #require(made)
         if key == .down { window.sendEvent(event) } else { _ = window.performKeyEquivalent(with: event) }
         settle()
     }
@@ -166,18 +174,18 @@ import Testing
         let rows = rows(in: host)
         let picture = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
         host.cacheDisplay(in: host.bounds, to: picture)
-        let scale = CGFloat(picture.pixelsWide) / host.bounds.width
+        let scale = CGFloat(picture.pixelsWide) / host.bounds.width, height = host.bounds.height
         let marked = rows.filter { row in
             let frame = window.convertFromScreen(row.frame)
             func shade(_ x: CGFloat) -> CGFloat {
-                let y = host.bounds.height - frame.midY
-                return picture.colorAt(x: Int(x * scale), y: Int(y * scale))!.usingColorSpace(.sRGB)!.alphaComponent
+                picture.colorAt(x: Int(x * scale), y: Int((height - frame.midY) * scale))!.usingColorSpace(.sRGB)!.alphaComponent
             }
             // The highlight is as wide as the row; beside it is only what the whole list stands on.
             return abs(shade(frame.minX + 3) - shade(frame.minX - 3)) > 0.01
         }
-        #expect(marked.map(\.title) == rows.filter(\.isSelected).map(\.title), "VoiceOver and the picture")
-        return marked.map(\.title)
+        let titles = marked.map(\.title), selected = rows.filter(\.isSelected).map(\.title)
+        #expect(titles == selected, "VoiceOver and the picture")
+        return titles
     }
 
     private struct Row {
