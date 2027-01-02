@@ -27,27 +27,37 @@ struct VKSelectableRows<Item: Identifiable, Row: View, Menu: View>: View {
     @State private var restingPointer: NSPoint?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// What stands below one another. One `ForEach` has all of it: with one for each section, a lazy stack goes on
+    /// showing a row that moved to another section as it was before, with the highlight on it.
+    private struct Entry: Identifiable {
+        enum ID: Hashable { case header(Int), item(Item.ID) }
+        enum Content { case title(String, isFirst: Bool), line, item(Item, index: Int, of: [Item]) }
+        let id: ID
+        let content: Content
+    }
+
+    private var entries: [Entry] {
+        sections.enumerated().flatMap { number, section in
+            let header: [Entry] = if let title = section.title {
+                [Entry(id: .header(number), content: .title(title, isFirst: number == 0))]
+            } else if number > 0 {
+                [Entry(id: .header(number), content: .line)]
+            } else {
+                []
+            }
+            return header + section.items.enumerated().map { index, item in
+                Entry(id: .item(item.id), content: .item(item, index: index, of: section.items))
+            }
+        }
+    }
+
     private var highlighted: Item.ID? { hovered ?? (chosen.isEmpty ? selection : nil) }
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(sections.enumerated()), id: \.offset) { index, section in
-                if let title = section.title {
-                    Text(title)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .padding(.horizontal, VKSpace.inset)
-                        .padding(.top, index == 0 ? 0 : VKSpace.xs)
-                        .frame(height: VKLayout.sectionTitleHeight + (index == 0 ? 0 : VKSpace.xs))
-                        .accessibilityAddTraits(.isHeader)
-                } else if index > 0 {
-                    Divider().padding(VKSpace.inset)
-                }
-                ForEach(Array(section.items.enumerated()), id: \.element.id) { index, item in
-                    button(item)
-                        .background { if chosen.contains(item.id) { chosenFill(at: index, in: section.items) } }
-                }
+            ForEach(entries) { entry in
+                // One view for each, whatever it is: the stack then finds a row far down without making those above it.
+                VStack(alignment: .leading, spacing: 0) { view(of: entry) }
             }
         }
         .backgroundPreferenceValue(HighlightBounds.self) { anchor in
@@ -65,6 +75,25 @@ struct VKSelectableRows<Item: Identifiable, Row: View, Menu: View>: View {
         .onChange(of: selection) {
             hovered = nil
             restingPointer = NSEvent.mouseLocation
+        }
+    }
+
+    @ViewBuilder private func view(of entry: Entry) -> some View {
+        switch entry.content {
+        case .title(let title, let isFirst):
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .padding(.horizontal, VKSpace.inset)
+                .padding(.top, isFirst ? 0 : VKSpace.xs)
+                .frame(height: VKLayout.sectionTitleHeight + (isFirst ? 0 : VKSpace.xs))
+                .accessibilityAddTraits(.isHeader)
+        case .line:
+            Divider().padding(VKSpace.inset)
+        case .item(let item, let index, let items):
+            button(item)
+                .background { if chosen.contains(item.id) { chosenFill(at: index, in: items) } }
         }
     }
 
