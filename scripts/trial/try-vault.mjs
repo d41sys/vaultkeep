@@ -261,6 +261,62 @@ await trial.run(async () => {
     await look('search-tag');
   });
 
+  await step('A card that runs out is marked, until it has a new date', async () => {
+    const now = new Date();
+    const expiry = (years) => `${String(now.getMonth() + 1).padStart(2, '0')}/${String((now.getFullYear() + years) % 100).padStart(2, '0')}`;
+    await app.menu('New Card');
+    await app.click('Title', { role: 'AXTextField' });
+    await app.type('Old Visa');
+    await app.click('Expiry date', { role: 'AXTextField' });
+    await app.type(expiry(0));
+    await app.click('Save Card');
+    await gone('Save Card');
+    await search('is:expiring');
+    await app.find(/^Old Visa, Runs out this month/);
+    await look('card-runs-out');
+    await app.menu('Edit Item…');
+    await app.click('Expiry date', { role: 'AXTextField' });
+    await app.menu('Select All');
+    await app.type(expiry(3));
+    await app.click('Save Card');
+    await gone('Save Card');
+    await gone(/^Old Visa, Runs out/);
+    await search('Old Visa');
+    await app.find(/^Old Visa/);
+    await app.menu('Delete Item');
+  });
+
+  await step('A search is kept under a name of its own', async () => {
+    await search('tag:personal');
+    await app.click('Keep This Search…');
+    await app.find('Keep This Search');
+    await app.type('At home');
+    await look('keep-search');
+    await app.click('Keep');
+    await app.find('Kept the search “At home”');
+    // The same name once more, whatever its case.
+    await app.click('Keep This Search…');
+    await app.type('AT HOME');
+    await app.find('Give each search a name of its own.');
+    await look('keep-search-again');
+    await app.click('Cancel');
+    await gone('Give each search a name of its own.');
+  });
+
+  await step('A passport has its fields from the start, and those left empty are not saved', async () => {
+    await app.menu('Passport');
+    await app.find('Nationality');
+    await app.click('Full name', { role: 'AXTextField' });
+    await app.type('Mai Tran');
+    await look('passport');
+    await app.click('Save Secure Note');
+    await gone('Save Secure Note');
+    await app.find('Mai Tran');
+    expect(await app.shows('Nationality'), false, 'an empty field of the note');
+    await look('passport-saved');
+    await app.menu('Delete Item');
+  });
+
   await step('Two logins of one account become one, and two again', async () => {
     await search('Old Forum');
     await app.find(forum);
