@@ -9,7 +9,9 @@ import VaultPlatform
 
 /// The row that looks chosen, and that VoiceOver calls selected, is the login that the button and the key work on. A lazy
 /// stack of SwiftUI by itself goes on showing a row as it was once the row stands under another title.
-@MainActor @Suite struct HighlightTests {
+///
+/// One after another: two windows at once take the keyboard from each other.
+@MainActor @Suite(.serialized) struct HighlightTests {
     private static func login(_ title: String, _ username: String = "") -> Credential {
         Credential(id: UUID(), draft: CredentialDraft(title: title, username: username, password: "p"),
                    stamp: Stamp(millis: 0, counter: 0, node: UUID()))
