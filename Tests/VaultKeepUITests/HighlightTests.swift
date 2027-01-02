@@ -112,7 +112,7 @@ import VaultPlatform
     }
 
     /// The keys work on the selected item, so it must be on screen, however far down it is.
-    @Test func aSelectedItemFarDownIsBroughtIntoView() {
+    @Test func aSelectedItemFarDownIsBroughtIntoView() async throws {
         let items = Items()
         items.logins = (1000..<3000).map { Self.login("Item \($0)") }
         for (place, login) in items.logins.enumerated() { items.logins[place].title.stamp.millis = UInt64(login.title.value.suffix(4))! }
@@ -129,6 +129,9 @@ import VaultPlatform
         items.selection = .login(items.logins[1900].id)
         window.settle()
         items.order = .dateChanged
+        window.settle()
+        // The list scrolls in a task of its own, which only runs while this one waits.
+        try await Task.sleep(for: .milliseconds(100))
         window.settle()
         #expect(window.chosenRows() == ["Item 2900"])
         select(0)
