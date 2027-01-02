@@ -6,7 +6,7 @@ import VaultCore
 @MainActor
 struct RecentItemsTests {
     let folder = TemporaryVaultFolder()
-    let defaults = UserDefaults(suiteName: "vaultkeep-tests-\(UUID().uuidString)")!
+    let defaults = TemporaryDefaults()
     let session: VaultSession
     let recent: RecentItems
 

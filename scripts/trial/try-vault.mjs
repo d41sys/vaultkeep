@@ -3,7 +3,7 @@
 //
 //   node scripts/trial/try-vault.mjs, in the root of the repository
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { App } from './app.mjs';
 import { Trial, expect, invented, pause } from './trial.mjs';
@@ -387,6 +387,9 @@ await trial.run(async () => {
     for (const title of await windows()) await app.closeWindow(title);
     const note = `${directory}/typed.txt`;
     writeFileSync(note, '');
+    const editors = () => spawnSync('pgrep', ['-x', 'TextEdit'], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean);
+    // The step types into it and ends it.
+    expect(editors().join(), '', 'the TextEdit that is open already; close it first');
     execFileSync('open', ['-a', 'TextEdit', note]);
     const front = () => script('name of first process whose frontmost is true');
     await until(async () => front() === 'TextEdit', 'TextEdit is not in front');
@@ -424,7 +427,7 @@ await trial.run(async () => {
     await app.menu('Lock Vault');
     await app.find('VaultKeep is locked', { window: 'Quick Search' });
     await look('quick-search-locked');
-    execFileSync('killall', ['-9', 'TextEdit']);
+    for (const pid of editors()) process.kill(Number(pid), 'SIGKILL');
     await trial.tidy();
     await app.menu('Settings…');
     await app.click('Remove the shortcut');

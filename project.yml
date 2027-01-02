@@ -148,6 +148,7 @@ schemes:
         - package: VaultKeep/LocalTransportTests
         - package: VaultKeep/VaultCLITests
         - package: VaultKeep/VaultCoreTests
+        - package: VaultKeep/VaultKeepUITests
         - package: VaultKeep/VaultSyncTests
         - package: VaultKeep/VaultBrowserTests
         - package: VaultKeep/VaultPlatformTests
