@@ -64,7 +64,11 @@ private let packageRoot = URL(filePath: #filePath).deletingLastPathComponent().d
         let dir = "/tmp/vkb-\(UUID().uuidString.prefix(8))"
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o000])
-        defer { try? FileManager.default.removeItem(atPath: dir) }
+        defer {
+            // A folder that cannot be read cannot be removed either.
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir)
+            try? FileManager.default.removeItem(atPath: dir)
+        }
         #expect(throws: LocalSocketError.folderRefused) {
             try LocalSocketClient.browser(path: "\(dir)/browser.sock").exchange(Data("ping".utf8))
         }
