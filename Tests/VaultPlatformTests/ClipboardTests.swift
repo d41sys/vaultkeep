@@ -53,7 +53,8 @@ import Testing
 
     @Test func leavingTheAppLocksAndKeepsWhatWasCopiedToPasteIt() async throws {
         try folder.saveExampleVault()
-        let session = session()
+        // Deaf to the system: the quit another test stages would lock this one while it unlocks.
+        let session = folder.session(clipboard: ClipboardService(pasteboard: pasteboard))
         try await session.unlock(password: TemporaryVaultFolder.password)
         session.clipboard.copy("secret")
 
