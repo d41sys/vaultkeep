@@ -42,22 +42,26 @@ final class TemporaryVaultFolder {
     func session(biometrics: any BiometricKeyStoring = InMemoryBiometricKeys(),
                  clipboard: ClipboardService = ClipboardService(),
                  observesSystemEvents: Bool = false) -> VaultSession {
-        VaultSession(store: store, biometrics: biometrics, clipboard: clipboard, defaults: settings.defaults,
+        VaultSession(store: store, biometrics: biometrics, clipboard: clipboard, defaults: settings,
                      publishesAutoFillIdentities: false, observesSystemEvents: observesSystemEvents)
     }
 }
 
-/// App settings of its own, removed when the test ends. They live in the temporary folder: a suite with a plain name
-/// leaves an empty file in ~/Library/Preferences even after its domain is removed.
-final class TemporaryDefaults {
-    private let path = FileManager.default.temporaryDirectory.appending(path: "VaultPlatformTests-\(UUID().uuidString)").path
-    let defaults: UserDefaults
+/// App settings of its own, in memory. The real ones cannot stand in for a restarted app here: after many quick changes
+/// macOS now and then goes on giving a process the value it replaced, while a new process reads the right one.
+final class TemporaryDefaults: UserDefaults, @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String: Any] = [:]
 
-    init() { defaults = UserDefaults(suiteName: path)! }
-    deinit {
-        defaults.removePersistentDomain(forName: path)
-        try? FileManager.default.removeItem(atPath: path + ".plist")
-    }
+    override func object(forKey key: String) -> Any? { lock.withLock { values[key] } }
+    override func set(_ value: Any?, forKey key: String) { lock.withLock { values[key] = value } }
+    override func removeObject(forKey key: String) { set(nil as Any?, forKey: key) }
+    override func data(forKey key: String) -> Data? { object(forKey: key) as? Data }
+    override func string(forKey key: String) -> String? { object(forKey: key) as? String }
+    override func bool(forKey key: String) -> Bool { object(forKey: key) as? Bool ?? false }
+    override func integer(forKey key: String) -> Int { object(forKey: key) as? Int ?? 0 }
+    override func set(_ value: Bool, forKey key: String) { set(value as Any?, forKey: key) }
+    override func set(_ value: Int, forKey key: String) { set(value as Any?, forKey: key) }
 }
 
 /// Stands in for the Keychain and the Touch ID prompt, with a user who always confirms.
