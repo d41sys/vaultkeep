@@ -136,10 +136,11 @@ static void hover(NSInteger index) {
 static void press(NSString *characters, unsigned short keyCode) {
     NSWindow *window = NSApp.keyWindow ?: NSApp.orderedWindows.firstObject;
     for (NSNumber *type in @[@(NSEventTypeKeyDown), @(NSEventTypeKeyUp)]) {
-        [NSApp sendEvent:[NSEvent keyEventWithType:type.unsignedIntegerValue location:NSZeroPoint modifierFlags:0
+        // In line behind a click that the app has not handled yet: that click says which field gets the keys.
+        [NSApp postEvent:[NSEvent keyEventWithType:type.unsignedIntegerValue location:NSZeroPoint modifierFlags:0
                                          timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
                                            context:nil characters:characters charactersIgnoringModifiers:characters
-                                         isARepeat:NO keyCode:keyCode]];
+                                         isARepeat:NO keyCode:keyCode] atStart:NO];
     }
 }
 
