@@ -154,9 +154,10 @@ jobs:
 
           Check the websites you added with ⌘↵, the one-time codes you added from a link, and the logins you edited from
           Password Check with ⌘E. If VaultKeep asked to replace a one-time code and you agreed, the older code of the
-          login named in that question is gone: the question named the login that was changed, not the one you had chosen
-          last. Take the code from a backup made before that day, or set it up again on the website. Adding the code from
-          the link to the right login still has to be done.
+          login named in that question is gone. That login may not be the one you meant: with ⌘↵ it could be the one you
+          chose first, and after a search the list could mark another one. If the code went to the wrong login, take its
+          older code from a backup made before that day, or set it up again on the website. Then add the code from the link
+          to the right login.
 
           New since 0.1.0: secure notes and cards, an archive, Recently Deleted (30 days), Password Check for weak, reused
           and exposed passwords, 1Password and KeePass import, and VaultKeep is left out of screenshots and shared screens.
