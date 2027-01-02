@@ -257,7 +257,8 @@ await trial.run(async () => {
   });
 
   await step('The ? beside the search adds a term, and typing goes on after it', async () => {
-    await search('');
+    await app.click('Clear search');
+    await gone('Clear search');
     await app.click('How to search');
     await app.find('Add to the search');
     await look('search-help');
@@ -521,6 +522,8 @@ await trial.run(async () => {
     await until(async () => await username() === second, 'the username was not taken');
     await app.click('Generate a username');
     await until(generated, 'no username was made the second time');
+    // A sheet that is still coming in takes no click.
+    await pause(1);
     await app.click('Cancel');
     await gone('Use Username');
     expect(await username(), second, 'the username');
