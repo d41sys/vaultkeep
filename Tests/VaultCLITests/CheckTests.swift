@@ -64,7 +64,7 @@ private let flawed = [
         ])
         #expect(result.errorText.contains("Checked 4 logins with a password."))
         #expect(BreachStub.asked.withLock { $0.isEmpty })
-        #expect(app.asked.last?.action == "List logins with a weak or repeated password or an unprotected website")
+        #expect(app.asked.last?.action == "List logins with a weak or repeated password or an unprotected website and cards that run out")
 
         let json = try await app.vaultkeep("check", "--json")
         #expect(json.exitCode == 17)
@@ -102,6 +102,28 @@ private let flawed = [
         // What the page in the app no longer lists, this does not either.
         app.defaults.codesElsewhere = [try #require(app.session.vault?.credentials.first { $0.title.value == "Code" }).id]
         #expect(try await app.vaultkeep("check", "--only", "codes").exitCode == 0)
+    }
+
+    @Test func aCardThatRunsOutIsNamedWithItsMonth() async throws {
+        func card(_ title: String, _ expiry: String, number: String = "") -> CredentialDraft {
+            var draft = CredentialDraft(kind: .card)
+            draft.title = title
+            draft.card = CardDetails(number: number, expiry: expiry)
+            return draft
+        }
+        let year = Calendar(identifier: .gregorian).component(.year, from: .now)
+        var old = card("Old", "01/2020")
+        old.archived = true
+        let app = try await app(with: [card("Blue", "08/2021", number: "5555 5555 5555 4444"), card("New", "08/\(year + 2)"), old])
+        let result = try await app.vaultkeep("check")
+        #expect(result.exitCode == 17)
+        #expect(result.text == "cards\tBlue\t4444\tran out 2021-08\n")
+        let json = try await app.vaultkeep("check", "--json", "--only", "cards")
+        #expect(!json.text.contains("5555"))
+        let report = try JSONDecoder().decode(CheckReport.self, from: json.output)
+        #expect(report.cards?.map(\.reason) == [.ranOut])
+        #expect(report.weak == nil)
+        #expect(try await app.vaultkeep("check", "--only", "weak").exitCode == 0)
     }
 
     @Test func breachesAreAskedForOnlyWhenWanted() async throws {

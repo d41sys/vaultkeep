@@ -40,7 +40,7 @@ public struct ApprovalRequest: Equatable, Sendable {
     }
 
     static func checking(breaches: Bool) -> String {
-        "List logins with a weak or repeated password or an unprotected website"
+        "List logins with a weak or repeated password or an unprotected website and cards that run out"
             + (breaches ? ", and ask haveibeenpwned.com about your passwords" : "")
     }
 
@@ -653,11 +653,11 @@ public final class CommandService {
 
     private func check(breaches: Bool) async throws(CommandError) -> CommandResponse {
         guard let vault = session.vault else { throw .vaultLocked }
-        guard breaches else { return .checked(CheckReport(vault.credentials, codesElsewhere: codesElsewhere())) }
+        guard breaches else { return .checked(CheckReport(vault.credentials, items: vault.items, codesElsewhere: codesElsewhere())) }
         let counts = try await CheckReport.breaches(of: vault.credentials, configure: configure)
         // It may have been locked meanwhile, or a password changed, which then has no answer.
         guard let vault = session.vault else { throw .vaultLocked }
-        return .checked(CheckReport(vault.credentials, counts: counts, codesElsewhere: codesElsewhere()))
+        return .checked(CheckReport(vault.credentials, items: vault.items, counts: counts, codesElsewhere: codesElsewhere()))
     }
 
     private enum Found {

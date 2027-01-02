@@ -7,10 +7,10 @@ struct Check: ParsableCommand {
     static let findingsCode: Int32 = 17
 
     static let configuration = CommandConfiguration(
-        abstract: "List logins with a weak or repeated password, or an unprotected website.",
+        abstract: "List logins with a weak or repeated password or an unprotected website, and cards that run out.",
         discussion: """
-            Finds what Password Check in the app finds. Prints one finding per line: its group, the title, the username \
-            and the reason, set apart by tabs. Never prints a password or anything about its length. Logins that share \
+            Finds what Password Check in the app finds, and cards that ran out or do so within two months. Prints one finding per line: its group, the title, the username \
+            (of a card, the last digits) and the reason, set apart by tabs. Never prints a password or anything about its length. Logins that share \
             a password have the same number after "reused". Exits with 0 if nothing was found, and with \(findingsCode) if \
             something was. Nothing leaves your Mac, unless you use --breaches.
             """)
@@ -54,19 +54,19 @@ struct Check: ParsableCommand {
             guard case .checked(let report) = try AppConnection.send(.check(breaches: breaches)) else { throw AppConnection.unexpectedAnswer() }
             return report
         }
-        let logins = try DirectMode.read(URL(filePath: file), passwordStdin: source.passwordStdin) { $0.credentials }
-        guard breaches else { return CheckReport(logins) }
+        let (logins, items) = try DirectMode.read(URL(filePath: file), passwordStdin: source.passwordStdin) { ($0.credentials, $0.items) }
+        guard breaches else { return CheckReport(logins, items: items) }
         switch Blocking.wait({ () async -> Result<[Data: Int], CommandError> in
             do throws(CommandError) { return .success(try await CheckReport.breaches(of: logins)) } catch { return .failure(error) }
         }) {
-        case .success(let counts): return CheckReport(logins, counts: counts)
+        case .success(let counts): return CheckReport(logins, items: items, counts: counts)
         case .failure(let error): throw AppConnection.fail(error)
         }
     }
 
     private func write(_ report: CheckReport) throws {
         func line(_ group: String, _ login: CommandLogin, _ reason: String? = nil) throws {
-            try Output.write([group, login.title, login.username] + (reason.map { [$0] } ?? []))
+            try Output.write([group, login.title, login.lastDigits ?? login.username] + (reason.map { [$0] } ?? []))
         }
         for found in report.breached ?? [] { try line("breached", found.login, "seen \(found.times) \(found.times == 1 ? "time" : "times")") }
         for (index, logins) in (report.reused ?? []).enumerated() {
@@ -82,6 +82,7 @@ struct Check: ParsableCommand {
         }
         for found in report.websites ?? [] { try line("websites", found.login, found.address) }
         for found in report.codes ?? [] { try line("codes", found.login, "\(found.site) takes one-time codes") }
+        for found in report.cards ?? [] { try line("cards", found.login, "\(found.reason == .ranOut ? "ran out" : "runs out") \(found.expiry)") }
         // Apart from the findings, so that a pipe gets only those.
         let logins = "\(report.checked) \(report.checked == 1 ? "login" : "logins") with a password"
         try Output.write(report.isClean ? "Nothing found in \(logins)." : "Checked \(logins).", to: .standardError)

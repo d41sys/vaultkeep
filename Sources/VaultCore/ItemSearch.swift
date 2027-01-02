@@ -1,3 +1,5 @@
+import Foundation
+
 /// What was typed to find items: words as in `SearchQuery`, and terms such as `tag:work`, `site:github`, `is:favorite` or
 /// `has:code`. A minus in front leaves out what a word or term finds, and quotes keep words together.
 ///
@@ -13,7 +15,7 @@ public struct ItemSearch: Sendable {
     private enum Condition: Sendable {
         case text(Field?, String)
         case kind(ItemKind)
-        case isFavorite, isArchived, hasCode, hasNote
+        case isFavorite, isArchived, isExpiring, hasCode, hasNote
 
         /// Nil for a name without a value, or with one it does not have: then it is an ordinary word.
         init?(_ field: Field, _ value: String) {
@@ -28,7 +30,7 @@ public struct ItemSearch: Sendable {
                 self = .kind(kind)
             case .mark:
                 guard let mark = choice([("favorite", Condition.isFavorite), ("favourite", .isFavorite),
-                                         ("archived", .isArchived)]) else { return nil }
+                                         ("archived", .isArchived), ("expiring", .isExpiring)]) else { return nil }
                 self = mark
             case .part:
                 guard let part = choice([("code", Condition.hasCode), ("note", .hasNote)]) else { return nil }
@@ -43,10 +45,12 @@ public struct ItemSearch: Sendable {
     }
 
     private let terms: [Term]
+    /// For cards that run out.
+    private let today: Date
     /// The words that are in no term, for what has a name only and for the order of what is found.
     public let words: SearchQuery
 
-    public init(_ text: String) {
+    public init(_ text: String, today: Date = .now) {
         var terms: [Term] = [], words: [String] = []
         for part in Self.parts(of: text) {
             let value = SearchQuery.folded(part.value)
@@ -66,6 +70,7 @@ public struct ItemSearch: Sendable {
             }
         }
         self.terms = terms
+        self.today = today
         self.words = SearchQuery(words.joined(separator: " "))
     }
 
@@ -75,10 +80,10 @@ public struct ItemSearch: Sendable {
     public func matches(name: String) -> Bool { terms.isEmpty && words.matches(name) }
 
     func matches(_ item: Credential) -> Bool {
-        (words.isEmpty || words.matches(item.searchedTexts)) && terms.allSatisfy { Self.matches(item, $0.condition) != $0.isLeftOut }
+        (words.isEmpty || words.matches(item.searchedTexts)) && terms.allSatisfy { matches(item, $0.condition) != $0.isLeftOut }
     }
 
-    private static func matches(_ item: Credential, _ condition: Condition) -> Bool {
+    private func matches(_ item: Credential, _ condition: Condition) -> Bool {
         switch condition {
         case .text(let field, let text):
             let values = switch field {
@@ -93,6 +98,7 @@ public struct ItemSearch: Sendable {
         case .kind(let kind): return item.kind == kind
         case .isFavorite: return item.favorite.value
         case .isArchived: return item.archived.value
+        case .isExpiring: return item.expiryToWarnOf(on: today) != nil
         case .hasCode: return !item.totpSecret.value.isEmpty
         case .hasNote: return !item.notes.value.allSatisfy(\.isWhitespace)
         }

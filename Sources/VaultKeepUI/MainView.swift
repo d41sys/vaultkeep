@@ -262,13 +262,16 @@ struct MainView: View {
             Group {
                 if current != nil || !items.isEmpty {
                     HStack(spacing: 0) {
-                        VKSelectableList(rows: VKSelectableRows(sections: sections, selection: current?.id,
-                                                                chosen: Set(chosen.map { .login($0.id) }), onSelect: select,
-                                                                onOpen: open) { item, _ in
-                            VaultItemRow(item: item, marksFavorite: marksFavorites)
-                        } menu: { item in
-                            VKActionMenuItems(actions: isChosen(item, in: chosen) ? actions : self.actions(for: item))
-                        }, order: model.loginOrder)
+                        VStack(spacing: 0) {
+                            expiringCards
+                            VKSelectableList(rows: VKSelectableRows(sections: sections, selection: current?.id,
+                                                                    chosen: Set(chosen.map { .login($0.id) }), onSelect: select,
+                                                                    onOpen: open) { item, _ in
+                                VaultItemRow(item: item, marksFavorite: marksFavorites)
+                            } menu: { item in
+                                VKActionMenuItems(actions: isChosen(item, in: chosen) ? actions : self.actions(for: item))
+                            }, order: model.loginOrder)
+                        }
                         .frame(width: VKLayout.listWidth)
                         Divider()
                         Group {
@@ -313,6 +316,17 @@ struct MainView: View {
             // Every window sees the request; it is meant for the one in front, and not while a sheet covers it.
             guard let request, controlActiveState == .key, !hasOpenSheet else { return }
             run(request.command, on: current, chosen: chosen)
+        }
+    }
+
+    @ViewBuilder private var expiringCards: some View {
+        if filter == .kind(.card), query.isEmpty {
+            ExpiringCardsLine(model: model, status: status) {
+                search = "is:expiring"
+                choose(nil)
+                focusSearch()
+            }
+            .padding([.horizontal, .top], VKSpace.inset)
         }
     }
 

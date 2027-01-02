@@ -134,6 +134,7 @@ struct VaultItemRow: View {
                         .help("Has one-time code")
                         .accessibilityLabel("Has one-time code")
                 }
+                ExpiryMark(item: credential)
             } trailing: {}
         case .tool(let tool):
             HStack(spacing: VKSpace.xs) {

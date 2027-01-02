@@ -73,7 +73,7 @@ Screenshots and shared screens leave VaultKeep out, so that a password is not sh
 
 - **Logins**, with websites, username, password, one-time code, notes and custom fields. Filled in on their websites.
 - **Secure notes**, a text under a title. A long one can have headings, lists, links and code; see below.
-- **Cards**, with the name on the card, number, expiry date, security code and PIN. Chrome fills them in on payment pages; see [Pay with a card](#pay-with-a-card).
+- **Cards**, with the name on the card, number, expiry date, security code and PIN. Chrome fills them in on payment pages; see [Pay with a card](#pay-with-a-card). A card that ran out, or does so within two months, has a mark in the list, and its page says when. The list of cards says how many there are; the cross beside it hides that until the date of a card changes.
 
 Each can have custom fields, tags and a favorite mark.
 
@@ -85,7 +85,7 @@ Each can have custom fields, tags and a favorite mark.
 
 **One account saved twice.** Type "double" in the Mac app to open Double Logins. It lists logins with the same username on the same website, shows what differs, and makes them one: the login you keep gets the websites, tags, notes and fields of the others, and their passwords as old passwords. The others move to Recently Deleted, and Undo takes it back. If it is two accounts after all, choose Not a Double.
 
-**Search.** Words find items by title, username, website and tag, whatever the case and accents. To be more exact, type a name and a colon: `tag:work`, `site:github`, `user:ada`, `title:bank`, `kind:card`, `is:favorite`, `has:code` or `has:note`. A minus in front leaves items out, as in `tag:work -site:github`, and quotes keep words together. The ? beside the search lists these. They also work in the menu bar window and in `vaultkeep list`, but not in the Chrome popup.
+**Search.** Words find items by title, username, website and tag, whatever the case and accents. To be more exact, type a name and a colon: `tag:work`, `site:github`, `user:ada`, `title:bank`, `kind:card`, `is:favorite`, `is:expiring`, `has:code` or `has:note`. A minus in front leaves items out, as in `tag:work -site:github`, and quotes keep words together. The ? beside the search lists these. They also work in the menu bar window and in `vaultkeep list`, but not in the Chrome popup.
 
 **What you used last.** The quick search in the menu bar lists the five logins you copied or filled last before you type, then your favorites. The list stays on this Mac, encrypted with the key of your vault, and is not synced or exported. Clear empties it, and a switch in Settings, General, turns it off.
 

@@ -276,13 +276,13 @@ extension CardDetails {
         .cardCode: "security code", .cardPIN: "PIN",
     ]
 
-    /// The expiry date of `text` as a card has it: of `2027-08`, which other programs write, or of `8/27` or `8/2027`.
-    /// Nil for what is no month.
+    /// The expiry date of `text` as a card has it: of `2027-08`, which other programs write, or of `8/27`,
+    /// `8/2027` or `8-2027`. Nil for what is no month.
     public static func expiry(_ text: String) -> String? {
         let month: Int?, year: Substring
         if let match = text.wholeMatch(of: /(\d{4})-(\d{2})/) {
             (month, year) = (Int(match.2), match.1)
-        } else if let match = text.wholeMatch(of: /(\d{1,2})\/(\d{4}|\d{2})/) {
+        } else if let match = text.wholeMatch(of: /(\d{1,2})[\/\-](\d{4}|\d{2})/) {
             (month, year) = (Int(match.1), match.2)
         } else {
             return nil

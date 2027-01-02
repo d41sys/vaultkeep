@@ -120,6 +120,11 @@ struct VaultListView: View {
         let favorites = items.filter(\.favorite.value)
         let others = items.filter { !$0.favorite.value }
         List(selection: $selection) {
+            if filter == .kind(.card), search.allSatisfy(\.isWhitespace) {
+                ExpiringCardsLine(model: model, status: status) { search = "is:expiring" }
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+            }
             if !favorites.isEmpty {
                 Section("Favorites") {
                     ForEach(favorites) { row($0) }
@@ -304,6 +309,8 @@ struct CredentialRow: View {
 
     private var marks: some View {
         HStack(spacing: 6) {
+            ExpiryMark(item: credential)
+                .font(.caption)
             if credential.totp != nil {
                 Image(systemName: "clock")
                     .font(.caption2.weight(.medium))

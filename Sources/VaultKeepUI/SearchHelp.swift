@@ -42,6 +42,7 @@ struct SearchHelp: View {
         Term("title:bank", "has “bank” in the title", typed: "title:"),
         Term("kind:card", "is a login, note or card", typed: "kind:"),
         Term("is:favorite", "is a favorite"),
+        Term("is:expiring", "is a card that ran out or soon does"),
         Term("has:code", "has a one-time code"),
         Term("has:note", "has a note"),
         Term("-tag:old", "leaves these out; works with words too", typed: "-"),

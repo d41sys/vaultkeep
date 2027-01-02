@@ -18,7 +18,7 @@ For VaultKeep 0.2 on macOS 15 or later. See the [README](README.md#command-line)
 | `copy <item>` | Copies a field to the clipboard | yes | no |
 | `run -- <command>` | Starts a command with values from the vault as environment variables | yes | yes |
 | `inject` | Puts values from the vault into a file with placeholders | yes | yes |
-| `check` | Lists logins with a weak or repeated password or an unprotected website | yes | yes |
+| `check` | Lists logins with a weak or repeated password or an unprotected website, and cards that run out | yes | yes |
 | `import-env <file>` | Moves the secrets of an `.env` file into a new login | yes | no |
 | `add` | Saves a new login, secure note or card | yes | no |
 | `edit <item>` | Changes a login, secure note or card | yes | no |
@@ -240,7 +240,7 @@ vaultkeep check --breaches
 vaultkeep check --only weak,reused --json
 ```
 
-Finds what [Password Check](README.md#check-your-passwords) in the app finds, by the same rules. Each finding is one line, with its group, the title, the username and the reason set apart by tabs:
+Finds what [Password Check](README.md#check-your-passwords) in the app finds, by the same rules, and cards that run out. Each finding is one line, with its group, the title, the username and the reason set apart by tabs. A card has the last four digits of its number in place of a username:
 
 | Group | Found |
 |---|---|
@@ -249,6 +249,7 @@ Finds what [Password Check](README.md#check-your-passwords) in the app finds, by
 | `weak` | The password is common, like the username or the name of the site, or too easy to guess |
 | `websites` | The address is saved with `http`, so the connection is not protected |
 | `codes` | The site takes one-time codes, and the login has none |
+| `cards` | The card ran out, or does so this month or in the next two. Cards in the archive are left out |
 
 It never prints a password or how long one is. How many logins were checked is on standard error.
 
@@ -406,7 +407,7 @@ printf '%s\n' "$MASTER_PASSWORD" | vaultkeep get "Example" --field username --va
 | `list` | `logins`, `notes` and `cards`: arrays of `id`, `kind`, `archived` (true or false), `title`, `username`, `urls`, `tags`. A card whose number is known also has `last-digits` |
 | `get` | `id`, `kind`, `archived`, `title`, `username`, `urls`, `tags`, `notes`, `custom` (array of `name`, `secret`, `value`), `hidden` (names of what was left out). A card also has `holder` and `expiry`. With `--reveal`, a login also has `password`, `totp-secret`, `totp`, and a card `number`, `code`, `pin` |
 | `totp` | `id`, `code`, `remaining` (seconds) |
-| `check` | `checked` (how many logins have a password), `breached` (`login`, `times`), `reused` (arrays of logins), `weak` (`login`, `reason`: `common-password`, `own-name` or `simple`), `websites` (`login`, `address`), `codes` (`login`, `site`). A login has the keys it has in `list`. A group that was not looked for is left out |
+| `check` | `checked` (how many logins have a password), `breached` (`login`, `times`), `reused` (arrays of logins), `weak` (`login`, `reason`: `common-password`, `own-name` or `simple`), `websites` (`login`, `address`), `codes` (`login`, `site`), `cards` (`login`, `reason`: `ran-out` or `soon`, `expiry` as in `2027-08`). A login has the keys it has in `list`. A group that was not looked for is left out |
 
 Secret values are left out unless you use `--reveal`. A secret custom field that has a value then has no `value` key, and a secure note has no `notes` key. With `--reveal`, `password`, `totp-secret` and `totp` are always there, and are empty strings if the login has none. The keys of a card are too.
 

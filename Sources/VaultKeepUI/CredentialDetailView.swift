@@ -58,7 +58,7 @@ struct CredentialDetailView: View {
                 header(c)
                 switch c.kind {
                 case .login: account(c)
-                case .card: card(c.card?.details ?? CardDetails())
+                case .card: card(c.card?.details ?? CardDetails(), warning: c.expiryToWarnOf())
                 case .note: notes(c)
                 }
                 websites(c)
@@ -163,7 +163,7 @@ struct CredentialDetailView: View {
     }
 
     @ViewBuilder
-    private func card(_ card: CardDetails) -> some View {
+    private func card(_ card: CardDetails, warning: CardExpiry?) -> some View {
         if card != CardDetails() { VKRowDivider() }
         if !card.holder.isEmpty {
             VKMetadataRow(label: "Name on card") {
@@ -176,7 +176,14 @@ struct CredentialDetailView: View {
                    shown: CardNumberText.grouped(card.number))
         if !card.expiry.isEmpty {
             VKMetadataRow(label: "Expiry date") {
-                Text(card.expiry).textSelection(.enabled)
+                VStack(alignment: .leading, spacing: VKSpace.hair) {
+                    Text(card.expiry).textSelection(.enabled)
+                    if let warning {
+                        Text(warning.words())
+                            .font(.callout)
+                            .foregroundStyle(VKTextColor.warning)
+                    }
+                }
             } accessory: {
                 copyButton("expiry date", card.expiry)
             }
