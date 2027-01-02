@@ -129,7 +129,7 @@ An app a person builds with Command Line Tools. It has neither AutoFill nor Touc
 _Avoid_: Development build, unsigned release
 
 **Supported**:
-A surface that v0.2.0 tests before release and accepts bug reports for.
+A surface that v0.2.1 tests before release and accepts bug reports for.
 _Avoid_: Stable, official
 
 **Experimental**:

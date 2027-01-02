@@ -140,7 +140,7 @@ or other people: **Skip**. One exception: AirDrop / QR handoff of a single item 
 
 ## P0 release scope
 
-v0.2.0 supports the Mac app, the Chrome extension, CSV, 1Password and KeePass import, and the `vaultkeep` CLI on macOS 15 and later. The iPhone app,
+v0.2.1 supports the Mac app, the Chrome extension, CSV, 1Password and KeePass import, and the `vaultkeep` CLI on macOS 15 and later. The iPhone app,
 system AutoFill, device sync and Credential Exchange import are in the repository as experimental.
 
 To move to a new Mac, save an encrypted copy on the old one and start from it on the new one: see
