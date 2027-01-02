@@ -59,6 +59,8 @@ final class AutoFillModel {
     private(set) var mode: AutoFillMode = .passwords(sites: [])
     private(set) var isWorking = false
     private(set) var unlockError: String?
+    /// The captured login could not be written. The screen stays, so that the password can still be copied from it.
+    private(set) var saveError: String?
     /// A pick, save or configuration publish is in flight; Cancel is disabled until it completes the request.
     private(set) var isFinishing = false
     /// The current request was completed or cancelled; the extension context accepts exactly one answer.
@@ -77,6 +79,7 @@ final class AutoFillModel {
         finished = false
         isFinishing = false
         unlockError = nil
+        saveError = nil
     }
 
     var canUseBiometrics: Bool { session.isBiometricUnlockEnabled && BiometricKeyStore.isBiometryAvailable }
@@ -276,11 +279,11 @@ final class AutoFillModel {
         do { try session.reloadFromDisk() } catch { return cancel(.failed) }
         let existing = existingLogins(for: draft)
         guard existing.all.isEmpty || existing.only != nil else { return cancel(.userInteractionRequired) }
-        savePassword(draft, updating: existing.only?.id)
+        savePassword(draft, updating: existing.only?.id, isAsked: false)
     }
 
     /// Saves the login the system captured: as the new password of the login `id`, or as a new login.
-    func savePassword(_ draft: SavePasswordDraft, updating id: UUID?) {
+    func savePassword(_ draft: SavePasswordDraft, updating id: UUID?, isAsked: Bool = true) {
         guard #available(iOS 26.2, *) else { return cancel(.failed) }
         guard !finished, !isFinishing else { return }
         guard session.vault != nil else { return cancel(.userInteractionRequired) }
@@ -298,7 +301,10 @@ final class AutoFillModel {
             // This process ends with the request, so a change that is not on disk now is as good as lost.
             if let failure = session.failedSave { throw failure.error }
         } catch {
-            return cancel(.failed)
+            // Without a screen nothing can be said here: the system then shows one.
+            guard isAsked else { return cancel(.userInteractionRequired) }
+            saveError = "Couldn't save the login: \(error.localizedDescription) Copy the password before you close this."
+            return
         }
         isFinishing = true
         let credentials = session.vault?.credentials ?? []

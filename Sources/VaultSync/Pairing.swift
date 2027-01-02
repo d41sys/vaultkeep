@@ -72,7 +72,8 @@ public struct PairingResult: Sendable {
 
 /// QR pairing: the joiner scans a `PairingInvite`, both run the PSK handshake keyed by the invite secret,
 /// and only inside that authenticated channel does the inviter reveal its `VaultIdentity` (which holds the vault key).
-/// A joiner that already holds a different vault is refused before the identity is sent.
+/// A joiner that already holds a different vault is refused before the identity is sent, and a joiner that holds a vault
+/// pairs only with an inviter that shows the same vault key.
 public enum Pairing {
     enum Message: Codable {
         case request(name: String, vaultID: UUID?)
@@ -121,18 +122,21 @@ public enum Pairing {
         }
     }
 
-    /// Runs on the device that scanned the invite. Pass the id of the vault it already holds, or nil for a new device,
-    /// which then calls `UnlockedVault.join(result.identity)` and syncs to receive the records.
-    public static func join(_ invite: PairingInvite, as device: DeviceInfo, currentVaultID: UUID?,
+    /// Runs on the device that scanned the invite. Pass the identity of the vault it already holds, which pairing then
+    /// requires of the inviter too, or nil for a new device, which then calls `UnlockedVault.join(result.identity)` and syncs to receive the records.
+    public static func join(_ invite: PairingInvite, as device: DeviceInfo, current: VaultIdentity?,
                             over channel: any SyncChannel, now: Date = Date()) async throws -> PairingResult {
         guard !invite.isExpired(at: now) else { throw SyncError.inviteExpired }
         let outcome = try await Handshake.initiate(over: channel, purpose: .pairing, local: device.id,
                                                    peer: invite.deviceID, psk: SymmetricKey(data: invite.secret))
         let session = outcome.session
-        try await session.send(encode(.request(name: device.name, vaultID: currentVaultID)))
+        try await session.send(encode(.request(name: device.name, vaultID: current?.vaultID)))
         switch try await receive(from: session) {
         case let .welcome(name, identity):
-            if let currentVaultID, currentVaultID != identity.vaultID {
+            // The id was just sent to the inviter, and syncs compare nothing else: only the key shows that it has
+            // the vault. `SymmetricKey` compares in constant time.
+            if let current, current.vaultID != identity.vaultID
+                || SymmetricKey(data: current.vaultKey) != SymmetricKey(data: identity.vaultKey) {
                 try await session.send(encode(.refuse(.vaultMismatch)))
                 throw SyncError.vaultMismatch
             }

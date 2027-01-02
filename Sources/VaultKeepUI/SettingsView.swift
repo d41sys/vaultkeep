@@ -96,6 +96,13 @@ public struct SettingsView: View {
         .onChange(of: selectedTab) { model.defaults.set(selectedTab.rawValue, forKey: SettingsTab.key) }
         .sheet(isPresented: $changesPassword) { passwordSheet }
         .errorAlert($errorMessage)
+        .confirmationDialog("Disconnect “\(pendingRevoke?.name ?? "")”?",
+                            isPresented: Binding(get: { pendingRevoke != nil }, set: { if !$0 { pendingRevoke = nil } }),
+                            presenting: pendingRevoke) { client in
+            Button("Revoke", role: .destructive) { model.browser.revoke(client.id) }
+        } message: { _ in
+            Text("The extension can no longer read logins until you approve it again.")
+        }
         #else
         Form {
             security
@@ -268,7 +275,7 @@ public struct SettingsView: View {
     @ViewBuilder
     private var browser: some View {
         Section {
-            if let serverError = model.browser.serverError {
+            if let serverError = model.browser.unreadClients ?? model.browser.serverError {
                 Label("Browser connection problem: \(serverError)", systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(VKTextColor.danger)
             }
@@ -290,13 +297,6 @@ public struct SettingsView: View {
             }
         } header: {
             Text("Connected Browsers")
-        }
-        .confirmationDialog("Disconnect “\(pendingRevoke?.name ?? "")”?",
-                            isPresented: Binding(get: { pendingRevoke != nil }, set: { if !$0 { pendingRevoke = nil } }),
-                            presenting: pendingRevoke) { client in
-            Button("Revoke", role: .destructive) { model.browser.revoke(client.id) }
-        } message: { _ in
-            Text("The extension can no longer read logins until you approve it again.")
         }
 
         ChromeConnectionSection(register: model.browser.installNativeHost, errorMessage: $errorMessage)

@@ -69,6 +69,8 @@ public final class BrowserCoordinator: BrowserVaultProvider {
     /// Counts the times the browser asked again while a window was open, so the UI can bring it forward.
     public private(set) var askedAgainCount = 0
     public private(set) var serverError: String?
+    /// Why the Keychain did not give the connected browsers, which are then not written over.
+    public let unreadClients: String?
     /// Set while the user is offered to reconnect a browser that starts another copy's host (`checkRegistration`).
     public private(set) var reconnectOffer: ReconnectOffer?
     /// Counts logins from the browser that could not be saved, so the UI can show the app and its warning.
@@ -97,7 +99,12 @@ public final class BrowserCoordinator: BrowserVaultProvider {
         self.sleep = sleep
         self.onChange = onChange
         clientStore = KeychainValue(service: keychainService, account: "chrome", accessGroup: keychainAccessGroup)
-        let stored = (try? clientStore.load()) ?? []
+        var stored: [BrowserClient] = []
+        var unread: String?
+        do { stored = try clientStore.load() ?? [] } catch {
+            if case KeychainValue<[BrowserClient]>.Failure.keychain = error { unread = "\(error)" }
+        }
+        unreadClients = unread
         clients = stored
         service = BrowserService(
             provider: self, clients: stored,
@@ -317,6 +324,7 @@ public final class BrowserCoordinator: BrowserVaultProvider {
 
     private func persist(_ clients: [BrowserClient]) {
         self.clients = clients
+        guard unreadClients == nil else { return }
         do {
             try clientStore.save(clients)
         } catch KeychainValue<[BrowserClient]>.Failure.keychain(errSecMissingEntitlement) {
