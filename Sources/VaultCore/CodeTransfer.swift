@@ -166,7 +166,7 @@ extension CodeSetup {
     /// Which login of `logins` gets this code if the user says nothing else: one of its service and with its account, or the only
     /// one of its service. None if it is not clear.
     public func bestLogin(in logins: [Credential]) -> Credential? {
-        let ofService = logins.filter(isOfService), withAccount = ofService.filter(hasAccount)
+        let ofService = logins.filter(isNamedAfterService), withAccount = ofService.filter(hasAccount)
         if !withAccount.isEmpty { return withAccount.count == 1 ? withAccount[0] : nil }
         // The only login of the service, unless it clearly is of another account.
         guard ofService.count == 1, savedAccount == nil || ofService[0].username.value.isEmpty else { return nil }

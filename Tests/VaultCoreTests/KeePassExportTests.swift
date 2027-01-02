@@ -37,6 +37,8 @@ import Testing
         CredentialDraft(title: "Put away", notes: "n", kind: .note, archived: true),
         CredentialDraft(title: "Thẻ", notes: "xanh", customFields: [.init(name: "Limit", value: "100")], kind: .card,
                         card: CardDetails(holder: "NGUYỄN A", number: "4111 1111 1111 1111", expiry: "08/27", code: "032", pin: "0077")),
+        CredentialDraft(title: "Typed card", kind: .card, card: CardDetails(number: "4111", expiry: "08 / 27")),
+        CredentialDraft(title: "Odd card", kind: .card, card: CardDetails(number: "4112", expiry: "8/27 or later")),
         CredentialDraft(title: "Empty card", kind: .card),
     ]
 
@@ -59,7 +61,12 @@ import Testing
     }
 
     @Test func intoItsOwnVaultTheFileAddsNothing() throws {
-        let vault = try vault(Self.items + [CredentialDraft(title: "Bare", password: "p", totpSecret: "gezd gnbv-gy3t qojq")])
+        let vault = try vault(Self.items + [
+            CredentialDraft(title: "Bare", password: "p", totpSecret: "gezd gnbv-gy3t qojq"),
+            CredentialDraft(title: "Names", password: "p", customFields: [
+                .init(name: "Password", value: "1"), .init(name: "PIN", value: "2"), .init(name: "PIN", value: "3"), .init(name: "", value: "4"),
+            ]),
+        ])
 
         let preview = try preview(file(vault.items), vault)
 

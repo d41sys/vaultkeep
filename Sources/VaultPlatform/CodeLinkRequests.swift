@@ -64,14 +64,15 @@ public final class CodeLinkRequests {
     /// Whether the window for the link is to be open.
     public var showsWindow: Bool { pending != nil && (!isSetAside || session.vault != nil) }
 
-    /// Takes a link the system handed over. Another one is ignored while one is open: a page cannot swap what the user
+    /// Takes a link the system handed over. Another one is ignored while a code is open: a page cannot swap what the user
     /// is about to confirm. The click does bring the window back.
     public func receive(_ url: URL) {
         guard url.scheme?.lowercased() == "otpauth" else { return }
         isSetAside = false
-        guard pending == nil else {
+        if let pending {
             askedAgainCount += 1
-            return
+            guard pending.isUseless else { return }
+            drop()
         }
         do {
             open(Pending(origin: .link, content: .code(try CodeSetup(url.absoluteString))))

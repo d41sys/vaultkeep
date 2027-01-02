@@ -149,7 +149,7 @@ private struct KeePassXMLWriter {
         if !tags.isEmpty { element("Tags", tags.joined(separator: ";")) }
         time(item.lastModified)
 
-        var used = KeePassContents.standardKeys
+        var used = KeePassContents.standardKeys, numbers: [String: Int] = [:]
         string("Title", item.title.value)
         string("UserName", item.username.value)
         string("Password", item.password.value, isSecret: true)
@@ -175,11 +175,12 @@ private struct KeePassXMLWriter {
             if ["KP2A_URL", "KPEX_PASSKEY_", "KPXC_PASSKEY_"].contains(where: name.hasPrefix) { name = "Field \(name)" }
             // An entry has one value for each name.
             let first = name
-            var number = 2
+            var number = numbers[first] ?? 2
             while !used.insert(name).inserted {
-                name = "\(first) (\(number))"
+                name = "\(first) \(number)"
                 number += 1
             }
+            numbers[first] = number
             string(name, field.value, isSecret: field.isSecret)
         }
         raw("<CustomData><Item>")

@@ -405,6 +405,10 @@ extension UnlockedVault {
                 }
             }
             return .eachValue(found)
+        case .loginSecret(let urls, let username):
+            return try loginSecret(for: urls, username: username)
+        case .accessKey(let name):
+            return try accessKey(in: name)
         case .totp(let name):
             return .code(try credentials.login(name).currentCode())
         case .status, .lock, .copy, .add, .edit, .move, .check:

@@ -22,6 +22,7 @@ struct WiFiCodeView: View {
     let item: WiFiItem
     /// Empties the sheet at once, before the system has moved it away.
     let isLocked: Bool
+    let onActivity: () -> Void
     /// Saves the name in the item. Returns whether that went well.
     let onSaveName: (String) -> Bool
     @State private var name: String
@@ -29,9 +30,10 @@ struct WiFiCodeView: View {
     @FocusState private var isNaming: Bool
     @Environment(\.dismiss) private var dismiss
 
-    init(item: WiFiItem, isLocked: Bool, onSaveName: @escaping (String) -> Bool) {
+    init(item: WiFiItem, isLocked: Bool, onActivity: @escaping () -> Void, onSaveName: @escaping (String) -> Bool) {
         self.item = item
         self.isLocked = isLocked
+        self.onActivity = onActivity
         self.onSaveName = onSaveName
         _name = State(initialValue: item.network.name)
         _savedName = State(initialValue: item.network.name)
@@ -65,7 +67,7 @@ struct WiFiCodeView: View {
                             .autocorrectionDisabled()
                             .focused($isNaming)
                     }
-                    LabeledContent("Security", value: item.network.security == .open ? "None" : "WPA")
+                    LabeledContent("Security", value: security)
                     if let note {
                         Text(note)
                             .font(.callout)
@@ -82,6 +84,7 @@ struct WiFiCodeView: View {
         }
         .frame(width: VKLayout.wifiWidth)
         .onAppear { isNaming = name.isEmpty }
+        .onChange(of: name, onActivity)
     }
 
     @ViewBuilder private var code: some View {
@@ -101,10 +104,22 @@ struct WiFiCodeView: View {
         }
     }
 
+    private var security: String {
+        switch item.network.security {
+        case .open: "None"
+        case .wep: "WEP"
+        case .wpa: "WPA"
+        }
+    }
+
     private var note: String? {
         if name.isEmpty { return "Type the name of the network, as phones show it." }
         if !WiFiNetwork.isName(name) { return "This name is too long for a network." }
-        if !network.hasPossiblePassword { return "A Wi-Fi password has 8 to 63 letters, digits and signs. This one may be for the settings of the router." }
+        if !network.hasPossiblePassword {
+            let rule = network.security == .wep ? "A WEP key has 5 or 13 letters, digits and signs, or 10 or 26 hexadecimal digits."
+                : "A Wi-Fi password has 8 to 63 letters, digits and signs."
+            return "\(rule) This one may be for the settings of the router."
+        }
         return nil
     }
 

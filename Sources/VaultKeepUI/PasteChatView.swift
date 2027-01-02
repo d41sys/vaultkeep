@@ -234,7 +234,7 @@ struct DraftCard: View {
                 .font(.callout)
                 if canUpdate, duplicates.count > 1 {
                     Picker("Update", selection: Binding(
-                        get: { item.updateTarget ?? duplicates[0].id },
+                        get: { target(among: duplicates).id },
                         set: { item.updateTarget = $0 })) {
                         ForEach(duplicates) { duplicate in
                             Text(duplicate.choiceLabel).tag(duplicate.id)
@@ -378,10 +378,37 @@ final class PasteConversation {
         let kind: Kind
     }
 
-    var entries: [Entry] = []
-    var isParsing = false
+    private(set) var entries: [Entry] = []
+    private(set) var isParsing = false
     /// What is typed and not read yet.
     var input = ""
+    /// Counts `clear()`, so that what is still being read then is not shown.
+    @ObservationIgnored private var clearings = 0
+
+    /// Adds `text` and then what `parse` finds in it. Nil if it is empty, or another text is being read.
+    @discardableResult
+    func read(_ text: String, parse: @escaping @Sendable (String) async -> SmartPasteParser.Result = SmartPasteParser.parse) -> Task<Void, Never>? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isParsing else { return nil }
+        // Something else may be typed there, when the text comes from the clipboard.
+        if text == input { input = "" }
+        entries.append(.init(kind: .pasted(trimmed)))
+        isParsing = true
+        let started = clearings
+        return Task {
+            let result = await parse(trimmed)
+            guard clearings == started else { return }
+            isParsing = false
+            entries.append(.init(kind: result.drafts.isEmpty ? .nothingFound
+                : .parsed(result.drafts.map { DraftItem($0) }, result.source)))
+        }
+    }
+
+    func clear() {
+        clearings += 1
+        isParsing = false
+        entries.removeAll()
+    }
 }
 
 struct PasteChatView: View {
@@ -403,7 +430,7 @@ struct PasteChatView: View {
         VStack(spacing: 0) {
             VKPageHeader(title: VaultTool.paste.title, onBack: onBack) {
                 if !conversation.entries.isEmpty {
-                    VKIconButton(title: "Clear conversation", systemImage: "trash") { conversation.entries.removeAll() }
+                    VKIconButton(title: "Clear conversation", systemImage: "trash") { conversation.clear() }
                 }
             }
             workspace
@@ -423,7 +450,7 @@ struct PasteChatView: View {
                 .toolbar {
                     ToolbarItem {
                         Button {
-                            conversation.entries.removeAll()
+                            conversation.clear()
                         } label: {
                             Label("Clear conversation", systemImage: "trash")
                         }
@@ -608,19 +635,6 @@ struct PasteChatView: View {
     }
 
     private func submit(_ text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !conversation.isParsing else { return }
-        model.session.noteActivity()
-        conversation.input = ""
-        conversation.entries.append(.init(kind: .pasted(trimmed)))
-        conversation.isParsing = true
-        let conversation = conversation
-        Task {
-            let result = await SmartPasteParser.parse(trimmed)
-            conversation.isParsing = false
-            conversation.entries.append(.init(kind: result.drafts.isEmpty
-                ? .nothingFound
-                : .parsed(result.drafts.map { DraftItem($0) }, result.source)))
-        }
+        if conversation.read(text) != nil { model.session.noteActivity() }
     }
 }

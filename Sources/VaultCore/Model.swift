@@ -81,7 +81,7 @@ public enum ItemKind: String, Codable, CaseIterable, Sendable {
 }
 
 /// The plain values of a payment card.
-public struct CardDetails: Equatable, Sendable {
+public struct CardDetails: Codable, Equatable, Sendable {
     public var holder: String
     public var number: String
     /// As on the card, `MM/YY` or `MM/YYYY`.
@@ -253,8 +253,8 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
     public var isLoginInUse: Bool { kind == .login && !archived.value && !isInTrash && !isRemoved }
 
     /// Applies a local edit. Only changed fields get the new stamp, so concurrent edits to other fields survive.
-    /// Returns whether anything changed. A username, password or website in another Unicode spelling is a change,
-    /// which `==` does not see: a website gets the bytes.
+    /// Returns whether anything changed. A text in another Unicode spelling is a change, which `==` does not see: a
+    /// website gets the bytes.
     mutating func apply(_ draft: CredentialDraft, stamp s: Stamp) -> Bool {
         var changed = false
         func set<V>(_ field: inout Versioned<V>, _ value: V, isSame: (V, V) -> Bool) {
@@ -262,13 +262,13 @@ public struct Credential: Codable, Equatable, Identifiable, Sendable {
             field = .init(value: value, stamp: s)
             changed = true
         }
-        func set<V: Equatable>(_ field: inout Versioned<V>, _ value: V) { set(&field, value, isSame: ==) }
+        func set(_ field: inout Versioned<String>, _ value: String) { set(&field, value) { $0.hasSameBytes(as: $1) } }
+        func set(_ field: inout Versioned<Bool>, _ value: Bool) { set(&field, value, isSame: ==) }
         if !password.value.hasSameBytes(as: draft.password) { archive(password) }
         set(&title, draft.title); set(&urls, draft.urls) { $0.hasSameBytes(as: $1) }
-        set(&username, draft.username) { $0.hasSameBytes(as: $1) }
-        set(&password, draft.password) { $0.hasSameBytes(as: $1) }
-        set(&notes, draft.notes)
-        set(&totpSecret, draft.totpSecret); set(&customFields, draft.customFields); set(&tags, draft.tags)
+        set(&username, draft.username); set(&password, draft.password); set(&notes, draft.notes)
+        set(&totpSecret, draft.totpSecret); set(&customFields, draft.customFields) { $0.hasSameBytes(as: $1) }
+        set(&tags, draft.tags) { $0.hasSameBytes(as: $1) }
         set(&favorite, draft.favorite); set(&archived, draft.archived)
         if var new = card {
             set(&new.holder, draft.card.holder); set(&new.number, draft.card.number); set(&new.expiry, draft.card.expiry)
@@ -429,7 +429,7 @@ public struct GeneratedPassword: Codable, Hashable, Identifiable, Sendable {
 }
 
 /// Plain values for creating or editing a credential.
-public struct CredentialDraft: Equatable, Sendable {
+public struct CredentialDraft: Codable, Equatable, Sendable {
     public var title: String
     public var urls: [String]
     public var username: String

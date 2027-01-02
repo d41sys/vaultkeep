@@ -5,6 +5,8 @@ public struct WiFiNetwork: Equatable, Sendable {
     public enum Security: Equatable, Sendable {
         /// WPA, WPA2 or WPA3: the code has one word for them all.
         case wpa
+        /// The old one that WPA replaced.
+        case wep
         /// No password. Everyone can join and listen in.
         case open
     }
@@ -32,7 +34,7 @@ public struct WiFiNetwork: Equatable, Sendable {
         guard !password.isEmpty else { return nil }
         let security = value(Self.securityFields).map(Self.key) ?? ""
         self.init(name: name ?? item.username.value, password: password,
-                  security: ["none", "open", "nosecurity"].contains(security) ? .open : .wpa)
+                  security: ["none", "open", "nosecurity"].contains(security) ? .open : security.hasPrefix("wep") ? .wep : .wpa)
     }
 
     /// What the QR code says. The signs that end or divide its parts have a backslash before them.
@@ -41,6 +43,7 @@ public struct WiFiNetwork: Equatable, Sendable {
             text.reduce(into: "") { if "\\;,\":".contains($1) { $0.append("\\") }; $0.append($1) }
         }
         return switch security {
+        case .wep: "WIFI:T:WEP;S:\(escaped(name));P:\(escaped(password));;"
         case .wpa: "WIFI:T:WPA;S:\(escaped(name));P:\(escaped(password));;"
         case .open: "WIFI:T:nopass;S:\(escaped(name));;"
         }
@@ -49,12 +52,15 @@ public struct WiFiNetwork: Equatable, Sendable {
     /// Whether a name can be that of a network: 32 bytes at most.
     public static func isName(_ name: String) -> Bool { !name.isEmpty && name.utf8.count <= 32 }
 
-    /// Whether the password can be one: 8 to 63 letters, digits and signs, or 64 hexadecimal digits.
+    /// Whether the password can be one: for WPA 8 to 63 letters, digits and signs, or 64 hexadecimal digits, and for WEP 5
+    /// or 13 of them, or 10 or 26 hexadecimal digits.
     public var hasPossiblePassword: Bool {
         if security == .open { return true }
-        let bytes = password.utf8
-        return (8...63).contains(bytes.count) && bytes.allSatisfy { (0x20...0x7E).contains($0) }
-            || bytes.count == 64 && password.allSatisfy { $0.isASCII && $0.isHexDigit }
+        let count = password.utf8.count
+        let isPlain = password.utf8.allSatisfy { (0x20...0x7E).contains($0) }
+        let isHexadecimal = password.allSatisfy { $0.isASCII && $0.isHexDigit }
+        return security == .wep ? isPlain && [5, 13].contains(count) || isHexadecimal && [10, 26].contains(count)
+            : isPlain && (8...63).contains(count) || isHexadecimal && count == 64
     }
 
     fileprivate static let nameFields: Set<String> = ["network", "networkname", "ssid", "wifi", "wifiname", "wlan", "wlanname"]

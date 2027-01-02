@@ -83,6 +83,7 @@ extension LoginImport {
         let mark = current.mark.split(separator: " ")
         item.favorite = mark.contains { $0 == KeePassExport.favoriteMark }
         if let kind = mark.first.flatMap({ ItemKind(rawValue: String($0)) }) {
+            item.isOwn = true
             item.type = ImportItem.tag(of: kind)
             for field in KeePassExport.cardFields where kind == .card {
                 if let index = item.fields.firstIndex(where: { $0.title == field.title }) { item.fields[index].id = field.id }

@@ -112,16 +112,18 @@ public final class FileSearch {
         phase = .idle
     }
 
-    /// Deletes a file that was found, not to the Trash. Throws if it was changed since.
-    public func delete(_ file: Found) throws {
+    /// Deletes a file that was found, not to the Trash. Throws if it was changed since. False if there is none at its place
+    /// any more: it may have been moved.
+    public func delete(_ file: Found) throws -> Bool {
         session.noteActivity()
         guard let mark = Self.look(at: file.url)?.mark else {
             gone.insert(file.url)
-            return
+            return false
         }
         guard mark == file.mark else { throw DeleteError.changed }
         try FileManager.default.removeItem(at: file.url)
         gone.insert(file.url)
+        return true
     }
 
     // MARK: Off the main actor

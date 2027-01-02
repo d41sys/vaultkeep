@@ -22,15 +22,16 @@ public struct CSVTable: Sendable {
         guard !records.isEmpty else { throw .noLogins }
         let known = header.count(where: { ColumnAssignment.field(named: $0) != nil })
         namesAreKnown = known >= 3 || known == header.count
-        var taken: Set<String> = []
+        var taken: Set<String> = [], numbers: [String: Int] = [:]
         columns = header.enumerated().map { index, cell in
             let blank = cell.allSatisfy(\.isWhitespace)
             let base = blank ? "Column \(index + 1)" : cell
-            var name = base, number = 2
+            var name = base, number = numbers[base] ?? 2
             while !taken.insert(name).inserted {
                 name = "\(base) \(number)"
                 number += 1
             }
+            numbers[base] = number
             return name
         }
         self.records = Array(records)
@@ -55,9 +56,9 @@ public struct CSVTable: Sendable {
     }
 
     /// Whether this first row can name the columns: there is more than one, as a password and a title or website
-    /// take two, and no cell is a website or an address of a person, which only a login has.
+    /// take two, not more than any program writes, and no cell is a website or an address of a person, which only a login has.
     private static func canBeColumnNames(_ row: [String]) -> Bool {
-        row.count > 1 && !row.contains { cell in
+        (2...1000).contains(row.count) && !row.contains { cell in
             let cell = cell.trimmingCharacters(in: .whitespaces).lowercased()
             return cell.contains("://") || cell.hasPrefix("www.") || cell.wholeMatch(of: /\S+@\S+\.\S+/) != nil
         }

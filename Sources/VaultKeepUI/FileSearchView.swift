@@ -128,9 +128,13 @@ struct FileSearchView: View {
     private func delete(_ file: FileSearch.Found) {
         let next = search.found.map(\.id).neighbor(of: file.id)
         do {
-            try search.delete(file)
+            let isDeleted = try search.delete(file)
             if selection == file.id { selection = next }
-            status.show("Deleted \(file.name)")
+            if isDeleted {
+                status.show("Deleted \(file.name)")
+            } else {
+                problem = "“\(file.name)” is no longer where it was found, so nothing was deleted. If it was moved or renamed, it still exists. Search again to find it."
+            }
         } catch FileSearch.DeleteError.changed {
             problem = "“\(file.name)” was changed since it was found, so it was not deleted. Look at it first, or search the folder again."
         } catch {

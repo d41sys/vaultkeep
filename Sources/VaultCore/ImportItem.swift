@@ -35,6 +35,8 @@ struct ImportItem {
         var time: Double
     }
 
+    /// VaultKeep wrote it, so the values of a card are just what was saved.
+    var isOwn = false
     /// Nil for a login or a password; otherwise what 1Password calls the item, which becomes a tag unless it is a `kind`.
     var type: String?
     var kind: ItemKind { type.flatMap { Self.kinds[$0] } ?? .login }
@@ -58,7 +60,7 @@ struct ImportItem {
 
 extension ImportItem {
     /// Takes out of `fields` what a card has a place for. A second value for a place, and a date that is none, stay.
-    static func takeCard(from fields: inout [Field]) -> CardDetails {
+    static func takeCard(from fields: inout [Field], isOwn: Bool) -> CardDetails {
         func take(_ id: String, _ text: (String) -> String? = { $0 }) -> String {
             // A value that was no text stands there as JSON.
             guard let index = fields.firstIndex(where: {
@@ -69,7 +71,7 @@ extension ImportItem {
             fields.remove(at: index)
             return value
         }
-        var card = CardDetails(holder: take("cardholder"), number: take("ccnum"), expiry: take("expiry", CardDetails.expiry),
+        var card = CardDetails(holder: take("cardholder"), number: take("ccnum"), expiry: take("expiry") { isOwn ? $0 : CardDetails.expiry($0) },
                                code: take("cvv"), pin: take("pin"))
         if card.expiry.isEmpty, let month = fields.first(where: { $0.id == "expiry_mm" }),
            let year = fields.first(where: { $0.id == "expiry_yy" }), let date = CardDetails.expiry("\(month.value)/\(year.value)") {
@@ -160,7 +162,7 @@ extension LoginImport {
         draft.tags = unique(tags, by: \.self)
 
         var fields = item.fields
-        if kind == .card { draft.card = ImportItem.takeCard(from: &fields) }
+        if kind == .card { draft.card = ImportItem.takeCard(from: &fields, isOwn: item.isOwn) }
         // A title that two fields share does not say which is which.
         var titles: [String: Int] = [:]
         for field in fields { titles[field.title, default: 0] += 1 }

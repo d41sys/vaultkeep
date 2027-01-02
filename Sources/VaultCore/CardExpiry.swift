@@ -13,7 +13,7 @@ public struct CardExpiry: Hashable, Sendable {
 
     /// Nil for text that is no month and year, and then nobody is warned.
     public init?(_ text: String) {
-        guard let date = CardDetails.expiry(text.filter { !$0.isWhitespace }), let month = Int(date.prefix(2)),
+        guard let date = CardDetails.expiry(text), let month = Int(date.prefix(2)),
               let year = Int(date.dropFirst(3)) else { return nil }
         self.month = month
         self.year = year < 100 ? 2000 + year : year

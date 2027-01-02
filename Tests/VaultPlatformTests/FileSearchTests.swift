@@ -52,14 +52,15 @@ import Testing
         let a = try #require(search.found.first { $0.name == "a.txt" }), b = try #require(search.found.first { $0.name == "b.txt" })
         try write("something else entirely", "a.txt")
         #expect(throws: FileSearch.DeleteError.changed) { try search.delete(a) }
-        try search.delete(b)
+        #expect(try search.delete(b))
         #expect(search.found == [a])
         #expect(FileManager.default.fileExists(atPath: a.url.path(percentEncoded: false)))
         #expect(!FileManager.default.fileExists(atPath: b.url.path(percentEncoded: false)))
-        // Gone already: nothing to do but to forget it.
-        try FileManager.default.removeItem(at: a.url)
-        try search.delete(a)
-        #expect(search.found.isEmpty)
+        // Moved: it is not deleted, and nobody is told that it was.
+        let moved = a.url.appendingPathExtension("bak")
+        try FileManager.default.moveItem(at: a.url, to: moved)
+        #expect(try !search.delete(a))
+        #expect(search.found.isEmpty && FileManager.default.fileExists(atPath: moved.path(percentEncoded: false)))
     }
 
     @Test func aFileThatCannotBeReadIsCounted() async throws {

@@ -120,6 +120,13 @@ enum TransferCode {
         let ada = login("GitHub", "Ada"), other = login("GitHub", "bob"), bare = login("github.com", ""), elsewhere = login("Slack", "ada")
         #expect(code.bestLogin(in: [other, elsewhere, ada])?.id == ada.id)
         #expect(code.bestLogin(in: [bare, elsewhere])?.id == bare.id)
+        func code(of issuer: String) throws -> CodeSetup { try CodeSetup("otpauth://totp/x:ada?secret=JBSWY3DPEHPK3PXP&issuer=\(issuer)") }
+        for (issuer, title) in [("Dropbox", "Box"), ("Meta", "Metabase"), ("Uber", "Kubernetes"), ("Box", "Dropbox")] {
+            #expect(try code(of: issuer).bestLogin(in: [login(title, "ada")]) == nil, "\(issuer)")
+        }
+        let dropbox = login("Dropbox", "ada")
+        #expect(try code(of: "Dropbox").bestLogin(in: [login("Box", "ada"), dropbox])?.id == dropbox.id)
+        #expect(try code(of: "Dropbox%20Business").bestLogin(in: [dropbox])?.id == dropbox.id)
         // Of someone else, of another service, or not clear which.
         for logins in [[other], [elsewhere], [ada, login("GitHub", "ada")], [bare, login("GitHub", "")], []] {
             #expect(code.bestLogin(in: logins) == nil)

@@ -20,6 +20,14 @@ import Testing
         #expect(WiFiNetwork(name: "Cafe", password: "x", security: .open).text == "WIFI:T:nopass;S:Cafe;;")
     }
 
+    @Test(arguments: [("abcde", true), ("0123456789", true), ("0123456789abcdef0123456789", true), ("abcdefgh", false)])
+    func anOldNetworkSaysSoInItsCode(key: String, fits: Bool) throws {
+        let found = try #require(WiFiNetwork(of: item(CredentialDraft(title: "Wi-Fi", username: "Old", password: key, customFields: [
+            CustomField(name: "Security", value: "WEP"),
+        ]))))
+        #expect(found.text == "WIFI:T:WEP;S:Old;P:\(key);;" && found.hasPossiblePassword == fits)
+    }
+
     @Test func theNameAndPasswordComeFromTheItem() {
         let field = item(CredentialDraft(title: "Router", username: "admin", password: "settings-pw", customFields: [
             CustomField(name: "SSID", value: "Home 5G"), CustomField(name: "Wi-Fi password", value: "guest-pass-1", isSecret: true),

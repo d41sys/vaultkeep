@@ -116,10 +116,10 @@ public struct LoginJoin: Sendable {
         func takeBack<V>(_ field: WritableKeyPath<CredentialDraft, V>, isSame: (V, V) -> Bool) {
             if isSame(live[keyPath: field], after[keyPath: field]) { draft[keyPath: field] = before[keyPath: field] }
         }
-        func takeBack<V: Equatable>(_ field: WritableKeyPath<CredentialDraft, V>) { takeBack(field, isSame: ==) }
+        func takeBack(_ field: WritableKeyPath<CredentialDraft, String>) { takeBack(field) { $0.hasSameBytes(as: $1) } }
         takeBack(\.title); takeBack(\.urls) { $0.hasSameBytes(as: $1) }; takeBack(\.notes)
-        takeBack(\.password) { $0.hasSameBytes(as: $1) }
-        takeBack(\.totpSecret); takeBack(\.customFields); takeBack(\.tags); takeBack(\.favorite)
+        takeBack(\.password); takeBack(\.totpSecret); takeBack(\.customFields) { $0.hasSameBytes(as: $1) }
+        takeBack(\.tags) { $0.hasSameBytes(as: $1) }; takeBack(\.favorite, isSame: ==)
         return draft
     }
 }

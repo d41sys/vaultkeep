@@ -110,6 +110,12 @@ public enum PasteParser {
         var leftovers: [String] = []
         var refusedLink: LinkNames?
         var linkBehindOtherLabel = false
+        /// The label of `d.password`.
+        var passwordLabel = ""
+        /// For a value whose place is taken by another one.
+        func keep(_ value: String, as label: String, isSecret: Bool = false) {
+            d.add(CustomField(name: label, value: value, isSecret: isSecret))
+        }
 
         for line in lines {
             if let otp = otpauth(line) {
@@ -121,16 +127,25 @@ public enum PasteParser {
                 continue
             }
             if let (label, value) = labeled(line) {
+                let name = Self.label(of: line) ?? ""
                 // "link: otpauth://..." is a secret, not a website shown in clear. With words after it, it is a note.
                 let field = clearLinks(in: value) == [value] ? .totp : label
                 if field != label { linkBehindOtherLabel = true }
                 switch field {
-                case .username: if d.username.isEmpty { d.username = value }
-                case .password: if d.password.isEmpty { d.password = value }
+                case .username: if d.username.isEmpty { d.username = value } else if d.username != value { keep(value, as: name) }
+                case .password:
+                    if d.password.isEmpty {
+                        (d.password, passwordLabel) = (value, name)
+                    } else if isPIN(passwordLabel), !isPIN(name) {
+                        keep(d.password, as: passwordLabel, isSecret: true)
+                        (d.password, passwordLabel) = (value, name)
+                    } else if !d.password.hasSameBytes(as: value) {
+                        keep(value, as: name, isSecret: true)
+                    }
                 case .url:
                     let url = normalizedURL(value) ?? value
                     d.urls.add(address: url)
-                case .title: if d.title.isEmpty { d.title = value }
+                case .title: if d.title.isEmpty { d.title = value } else if !d.title.isSameIgnoringCase(value) { keep(value, as: name) }
                 case .totp:
                     addSecret(value.replacingOccurrences(of: " ", with: ""), to: &d)
                     if let otp = otpauth(value), TOTP(value) == nil { refusedLink = refusedLink ?? otp }
@@ -189,11 +204,23 @@ public enum PasteParser {
             if m.username.isEmpty { m.username = b.username }
             if m.password.isEmpty { m.password = b.password }
             addSecret(b.totpSecret, to: &m)
-            for field in b.customFields { addSecret(field.value, to: &m) }
-            m.notes = [m.notes, b.notes].filter { !$0.isEmpty }.joined(separator: "\n")
+            for field in b.customFields {
+                if field.name.hasPrefix(unusedSecretName) { addSecret(field.value, to: &m) } else { m.add(field) }
+            }
+            // A line that stood alone, such as a backup code, was taken for the title of its block.
+            let isLeftOut = !m.title.isSameIgnoringCase(b.title) && !isNamedElsewhere(b)
+            m.notes = [m.notes, isLeftOut ? b.title : "", b.notes].filter { !$0.isEmpty }.joined(separator: "\n")
             return m
         }
     }
+
+    /// Whether the title comes from the address or the one-time-code link of the draft, which are kept.
+    private static func isNamedElsewhere(_ draft: CredentialDraft) -> Bool {
+        let hosts = draft.urls.compactMap { URL(string: $0)?.host() }.map { URLMatcher.withoutWWW($0) }
+        return (hosts + [otpauth(draft.totpSecret)?.issuer].compactMap(\.self)).contains(draft.title)
+    }
+
+    private static let unusedSecretName = "Unused one-time code secret"
 
     /// The first secret that TOTP can use takes the one-time-code field, or else the first one. Every other secret
     /// becomes a secret field, so that none is lost or shown in clear.
@@ -205,7 +232,7 @@ public enum PasteParser {
         guard secret != current, usable == nil || usable != currentUsable else { return }
         let takesField = currentUsable == nil && usable != nil
         if takesField { draft.totpSecret = secret }
-        draft.add(CustomField(name: "Unused one-time code secret", value: takesField ? current : secret, isSecret: true))
+        draft.add(CustomField(name: unusedSecretName, value: takesField ? current : secret, isSecret: true))
     }
 
     // MARK: Line recognizers
@@ -308,15 +335,25 @@ public enum PasteParser {
 
     /// "Password: x", "pass = x", "PW - x", "user\tx". The value keeps inner spaces and colons.
     private static func labeled(_ line: String) -> (Field, String)? {
-        guard let sep = line.firstIndex(where: { $0 == ":" || $0 == "=" || $0 == "\t" }) else { return nil }
-        let label = line[..<sep].trimmingCharacters(in: .whitespaces)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "-*•#")).trimmingCharacters(in: .whitespaces)
-            .lowercased()
+        guard let sep = line.firstIndex(where: isLabelEnd), let label = label(of: line)?.lowercased() else { return nil }
         let value = line[line.index(after: sep)...].trimmingCharacters(in: .whitespaces)
         guard !value.isEmpty, label.count <= 20 else { return nil }
         for (field, names) in labels where names.contains(label) { return (field, value) }
         return nil
     }
+
+    private static func isLabelEnd(_ sign: Character) -> Bool { sign == ":" || sign == "=" || sign == "\t" }
+
+    /// What stands before the first ":" or the like, without the sign of a list.
+    private static func label(of line: String) -> String? {
+        line.firstIndex(where: isLabelEnd).map {
+            line[..<$0].trimmingCharacters(in: .whitespaces)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "-*•#")).trimmingCharacters(in: .whitespaces)
+        }
+    }
+
+    /// Something short beside the password, if there is one.
+    private static func isPIN(_ label: String) -> Bool { ["pin", "passcode"].contains(label.lowercased()) }
 
     /// "GitHub — https://github.com", "GitHub: https://github.com": the name of a site and its address. A word of the
     /// name must be in the domain: "Help: https://help.github.com" says what the link is for, not whose the login is.
@@ -335,6 +372,12 @@ public enum PasteParser {
     /// "user:pass", "user / pass", "user | pass" on one line, but not a URL or a labeled line.
     private static func combo(_ line: String) -> (String, String)? {
         if line.contains("://") || labeled(line) != nil { return nil }
+        // After an email address the first sign ends it, and any other one belongs to the password.
+        if let end = line.firstIndex(where: { $0 == "|" || $0 == ":" }) {
+            let user = line[..<end].trimmingCharacters(in: .whitespaces)
+            let password = line[line.index(after: end)...].trimmingCharacters(in: .whitespaces)
+            if isEmail(user), !password.isEmpty, !password.contains(" ") { return (user, password) }
+        }
         for sep in [" | ", " / ", "|", ":", " "] {
             let parts = line.components(separatedBy: sep)
             guard parts.count == 2 else { continue }
@@ -380,4 +423,8 @@ public enum PasteParser {
     }
 
     private static func looksLikeToken(_ s: String) -> Bool { !s.isEmpty && !s.contains(" ") && s.count <= 128 }
+}
+
+private extension String {
+    func isSameIgnoringCase(_ other: String) -> Bool { caseInsensitiveCompare(other) == .orderedSame }
 }

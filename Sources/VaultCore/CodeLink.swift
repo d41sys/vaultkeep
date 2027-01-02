@@ -79,6 +79,27 @@ extension CodeSetup {
             || title.count > 2 && SearchQuery(title).matches(issuer)
     }
 
+    /// Unlike `isOfService` by whole words, for a choice nobody is asked about: "Box" is not in "Dropbox".
+    func isNamedAfterService(_ login: Credential) -> Bool {
+        guard let issuer = shownIssuer else { return false }
+        func words(_ text: String) -> [String] {
+            text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+                .split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        }
+        func has(_ part: [String], in all: [String]) -> Bool {
+            !part.isEmpty && part.count <= all.count
+                && (0...all.count - part.count).contains { all[$0..<$0 + part.count].elementsEqual(part) }
+        }
+        let service = words(issuer), title = words(login.title.value)
+        // A letter or two can be a word of any title.
+        if issuer.count > 2 ? has(service, in: title) || has(title, in: service) : title == service { return true }
+        return login.urls.value.compactMap { URLMatcher.site($0)?.host }.contains { host in
+            let parts = words(host)
+            // Not the last part alone: "ai" is no sign of every address that ends in ".ai".
+            return has(service, in: service.count == 1 ? Array(parts.dropLast()) : parts)
+        }
+    }
+
     func hasAccount(_ login: Credential) -> Bool {
         savedAccount.map { isSame(login.username.value, $0) } ?? false
     }
