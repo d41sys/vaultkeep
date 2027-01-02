@@ -93,6 +93,8 @@ public final class SyncCoordinator {
     @ObservationIgnored private let session: VaultSession
     @ObservationIgnored private let stateStore: KeychainValue<SyncState>
     @ObservationIgnored private var state: SyncState
+    /// The Keychain did not give what it holds, which is then not written over.
+    @ObservationIgnored private let leavesStoredState: Bool
     @ObservationIgnored private let transport: any SyncTransport
     @ObservationIgnored private var listener: Task<Void, Never>?
     @ObservationIgnored private var activeInvite: PairingInvite?
@@ -123,7 +125,12 @@ public final class SyncCoordinator {
         keepsPairings = BiometricKeyStore.hasKeychainEntitlement
         var loaded = SyncState()
         var loadError: String?
-        do { loaded = try stateStore.load() ?? SyncState() } catch { loadError = "\(error)" }
+        var isUnread = false
+        do { loaded = try stateStore.load() ?? SyncState() } catch {
+            loadError = "\(error)"
+            if case KeychainValue<SyncState>.Failure.keychain = error { isUnread = true }
+        }
+        leavesStoredState = isUnread
         // From a version that paired with a device of the same id, with which nothing ever synced.
         loaded.remove(device.id)
         state = loaded
@@ -388,16 +395,17 @@ public final class SyncCoordinator {
         // A device whose code the user gave up can still connect late.
         guard let (invite, lockCountAtStart) = joinInvite, invite.deviceID == peer else { throw CancellationError() }
         do {
-            let device = device, ownVaultID = try currentVaultID()
+            let device = device, own = try currentIdentity()
             let result = try await Self.within(handshakeLimit) {
-                try await Pairing.join(invite, as: device, currentVaultID: ownVaultID, over: channel)
+                try await Pairing.join(invite, as: device, current: own, over: channel)
             }
             // The user may have given up, or the app left the foreground, while the last message was on its way.
             try Task.checkCancellation()
             guard joinInvite?.invite == invite else { throw CancellationError() }
-            if case .noVault = session.state {
+            if own == nil {
                 // This device may have lost a vault that it synced with others.
                 forgetSyncProgress()
+                // Throws if a vault was made here meanwhile: the inviter was not compared with that one.
                 try session.adoptJoinedVault(UnlockedVault.join(result.identity), lockCountAtStart: lockCountAtStart)
             }
             didPair(result.device, token: token)
@@ -494,10 +502,11 @@ public final class SyncCoordinator {
 
     private func failPairing(_ error: any Error) { endPairing(.failed(Self.describe(error))) }
 
-    private func currentVaultID() throws -> UUID? {
+    /// Nil on a device without a vault. A locked vault cannot be compared with the inviter's.
+    private func currentIdentity() throws -> VaultIdentity? {
         switch session.state {
         case .noVault: nil
-        case .unlocked(let vault): vault.vaultID
+        case .unlocked(let vault): vault.identity
         case .locked: throw VaultSession.SessionError.locked
         case .recovery: throw VaultSession.SessionError.vaultExists
         case .unreachable: throw VaultSession.SessionError.unreachable
@@ -505,7 +514,7 @@ public final class SyncCoordinator {
     }
 
     private func persist() {
-        if keepsPairings {
+        if keepsPairings, !leavesStoredState {
             do {
                 try stateStore.save(state)
                 storageError = nil

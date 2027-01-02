@@ -153,7 +153,7 @@ private actor Device {
     }
 
     func join(_ scanned: String, over channel: any SyncChannel, now: Date = Date()) async throws -> PairedDevice {
-        let result = try await Pairing.join(PairingInvite(scanned: scanned), as: info, currentVaultID: vault?.vaultID,
+        let result = try await Pairing.join(PairingInvite(scanned: scanned), as: info, current: vault?.identity,
                                             over: channel, now: now)
         if vault == nil {
             vault = UnlockedVault.join(result.identity)

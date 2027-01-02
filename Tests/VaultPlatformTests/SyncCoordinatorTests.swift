@@ -182,6 +182,46 @@ private struct BreakingChannel: SyncChannel {
         #expect(session.vault?.vaultID == identity.vaultID)
     }
 
+    /// An inviter can repeat the id of the vault that this device names to it: only the key shows that it has the vault.
+    @Test func aDeviceWithAVaultPairsOnlyWithTheSameVaultKey() async throws {
+        try folder.saveExampleVault()
+        let session = folder.session()
+        try await session.unlock(password: TemporaryVaultFolder.password)
+        let own = try #require(session.vault).identity
+        var changed = own
+        changed.vaultKey = Data(repeating: 1, count: 32)
+        let other = changed
+        let sync = coordinator(session)
+        let inviter = DeviceInfo(id: UUID(), name: "Other Mac")
+
+        let first = PairingInvite(inviter: inviter)
+        try sync.join(scannedText: first.encoded)
+        await #expect(throws: SyncError.rejectedByPeer(.vaultMismatch)) {
+            try await Pairing.host(first, identity: other, over: network.connect(inviter, for: .joinPairing))
+        }
+        await settle { sync.pairingStatus == .failed("This device already holds a different vault.") }
+        #expect(sync.pairedDevices.isEmpty)
+        #expect(!sync.isEnabled)
+
+        let second = PairingInvite(inviter: inviter)
+        try sync.join(scannedText: second.encoded)
+        _ = try await Pairing.host(second, identity: own, over: network.connect(inviter, for: .joinPairing))
+        await settle { sync.pairingStatus == .paired(deviceName: "Other Mac") }
+        #expect(sync.pairedDevices.map(\.id) == [inviter.id])
+    }
+
+    @Test func aLockedVaultIsNotPairedWith() async throws {
+        try folder.saveExampleVault()
+        let sync = coordinator()
+        let inviter = DeviceInfo(id: UUID(), name: "Other Mac")
+
+        try sync.join(scannedText: PairingInvite(inviter: inviter).encoded)
+        _ = network.connect(inviter, for: .joinPairing)
+        await settle { sync.pairingStatus == .failed("Unlock the vault first.") }
+
+        #expect(sync.pairedDevices.isEmpty)
+    }
+
     /// `swift test` runs without a signature that allows the Keychain, just like the preview build.
     @Test func anUnsignedBuildSaysThatPairingsAreNotKept() async throws {
         let sync = coordinator()
@@ -273,7 +313,7 @@ private struct BreakingChannel: SyncChannel {
         let joiner = DeviceInfo(id: UUID(), name: "Other Mac")
 
         let other = network.connect(joiner, for: .hostPairing) { if $0 == .received(4) { await sync.cancelPairing() } }
-        _ = try await Pairing.join(invite, as: joiner, currentVaultID: nil, over: other)
+        _ = try await Pairing.join(invite, as: joiner, current: nil, over: other)
         await settle { !sync.pairedDevices.isEmpty }
 
         #expect(sync.pairedDevices.map(\.id) == [joiner.id])
@@ -352,7 +392,7 @@ private struct BreakingChannel: SyncChannel {
         #expect(sync.hasMetOtherVersion && sync.pairingStatus == .hosting(invite))
 
         let peer = DeviceInfo(id: UUID(), name: "Other Mac")
-        _ = try await Pairing.join(invite, as: peer, currentVaultID: nil, over: network.connect(peer, for: .hostPairing))
+        _ = try await Pairing.join(invite, as: peer, current: nil, over: network.connect(peer, for: .hostPairing))
         await settle { sync.pairingStatus == .paired(deviceName: "Other Mac") }
         #expect(sync.pairingStatus == .paired(deviceName: "Other Mac"))
     }
@@ -373,7 +413,7 @@ private struct BreakingChannel: SyncChannel {
         let first = network.connect(peer, for: .hostPairing) { _ in
             await MainActor.run { if hasReceived() { sync.isEnabled = false } }
         }
-        let pairing = try await Pairing.join(invite, as: peer, currentVaultID: nil, over: first)
+        let pairing = try await Pairing.join(invite, as: peer, current: nil, over: first)
         let peerVault = UnlockedVault.join(pairing.identity)
         peerVault.add(CredentialDraft(title: "From peer", username: "bob", password: "secret"))
         let breaking = BreakingChannel(base: first) { peerVault.credentials.contains { $0.title.value == "Example" } }
@@ -410,7 +450,7 @@ private struct BreakingChannel: SyncChannel {
             await session.lock()
             try? await session.unlock(password: TemporaryVaultFolder.password)
         }
-        let pairing = try await Pairing.join(invite, as: peer, currentVaultID: nil, over: first)
+        let pairing = try await Pairing.join(invite, as: peer, current: nil, over: first)
         let peerVault = UnlockedVault.join(pairing.identity)
         peerVault.add(CredentialDraft(title: "From peer", username: "bob", password: "secret"))
         await #expect(throws: SyncError.channelClosed, "what did not reach the disk must not be acknowledged") {
@@ -435,7 +475,7 @@ private struct BreakingChannel: SyncChannel {
         guard case .hosting(let invite) = sync.pairingStatus else { Issue.record("no code"); return }
         let peer = DeviceInfo(id: UUID(), name: "Other Mac")
         let first = network.connect(peer, for: .hostPairing)
-        let pairing = try await Pairing.join(invite, as: peer, currentVaultID: nil, over: first)
+        let pairing = try await Pairing.join(invite, as: peer, current: nil, over: first)
         let peerVault = UnlockedVault.join(pairing.identity)
         peerVault.add(CredentialDraft(title: "From peer", username: "bob", password: "secret"))
 
@@ -479,7 +519,7 @@ private struct BreakingChannel: SyncChannel {
         guard case .hosting(let invite) = sync.pairingStatus else { Issue.record("no code"); return }
         let peer = DeviceInfo(id: UUID(), name: "Other Mac")
         let first = network.connect(peer, for: .hostPairing)
-        let pairing = try await Pairing.join(invite, as: peer, currentVaultID: nil, over: first)
+        let pairing = try await Pairing.join(invite, as: peer, current: nil, over: first)
         let peerVault = UnlockedVault.join(pairing.identity)
         var peerState = SyncState()
         peerState.add(pairing.device)
@@ -545,7 +585,7 @@ private struct BreakingChannel: SyncChannel {
         let first = network.connect(peer, for: .hostPairing) { step in
             if case .received = step { await restoreOnceSaved() }
         }
-        let pairing = try await Pairing.join(invite, as: peer, currentVaultID: nil, over: first)
+        let pairing = try await Pairing.join(invite, as: peer, current: nil, over: first)
         let peerVault = UnlockedVault.join(pairing.identity)
         peerVault.add(CredentialDraft(title: "From peer", username: "bob", password: "secret"))
         try await runPeer(peer, peerVault, pairedWith: pairing.device, over: first)
@@ -605,7 +645,7 @@ private struct BreakingChannel: SyncChannel {
         let twin = DeviceInfo(id: sync.device.id, name: "Other Mac")
 
         await #expect(throws: SyncError.rejectedByPeer(.unexpectedDevice)) {
-            try await Pairing.join(invite, as: twin, currentVaultID: nil, over: network.connect(twin, for: .hostPairing))
+            try await Pairing.join(invite, as: twin, current: nil, over: network.connect(twin, for: .hostPairing))
         }
         await settle { sync.pairingStatus != .hosting(invite) }
 
@@ -688,7 +728,7 @@ private struct BreakingChannel: SyncChannel {
         guard case .hosting(let invite) = sync.pairingStatus else { Issue.record("no code"); return }
         let peer = DeviceInfo(id: UUID(), name: "Other Mac")
         let channel = network.connect(peer, for: .hostPairing)
-        let pairing = try await Pairing.join(invite, as: peer, currentVaultID: nil, over: channel)
+        let pairing = try await Pairing.join(invite, as: peer, current: nil, over: channel)
         let peerVault = UnlockedVault.join(pairing.identity)
         let secure = try await secureSession(peer, with: pairing.device, over: channel)
         var state = SyncState()
