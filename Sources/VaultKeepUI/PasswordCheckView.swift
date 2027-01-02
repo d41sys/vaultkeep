@@ -231,7 +231,7 @@ struct PasswordFinding: Identifiable {
     }
 }
 
-private struct PasswordFindingsPage: View {
+struct PasswordFindingsPage: View {
     let checker: PasswordChecker
     let findings: PasswordCheck
     let sections: [VKRowSection<PasswordFinding>]
@@ -261,14 +261,7 @@ private struct PasswordFindingsPage: View {
                 .padding(VKSpace.inset)
                 .vkPageWidth()
             }
-            .onChange(of: selection) {
-                guard let selection else { return }
-                if selection == sections.first?.items.first?.id {
-                    proxy.scrollTo(Edge.top, anchor: .top)
-                } else {
-                    proxy.scrollTo(selection)
-                }
-            }
+            .onChange(of: selection) { proxy.show(selection, in: sections) }
         }
     }
 }

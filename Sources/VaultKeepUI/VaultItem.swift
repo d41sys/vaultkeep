@@ -142,6 +142,8 @@ struct VaultItemRow: View {
                     .foregroundStyle(.tint)
                     .frame(width: VKLayout.rowIcon, height: VKLayout.rowIcon)
                     .background(VKSurface.subtle, in: RoundedRectangle(cornerRadius: VKRadius.xs))
+                    // VoiceOver takes a symbol with a checkmark in it for a row that is selected.
+                    .accessibilityHidden(true)
                 Text(tool.title)
                 Spacer(minLength: 0)
             }
